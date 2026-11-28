@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.NamedMux
@@ -1205,7 +1206,14 @@ public class HeddleNode internal constructor(
                 PumpVerdict.CONTINUE
             },
             name = "heddle.awaitReserve",
-        ) { deliver(lock.withLock { serveAll() }) }
+        ) {
+            // Off the writer's stack first. On an immediate dispatcher (`Dispatchers.Main.immediate`)
+            // a write made on the scope's own thread resumes this collector inline, inside the write's
+            // node lock and the replicator's lock, and a waiter resumed from there would run in the
+            // middle of that write. `yield` dispatches there, so serving runs once the write is over.
+            yield()
+            deliver(lock.withLock { serveAll() })
+        }
         // Last: on a scope already complete the handler runs here, at once.
         scopeJob?.invokeOnCompletion { deliver(lock.withLock { closeWaiters() }) }
     }
