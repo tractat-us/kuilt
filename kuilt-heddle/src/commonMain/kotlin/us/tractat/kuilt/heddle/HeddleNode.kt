@@ -646,8 +646,8 @@ public class HeddleNode internal constructor(
         if (!s.isLeaf(leaf)) return Attempt.Refused(AwaitReserveOutcome.Reason.HasActiveChildren)
         // quarantined lineage → refuse
         val captured = s.lineageOf(leaf) ?: return Attempt.Refused(AwaitReserveOutcome.Reason.NoLiveLineage)
-        // a root leaf has no edge to charge
-        if (captured.isEmpty()) return Attempt.Refused(AwaitReserveOutcome.Reason.IsTheRoot)
+        // no inbound edge to charge: the root, or a group this peer has not heard of
+        if (captured.isEmpty()) return Attempt.Refused(AwaitReserveOutcome.Reason.NoInboundEdge)
         val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
         if (available < maximumCost) return Attempt.Short
         val id = ReservationId("$self#${reservationSeq++}")
@@ -681,8 +681,9 @@ public class HeddleNode internal constructor(
      * earlier one is waiting for. Waiters at different leaves do not wait on one another.
      *
      * **When it does not wait.** It answers [AwaitReserveOutcome.Unreservable] when [leaf] cannot be
-     * reserved against as this peer sees the tree: it has an active child, it has no live lineage
-     * here (quarantined, or its edge has not arrived yet), or it is the root. A queued waiter is
+     * reserved against as this peer sees the tree: it has an active child, no live lineage
+     * (quarantined, or its edge not active yet), or no inbound edge at all (the root, or a group
+     * this peer has not heard of yet). A queued waiter is
      * answered the same when the tree changes under it. It answers [AwaitReserveOutcome.NodeClosed]
      * once the node's scope is cancelled. A request larger than this leaf will ever hold is not
      * refused: it waits, and holds up the queue behind it, so size requests to what the tree hands

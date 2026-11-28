@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -95,11 +96,18 @@ class HeddleNodeAwaitReserveTest {
         val minted = buildInitialLedger(root, mapOf(a to 100L, b to 0L), flatTopology())
         val delegated = minted.piece(checkNotNull(minted.delegate(a, e1, 50L)) { "rig: the delegation refused" })
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val nodeA = HeddleNode(backgroundScope, seamA, a, minted, clock, heddleTestConfig(seed = 1), epoch = 1L)
+        // A is cut off until its waiter has queued, so the merge cannot land first.
+        val gateA = GatedSeam(seamA).apply { connected.value = false }
+        val nodeA = HeddleNode(backgroundScope, gateA, a, minted, clock, heddleTestConfig(seed = 1), epoch = 1L)
         HeddleNode(backgroundScope, seamB, b, delegated, clock, heddleTestConfig(seed = 2), epoch = 0L)
         val waiter = async { nodeA.sampleAwaitReserve(g1) }
+        advanceTimeBy(400L)
         runCurrent()
-        assertEquals(1, nodeA.waitersForTest, "the rig: A holds nothing at g1 until the merge")
+        assertAll(
+            { assertEquals(1, nodeA.waitersForTest, "the rig: the waiter queues") },
+            { assertEquals(0L, nodeA.ledger.value.holdings(g1, a), "the rig: A holds nothing at g1 until the merge") },
+        )
+        gateA.connected.value = true
         advanceTimeBy(1_000L)
         runCurrent()
         assertAll(
@@ -278,10 +286,15 @@ class HeddleNodeAwaitReserveTest {
         val c = onePeer()
         val parent = async { c.node.awaitReserve(root, 10L) }
         val unknown = async { c.node.awaitReserve(GroupId("nowhere"), 10L) }
+        // Prepared, never activated: its only inbound edge is not live.
+        val prepared = AttachmentRecord(AttachmentId("e4"), root, GroupId("g4"), Weight.ONE)
+        assertTrue(c.node.prepare(prepared), "the rig: g4's edge is prepared")
+        val inactive = async { c.node.awaitReserve(prepared.child, 10L) }
         runCurrent()
         assertAll(
             { assertEquals(AwaitReserveOutcome.Unreservable(root, AwaitReserveOutcome.Reason.HasActiveChildren), parent.getCompleted()) },
-            { assertEquals(AwaitReserveOutcome.Unreservable(GroupId("nowhere"), AwaitReserveOutcome.Reason.NoLiveLineage), unknown.getCompleted()) },
+            { assertEquals(AwaitReserveOutcome.Unreservable(GroupId("nowhere"), AwaitReserveOutcome.Reason.NoInboundEdge), unknown.getCompleted()) },
+            { assertEquals(AwaitReserveOutcome.Unreservable(prepared.child, AwaitReserveOutcome.Reason.NoLiveLineage), inactive.getCompleted()) },
             { assertEquals(0, c.node.waitersForTest) },
         )
     }
@@ -292,7 +305,7 @@ class HeddleNodeAwaitReserveTest {
         c.pump()
         val waiter = async { c.peers[0].node.awaitReserve(root, 10L) }
         runCurrent()
-        assertEquals(AwaitReserveOutcome.Unreservable(root, AwaitReserveOutcome.Reason.IsTheRoot), waiter.getCompleted())
+        assertEquals(AwaitReserveOutcome.Unreservable(root, AwaitReserveOutcome.Reason.NoInboundEdge), waiter.getCompleted())
     }
 
     @Test

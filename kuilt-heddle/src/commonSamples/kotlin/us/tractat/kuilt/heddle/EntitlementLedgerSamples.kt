@@ -139,7 +139,7 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
             complete(outcome.id, actualCost = 7L)
             "ran"
         }
-        // Not a lane on this peer's view of the tree: it has an active child, no live lineage yet, or is the root.
+        // Not a lane on this peer's view of the tree: it has an active child, no live lineage, or no inbound edge yet.
         is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${outcome.leaf.value}: ${outcome.reason}"
         // The node's scope was cancelled, so nothing would ever wake the wait.
         AwaitReserveOutcome.NodeClosed -> "node closed"

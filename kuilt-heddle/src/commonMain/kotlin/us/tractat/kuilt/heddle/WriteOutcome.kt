@@ -42,7 +42,7 @@ public sealed interface AwaitReserveOutcome {
      * No reservation can be taken at [leaf] as the tree stands on this peer now, for [reason], so the
      * call did not wait. A waiter already queued there is answered this as soon as the tree changes
      * under it. It is a reading of this peer's view, not a verdict on the tree: a group whose edge has
-     * not reached this peer yet reads as [Reason.NoLiveLineage], and one whose last active child
+     * not reached this peer yet reads as [Reason.NoInboundEdge], and one whose last active child
      * closes becomes reservable again. Wait for the tree you need, then call again.
      */
     public data class Unreservable(public val leaf: GroupId, public val reason: Reason) : AwaitReserveOutcome
@@ -54,13 +54,17 @@ public sealed interface AwaitReserveOutcome {
         public data object HasActiveChildren : Reason
 
         /**
-         * The group has no live path to the root on this peer's view: its lineage is quarantined, or
-         * no edge into it has reached this peer ([EntitlementLedger.lineageOf]).
+         * Edges into the group are on this peer's view, but no live path runs from it to the root
+         * ([EntitlementLedger.lineageOf]): its inbound edge is not active yet, or its lineage is
+         * quarantined, with two live inbound edges, a cycle or a divergent record on the way up.
          */
         public data object NoLiveLineage : Reason
 
-        /** The group is the root, which has no inbound edge to charge. */
-        public data object IsTheRoot : Reason
+        /**
+         * No edge into the group is on this peer's view, so there is nothing to charge: it is the
+         * root, or a group this peer has not heard of yet.
+         */
+        public data object NoInboundEdge : Reason
     }
 
     /**
