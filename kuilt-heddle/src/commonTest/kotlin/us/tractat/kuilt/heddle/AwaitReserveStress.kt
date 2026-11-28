@@ -5,12 +5,13 @@ package us.tractat.kuilt.heddle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
@@ -67,7 +68,8 @@ internal class StressTally(
  * on another, which no single-threaded dispatcher can produce.
  */
 internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitShape, callers: Int, seed: Int): StressTally {
-    val scope = CoroutineScope(SupervisorJob() + pool)
+    val nodeJob = SupervisorJob()
+    val scope = CoroutineScope(nodeJob + pool)
     try {
         val root = GroupId("root")
         val leaf = GroupId("g1")
@@ -139,7 +141,9 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             waiting = node.waitersForTest,
         )
     } finally {
-        scope.cancel()
+        // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
+        // onto a closed pool from a node coroutine still unwinding is fatal.
+        withContext(NonCancellable) { nodeJob.cancelAndJoin() }
     }
 }
 

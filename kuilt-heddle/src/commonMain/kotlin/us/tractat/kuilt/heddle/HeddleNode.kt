@@ -718,7 +718,7 @@ public class HeddleNode internal constructor(
      * the call in `withTimeoutOrNull` instead of passing [timeout] is not the same: that timeout can
      * fire after this call has returned and before the block does, and it then drops the
      * reservation, which stays earmarked for good. Pass [timeout], or keep the id outside the block
-     * and [cancel] it when the timeout wins, as the third sample does.
+     * and [cancel] it unless the caller got it, as the second sample does.
      *
      * **No reservation is made on a writer's stack.** The wakes are sent once the write that caused
      * them has let go of the node's lock and the replicator's, and a woken waiter yields before it
