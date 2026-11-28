@@ -1,6 +1,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -104,7 +105,7 @@ class HeddleGovernedAwaitReserveTest {
             assertAll(
                 { assertTrue(fresh.isWritable, "rig: the enroll applied") },
                 { assertTrue(waiting.isCompleted, "the gate opening wakes it, with no ledger change behind it") },
-                { assertIs<ReserveOutcome.Reserved>(waiting.getCompleted()) },
+                { assertIs<ReserveOutcome.Reserved>(waiting.answer()) },
             )
         }
 
@@ -136,10 +137,10 @@ class HeddleGovernedAwaitReserveTest {
             val later = async(start = CoroutineStart.UNDISPATCHED) { peer.node.awaitReserve(LEAF, COST) }
             assertAll(
                 { assertTrue(first.isCompleted && second.isCompleted, "the gate's move answers the queue, with no ledger change") },
-                { assertEquals(closed, first.getCompleted()) },
-                { assertEquals(closed, second.getCompleted()) },
-                { assertEquals(closed, elsewhere.getCompleted(), "and the queue at every other leaf") },
-                { assertEquals(closed, later.getCompleted(), "a call after the depart answers at once") },
+                { assertEquals(closed, first.answer()) },
+                { assertEquals(closed, second.answer()) },
+                { assertEquals(closed, elsewhere.answer(), "and the queue at every other leaf") },
+                { assertEquals(closed, later.answer(), "a call after the depart answers at once") },
                 { assertEquals(0, peer.waiters) },
             )
         }
@@ -160,9 +161,9 @@ class HeddleGovernedAwaitReserveTest {
             val closed = GateClosed(peer.self, GateClosed.Reason.UnreadableControlEntry(entry.index, 99))
             val later = async(start = CoroutineStart.UNDISPATCHED) { peer.node.awaitReserve(LEAF, COST, 1.seconds) }
             assertAll(
-                { assertEquals(closed, first.getCompleted()) },
-                { assertEquals(closed, second.getCompleted()) },
-                { assertEquals(closed, later.getCompleted(), "a later call answers at once") },
+                { assertEquals(closed, first.answer()) },
+                { assertEquals(closed, second.answer()) },
+                { assertEquals(closed, later.answer(), "a later call answers at once") },
             )
         }
 
@@ -185,7 +186,7 @@ class HeddleGovernedAwaitReserveTest {
             peer.node.cancel(held.id)
             runCurrent()
             assertAll(
-                { assertEquals(GateClosed(peer.self, GateClosed.Reason.Departed), waiting.getCompleted()) },
+                { assertEquals(GateClosed(peer.self, GateClosed.Reason.Departed), waiting.answer()) },
                 { assertEquals(0L, peer.node.earmarked(LEAF), "nothing was reserved after the departure") },
             )
         }
@@ -222,6 +223,9 @@ class HeddleGovernedAwaitReserveTest {
                 { assertEquals("gate closed: Departed", refused) },
             )
         }
+
+    /** What a waiter answered, or `null` while it still waits, so an unanswered waiter reds as a value. */
+    private fun <T> Deferred<T>.answer(): T? = if (isCompleted) getCompleted() else null
 
     private class Peer(val node: GovernedHeddleNode, val raft: FakeRaftNode) {
         val self: ReplicaId get() = node.self
