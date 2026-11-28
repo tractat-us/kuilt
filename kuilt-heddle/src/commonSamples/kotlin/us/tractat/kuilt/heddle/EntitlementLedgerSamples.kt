@@ -171,7 +171,9 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
 
 /**
  * Wait at most [patience] for holdings at [leaf]. The timeout bounds only the waiting, never the
- * reservation, so a call that timed out holds nothing and a reservation it made is never dropped.
+ * reservation, so a call that timed out holds nothing and the timeout cannot drop a reservation it
+ * made. The id is the caller's to settle from here, and a cancel at any suspension before the caller
+ * keeps it drops it; [sampleWithReservationFor] has no such point.
  */
 internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: Duration): ReservationId? =
     when (val outcome = awaitReserve(leaf, maximumCost = 10L, timeout = patience)) {
@@ -179,4 +181,31 @@ internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: D
         // Nothing was taken, so there is nothing to cancel.
         TimedReserveOutcome.TimedOut -> null
         is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> null
+    }
+
+/**
+ * Wait for holdings at [leaf], run the work with the reservation, and charge what it cost. The node
+ * holds the id for the block's whole life: a block that throws, is cancelled, or returns without
+ * settling has its reservation cancelled for it, so nothing stays earmarked whatever the caller's
+ * scope does.
+ */
+internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
+    when (val result = withReservation(leaf, maximumCost = 10L) { id -> complete(id, actualCost = 7L); "ran" }) {
+        // The block ran and settled its reservation, so the hand-back at its end does nothing.
+        is ReservationResult.Ran -> result.value
+        // Nothing was reserved, so there is nothing to settle.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${result.leaf.value}: ${result.reason}"
+        AwaitReserveOutcome.NodeClosed -> "node closed"
+    }
+
+/**
+ * Wait at most [patience] for holdings at [leaf], then run the work as [sampleWithReservation] does.
+ * The timeout bounds the wait, never the work.
+ */
+internal suspend fun HeddleNode.sampleWithReservationFor(leaf: GroupId, patience: Duration): String =
+    when (val result = withReservation(leaf, maximumCost = 10L, timeout = patience) { id -> complete(id, actualCost = 7L); "ran" }) {
+        is ReservationResult.Ran -> result.value
+        // The wait ran out; the block never ran, and nothing is held.
+        TimedReserveOutcome.TimedOut -> "timed out"
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
     }
