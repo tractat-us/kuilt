@@ -338,6 +338,35 @@ accepted by him, or are review corrections he has not yet seen (marked *revised*
     - a required `roomId` on the gate;
     - landing after v0.7.7. Nothing changes on a room's wire, and `ProtocolVersion` stays 9.
 
+    **Amended (Iain, 2026-11-27, #3776: "iii - But.. that might be easier said than done. Defense
+    in depth might be called for.. i.e. drawing a new secret after any long backward step to
+    invalidate seems very practical. If this looks like a large [piece], then deferring it for later
+    when we can afford an in-depth review/design with Fable (maybe in a few weeks) would be ok. But
+    if iii is straightforward, then fine."):** nonces are timed on the verifier's own monotonic time
+    source, and a new secret is drawn when the wall clock disagrees with it by more than the ttl.
+    The sweep sentence this replaced was false: a clock stepped forward swept a spent entry, and
+    stepped back again accepted the nonce a second time. § Nonces records the model. **The
+    condition was judged met (Iain, 2026-11-28, #3776):** (iii) with its backstop is the
+    straightforward path, so nothing is deferred to a review with Fable.
+
+    **Amended again (Iain, 2026-11-28, #3776):** the backstop runs both ways. A new secret is drawn
+    whenever the wall clock and the time source disagree by more than the ttl, ahead or behind, not
+    only after a long backward step. Two reasons:
+    - **Sleep.** The monotonic source stops counting while the machine sleeps on most platforms, so
+      on a phone or a laptop a sleep longer than the ttl leaves the wall clock ahead of it. A
+      backward-only rule would keep a nonce from before the sleep good on waking.
+    - **The source stepping back.** Under (iii) a wall clock stepped back is already harmless. The
+      one replay left is the time source itself stepping back, which puts the wall clock ahead, as a
+      sleep does. A backward-only rule would guard nothing.
+
+    The cost is a new secret, which turns every outstanding nonce unknown and costs each client one
+    retry. Drift alone draws one almost never on Linux, where the monotonic clock is slewed with the
+    wall clock, and every 2 weeks to 2.5 months on Apple, whose source runs raw while the wall clock
+    is disciplined (10 to 50 ppm against a 60 s ttl). A sleep draws one on every sleep over 60 s on
+    a phone or a laptop. The same ruling adds a **high-water mark on the source reading**: the
+    verifier never acts on a reading below one it has already acted on. It guards a source set back
+    by less than the ttl, and holds nothing still while the source runs forward.
+
 ## Goals
 
 - A device that drops and comes back — link heal or process restart — is restored to its held seat,
@@ -708,17 +737,36 @@ Both are base64url without padding, and both stay well under 1 KiB. The grant is
 The server must spend each nonce once, within a minute. It keeps no table of nonces it handed out,
 so fetching nonces costs a flood nothing but bandwidth.
 
-- **Issue.** A nonce is `0x01 ‖ issuedAt (u64, epoch ms) ‖ 16 random bytes ‖ the first 16 bytes of
+- **Issue.** A nonce is `0x01 ‖ issuedAt (u64) ‖ 16 random bytes ‖ the first 16 bytes of
   HMAC-SHA-256(secret, the 25 bytes before it)`, 41 bytes. The 32-byte secret is drawn from the
   CSPRNG when the verifier is built and is never stored. A restart turns every outstanding nonce
   into an unknown one, which the client recovers from by fetching another. The slice's first task
   confirms cryptography-kotlin's HMAC on every target, as slice 0 confirmed compressed keys.
-- **Spend.** The verifier keeps the random part of each spent nonce until `issuedAt + ttl`, with a
-  default `ttl` of 60 s. A nonce is accepted while `now` lies in `[issuedAt − ttl, issuedAt + ttl)`
-  and its random part is not in the spent set. Acceptance and retention end at the same instant, so
-  a clock set back or forward cannot reopen a spent nonce. The set is capped, 65 536 entries by
-  default, and swept of expired entries on each insert. A full set of live entries refuses with
-  `Overloaded`, failing closed, rather than evicting a live entry.
+- **Time.** `issuedAt` is not a date. It is the milliseconds the verifier's monotonic time source
+  had counted since the verifier was built, and only that verifier reads it (amended 2026-11-27,
+  Decided 35). The gate's `now` is still the wall clock, and is used only for `GrantTrust`.
+- **Spend.** The verifier keeps the random part of each spent nonce until `issuedAt + ttl` on its
+  time source, with a default `ttl` of 60 s. A nonce is accepted while that time is before
+  `issuedAt + ttl` and its random part is not in the spent set. Acceptance and retention end at the
+  same instant on a source that cannot step back, so no clock step, one way or there and back,
+  reopens a spent nonce. The verifier reads the source through a high-water mark, so a reading below
+  the highest one so far counts as that highest one, and even a source that steps back by less than
+  the ttl cannot make a swept nonce live again (amended 2026-11-28, Decided 35). The set is capped,
+  65 536 entries by default. Expired entries are swept when the set is full, not on each insert, and
+  no verdict can tell the two apart. A full set of live entries refuses with `Overloaded`, failing
+  closed, rather than evicting a live entry.
+- **A new secret when the clocks disagree.** The verifier also reads the wall clock. When the two
+  disagree by more than the ttl about the time since the secret was drawn, in either direction, it
+  draws a new secret and starts an empty spent set (amended 2026-11-28, Decided 35). A wall clock
+  stepped either way does this. So does a sleep longer than the ttl on a phone or a laptop, whose
+  monotonic time stops while the machine sleeps, and a source stepped back by more than the ttl,
+  which the high-water mark holds still while the wall clock runs on. Every outstanding nonce is
+  then unknown, which the client recovers from. A check made under the old secret is not spent under
+  the new one. So a nonce is good for the ttl on the time source and for under three ttls of
+  wall-clock time, however long the machine sleeps.
+- **No lower bound.** The window has no `issuedAt − ttl` side, because no nonce a verifier issued is
+  from its own future. That holds only because the time is the verifier's own (Ruling 4): a shared
+  nonce store, which would compare times stamped by different processes, must restore it.
 - **Only a good signature spends.** Someone who sees a nonce in flight cannot burn it with a garbage
   signature. Two concurrent presentations of one good proof meet at one atomic insert, under the
   verifier's lock, and one of them wins.
@@ -731,8 +779,10 @@ no-store`. It needs no credential and carries nothing else: no host key, no audi
 
 ### The check, and what each failure gets
 
-`DeviceProofGate.verify(proof, pass, resource, now)` runs these checks in this order. The cheap
-checks come first, and nothing before the signature check touches the spent set:
+`DeviceProofGate.verify(proof, pass, resource, now)` runs these checks in this order. Its `now` is a
+wall-clock instant, and only `GrantTrust` reads it; the nonce checks run on the time of the gate's
+`ProofNonces`, below. The cheap checks come first, and nothing before the signature check touches
+the spent set:
 
 | Check | Verdict | HTTP | Upgrade | Client |
 |---|---|---|---|---|
@@ -741,7 +791,7 @@ checks come first, and nothing before the signature check touches the spent set:
 | nonce's MAC is this verifier's | `UnknownNonce` | 401 | no principal | fetch a nonce, retry once |
 | nonce inside its window | `ExpiredNonce` | 401 | no principal | fetch a nonce, retry once |
 | signature under the subject key | `BadSignature` | 401 | no principal | no retry; the nonce is not spent |
-| spent-set insert | `Replayed`, or `Overloaded` when full | 401, or 503 | no principal | fetch a nonce and retry, or back off |
+| spent-set insert | `Replayed`; `ExpiredNonce` when the nonce stopped being good since its check (`NonceSpend.Expired`); or `Overloaded` when full | 401, or 503 for `Overloaded` | no principal | fetch a nonce and retry, or back off |
 | `GrantTrust.verify(pass, subject, roomId, now)` | `Proven(key, pass)` with `pass` the `GrantVerdict`, or none | to the app | see § Hub links | — |
 
 - **A replayed proof is refused.** Its nonce is already spent, whoever spends it second. A client
@@ -760,7 +810,10 @@ checks come first, and nothing before the signature check touches the spent set:
 The gate takes the server's `DeviceKeyStore`, never a bare host key (Decided 17), and checks
 signatures in that store's `keyScheme`, so a test on wasmJs stays on virtual time. It also takes the
 `RevocationList` the server's rooms use, a required `roomId` naming the `Room` scope a pass must
-carry here (`AnyRoomOfIssuer` covers every gate), the audiences and the clock.
+carry here (`AnyRoomOfIssuer` covers every gate), the audiences, and `nonces: ProofNonces`. That
+must be the instance the server's nonce route issues from, since no other can check its nonces. It
+carries its own time source and wall clock, so the gate takes no clock of its own, and a test on
+wasmJs builds the nonces on its test clocks as well.
 
 The client side, `DeviceProofDialer`, takes the device's `DeviceKeyStore` and the issuer whose pass
 to present. It never learns the issuer from the server, so a hostile server cannot fish for passes.
@@ -853,12 +906,15 @@ and ABI dump. Each is a standalone issue, labelled `ready`.
    malformed field; cross-decode, where none of `admit-proof`, `challenge`, `grant` or a `signApp`
    output decodes as a device proof, nor the reverse; a signature by another key, and a substituted
    subject, both refused.
-2. **`ProofNonces`**, #3776 (`:kuilt-identity`): issue and spend, with the clock and CSPRNG injected. Its
+2. **`ProofNonces`**, #3776 (`:kuilt-identity`): issue and spend, with both clocks and the CSPRNG injected. Its
    first task is the HMAC probe on every target. Tests: spend once, then `Replayed`; two concurrent
    spends on a multi-threaded dispatcher, one winner, with the iteration count asserted;
    `ExpiredNonce` at `issuedAt + ttl` and not one millisecond before; another instance's nonce is
    `UnknownNonce`; a full set answers `Overloaded`, then frees space once its entries expire; the
-   clock set back and forward never reopens a spent nonce.
+   time source and the wall clock moved every way never reopen a spent nonce; a wall step longer
+   than the ttl draws a new secret, and one shorter does not; a check made under the old secret is
+   not spent under the new one; a sweep frees only the entries expired at that millisecond; a time
+   source set back by less than the ttl never reopens a swept nonce.
 3. **`DeviceProofGate`**, #3777 (`:kuilt-identity`): the ordered check and `DeviceProofVerdict`. Tests:
    one row per verdict, each asserting its rig fired; a bad signature leaves the nonce spendable by
    its holder; a wrong audience is refused before the nonce is touched; revoked, expired, untrusted
