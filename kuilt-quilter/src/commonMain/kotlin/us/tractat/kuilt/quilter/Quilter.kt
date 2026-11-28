@@ -327,7 +327,53 @@ public class Quilter<S : Quilted<S>>(
      * across a suspension point and one lock cannot deadlock. Reentrant ⇒ the rule is uniformly
      * "touch state only under `lock`", composable as helpers call one another.
      */
-    private val lock = reentrantLock()
+    private val lock = HoldCountingLock()
+
+    /**
+     * Whether the calling thread is inside this replicator's lock right now: a local [apply] or
+     * [mutate], a merge of a peer's delta or whole state, or any of the bookkeeping the replicator
+     * does under it. It is `true` only for code running on the stack of one of those sections, as a
+     * coroutine is that a dispatcher which does not dispatch (`Dispatchers.Unconfined`,
+     * `UnconfinedTestDispatcher`) resumed inline from inside one, for instance a collector of [state]
+     * resumed by a write. A caller that must not act with this replicator's lock held checks it and
+     * refuses.
+     *
+     * Another thread's section never makes it `true`: the answer is read under the lock, which that
+     * section holds throughout, so a caller on another thread waits it out (a synchronous critical
+     * section, never a suspension) and then reads `false`. That wait can be long, since a full-state
+     * encode and the decode and merge of each incoming frame run under the lock, so ask holding no
+     * lock of your own: whatever you hold is held through it. Whether this thread is inside the lock
+     * depends only on this thread's stack, so asking before taking your own lock gives the answer
+     * asking under it would. Where you must ask under a lock of your own, it has to be one that every
+     * caller of [apply] or [mutate] takes before this replicator's, never after, or the two orders
+     * can deadlock.
+     */
+    @QuilterInternalApi
+    public fun isLockHeldByThisThread(): Boolean = lock.isHeldByThisThread()
+
+    /**
+     * The replicator's reentrant lock, counting how deep its holder is in it, which is what
+     * [isLockHeldByThisThread] reads. The raw lock is not reachable from the replicator, so no
+     * section can hold it without being counted.
+     */
+    private class HoldCountingLock {
+        private val lock = reentrantLock()
+
+        /** How many times the holder of [lock] has entered it. Under [lock]. */
+        private var holds = 0
+
+        inline fun <T> withLock(block: () -> T): T = lock.withLock {
+            holds++
+            try {
+                block()
+            } finally {
+                holds--
+            }
+        }
+
+        /** Under [lock] itself, so a thread that does not hold it waits and reads its own zero. */
+        fun isHeldByThisThread(): Boolean = withLock { holds > 1 }
+    }
 
     private val _state = MutableStateFlow(initial)
     public val state: StateFlow<S> = _state.asStateFlow()

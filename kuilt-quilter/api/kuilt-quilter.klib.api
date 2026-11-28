@@ -6,6 +6,10 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-quilter>
+open annotation class us.tractat.kuilt.quilter/QuilterInternalApi : kotlin/Annotation { // us.tractat.kuilt.quilter/QuilterInternalApi|null[0]
+    constructor <init>() // us.tractat.kuilt.quilter/QuilterInternalApi.<init>|<init>(){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.quilter/MonotonicMillis { // us.tractat.kuilt.quilter/MonotonicMillis|null[0]
     abstract fun now(): kotlin/Long // us.tractat.kuilt.quilter/MonotonicMillis.now|now(){}[0]
 }
@@ -46,6 +50,7 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Qui
         final fun <get-universalAckFlow>(): kotlinx.coroutines.flow/StateFlow<kotlin/Long> // us.tractat.kuilt.quilter/Quilter.universalAckFlow.<get-universalAckFlow>|<get-universalAckFlow>(){}[0]
 
     final fun apply(us.tractat.kuilt.crdt/Patch<#A>) // us.tractat.kuilt.quilter/Quilter.apply|apply(us.tractat.kuilt.crdt.Patch<1:0>){}[0]
+    final fun isLockHeldByThisThread(): kotlin/Boolean // us.tractat.kuilt.quilter/Quilter.isLockHeldByThisThread|isLockHeldByThisThread(){}[0]
     final fun mutate(kotlin/Function1<#A, us.tractat.kuilt.crdt/Patch<#A>>) // us.tractat.kuilt.quilter/Quilter.mutate|mutate(kotlin.Function1<1:0,us.tractat.kuilt.crdt.Patch<1:0>>){}[0]
     final fun mutateOrSkip(kotlin/Function1<#A, us.tractat.kuilt.crdt/Patch<#A>?>): kotlin/Boolean // us.tractat.kuilt.quilter/Quilter.mutateOrSkip|mutateOrSkip(kotlin.Function1<1:0,us.tractat.kuilt.crdt.Patch<1:0>?>){}[0]
     final suspend fun drainAndClose() // us.tractat.kuilt.quilter/Quilter.drainAndClose|drainAndClose(){}[0]

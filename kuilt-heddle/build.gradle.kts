@@ -26,7 +26,12 @@ kotlin {
     // The control plane reads ledger state no consumer should (the relocation fence's finals and
     // the edge projections behind them). Those declarations live in :kuilt-heddle-core behind
     // @HeddleInternalApi, because `internal` cannot cross the module boundary.
-    compilerOptions { optIn.add("us.tractat.kuilt.heddle.HeddleInternalApi") }
+    // It also asks its ledger's Quilter whether a waiter is running on one of the replicator's
+    // writes (#3820), which :kuilt-quilter gates behind @QuilterInternalApi for the same reason.
+    compilerOptions {
+        optIn.add("us.tractat.kuilt.heddle.HeddleInternalApi")
+        optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
+    }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-heddle-core"))

@@ -329,6 +329,7 @@ public final class us/tractat/kuilt/quilter/Quilter : us/tractat/kuilt/core/Scop
 	public final fun getReplica-ffK6qZA ()Ljava/lang/String;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getUniversalAckFlow ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun isLockHeldByThisThread ()Z
 	public final fun mutate (Lkotlin/jvm/functions/Function1;)V
 	public final fun mutateOrSkip (Lkotlin/jvm/functions/Function1;)Z
 }
@@ -366,6 +367,9 @@ public final class us/tractat/kuilt/quilter/QuilterConfig {
 	public final fun getStrictTestGuard ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class us/tractat/kuilt/quilter/QuilterInternalApi : java/lang/annotation/Annotation {
 }
 
 public final class us/tractat/kuilt/quilter/QuilterKt {
