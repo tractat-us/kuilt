@@ -1,4 +1,4 @@
-public abstract interface class us/tractat/kuilt/heddle/AwaitReserveOutcome {
+public abstract interface class us/tractat/kuilt/heddle/AwaitReserveOutcome : us/tractat/kuilt/heddle/TimedReserveOutcome {
 }
 
 public final class us/tractat/kuilt/heddle/AwaitReserveOutcome$NodeClosed : us/tractat/kuilt/heddle/AwaitReserveOutcome {
@@ -319,6 +319,7 @@ public final class us/tractat/kuilt/heddle/HeddleNode : us/tractat/kuilt/heddle/
 	public static final field Companion Lus/tractat/kuilt/heddle/HeddleNode$Companion;
 	public final fun activate-dq4I9ps (Ljava/lang/String;)Z
 	public final fun advertise-ZbVo38U (Ljava/lang/String;Lus/tractat/kuilt/heddle/Demand;)V
+	public final fun awaitReserve-Ylsezf0 (Ljava/lang/String;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun awaitReserve-lUmtw0Q (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun boundMetrics-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/BoundMetrics;
 	public fun cancel-7Ob-qd8 (Ljava/lang/String;)V
@@ -504,6 +505,16 @@ public final class us/tractat/kuilt/heddle/ScheduleOutcome$WeightBudget : us/tra
 	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/ScheduleOutcome$WeightBudget;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ScheduleOutcome$WeightBudget;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TimedReserveOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/TimedReserveOutcome$TimedOut : us/tractat/kuilt/heddle/TimedReserveOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TimedReserveOutcome$TimedOut;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
