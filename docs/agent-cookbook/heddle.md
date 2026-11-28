@@ -1780,26 +1780,28 @@ answers a `ScheduleOutcome`; the section after next reads it.
 
 **Intent:** leaf work should wait until this peer can cover it, rather than poll `reserve` and
 retry on every `NoHoldings`.
-**Primitive:** `HeddleNode.awaitReserve(leaf, maximumCost)`, or with a `timeout` (`:kuilt-heddle`).
-It suspends until the earmark fits and answers the same `ReserveOutcome.Reserved` that `reserve`
-does, so the id goes to `complete` or `cancel` as before.
+**Primitive:** `HeddleNode.withReservation(leaf, maximumCost) { id -> … }`, or with a `timeout`
+(`:kuilt-heddle`). It waits until the earmark fits, runs the block with the reservation's id, and
+settles the reservation when the block ends. Under it is `HeddleNode.awaitReserve`, which hands
+the id to the caller instead.
 
-<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserve -->
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleWithReservation -->
 ```kotlin
-internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
-    when (val outcome = awaitReserve(leaf, maximumCost = 10L)) {
-        // Holdings came in, or an earlier reservation here finished. Run the work, then charge what it cost.
-        is ReserveOutcome.Reserved -> {
-            complete(outcome.id, actualCost = 7L)
-            "ran"
-        }
-        // Not a lane on this peer's view of the tree: it has an active child, no live lineage, or no inbound edge yet.
-        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${outcome.leaf.value}: ${outcome.reason}"
-        // The node's scope was cancelled, so nothing would ever wake the wait.
+internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
+    when (val result = withReservation(leaf, maximumCost = 10L) { id -> complete(id, actualCost = 7L); "ran" }) {
+        // The block ran and settled its reservation, so the hand-back at its end does nothing.
+        is ReservationResult.Ran -> result.value
+        // Nothing was reserved, so there is nothing to settle.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${result.leaf.value}: ${result.reason}"
         AwaitReserveOutcome.NodeClosed -> "node closed"
     }
 ```
 
+- **The node holds the id, so nothing around the call can drop it.** The block completes the
+  reservation with what the work cost, or cancels it. One still open when the block ends, by
+  returning, throwing or being cancelled, is cancelled for it, charging nothing. Settling twice is a
+  no-op, so a block that completed its own is not settled again. A cancel charges nothing for work
+  that ran, and its siblings pay for that, so a block that ran work completes it.
 - **It waits, then reserves.** A caller queues and suspends. When something may have freed
   holdings it wakes, yields, and makes the reservation itself, through the same code `reserve`
   runs; if it still falls short it waits again. Nothing reserves on a waiter's behalf, so a
@@ -1818,29 +1820,34 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
   reaches the head after the tree changed, when the group has an active child, no live lineage, or
   no inbound edge on this peer's view. A fresh peer that has not merged the tree yet reads
   `NoInboundEdge`: wait for the tree, then call. `NodeClosed` comes back once the node's scope is
-  cancelled.
-- **Bound the wait with the timed form.** `awaitReserve(leaf, maximumCost, timeout)` answers
-  `TimedReserveOutcome.TimedOut` once the timeout passes with nothing taken. The timeout bounds the
-  waiting only, never the reservation, so a timed-out call holds nothing and a reservation is
-  never dropped. A timeout of zero tries once.
+  cancelled or the seam under it tears, since the replicator then closes and nothing will move the
+  ledger again.
+- **Bound the wait with the timed form.** With a `timeout`, the call answers
+  `TimedReserveOutcome.TimedOut` once it passes with nothing taken, and the block never runs. The
+  timeout bounds the wait only, never the block. A timeout of zero never waits: it tries once when
+  nobody waits at the leaf, and answers `TimedOut` untried when someone does.
 
-<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserveFor -->
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleWithReservationFor -->
 ```kotlin
-internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: Duration): ReservationId? =
-    when (val outcome = awaitReserve(leaf, maximumCost = 10L, timeout = patience)) {
-        is ReserveOutcome.Reserved -> outcome.id
-        // Nothing was taken, so there is nothing to cancel.
-        TimedReserveOutcome.TimedOut -> null
-        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> null
+internal suspend fun HeddleNode.sampleWithReservationFor(leaf: GroupId, patience: Duration): String =
+    when (val result = withReservation(leaf, maximumCost = 10L, timeout = patience) { id -> complete(id, actualCost = 7L); "ran" }) {
+        is ReservationResult.Ran -> result.value
+        // The wait ran out; the block never ran, and nothing is held.
+        TimedReserveOutcome.TimedOut -> "timed out"
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
     }
 ```
 
-- **Not `withTimeoutOrNull` around the untimed form, unless you keep the id.** That timeout, or a
-  cancel of the caller, can win after `awaitReserve` has returned and before the block does, and
-  `withTimeoutOrNull` then drops the `Reserved` the call returned: nothing holds that id, so the
-  earmark stays for good. Measured on eight threads, 3,000 callers a run: the bare shape left
-  11 to 84 units earmarked in each of five runs, the timed form and this one none. If a timeout
-  already surrounds your work, keep the id outside the block:
+- **`awaitReserve` hands the id to you, and you can lose it on the way back.** It answers
+  `ReserveOutcome.Reserved(id)` for `complete` or `cancel`, and makes no reservation it does not
+  return. But a cancel that lands while the answer crosses a resume in the caller's code drops the
+  id, and the earmark stays for good: a `withContext` onto another dispatcher, `async { … }.await()`,
+  or a `withTimeoutOrNull` around the call, whose timeout can fire there too. A `try`/`finally` that
+  cancels what the caller got does not help, since the id never reached it. A cancel across a
+  `withContext` hop left 10 units earmarked behind `awaitReserve` and none behind `withReservation`;
+  on eight threads, 3,000 callers a run, a bare `withTimeoutOrNull` left 11 to 84 units in each of
+  five runs. Use `awaitReserve` when the id must outlive a block, and keep it from inside any such
+  boundary:
 
 <!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserveWithin -->
 ```kotlin
@@ -1864,11 +1871,11 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
   has let go of the node's lock and the replicator's, and a woken waiter yields before it
   reserves. So on a dispatcher that dispatches, or an immediate one such as
   `Dispatchers.Main.immediate`, a waiter never runs inside the `schedule` or `complete` that woke
-  it. `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported. The timer runs on
-  the node's scope, so the timeout is measured by that scope's dispatcher.
+  it. `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported, and a waiter
+  resumed inside one of the node's writes throws `IllegalStateException` rather than reserving.
+  The timer runs on the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
-  A governed node has no `awaitReserve` yet, because its write gate would be a third thing to
-  watch.
+  A governed node has neither call yet, because its write gate would be a third thing to watch.
 
 ## Telling an idle scheduler from a stuck one
 
