@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -55,6 +57,35 @@ class HeddleReusedIncarnationTest {
 
     @Test
     fun identicalMintIssuedAfterReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = false, amount = SUPPLY)
+
+    /**
+     * The same identical mint, over a [RaftNode] that keeps [RaftNode.mayHaveProposed]'s default and so
+     * can never rule an entry out. The control plane falls back to the behaviour before #3731: the
+     * earlier run's entry answers the call, and the supply is minted once. It must never refuse here,
+     * since a node that cannot tell runs apart cannot tell a legitimate mint from a reused one either.
+     */
+    @Test
+    fun identicalMintOverANodeThatCannotTellRunsApartIsAnsweredByTheEarlierEntry() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val run = reusedIncarnationRun(beforeReplay = true, restartedRaft = ::DefaultAnswerRaftNode) {
+                it.mint(it.self, SUPPLY)
+            }
+            assertAll(
+                *run.rig(),
+                {
+                    val applied = assertIs<ControlOutcome.Applied>(run.outcome, "the default never refuses")
+                    assertEquals(run.oldIndex, applied.index, "answered by the earlier run's entry, as before #3731")
+                },
+                *run.cluster.peers.map { peer ->
+                    { assertEquals(SUPPLY, peer.node.ledger.value.mintedTotal(), "minted once on ${peer.replica}") }
+                }.toTypedArray(),
+            )
+        }
+
+    /** The engine, except that [mayHaveProposed] is [RaftNode]'s own default, as a consumer's fake has it. */
+    private class DefaultAnswerRaftNode(engine: RaftNode) : RaftNode by engine {
+        override fun mayHaveProposed(entry: LogEntry): Boolean = super<RaftNode>.mayHaveProposed(entry)
+    }
 
     private fun prepareArm(beforeReplay: Boolean) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val run = reusedIncarnationRun(beforeReplay) { it.prepare(NEW_EDGE) }
@@ -137,9 +168,10 @@ class HeddleReusedIncarnationTest {
      */
     private suspend fun TestScope.reusedIncarnationRun(
         beforeReplay: Boolean,
+        restartedRaft: (RaftNode) -> RaftNode = { it },
         act: suspend (GovernedHeddleNode) -> ControlOutcome,
     ): Run {
-        val cluster = governedCluster(size = 3, quantum = 10L, cap = SUPPLY * 2)
+        val cluster = governedCluster(size = 3, quantum = 10L, cap = SUPPLY * 2, restartedRaft = restartedRaft)
         cluster.bootstrap(topology = emptyList(), mint = mapOf(RESTARTED to SUPPLY))
         val earlier = cluster.peers[RESTARTED]
         // The earlier run drew 0 for its enroll and 1 for its mint; so does the new one.

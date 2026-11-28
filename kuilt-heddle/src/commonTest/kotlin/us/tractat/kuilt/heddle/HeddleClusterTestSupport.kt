@@ -28,6 +28,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_BASE_CONFIG
+import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.test.MultiNodeRaftSim
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
@@ -272,6 +273,8 @@ internal class GovernedCluster(
     private val quantum: Long,
     private val cap: Long,
     initial: List<GovernedPeer>,
+    /** What a restarted peer's control plane sees as its Raft node; the engine itself by default. */
+    private val restartedRaft: (RaftNode) -> RaftNode = { it },
 ) {
     private val live = initial.toMutableList()
 
@@ -372,6 +375,7 @@ internal class GovernedCluster(
             test, sim, loom, old.raftId, joinAt = joinAt, quantum = quantum, cap = cap,
             self = { old.replica },
             incarnation = incarnation ?: "${old.raftId.value}-$joinAt",
+            raft = restartedRaft(sim.nodes.getValue(old.raftId)),
         )
         live[i] = fresh
         return fresh
@@ -395,6 +399,7 @@ internal class GovernedCluster(
             cap: Long,
             self: (Seam) -> ReplicaId = { ReplicaId(it.selfId.value) },
             incarnation: String = "${raftId.value}-$joinAt",
+            raft: RaftNode = sim.nodes.getValue(raftId),
         ): GovernedPeer {
             val scope = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
             val seam = if (joinAt == 0) loom.host(Pattern("heddle-governed")) else loom.join(InMemoryTag("governed-$joinAt"))
@@ -402,7 +407,7 @@ internal class GovernedCluster(
             val node = scope.heddleGoverned(
                 seam = gate,
                 self = self(seam),
-                raft = sim.nodes.getValue(raftId),
+                raft = raft,
                 root = ACCEPTANCE_ROOT,
                 clock = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) },
                 config = heddleTestConfig(seed = 2_000 + joinAt, quantum = quantum, cap = cap),
@@ -415,7 +420,12 @@ internal class GovernedCluster(
 }
 
 /** [size] governed peers on a fresh [MultiNodeRaftSim], with a leader elected. Bootstrap them with [GovernedCluster.bootstrap]. */
-internal suspend fun TestScope.governedCluster(size: Int, quantum: Long, cap: Long): GovernedCluster {
+internal suspend fun TestScope.governedCluster(
+    size: Int,
+    quantum: Long,
+    cap: Long,
+    restartedRaft: (RaftNode) -> RaftNode = { it },
+): GovernedCluster {
     val ids = (1..size).map { NodeId("g$it") }
     val clusterConfig = ClusterConfig(voters = ids.toSet())
     // The sim seeds each start itself, so a restarted peer's `ClientIdentity.Auto` id is new, as a
@@ -426,7 +436,7 @@ internal suspend fun TestScope.governedCluster(size: Int, quantum: Long, cap: Lo
     val loom = InMemoryLoom()
     val peers = ids.mapIndexed { i, id -> GovernedCluster.boot(this, sim, loom, id, joinAt = i, quantum = quantum, cap = cap) }
     sim.awaitLeader()
-    return GovernedCluster(sim, this, loom, quantum, cap, peers)
+    return GovernedCluster(sim, this, loom, quantum, cap, peers, restartedRaft)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

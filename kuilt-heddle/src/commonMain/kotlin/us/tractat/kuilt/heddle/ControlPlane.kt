@@ -383,10 +383,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  *
  * Reuse is caught where it can be seen, and refused with a [ControlConflict.Refused] naming the key,
  * logged as an error: a mint whose freshly drawn key is already in [applied], and a waiting mint
- * whose key is first applied by an entry carrying a different command. What it still costs is the
- * one case neither sees: a mint *identical* to the earlier run's, issued at the same sequence number
- * before replay reaches the earlier entry, is resolved by that entry and mints once. That errs toward
- * too little supply, never too much.
+ * whose key is first applied by an entry carrying a different command, or by one [raft] proves this
+ * run did not propose ([RaftNode.mayHaveProposed], #3731). The second catches an *identical* mint
+ * issued at the same sequence number before replay reaches the earlier entry, since a new process
+ * draws a new `ClientIdentity.Auto` client id. Under a durable client id, or a [RaftNode] that keeps
+ * the default, Raft cannot tell the runs apart, and that identical mint is resolved by the earlier
+ * entry and mints once. That errs toward too little supply, never too much.
  *
  * ## The write gate moves here, not in the caller
  *
