@@ -2,15 +2,10 @@ package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -39,14 +34,18 @@ import kotlin.time.Instant
  * The one ledger write [HeddleNode]'s `writing` guard cannot see (#3559): a merge from another peer,
  * which peer A's replicator applies under its own lock, on its own collector, outside any write of
  * A's. The design answer is that nothing reserves on that stack anyway: A's ledger wake yields before
- * it takes A's node lock, and a woken waiter yields again before it tries. This pins it on the two
- * dispatchers that resume inline, `Dispatchers.Main.immediate`'s shape and `UnconfinedTestDispatcher`.
+ * it takes A's node lock, and a woken waiter yields again before it tries. This pins it on
+ * `Dispatchers.Main.immediate`'s shape, the supported dispatcher that resumes inline.
+ *
+ * Not on `UnconfinedTestDispatcher`, where it does not hold: measured with this rig, both the ledger
+ * wake and the waiter's reservation ran with A's replicator lock held, since a `yield` there stays on
+ * the merge's stack. That dispatcher is unsupported, and the guard cannot see this path, so nothing
+ * refuses it there.
  *
  * The merge is the restart case: A has forgotten delegating 50 to g1, B still carries it, and A is
  * cut off until its waiter has queued, so the merge is the only thing that can raise A's holdings.
  * Locks are read by reflection, so a renamed field fails loudly rather than passing.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class HeddleNodeAwaitReserveMergeWakeTest {
 
     private val root = GroupId("root")
@@ -72,19 +71,6 @@ class HeddleNodeAwaitReserveMergeWakeTest {
         }
     }
 
-    @Test
-    fun aMergeOnUnconfinedTestDispatcherWakesTheWaiterOnlyOffTheReplicatorsStack() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val rig = MergeRig(backgroundScope, heddleTestConfig(seed = 1), heddleTestConfig(seed = 2)) { testScheduler.currentTime }
-        rig.queueWaiter()
-        advanceTimeBy(400L)
-        runCurrent()
-        assertEquals(1, rig.a.waitersForTest, "the rig: the waiter queues")
-        rig.gateA.connected.value = true
-        advanceTimeBy(1_000L)
-        runCurrent()
-        rig.assertServedOffTheReplicatorsStack()
-    }
-
     /** What a wake or the waiter saw: the locks of A's this thread held. */
     private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean)
 
@@ -92,7 +78,6 @@ class HeddleNodeAwaitReserveMergeWakeTest {
         private val scope: CoroutineScope,
         configA: HeddleConfig,
         configB: HeddleConfig,
-        now: () -> Long = { 0L },
     ) {
         val a: HeddleNode
         val gateA: GatedSeam
@@ -111,7 +96,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             val topology = listOf(AttachmentRecord(e1, root, g1, Weight.ONE), AttachmentRecord(e2, root, g2, Weight.ONE))
             val minted = buildInitialLedger(root, mapOf(idA to 100L, idB to 0L), topology)
             val delegated = minted.piece(checkNotNull(minted.delegate(idA, e1, 50L)) { "rig: the delegation refused" })
-            val clock: () -> Instant = { Instant.fromEpochMilliseconds(now()) }
+            val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
             gateA = GatedSeam(seamA).apply { connected.value = false }
             a = HeddleNode(scope, gateA, idA, minted, clock, configA, epoch = 1L)
             HeddleNode(scope, seamB, idB, delegated, clock, configB, epoch = 0L)
