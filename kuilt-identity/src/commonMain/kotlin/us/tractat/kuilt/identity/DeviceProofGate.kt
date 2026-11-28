@@ -80,7 +80,8 @@ public class DeviceProofGate(
      *
      * Never throws on a bad proof or pass: every defect is a verdict.
      *
-     * @throws IllegalStateException when this platform's cryptographic provider cannot run here.
+     * @throws IllegalStateException when this platform's cryptographic provider cannot run here, or
+     *   when a pass came and the server's key store cannot give its key.
      */
     public suspend fun verify(proof: ByteArray, pass: Grant?, resource: String, now: Long): DeviceProofVerdict {
         val decoded = DeviceProof.decode(proof) ?: return DeviceProofVerdict.Malformed
