@@ -1874,7 +1874,8 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
   reserves. So on a dispatcher that dispatches, or an immediate one such as
   `Dispatchers.Main.immediate`, a waiter never runs inside the `schedule` or `complete` that woke
   it. `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported, and a waiter
-  resumed inside one of the node's writes throws `IllegalStateException` rather than reserving.
+  resumed inside one of the node's writes, or inside a merge from a peer, throws
+  `IllegalStateException` rather than reserving.
   The timer runs on the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
   A governed node has neither call yet, because its write gate would be a third thing to watch.
