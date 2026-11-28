@@ -43,9 +43,11 @@ and a snapshot to survive a restart, and no `Seam` or Raft underneath.
   long-running one passes the ceiling past which the ledger's virtual-time reads saturate, and
   `boundMetrics` reports how far its peak child stands against it; no pick depends on it. Only a
   governed node adds `GateClosed`, with a `Reason`, when this peer may not author entitlement at
-  all. `AwaitReserveOutcome` is what `HeddleNode.awaitReserve` answers: the same `Reserved`, or
-  `Unreservable` / `NodeClosed` when the wait could never end in one. The timed form answers a
-  `TimedReserveOutcome`: any of those, or `TimedOut`.
+  all. `ReservationResult` is what `HeddleNode.withReservation` answers: `Ran` with the block's
+  value, or `Unreservable` / `NodeClosed` when the wait could never end in a reservation, and the
+  timed form's `TimedReservationResult` adds `TimedOut`. `AwaitReserveOutcome` and
+  `TimedReserveOutcome` are the same for `HeddleNode.awaitReserve`, with `Reserved` in place of
+  `Ran`.
 - `HeddleNode` / `heddleStatic` — the node that runs the tally, demand board, reservations,
   and liveness over a `Seam`, and its fixed-roster bootstrap (see below).
 - `GovernedHeddleNode` / `heddleGoverned` — the same node with runtime supply creation and
@@ -81,18 +83,20 @@ What a node does for you:
 - **Hands out and charges for work.** `schedule(parent)` runs allocation rounds, delegating
   this peer's share down toward the children that want it. Leaf work `reserve`s a slice,
   runs, then `complete`s it — and completing the same reservation twice charges exactly once.
-- **Lets work wait its turn.** `awaitReserve` is `reserve` that waits instead of answering "no
-  holdings": it returns once this peer's own scheduling, a merge, or a finished reservation at
-  that leaf frees enough. Waiters at one leaf are served first come, first served, so a small
-  late request never slips past a big early one. It answers at once, instead of waiting for
-  ever, when the leaf cannot be reserved against on this peer's view of the tree
-  (`AwaitReserveOutcome.Unreservable`) or the node has shut down (`NodeClosed`), and a caller
-  cancelled mid-wait leaves nothing earmarked. To give up after a while, pass a `timeout`: the
-  call then answers `TimedOut` holding nothing, and never drops a reservation it made. Wrapping
-  the untimed call in `withTimeoutOrNull` instead can drop one, so keep its id outside the
-  timeout block (`sampleAwaitReserveWithin` on `awaitReserve` shows how). It is on the static
-  node only, and it limits nothing across peers: each peer's waiters wait on that peer's own
-  holdings.
+- **Lets work wait its turn.** `withReservation(leaf, maximumCost) { id -> … }` is `reserve` that
+  waits instead of answering "no holdings": once this peer's own scheduling, a merge, or a
+  finished reservation at that leaf frees enough, it runs the block with the reservation, and
+  settles it when the block ends. The block completes it at what the work cost; one left open,
+  because the block returned, threw or was cancelled, is cancelled for it. Waiters at one leaf are
+  served first come, first served, so a small late request never slips past a big early one. It
+  answers at once, without running the block, when the leaf cannot be reserved against on this
+  peer's view of the tree (`AwaitReserveOutcome.Unreservable`) or the node has shut down or lost
+  its seam (`NodeClosed`). To give up after a while, pass a `timeout`: the call then answers
+  `TimedOut` holding nothing. `awaitReserve` is the same wait handing the id to the caller, for an
+  id that must outlive a block. The caller then owns it, and a cancel landing while the answer
+  crosses a `withContext`, an `async`/`await` or a `withTimeoutOrNull` drops it, earmarked for
+  good, so prefer `withReservation`. Both are on the static node only, and limit nothing across
+  peers: each peer's waiters wait on that peer's own holdings.
 - **Notices when a peer goes quiet.** It distinguishes a temporary split from a real crash
   and reports it (`partitionEvents`). It deliberately does **not** claw back a crashed peer's
   share: a wrong reclaim would let two peers spend the same units, so a crashed peer's share
