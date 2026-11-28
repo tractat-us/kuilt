@@ -13,6 +13,11 @@ import us.tractat.kuilt.math.timesOrNull
  * what each has [had] beside its siblings, holds [committed] and been [forgiven]. A table that shows a share on every
  * row reads one line and looks each row up, rather than asking the engine once per row.
  *
+ * The two fractions each read on two bases, so a row compares like with like. Owed and had among
+ * a group's competing siblings are [shareAmongSiblings] and [had]; owed and had of the whole pool
+ * are [share] and [hadOfPool]. [lag], [committed] and [forgiven] are units of service at the
+ * parent, not fractions.
+ *
  * Get one from [LocalHeddle.shareLine] or [LocalHeddleView.shareLine]. It is a value: it keeps
  * what it read of the tree and of the wake memory when it was taken, so it answers the same
  * however the engine moves on, and any number of threads may read it at once.
@@ -121,12 +126,12 @@ public class ShareLine internal constructor(
      * children were handed reads `3/4`, whatever its weight.
      *
      * **It is level-local, and is not the whole-pool comparison [share] gives.** Both sides of the
-     * fraction are read at [group]'s parent, so `had` compares with the share [group]'s weight
-     * gives it there, `w / Σw` over the competing siblings, which this line reads as
-     * `share(group) / share(parent)`. Over one parent's competing children the `had`s add up to
-     * `1`. Multiplied up the lineage they make no fraction of the pool: service held beside a
-     * level's competing children, by a sibling that has stopped asking, on an earlier edge or by an
-     * overrun charged on no edge, is in no level's total.
+     * fraction are read at [group]'s parent, so `had` compares with [shareAmongSiblings], the share
+     * [group]'s weight gives it there, `w / Σw` over the competing siblings. Over one parent's
+     * competing children the `had`s add up to `1`. Multiplied up the lineage they make
+     * [hadOfPool], which compares with [share], and which is still no count of units over one
+     * pool-wide total: service held beside a level's competing children, by a sibling that has
+     * stopped asking, on an earlier edge or by an overrun charged on no edge, is in no level's total.
      *
      * **The window is the life of each sibling's current edge.** A child's committed service is
      * what was delegated down the edge it hangs from and not handed back, `baseIssued − returned`
@@ -139,7 +144,7 @@ public class ShareLine internal constructor(
      * though neither need be owed anything.
      *
      * With `c` a child's committed service, `N = Σc` and `F = Σ` [forgiven] over the competing
-     * siblings, and `share_ℓ = w / Σw`, `had = c / N`, and its position at the parent is
+     * siblings, `share_ℓ = w / Σw` ([shareAmongSiblings]), `had = c / N`, and its position at the parent is
      * `(c + forgiven) · G` ticks, so
      *
      *     lag = share_ℓ · (N + F) − c − forgiven
@@ -163,6 +168,83 @@ public class ShareLine internal constructor(
     public fun had(group: GroupId): Rational? {
         val front = placedFrontOf(group) ?: return null
         return fractionOf(committedOf(front, group), front.committedTotal)
+    }
+
+    /**
+     * What [group] is owed among its competing siblings, as an exact fraction of `1`: its weight
+     * over the summed weights of its parent's competing children, `w / Σw`, the `share_ℓ` of the
+     * identity [had] states. A team of weight 2 beside two siblings of weight 1 reads `1/2`, however
+     * far down the tree its parent sits. It is on the basis [had] is on, so the two compare on one
+     * row. [share] is the product of these up the lineage, so wherever this reads,
+     * `share(group)` is `shareAmongSiblings(group) · share(parent)`.
+     *
+     * Over one parent's competing children these add up to `1`, and with [committed] and
+     * [forgiven] the identity reads from this line's reads alone:
+     *
+     *     lag = shareAmongSiblings · (N + F) − committed − forgiven
+     *
+     * `null` exactly where [lag] is: for the root, for a group that does not compete, and for each
+     * child of a parent where no step can be taken. The fraction needs no step, but a
+     * sibling-basis row then reads owed, [had] and [lag] together or not at all.
+     *
+     * It never throws. It is the level's factor of [share], read from the sum the line formed once,
+     * and a step that was placed passed the weight budget over every active child, the competing
+     * ones among them, so that sum fits wherever this reads.
+     *
+     * @sample us.tractat.kuilt.heddle.sampleShareLineBases
+     */
+    public fun shareAmongSiblings(group: GroupId): Rational? {
+        placedFrontOf(group) ?: return null
+        val (numerator, denominator) = fractionOf(group, parentOf.getValue(group))
+        return Rational.of(numerator, denominator)
+    }
+
+    /**
+     * How much of the whole pool's service [group] and everything beneath it have had, as an exact
+     * fraction of `1`: [group]'s [had] times its parent's, and so on up to the root, the way [share]
+     * is the product of each level's weight fraction. A team that had `1/2` of what its parent's
+     * competing children had, beneath a parent that had `2/3` of what the root's had, reads `1/3`.
+     * It is on the basis [share] is on, so the two compare on one row.
+     *
+     * Over a competing parent's competing children these add up to the parent's own, as their
+     * [share]s do, wherever those children have had anything between them (`N > 0` at the parent).
+     * Where they have had nothing, each reads `0`, as its [had] does.
+     *
+     * **It is not [group]'s units over one pool-wide total.** Each level's [had] counts over the
+     * life of each sibling's current edge, so the levels count over different windows, and units
+     * over one total could put a child ahead of its own parent. The product keeps the tree
+     * consistent instead: no child reads more than its parent.
+     *
+     * The root reads `1` when its competing children have had anything and `0` when they have had
+     * nothing, as its [share] reads `1` when anything competes. `null` for the root when nothing
+     * competes or its own step cannot be taken; for a group that does not compete; and for a group
+     * with a step that cannot be taken at any level of its lineage, which is wherever [had] is
+     * `null` on that lineage. So a refused parent nulls this for every group beneath it, not only
+     * for its children. A `0` at any level reads `0`.
+     *
+     * Every level's numerator is cancelled against every level's denominator before anything is
+     * multiplied, as [share] does it, so this throws only when the answer itself does not fit.
+     * Folding with [Rational.times] would not do: it cancels pairwise, and a partial product can
+     * leave `Long` while the whole product fits.
+     *
+     * @throws ArithmeticException when the fraction does not fit an exact [Rational] over `Long`,
+     *   or a level's [had] does not.
+     * @sample us.tractat.kuilt.heddle.sampleShareLineBases
+     */
+    public fun hadOfPool(group: GroupId): Rational? {
+        if (group == root) {
+            val front = families[root]?.front as? Front.Fits ?: return null
+            return if (front.committedTotal == Int128.ZERO) Rational.ZERO else Rational.ONE
+        }
+        val hads = ArrayList<Rational>()
+        var at = group
+        while (at != root) {
+            hads += had(at) ?: return null
+            at = checkNotNull(parentOf[at]) { "${at.value} competes but hangs from nothing" }
+        }
+        // Only now that every level read: a refused step above a level that had nothing is null.
+        if (hads.any { it == Rational.ZERO }) return Rational.ZERO
+        return productOf(hads.map { longArrayOf(it.numerator, it.denominator) })
     }
 
     /**
@@ -408,9 +490,9 @@ public class ShareLine internal constructor(
          * Every numerator is cancelled against every denominator first, which leaves the two
          * products coprime, so they are the answer itself and overflow only when it does not fit.
          * Multiplying level by level would throw on an ancestor's share that does not fit while
-         * this one does.
+         * this one does. [share] and [hadOfPool] both multiply through here.
          */
-        private fun productOf(fractions: List<LongArray>): Rational {
+        internal fun productOf(fractions: List<LongArray>): Rational {
             val numerators = LongArray(fractions.size) { fractions[it][0] }
             val denominators = LongArray(fractions.size) { fractions[it][1] }
             for (i in numerators.indices) {
@@ -420,8 +502,8 @@ public class ShareLine internal constructor(
                     denominators[j] /= g
                 }
             }
-            val numerator = numerators.fold(1L) { acc, n -> acc.timesOrNull(n) ?: throw ArithmeticException("a share's numerator leaves Long") }
-            val denominator = denominators.fold(1L) { acc, d -> acc.timesOrNull(d) ?: throw ArithmeticException("a share's denominator leaves Long") }
+            val numerator = numerators.fold(1L) { acc, n -> acc.timesOrNull(n) ?: throw ArithmeticException("a pool fraction's numerator leaves Long") }
+            val denominator = denominators.fold(1L) { acc, d -> acc.timesOrNull(d) ?: throw ArithmeticException("a pool fraction's denominator leaves Long") }
             return Rational.of(numerator, denominator)
         }
 

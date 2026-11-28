@@ -104,7 +104,8 @@ internal fun sampleShareLineHad() {
     check(line.committed(web) == Rational.of(3L) && line.committed(mobile) == Rational.ONE)
     check(line.had(web) == Rational.of(3L, 4L) && line.had(mobile) == Rational.of(1L, 4L))
     check(line.forgiven(web) == Rational.ZERO && line.forgiven(mobile) == Rational.ZERO)
-    // Nothing forgiven, so lag is the siblings' total times share less had: 4 × (1/2 − 3/4) = −1.
+    // Nothing forgiven, so lag is the siblings' total times owed among siblings less had:
+    // 4 × (1/2 − 3/4) = −1.
     check(line.lag(web) == Rational.of(-1L))
 
     // Docs queues after sitting out four units. It has had none of them, and the two units it would
@@ -121,5 +122,48 @@ internal fun sampleShareLineHad() {
     val f = forgiven.fold(Rational.ZERO, Rational::plus)
     check(n == Rational.of(4L) && f == Rational.of(2L))
     check(joined.had(web) == checkNotNull(joined.committed(web)) / n)
-    check(joined.lag(web) == joined.share(web) * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
+    val owed = checkNotNull(joined.shareAmongSiblings(web))
+    check(joined.lag(web) == owed * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
+}
+
+/**
+ * Show owed and had on one basis per row: among siblings, or of the whole pool. Mixing the two
+ * makes a lane that is exactly on its share look three times ahead of it.
+ */
+@Suppress("unused")
+internal fun sampleShareLineBases() {
+    val tree = draft("pool") {
+        group("team") {
+            lane("web", Weight.of(2))
+            lane("mobile")
+        }
+        lane("ops", Weight.of(2))
+    }
+    val pool = tree.groupId()
+    val team = tree.groupId("team")
+    val web = tree.groupId("team", "web")
+    val mobile = tree.groupId("team", "mobile")
+    val ops = tree.groupId("ops")
+    val (heddle, booted) = LocalHeddle.fromTopology(tree, LocalPolicy(defaultReservation = 1L), epoch = 0L)
+    check(booted.refusals.isEmpty())
+    heddle.reconcileCapacity(totalSlots = 9L)
+    val all = setOf(web, mobile, ops)
+
+    // Every lane gets exactly its weight's part: web 2 and mobile 1 of the team's 3, ops 6 of 9.
+    repeat(2) { check(heddle.acquire(all, eligible = setOf(web), startedAt = 0L) is AcquireOutcome.Acquired) }
+    check(heddle.acquire(all, eligible = setOf(mobile), startedAt = 0L) is AcquireOutcome.Acquired)
+    repeat(6) { check(heddle.acquire(all, eligible = setOf(ops), startedAt = 0L) is AcquireOutcome.Acquired) }
+    val line = heddle.shareLine(all)
+
+    // Read across bases, web looks far ahead: owed 2/9 of the pool, yet it had 2/3.
+    check(line.share(web) == Rational.of(2L, 9L) && line.had(web) == Rational.of(2L, 3L))
+    // On one basis it is level. Among its siblings: owed 2/3, had 2/3.
+    check(line.shareAmongSiblings(web) == Rational.of(2L, 3L))
+    // Of the whole pool: owed 2/9, had 2/9, which is its had times the team's 1/3.
+    check(line.hadOfPool(web) == Rational.of(2L, 9L) && line.hadOfPool(team) == Rational.of(1L, 3L))
+    // Of the pool, the lanes' hads add up to their parent's, as their shares do.
+    check(checkNotNull(line.hadOfPool(web)) + checkNotNull(line.hadOfPool(mobile)) == line.hadOfPool(team))
+    check(line.hadOfPool(pool) == Rational.ONE && line.shareAmongSiblings(pool) == null)
+    // Level on its share with nothing forgiven, so no lag either way.
+    check(line.lag(web) == Rational.ZERO && line.lag(ops) == Rational.ZERO)
 }

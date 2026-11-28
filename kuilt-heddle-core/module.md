@@ -48,7 +48,11 @@ The rest of the surface, by what you would ask it:
   it is owed; `ShareLine.had` is what the group has had beside its competing
   siblings, `ShareLine.committed` what it holds on its edge in units, and
   `ShareLine.forgiven` the history the scheduler let it off, all read at its
-  parent and tied to `lag` by an exact identity a host can check from them alone. A reader holding only a stored
+  parent and tied to `lag` by an exact identity a host can check from them alone.
+  Each fraction reads on both bases, so a row compares like with like:
+  `ShareLine.shareAmongSiblings` is what the group is owed beside its siblings, the
+  basis `had` is on, and `ShareLine.hadOfPool` what it has had of the whole pool,
+  the basis `share` is on. A reader holding only a stored
   snapshot asks the same four of `LocalHeddleSnapshot.view(policy)` (from `persist()`), with no engine.
 - **No more than N of these at once.** A `maxConcurrent` on a group, a lane or a
   group's template is a ceiling: the most leases open beneath it at once, `0` to

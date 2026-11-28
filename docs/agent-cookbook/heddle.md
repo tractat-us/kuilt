@@ -653,7 +653,8 @@ edge, in units; and `ShareLine.forgiven(group)` → `Rational?`, in units of ser
     check(line.committed(web) == Rational.of(3L) && line.committed(mobile) == Rational.ONE)
     check(line.had(web) == Rational.of(3L, 4L) && line.had(mobile) == Rational.of(1L, 4L))
     check(line.forgiven(web) == Rational.ZERO && line.forgiven(mobile) == Rational.ZERO)
-    // Nothing forgiven, so lag is the siblings' total times share less had: 4 × (1/2 − 3/4) = −1.
+    // Nothing forgiven, so lag is the siblings' total times owed among siblings less had:
+    // 4 × (1/2 − 3/4) = −1.
     check(line.lag(web) == Rational.of(-1L))
 
     // Docs queues after sitting out four units. It has had none of them, and the two units it would
@@ -670,13 +671,14 @@ edge, in units; and `ShareLine.forgiven(group)` → `Rational?`, in units of ser
     val f = forgiven.fold(Rational.ZERO, Rational::plus)
     check(n == Rational.of(4L) && f == Rational.of(2L))
     check(joined.had(web) == checkNotNull(joined.committed(web)) / n)
-    check(joined.lag(web) == joined.share(web) * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
+    val owed = checkNotNull(joined.shareAmongSiblings(web))
+    check(joined.lag(web) == owed * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
 ```
 
 - **All three are level-local.** `had` is the group's `committed` over its competing siblings'
-  total at its parent, so it compares with `share(group) / share(parent)`, the weight's part
-  there, and not with `share`, a fraction of the whole pool. The `had`s beneath one parent add up
-  to `1`, and to `0` only when none of them has had anything.
+  total at its parent, so it compares with `shareAmongSiblings(group)`, the weight's part there,
+  and not with `share`, a fraction of the whole pool. The `had`s beneath one parent add up to `1`,
+  and to `0` only when none of them has had anything. For the whole-pool pair, see the bases below.
 - **The window is each sibling's current edge.** `committed` is what was handed down the edge and
   not handed back, spent or not, so an open reservation counts. A reweight is a new edge and
   starts the count again, and so siblings attached at different times are counted over different
@@ -694,6 +696,38 @@ edge, in units; and `ShareLine.forgiven(group)` → `Rational?`, in units of ser
   is not `0`. Where nothing was forgiven that is `N · (share_ℓ − had)`. There is no per-parent
   read of `N`: sum `committed` over the rows you already show.
 - **`null` on exactly the rows `lag` is.** A row reads all four or none.
+
+**Owed and had on one basis.** Put `share` beside `had` and a lane exactly on its share can look
+three times ahead, because one is a fraction of the pool and the other of its siblings. Pick one
+basis per column pair instead, and never divide one read by another in the page:
+
+| | owed | had |
+|---|---|---|
+| among siblings | `ShareLine.shareAmongSiblings(group)` | `ShareLine.had(group)` |
+| of the whole pool | `ShareLine.share(group)` | `ShareLine.hadOfPool(group)` |
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/ShareLineSamples.kt#sampleShareLineBases -->
+```kotlin
+    // Read across bases, web looks far ahead: owed 2/9 of the pool, yet it had 2/3.
+    check(line.share(web) == Rational.of(2L, 9L) && line.had(web) == Rational.of(2L, 3L))
+    // On one basis it is level. Among its siblings: owed 2/3, had 2/3.
+    check(line.shareAmongSiblings(web) == Rational.of(2L, 3L))
+    // Of the whole pool: owed 2/9, had 2/9, which is its had times the team's 1/3.
+    check(line.hadOfPool(web) == Rational.of(2L, 9L) && line.hadOfPool(team) == Rational.of(1L, 3L))
+    // Of the pool, the lanes' hads add up to their parent's, as their shares do.
+    check(checkNotNull(line.hadOfPool(web)) + checkNotNull(line.hadOfPool(mobile)) == line.hadOfPool(team))
+```
+
+- **`shareAmongSiblings` is `w / Σw` at the parent**, the `share_ℓ` of the identity, so
+  `lag = shareAmongSiblings · (N + F) − committed − forgiven` reads straight off the line. It is
+  `null` exactly where `lag` is, and never throws.
+- **`hadOfPool` is the `had`s multiplied up the lineage**, the way `share` multiplies the weight
+  fractions. A parent's children's add up to the parent's own once they have had anything, and no
+  child reads more than its parent. It is **not** one group's units over a pool-wide total: each
+  edge counts over its own life, and that ratio could put a child ahead of its parent.
+- **`hadOfPool` is `null` beneath any refused step**, not only for that parent's children, and for
+  a group that does not compete. The root reads `1` once anything was had, `0` before, and `null`
+  when nothing competes or its own step is refused.
 
 ## Editing the tree as a document
 

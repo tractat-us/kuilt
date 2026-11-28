@@ -109,6 +109,9 @@ class HeddleSamplesRunTest {
     fun shareLineHadHolds() = sampleShareLineHad()
 
     @Test
+    fun shareLineBasesHolds() = sampleShareLineBases()
+
+    @Test
     fun weightBudgetHolds() = sampleWeightBudget()
 
     @Test
