@@ -19,10 +19,13 @@ public sealed interface ReserveOutcome {
     public data class Reserved(public val id: ReservationId) : ReserveOutcome, AwaitReserveOutcome
 
     /**
-     * Nothing to earmark: this peer's spendable holdings at the leaf cannot cover the request, or
-     * the group cannot be reserved against at all — a non-leaf, a root with no inbound edge to
-     * charge, or a quarantined lineage. This is the ordinary "lane exhausted" answer, and it clears
-     * by itself once entitlement flows in.
+     * Nothing to earmark, for one of three reasons. This peer's spendable holdings at the leaf cannot
+     * cover the request. The group cannot be reserved against at all — a non-leaf, a root with no
+     * inbound edge to charge, or a quarantined lineage. Or, on a [HeddleNode], a caller already waits
+     * in [HeddleNode.awaitReserve] at the leaf, and a reserve never jumps that queue. Only the first
+     * is the ordinary "lane exhausted" answer that clears once entitlement flows in. The third clears
+     * when the waiters ahead are served or leave, which never happens while the head of the queue
+     * waits for more than the leaf will ever hold.
      */
     public data object NoHoldings : ReserveOutcome
 }

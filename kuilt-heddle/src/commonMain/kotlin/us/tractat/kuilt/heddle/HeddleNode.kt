@@ -701,8 +701,8 @@ public class HeddleNode internal constructor(
      * made it has returned, and [complete] or [cancel] resumes the waiter it serves after letting go
      * of the node's lock. That holds on a dispatcher that dispatches and on an immediate one such as
      * `Dispatchers.Main.immediate`. It does not hold on `Dispatchers.Unconfined` or
-     * `UnconfinedTestDispatcher`, which never yield: there a write resumes its waiters inside its own
-     * locks, so run the node's scope elsewhere.
+     * `UnconfinedTestDispatcher`, where a `yield` on the writer's stack stays on it: there a write
+     * resumes its waiters inside its own locks, so run the node's scope elsewhere.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
      * concurrency ceiling across peers is not something this node keeps.
