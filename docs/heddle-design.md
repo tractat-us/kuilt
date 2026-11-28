@@ -2460,15 +2460,15 @@ what makes that safe, and the twin test is what checks it.
   histories, so a path that stops advancing the index reds rather than only
   slowing down.
 
-**When to build it.** After the constant-factor slice and the two policy factors
-above, re-measure `pickChild` on a warm allocator at 5,000 children on all three
-targets. Build the index if the JVM row misses 2 ms, or once a lane of more than
-about 20,000 children is in sight, where the scan's floor passes the target again.
-Short of that, the index buys growth no caller is paying for yet, at the price of
-a persistent tree and an equivalence harness.
+**When to build it.** Straight after the constant-factor slice, whatever the
+re-measure says (ruled 2026-11-28, #3199). The 2 ms target is the warm `pickChild`
+at 5,000 children on JVM; the probe keeps its fresh-allocator row beside the warm
+one, as the cost of a restart's mass wake, which no index makes sublinear.
 
 #### Settled — don't reopen
 
+- Build the index now, not only if the re-measure misses: ruled 2026-11-28 (#3199).
+- The 2 ms target is the warm `pickChild`, not the fresh-allocator row (#3199).
 - One tree keyed on virtual deadline, with the least eligible time beneath each
   node, as a kernel's EEVDF keeps it: the deadline here is `ev + r / w` with `r`
   the call's reservation, so the order between two weights moves with `r`, and
@@ -2499,16 +2499,11 @@ a persistent tree and an equivalence harness.
 
 #### Open
 
-- **Build now, or after the re-measure.** This entry recommends after: the scan's
-  floor at 5,000 measures near 2 ms, so the constant factors may meet the target
-  alone (#3199).
-- **Which `pickChild` the 2 ms target means.** The probe's row times a fresh
-  allocator, a mass wake that no index makes sublinear; the warm row is the pick
-  (#3199).
 - **Whether `LocalHeddle` should take the waiting set as changes,** a standing set
   the caller adds to and takes from. Without it every call stays linear in the
   waiting set, at a hash probe a group. With it, an `acquire` could be sublinear
-  end to end. It is a public API addition (#3199).
+  end to end. It is a public API addition. Ruled not now; revisit once the index
+  has landed (#3199).
 
 ### 7.4 Request length: the slot's, and what a group's own would take
 
