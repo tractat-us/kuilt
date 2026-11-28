@@ -329,8 +329,55 @@ public class Quilter<S : Quilted<S>>(
      */
     private val lock = reentrantLock()
 
-    private val _state = MutableStateFlow(initial)
-    public val state: StateFlow<S> = _state.asStateFlow()
+    private val _state = StateCell(initial)
+    public val state: StateFlow<S> = _state.readOnly
+
+    /**
+     * [state]'s only writer: every write goes through [update] or [value]'s setter, which hold [lock]
+     * and count this thread in while the new value goes out. A collector of [state] that the write
+     * resumes inline, on a dispatcher that does not dispatch, runs inside that count, which is what
+     * [isWritingStateOnThisThread] reports. A new write site cannot leave the count out, since the
+     * flow itself is not reachable from here.
+     */
+    private inner class StateCell(initial: S) {
+        private val flow = MutableStateFlow(initial)
+        val readOnly: StateFlow<S> = flow.asStateFlow()
+
+        /** How many writes to [flow] this thread is inside. Only the holder of [lock] sees it above zero. Under [lock]. */
+        var depth = 0
+            private set
+
+        var value: S
+            get() = flow.value
+            set(next) = writing { flow.value = next }
+
+        fun update(transform: (S) -> S): Unit = writing { flow.update(transform) }
+
+        private inline fun writing(block: () -> Unit): Unit = lock.withLock {
+            depth++
+            try {
+                block()
+            } finally {
+                depth--
+            }
+        }
+    }
+
+    /**
+     * Whether the calling thread is inside a write to [state] right now: a local [apply], or a merge
+     * of a peer's delta or whole state. It is `true` only for code that write resumed inline on its
+     * own stack, as a collector of [state] on `Dispatchers.Unconfined` or `UnconfinedTestDispatcher`
+     * is. A caller that must not act there, because it would act with this replicator's lock held,
+     * checks it and refuses.
+     *
+     * Another thread's write never makes it `true`: the answer is read under the replicator's lock,
+     * which that write holds throughout, so a caller on another thread waits out the write (a
+     * synchronous critical section, never a suspension) and then reads `false`. Lock it only after
+     * any lock that a write's caller takes before calling [apply] or [mutate], or the two orders can
+     * deadlock.
+     */
+    @QuilterInternalApi
+    public fun isWritingStateOnThisThread(): Boolean = lock.withLock { _state.depth > 0 }
 
     private val _universalAckFlow = MutableStateFlow(0L)
 
