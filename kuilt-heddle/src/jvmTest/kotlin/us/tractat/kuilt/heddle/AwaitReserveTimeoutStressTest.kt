@@ -23,14 +23,15 @@ class AwaitReserveTimeoutStressTest {
 
     private fun stress(shape: WaitShape) {
         Executors.newFixedThreadPool(THREADS).asCoroutineDispatcher().use { pool ->
-            val tally = runBlocking { withTimeout(CAP) { awaitReserveStress(pool, shape, CALLERS, seed = 1) } }
-            assertStressLeftNothing(tally)
+            val tallies = (1..SEEDS).map { seed -> runBlocking { withTimeout(CAP) { awaitReserveStress(pool, shape, CALLERS, seed) } } }
+            assertStressLeftNothing(tallies)
         }
     }
 
     private companion object {
         const val THREADS = 8
+        const val SEEDS = 10
         const val CALLERS = 3_000
-        val CAP = 60.seconds
+        val CAP = 30.seconds
     }
 }
