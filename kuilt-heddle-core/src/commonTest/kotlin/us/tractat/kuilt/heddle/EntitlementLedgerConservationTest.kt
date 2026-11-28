@@ -788,6 +788,29 @@ class EntitlementLedgerConservationTest {
         )
     }
 
+    @Test
+    fun handBuiltUnderAckTrace() {
+        val alice = replicas[0]
+        val minted = 1_000L
+        var l = seeded(minted)
+        l = l.piece(checkNotNull(l.delegate(alice, e1, 10L)).delta)
+        l = l.piece(checkNotNull(l.delegate(alice, e3, 10L)).delta)
+        l = l.piece(checkNotNull(l.spend(alice, g3, 10L)).delta)
+        val fresh = rung(1)
+        var staged = l.piece(checkNotNull(l.close(e3)).delta)
+        staged = staged.piece(EntitlementLedger.of(lifecycle = mapOf(e3 to Lifecycle.RETIRED)))
+        staged = staged.piece(checkNotNull(staged.prepare(AttachmentRecord(fresh, g1, g3, Weight.ONE))).delta)
+        staged = staged.piece(checkNotNull(staged.activate(fresh)).delta)
+        val honest = staged.baseFinalsOn(e3, alice)
+        val understated = mapOf(alice to honest.copy(leafSpent = honest.leafSpent - 4L))
+        val move = staged.relocationPatch(fresh, mapOf(e3 to understated))
+        val moved = staged.piece((move as Relocation.Moved).patch)
+        val before = moved.validate()
+        val h = moved.holdings(g3, alice)
+        val after = moved.piece(checkNotNull(moved.spend(alice, g3, 4L)).delta)
+        assertTrue(false, "honest=$honest move=$move before=$before h=$h after=${after.validate()} e1=${after.edge(e1)} e3=${after.edge(e3)} fresh=${after.edge(fresh)}")
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // The ROLL-UP half of a generation move (issue #2367)
     //
