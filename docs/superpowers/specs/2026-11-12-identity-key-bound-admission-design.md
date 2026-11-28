@@ -749,19 +749,20 @@ so fetching nonces costs a flood nothing but bandwidth.
   time source, with a default `ttl` of 60 s. A nonce is accepted while that time is before
   `issuedAt + ttl` and its random part is not in the spent set. Acceptance and retention end at the
   same instant on a source that cannot step back, so no clock step, one way or there and back,
-  reopens a spent nonce. The verifier reads the source through a high-water mark, so a reading
-  below the highest one so far counts as that highest one, and even a source that steps back by
-  less than the ttl cannot make a swept nonce live again (amended 2026-11-28, Decided 35). The set is capped, 65 536 entries by default. Expired entries are swept
-  when the set is full, not on each insert, and no verdict can tell the two apart. A full set of
-  live entries refuses with `Overloaded`, failing closed, rather than evicting a live entry.
+  reopens a spent nonce. The verifier reads the source through a high-water mark, so a reading below
+  the highest one so far counts as that highest one, and even a source that steps back by less than
+  the ttl cannot make a swept nonce live again (amended 2026-11-28, Decided 35). The set is capped,
+  65 536 entries by default. Expired entries are swept when the set is full, not on each insert, and
+  no verdict can tell the two apart. A full set of live entries refuses with `Overloaded`, failing
+  closed, rather than evicting a live entry.
 - **A new secret when the clocks disagree.** The verifier also reads the wall clock. When the two
   disagree by more than the ttl about the time since the secret was drawn, in either direction, it
   draws a new secret and starts an empty spent set (amended 2026-11-28, Decided 35). A wall clock
   stepped either way does this. So does a sleep longer than the ttl on a phone or a laptop, whose
-  monotonic time stops while the machine sleeps, and a source stepped back by more than the ttl, which
-  the high-water mark holds still while the wall clock runs on. Every outstanding nonce
-  is then unknown, which the client recovers from. A check made under the old secret is not spent
-  under the new one. So a nonce is good for the ttl on the time source and for under three ttls of
+  monotonic time stops while the machine sleeps, and a source stepped back by more than the ttl,
+  which the high-water mark holds still while the wall clock runs on. Every outstanding nonce is
+  then unknown, which the client recovers from. A check made under the old secret is not spent under
+  the new one. So a nonce is good for the ttl on the time source and for under three ttls of
   wall-clock time, however long the machine sleeps.
 - **No lower bound.** The window has no `issuedAt − ttl` side, because no nonce a verifier issued is
   from its own future. That holds only because the time is the verifier's own (Ruling 4): a shared
@@ -778,10 +779,10 @@ no-store`. It needs no credential and carries nothing else: no host key, no audi
 
 ### The check, and what each failure gets
 
-`DeviceProofGate.verify(proof, pass, resource, now)` runs these checks in this order. Its `now` is
-a wall-clock instant, and only `GrantTrust` reads it; the nonce checks run on the time of the
-gate's `ProofNonces`, below. The cheap
-checks come first, and nothing before the signature check touches the spent set:
+`DeviceProofGate.verify(proof, pass, resource, now)` runs these checks in this order. Its `now` is a
+wall-clock instant, and only `GrantTrust` reads it; the nonce checks run on the time of the gate's
+`ProofNonces`, below. The cheap checks come first, and nothing before the signature check touches
+the spent set:
 
 | Check | Verdict | HTTP | Upgrade | Client |
 |---|---|---|---|---|
