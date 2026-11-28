@@ -17,7 +17,11 @@ abstract interface us.tractat.kuilt.heddle/RevocationSeam { // us.tractat.kuilt.
     abstract suspend fun revoke(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.heddle/GroupId): us.tractat.kuilt.heddle/RevocationOutcome // us.tractat.kuilt.heddle/RevocationSeam.revoke|revoke(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.heddle.GroupId){}[0]
 }
 
-sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/ReservationResult : us.tractat.kuilt.heddle/TimedReservationResult<#A> { // us.tractat.kuilt.heddle/ReservationResult|null[0]
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/GovernedReservationResult : us.tractat.kuilt.heddle/GovernedTimedReservationResult<#A> // us.tractat.kuilt.heddle/GovernedReservationResult|null[0]
+
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/GovernedTimedReservationResult // us.tractat.kuilt.heddle/GovernedTimedReservationResult|null[0]
+
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/ReservationResult : us.tractat.kuilt.heddle/GovernedReservationResult<#A>, us.tractat.kuilt.heddle/TimedReservationResult<#A> { // us.tractat.kuilt.heddle/ReservationResult|null[0]
     final class <#A1: out kotlin/Any?> Ran : us.tractat.kuilt.heddle/ReservationResult<#A1> { // us.tractat.kuilt.heddle/ReservationResult.Ran|null[0]
         constructor <init>(#A1) // us.tractat.kuilt.heddle/ReservationResult.Ran.<init>|<init>(1:0){}[0]
 
@@ -32,9 +36,9 @@ sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/ReservationResult
     }
 }
 
-sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/TimedReservationResult // us.tractat.kuilt.heddle/TimedReservationResult|null[0]
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/TimedReservationResult : us.tractat.kuilt.heddle/GovernedTimedReservationResult<#A> // us.tractat.kuilt.heddle/TimedReservationResult|null[0]
 
-sealed interface us.tractat.kuilt.heddle/AwaitReserveOutcome : us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/AwaitReserveOutcome|null[0]
+sealed interface us.tractat.kuilt.heddle/AwaitReserveOutcome : us.tractat.kuilt.heddle/GovernedAwaitReserveOutcome, us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/AwaitReserveOutcome|null[0]
     sealed interface Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason|null[0]
         final object HasActiveChildren : us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren|null[0]
             final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren.equals|equals(kotlin.Any?){}[0]
@@ -183,6 +187,10 @@ sealed interface us.tractat.kuilt.heddle/ControlOutcome { // us.tractat.kuilt.he
             final fun <get-NOT_COMMITTED>(): kotlin/Long // us.tractat.kuilt.heddle/ControlOutcome.Companion.NOT_COMMITTED.<get-NOT_COMMITTED>|<get-NOT_COMMITTED>(){}[0]
     }
 }
+
+sealed interface us.tractat.kuilt.heddle/GovernedAwaitReserveOutcome : us.tractat.kuilt.heddle/GovernedTimedReserveOutcome // us.tractat.kuilt.heddle/GovernedAwaitReserveOutcome|null[0]
+
+sealed interface us.tractat.kuilt.heddle/GovernedTimedReserveOutcome // us.tractat.kuilt.heddle/GovernedTimedReserveOutcome|null[0]
 
 sealed interface us.tractat.kuilt.heddle/ReconcileOwnOutcome { // us.tractat.kuilt.heddle/ReconcileOwnOutcome|null[0]
     final class CrossParent : us.tractat.kuilt.heddle/ReconcileOwnOutcome { // us.tractat.kuilt.heddle/ReconcileOwnOutcome.CrossParent|null[0]
@@ -344,7 +352,7 @@ sealed interface us.tractat.kuilt.heddle/ScheduleOutcome { // us.tractat.kuilt.h
     }
 }
 
-sealed interface us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/TimedReserveOutcome|null[0]
+sealed interface us.tractat.kuilt.heddle/TimedReserveOutcome : us.tractat.kuilt.heddle/GovernedTimedReserveOutcome { // us.tractat.kuilt.heddle/TimedReserveOutcome|null[0]
     final object TimedOut : us.tractat.kuilt.heddle/TimedReservationResult<kotlin/Nothing>, us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut|null[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut.hashCode|hashCode(){}[0]
@@ -416,7 +424,7 @@ final class us.tractat.kuilt.heddle/DemandBoard { // us.tractat.kuilt.heddle/Dem
     }
 }
 
-final class us.tractat.kuilt.heddle/GateClosed : us.tractat.kuilt.heddle/ReserveOutcome, us.tractat.kuilt.heddle/ScheduleOutcome { // us.tractat.kuilt.heddle/GateClosed|null[0]
+final class us.tractat.kuilt.heddle/GateClosed : us.tractat.kuilt.heddle/GovernedAwaitReserveOutcome, us.tractat.kuilt.heddle/GovernedReservationResult<kotlin/Nothing>, us.tractat.kuilt.heddle/ReserveOutcome, us.tractat.kuilt.heddle/ScheduleOutcome { // us.tractat.kuilt.heddle/GateClosed|null[0]
     constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.heddle/GateClosed.Reason) // us.tractat.kuilt.heddle/GateClosed.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.heddle.GateClosed.Reason){}[0]
 
     final val reason // us.tractat.kuilt.heddle/GateClosed.reason|{}reason[0]
@@ -487,7 +495,11 @@ final class us.tractat.kuilt.heddle/GovernedHeddleNode : us.tractat.kuilt.heddle
     final fun pendingAcks(us.tractat.kuilt.heddle/AttachmentId): kotlin.collections/Set<us.tractat.kuilt.crdt/ReplicaId>? // us.tractat.kuilt.heddle/GovernedHeddleNode.pendingAcks|pendingAcks(us.tractat.kuilt.heddle.AttachmentId){}[0]
     final fun reserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long): us.tractat.kuilt.heddle/ReserveOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.reserve|reserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long){}[0]
     final fun schedule(us.tractat.kuilt.heddle/GroupId): us.tractat.kuilt.heddle/ScheduleOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.schedule|schedule(us.tractat.kuilt.heddle.GroupId){}[0]
+    final suspend fun <#A1: kotlin/Any?> withReservation(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.heddle/ReservationId, #A1>): us.tractat.kuilt.heddle/GovernedReservationResult<#A1> // us.tractat.kuilt.heddle/GovernedHeddleNode.withReservation|withReservation(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.heddle.ReservationId,0:0>){0§<kotlin.Any?>}[0]
+    final suspend fun <#A1: kotlin/Any?> withReservation(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.time/Duration, kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.heddle/ReservationId, #A1>): us.tractat.kuilt.heddle/GovernedTimedReservationResult<#A1> // us.tractat.kuilt.heddle/GovernedHeddleNode.withReservation|withReservation(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.heddle.ReservationId,0:0>){0§<kotlin.Any?>}[0]
     final suspend fun activate(us.tractat.kuilt.heddle/AttachmentId, kotlin.time/Duration? = ...): us.tractat.kuilt.heddle/ControlOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.activate|activate(us.tractat.kuilt.heddle.AttachmentId;kotlin.time.Duration?){}[0]
+    final suspend fun awaitReserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long): us.tractat.kuilt.heddle/GovernedAwaitReserveOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.awaitReserve|awaitReserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long){}[0]
+    final suspend fun awaitReserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.time/Duration): us.tractat.kuilt.heddle/GovernedTimedReserveOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.awaitReserve|awaitReserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.time.Duration){}[0]
     final suspend fun close(us.tractat.kuilt.heddle/AttachmentId, kotlin.time/Duration? = ...): us.tractat.kuilt.heddle/ControlOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.close|close(us.tractat.kuilt.heddle.AttachmentId;kotlin.time.Duration?){}[0]
     final suspend fun depart(kotlin.time/Duration? = ...): us.tractat.kuilt.heddle/ControlOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.depart|depart(kotlin.time.Duration?){}[0]
     final suspend fun enroll(us.tractat.kuilt.crdt/ReplicaId, kotlin.time/Duration? = ...): us.tractat.kuilt.heddle/ControlOutcome // us.tractat.kuilt.heddle/GovernedHeddleNode.enroll|enroll(us.tractat.kuilt.crdt.ReplicaId;kotlin.time.Duration?){}[0]

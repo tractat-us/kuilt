@@ -657,7 +657,7 @@ class HeddleDepartedDonorRecoveryTest {
         membership = ControlMembershipSink { },
         // `HeddleNode.quiesceLocally`'s read half verbatim: this peer's own base slots on the edge,
         // taken off the view it holds at the moment it marks the edge unwritable.
-        barrier = ControlBarrierSink { edge -> view.snapshot().baseFinalsOn(edge, self) },
+        gateMoved = {}, barrier = ControlBarrierSink { edge -> view.snapshot().baseFinalsOn(edge, self) },
         initial = genesis,
         incarnation = incarnation,
     )

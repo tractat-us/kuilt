@@ -1878,7 +1878,26 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
   `IllegalStateException` rather than reserving.
   The timer runs on the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
-  A governed node has neither call yet, because its write gate would be a third thing to watch.
+- **A governed node waits on its write gate too.** `GovernedHeddleNode.awaitReserve` and
+  `withReservation` answer the governed types, `GovernedTimedReserveOutcome` and
+  `GovernedReservationResult`, which add `GateClosed` to everything the static node answers. A call
+  made before this run's own `enroll(self)` has applied waits for it, inside its timeout. A
+  `depart`, or a control entry this peer cannot read, answers `GateClosed` at once and to every
+  queued waiter. The gate is not read under the lock that moves it, so a `depart` that applies
+  between a waiter's read and its earmark can still let one through, as it can a plain `reserve`:
+  call `depart` after quiescing local work. A caller reads the answer like this:
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleGovernedWithReservation -->
+```kotlin
+internal suspend fun GovernedHeddleNode.sampleGovernedWithReservation(leaf: GroupId, patience: Duration): String =
+    when (val result = withReservation(leaf, maximumCost = 10L, timeout = patience) { id -> complete(id, actualCost = 7L); "ran" }) {
+        is ReservationResult.Ran -> result.value
+        // The block never ran and nothing is held: this peer may not author a slot.
+        is GateClosed -> "gate closed: ${result.reason}"
+        TimedReserveOutcome.TimedOut -> "timed out"
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
+    }
+```
 
 ## Telling an idle scheduler from a stuck one
 

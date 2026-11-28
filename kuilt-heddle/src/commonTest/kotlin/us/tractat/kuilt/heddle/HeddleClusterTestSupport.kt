@@ -352,17 +352,26 @@ internal class GovernedCluster(
      * Nothing is pumped after the boot and nothing is enrolled, so the restarted control plane has
      * replayed nothing yet: the caller decides whether its first acts are drawn before or after replay.
      */
-    suspend fun restartUnderTheSameIncarnation(i: Int): GovernedPeer {
+    suspend fun restartUnderTheSameIncarnation(i: Int): GovernedPeer = restartAsTheSameReplica(i, live[i].incarnation)
+
+    /**
+     * Crash peer [i] as [restart] does, and boot it again as the **same** replica under
+     * [incarnation], a fresh one unless the caller names one: a peer whose identity outlives a boot,
+     * so the holdings its last run left in the ledger are its own again once a merge brings them back.
+     * Nothing is pumped and nothing is enrolled, as in [restartUnderTheSameIncarnation].
+     */
+    suspend fun restartAsTheSameReplica(i: Int, incarnation: String? = null): GovernedPeer {
         val old = live[i]
         old.scope.cancel()
         old.gate.close(CloseReason.Normal)
         sim.crash(old.raftId)
         pump(1L)
         sim.restart(old.raftId)
+        val joinAt = 100 + incarnations++
         val fresh = boot(
-            test, sim, loom, old.raftId, joinAt = 100 + incarnations++, quantum = quantum, cap = cap,
+            test, sim, loom, old.raftId, joinAt = joinAt, quantum = quantum, cap = cap,
             self = { old.replica },
-            incarnation = old.incarnation,
+            incarnation = incarnation ?: "${old.raftId.value}-$joinAt",
         )
         live[i] = fresh
         return fresh
