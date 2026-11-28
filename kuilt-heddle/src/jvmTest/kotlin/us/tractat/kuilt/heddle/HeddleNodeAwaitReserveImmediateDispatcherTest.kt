@@ -30,14 +30,14 @@ import kotlin.time.Instant
 /**
  * [HeddleNode.awaitReserve] on a dispatcher shaped like `Dispatchers.Main.immediate`, the default of
  * an Android `viewModelScope` (#3559). Such a dispatcher runs a resumed coroutine inline when it is
- * already on its own thread, so a node write made there resumes the ledger wake on the writer's own
- * stack. Before the wake yielded first, the wake then served and resumed a waiter while the writer
- * still held the node lock and the replicator's lock: a waiter that called [HeddleNode.schedule] from
- * there re-entered the allocator mid-round.
+ * already on its own thread, so a node write made there resumes the ledger wake, and any waiter it
+ * wakes, on the writer's own stack, inside the node lock and the replicator's lock. A waiter that
+ * reserved there, and went on to [HeddleNode.schedule], re-entered the allocator in the middle of
+ * the outer round, and the outer round's adopted wake memory then overwrote the inner one's.
  *
  * Each test drives the node from its own "main" thread, as a click handler would, and records the
- * locks held at each grant and at each waiter's resume, and whether the write had returned yet.
- * Locks are read by reflection, so a renamed field fails loudly rather than passing.
+ * locks held when the waiter resumes and whether the write had returned yet. Locks are read by
+ * reflection, so a renamed field fails loudly rather than passing.
  *
  * Real threads, but no race to win: the dispatcher is one hand-made single-thread executor, so the
  * order is forced. No `Dispatchers.*` is involved.
@@ -46,7 +46,9 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
 
     private val root = GroupId("root")
     private val g1 = GroupId("g1")
+    private val g2 = GroupId("g2")
     private val e1 = AttachmentId("e1")
+    private val e2 = AttachmentId("e2")
 
     @Test
     fun aScheduleOnTheNodesOwnThreadResumesTheWaiterOnlyAfterItReturns() = immediateRig { rig ->
@@ -56,7 +58,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             node.schedule(root)
         }
         rig.awaitResumed()
-        rig.assertResumedOutsideTheLocks(expected = listOf("grant", "resumed Reserved"), afterTheWrite = true)
+        rig.assertResumedOutsideTheWrite(expected = "resumed Reserved")
     }
 
     @Test
@@ -65,16 +67,11 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
         val under = AttachmentRecord(AttachmentId("e3"), g1, GroupId("g3"), Weight.ONE)
         rig.write { node.prepare(under) && node.activate(under.id) }
         rig.awaitResumed()
-        rig.assertResumedOutsideTheLocks(expected = listOf("resumed Unreservable"), afterTheWrite = true)
+        rig.assertResumedOutsideTheWrite(expected = "resumed Unreservable")
     }
 
-    /**
-     * `complete` serves its own leaf directly and resumes outside the node lock, so this arm is a
-     * confirmation of that path rather than a control for the wake: its own ledger write is made while
-     * the earmark is still held, so the wake finds nothing to grant.
-     */
     @Test
-    fun aCompleteOnTheNodesOwnThreadResumesTheWaiterOutsideItsLocks() = immediateRig { rig ->
+    fun aCompleteOnTheNodesOwnThreadResumesTheWaiterOnlyAfterItReturns() = immediateRig { rig ->
         rig.write {
             node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
             node.schedule(root)
@@ -84,17 +81,53 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
         rig.queueWaiter()
         rig.write { node.complete(hold, actualCost = 30L) }
         rig.awaitResumed()
-        // `complete` resumes on its own stack by design, once it has let go of the lock.
-        rig.assertResumedOutsideTheLocks(expected = listOf("grant", "resumed Reserved"), afterTheWrite = false)
+        rig.assertResumedOutsideTheWrite(expected = "resumed Reserved")
     }
 
-    private fun immediateRig(body: (Rig) -> Unit) {
-        val main = ImmediateDispatcher()
+    /**
+     * The consequence, not the mechanism: a waiter that schedules from its resume leaves the allocator
+     * remembering what a sequential run remembers. The sequential run is the same script on a
+     * dispatcher that always dispatches, where nothing can run inside the write.
+     */
+    @Test
+    fun aWaiterThatSchedulesFromItsResumeLeavesTheAllocatorAsASequentialRunWould() {
+        val inline = scheduleFromTheResume(alwaysDispatch = false)
+        val sequential = scheduleFromTheResume(alwaysDispatch = true)
+        assertAll(
+            { assertEquals(2, sequential.schedules, "the rig: the outer schedule and the waiter's both ran") },
+            { assertEquals(sequential.schedules, inline.schedules) },
+            { assertEquals(sequential.memory, inline.memory, "the allocator's wake memory") },
+            { assertEquals(sequential.ledger, inline.ledger, "the ledger") },
+        )
+    }
+
+    private class AfterBothSchedules(val schedules: Int, val memory: AllocatorMemory, val ledger: EntitlementLedger)
+
+    private fun scheduleFromTheResume(alwaysDispatch: Boolean): AfterBothSchedules {
+        var result: AfterBothSchedules? = null
+        immediateRig(alwaysDispatch) { rig ->
+            var schedules = 0
+            rig.queueWaiter { schedules++; rig.node.schedule(root) }
+            rig.write {
+                node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+                node.advertise(e2, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+                schedules++
+                node.schedule(root)
+            }
+            rig.awaitResumed()
+            result = rig.onMain { AfterBothSchedules(schedules, rig.node.allocatorMemoryForTest, rig.node.ledger.value) }
+        }
+        return checkNotNull(result) { "the rig: the run never finished" }
+    }
+
+    private fun immediateRig(alwaysDispatch: Boolean = false, body: (Rig) -> Unit) {
+        val main = ImmediateDispatcher(alwaysDispatch)
         val scope = CoroutineScope(SupervisorJob() + main)
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("await-reserve-immediate")) }
             val self = ReplicaId(seam.selfId.value)
-            val ledger = buildInitialLedger(root, mapOf(self to 100L), listOf(AttachmentRecord(e1, root, g1, Weight.ONE)))
+            val topology = listOf(AttachmentRecord(e1, root, g1, Weight.ONE), AttachmentRecord(e2, root, g2, Weight.ONE))
+            val ledger = buildInitialLedger(root, mapOf(self to 100L), topology)
             val config = HeddleConfig(
                 policy = PolicyConfig(quantum = 10L),
                 maxHoldingsPerPeer = 1_000L,
@@ -111,7 +144,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
         }
     }
 
-    /** What was seen at a grant or a resume: its name, the locks this thread held, and whether a write was still running. */
+    /** What was seen when the waiter resumed: its outcome, the locks this thread held, and whether a write was still running. */
     private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean, val insideWrite: Boolean)
 
     private inner class Rig(val main: ImmediateDispatcher, val scope: CoroutineScope, val node: HeddleNode) {
@@ -124,18 +157,15 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
         private fun look(what: String) =
             Seen(what, nodeLock.isHeldByCurrentThread, quilterLock.isHeldByCurrentThread, writing.get())
 
-        init {
-            node.beforeGrantResumeForTest = { seen += look("grant") }
-        }
-
         fun <T> onMain(block: () -> T): T = main.onMain(block)
 
-        /** Launch one waiter for 10 at g1 from the main thread, and wait until it has queued. */
-        fun queueWaiter() {
+        /** Launch one waiter for 10 at g1 from the main thread, run [then] once it resumes, and wait until it has queued. */
+        fun queueWaiter(then: () -> Unit = {}) {
             onMain {
                 scope.launch {
                     val outcome = node.awaitReserve(g1, 10L)
                     seen += look("resumed ${outcome::class.simpleName}")
+                    then()
                     resumed.set(true)
                 }
             }
@@ -164,14 +194,14 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             fail("the rig: $what never happened in $DRAIN_LIMIT turns of main; seen $seen")
         }
 
-        /** What fired, once each, with no lock held at any of it; and, when [afterTheWrite], none of it on the write's stack. */
-        fun assertResumedOutsideTheLocks(expected: List<String>, afterTheWrite: Boolean) {
+        /** The waiter resumed once, as [expected], with no lock held and after the write had returned. */
+        fun assertResumedOutsideTheWrite(expected: String) {
             val seen = seen.toList()
             assertAll(
-                { assertEquals(expected, seen.map { it.what }, "the rig: what fired, once each") },
+                { assertEquals(listOf(expected), seen.map { it.what }, "the rig: the waiter resumed once") },
                 { assertTrue(seen.none { it.nodeLock }, "nothing resumed under the node lock: $seen") },
                 { assertTrue(seen.none { it.quilterLock }, "nothing resumed under the replicator's lock: $seen") },
-                { if (afterTheWrite) assertTrue(seen.none { it.insideWrite }, "served only after the write returned: $seen") },
+                { assertTrue(seen.none { it.insideWrite }, "resumed only after the write returned: $seen") },
             )
         }
     }
@@ -179,12 +209,15 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
     private fun Any.field(name: String): Any =
         javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
 
-    /** `Dispatchers.Main.immediate`'s shape over one thread: dispatch only when not already on it. */
-    private class ImmediateDispatcher : CoroutineDispatcher() {
+    /**
+     * `Dispatchers.Main.immediate`'s shape over one thread: dispatch only when not already on it, or,
+     * with [alwaysDispatch], every time, which is the sequential reference.
+     */
+    private class ImmediateDispatcher(private val alwaysDispatch: Boolean) : CoroutineDispatcher() {
         val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "immediate-main").apply { isDaemon = true } }
         private val thread: Thread = executor.submit(Callable { Thread.currentThread() }).get()
 
-        override fun isDispatchNeeded(context: CoroutineContext): Boolean = Thread.currentThread() !== thread
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = alwaysDispatch || Thread.currentThread() !== thread
         override fun dispatch(context: CoroutineContext, block: Runnable) = executor.execute(block)
 
         /** Run [block] as one task on the thread, after everything already queued there. */

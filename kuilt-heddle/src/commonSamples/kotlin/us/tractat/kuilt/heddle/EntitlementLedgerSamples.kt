@@ -162,3 +162,15 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
     if (id == null) taken?.let { cancel(it) }
     return id
 }
+
+/**
+ * Wait at most [patience] for holdings at [leaf]. The timeout bounds only the waiting, never the
+ * reservation, so a call that timed out holds nothing and a reservation it made is never dropped.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: Duration): ReservationId? =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L, timeout = patience)) {
+        is ReserveOutcome.Reserved -> outcome.id
+        // Nothing was taken, so there is nothing to cancel.
+        TimedReserveOutcome.TimedOut -> null
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> null
+    }
