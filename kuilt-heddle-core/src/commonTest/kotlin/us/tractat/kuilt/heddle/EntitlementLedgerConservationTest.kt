@@ -261,9 +261,12 @@ class EntitlementLedgerConservationTest {
          *
          * It was still declined at that point, because on that trajectory it read **1** across 80
          * runs, and a `>= 1` floor sitting at exactly 1 reds on any unrelated generator tweak.
-         * What made it takeable was raising the count it sits on rather than weakening the floor —
-         * see [anUnderAckedLeafFinalBreaksConservationByExactlyTheUnderAckedAmount], which now
-         * makes 1,200 runs against a biased under-ack shape and reads 22.
+         * What made it takeable was raising the count it sits on rather than weakening the floor:
+         * 1,200 runs against a biased under-ack shape read 22. That costs tens of seconds on
+         * Kotlin/Native, so since #2745 the floor runs opt-in in [UnderAckFrequencyProbe], and
+         * every build pins the case it counts by hand instead, in
+         * [anUnderAckWhosePhantomCreditIsSpentBreaksPerEdgeSafetyOnTheStrandsPrefix], which asserts
+         * this counter reads exactly 1.
          */
         var prefixSafety = 0
 
@@ -451,8 +454,7 @@ class EntitlementLedgerConservationTest {
             val base = victim.value.leafSpent
             // Biased toward `base` — the largest of three uniform draws, mean ≈ ¾`base` rather than
             // ½ — because a bigger lie leaves a bigger residue, and the residue is the only thing
-            // that can push `e1` past its cover (see the frequency floor in
-            // [anUnderAckedLeafFinalBreaksConservationByExactlyTheUnderAckedAmount]).
+            // that can push `e1` past its cover (see the frequency floor in [UnderAckFrequencyProbe]).
             //
             // **Deliberately not `delta = base`, which is stronger on reach and measured better on
             // it (8 vs 5 hits per 400 runs when it was tried).** Understating the whole charge sets
@@ -597,8 +599,8 @@ class EntitlementLedgerConservationTest {
                 // doing: [finalsFor] returns the honest finals whenever the strand charged nothing,
                 // which is most moves — 1,794 under-acks against 11,328 moves (16%) with the coin
                 // gone. The coin was a second filter on an already-selective one, and dropping it
-                // is what lifts the under-ack rate enough for the frequency floor below to have
-                // headroom.
+                // is what lifts the under-ack rate enough for the frequency floor in
+                // [UnderAckFrequencyProbe] to have headroom.
                 6 -> relocateOnce(ledger, allowUnderAck)
                 else -> relocateTwiceOntoOneEdge(ledger, allowUnderAck)
             }
@@ -686,8 +688,8 @@ class EntitlementLedgerConservationTest {
                 // vacuity this tolerance would otherwise hide — and the bound below is about
                 // *magnitude*, that when `e1` does break the breach is no larger than the lie that
                 // was fed. Converting either into the other would drop a property. The floor lives
-                // beside the run count it is derived from, in
-                // [anUnderAckedLeafFinalBreaksConservationByExactlyTheUnderAckedAmount].
+                // beside the run count it is derived from, in [UnderAckFrequencyProbe], which runs
+                // opt-in (#2745).
                 val stray = conflicts.filterNot {
                     it is LedgerConflict.PerEdgeSafety && (it.edge in strands || it.edge == e1) ||
                         it is LedgerConflict.ClosureViolation && it.edge in strands ||
@@ -697,12 +699,13 @@ class EntitlementLedgerConservationTest {
             },
             {
                 // The **magnitude** half of what the tolerance above rests on — its reachability
-                // half is the frequency floor in
-                // [anUnderAckedLeafFinalBreaksConservationByExactlyTheUnderAckedAmount], which is
-                // what stops this guard going quietly unentered. It used to be live on
+                // half is the frequency floor in [UnderAckFrequencyProbe]. It used to be live on
                 // Kotlin/Native and vacuous on the JVM, from one seed; since #2592 ordered the
-                // under-ack draw it is live on **every** target, and since #2673 raised the run
-                // count it is reached 22 times per 1,200 runs rather than once per 80.
+                // under-ack draw it is live on **every** target, and the probe reaches it 22 times
+                // in 1,200 runs. **The treatment arm's 80 runs never reach it** (`prefixSafety` 0),
+                // so in the default build the one thing that enters it is
+                // [anUnderAckWhosePhantomCreditIsSpentBreaksPerEdgeSafetyOnTheStrandsPrefix], which
+                // asserts the counter beside it reads 1 and so that this arm ran (#2745).
                 if (LedgerConflict.PerEdgeSafety(e1) in conflicts) {
                     val summary = checkNotNull(l.edge(e1)) { "the prefix edge must be known" }
                     val breach = summary.spent + summary.returned - summary.issued
@@ -758,7 +761,10 @@ class EntitlementLedgerConservationTest {
         repeat(80) { randomizedRunWithRelocation(rnd, minted = 1_000L, allowUnderAck = true, rig = rig) }
         assertAll(
             { assertEquals(80, rig.runs, "the arm did not make the runs its floors were measured at — $rig") },
-            { assertTrue(false, "TRACE $rig") },
+            // Measured 139 / 752 / 161 on JVM, macosArm64 and wasmJs alike: ~3× headroom, as above.
+            { assertTrue(rig.underAcks >= 50, "the under-ack rig fired too rarely — $rig") },
+            { assertTrue(rig.moved >= 250, "too few generations actually moved — $rig") },
+            { assertTrue(rig.accumulated >= 50, "the §12.3 accumulation arm fired too rarely — $rig") },
         )
     }
 
