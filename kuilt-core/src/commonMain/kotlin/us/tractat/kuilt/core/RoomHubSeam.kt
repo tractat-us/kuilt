@@ -70,6 +70,32 @@ internal fun interface OutboundSender {
  * See [principals]. Attested → attested replacement is unaffected, and so is a deployment that
  * attests nothing at all.
  *
+ * ## What an attested principal does and does not promise
+ *
+ * **A hub trusts its authenticator's mapping of a peer id to a link, and nothing more** (#3790). A
+ * peer id is self-asserted and public, and the hub maps it to whichever attested link last announced
+ * it. So a link authenticated as one principal can take over an id a link authenticated as another
+ * principal holds: it announces the id and sends one frame. From then on [peers] reads the same,
+ * [attestedPrincipals] names the newcomer's principal, and [sendTo] for that id reaches the
+ * newcomer's link, a room's `Welcome` included.
+ *
+ * So read [attestedPrincipals] as *who the link this id reaches now was authenticated as*. It does
+ * not say the id belongs to that principal. Nor does it say who sent a frame you read from
+ * [incoming]: the roster moves when [deliver] takes a frame, and you read that frame later, off a
+ * spool, so a roster read made as you read a frame can already describe a link that announced the
+ * id after that frame was sent.
+ *
+ * The room layer narrows this and cannot close it. `SeamRoom` captures an id's principal when it
+ * takes a joiner's Hello and ends the exchange if the id's principal later changes (#3773). It cannot
+ * see a takeover that landed before it took the Hello. Ada's Hello is spooled, Mallory's link takes
+ * the id, and the room captures Mallory's principal beside Ada's Hello. If Mallory's link sends again
+ * after Ada's next frame, every later check agrees with that capture, and the request a host's
+ * policy sees carries Ada's proven key beside Mallory's principal.
+ *
+ * Two changes close it: peer ids bound to a device key (#3781), so a link can announce only an id its
+ * key proves, and a hub that stamps each delivered frame with the principal of the link that
+ * delivered it (#3808), so a reader gets a frame's own principal rather than a roster read.
+ *
  * ## Thread safety
  *
  * All mutable state ([registered] and the [attestedPrincipals] roster) is guarded by a reentrant
@@ -199,7 +225,8 @@ public class RoomHubSeam internal constructor(
      * `null` principal leaves a first-time peer unattested (absent from the roster).
      *
      * A reconnect (same [connPeerId], fresh [sender]) re-registers and an attested one refreshes the
-     * entry — **unless** the id is already attested and this link is not, which is refused outright
+     * entry, whichever principal it is attested as: a different principal takes the id over, as the
+     * class KDoc says (#3790) — **unless** the id is already attested and this link is not, which is refused outright
      * and structurally, exactly as an authorizer rejection is (#2357; see [principals] and the guard
      * in the registration block). A deployment that attests nothing never meets that guard.
      *
