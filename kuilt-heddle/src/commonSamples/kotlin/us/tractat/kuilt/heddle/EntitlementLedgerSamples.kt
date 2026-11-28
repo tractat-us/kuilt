@@ -1,8 +1,10 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -144,3 +146,19 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
         // The node's scope was cancelled, so nothing would ever wake the wait.
         AwaitReserveOutcome.NodeClosed -> "node closed"
     }
+
+/**
+ * Wait at most [patience] for holdings at [leaf], and leave nothing earmarked when the wait runs out.
+ * A timeout can fire after [HeddleNode.awaitReserve] has returned and before the block does, and
+ * `withTimeoutOrNull` then drops the reservation the wait took. So the id is kept outside the block,
+ * and handed back when the timeout won.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience: Duration): ReservationId? {
+    var taken: ReservationId? = null
+    val id = withTimeoutOrNull(patience) {
+        (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+    }
+    // The timeout won after the wait took an earmark: hand it back, or it stays earmarked for good.
+    if (id == null) taken?.let { cancel(it) }
+    return id
+}

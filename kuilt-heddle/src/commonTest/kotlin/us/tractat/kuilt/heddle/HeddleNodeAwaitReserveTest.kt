@@ -22,7 +22,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /**
@@ -275,6 +278,66 @@ class HeddleNodeAwaitReserveTest {
             { assertFalse(completedAtTheGrant, "the rig: the waiter had not run") },
             { assertEquals(1, c.node.handedBackForTest, "the earmark was handed back") },
             { assertFalse(ran, "the waiter never got past awaitReserve") },
+            { assertEquals(0L, c.node.earmarked(g1), "nothing stays earmarked") },
+        )
+    }
+
+    // ── a wait with a deadline: sampleAwaitReserveWithin ─────────────────────────
+    //
+    // The sample's own hand-back covers a timeout that fires after `awaitReserve` returned and before
+    // the block did. A single-threaded dispatcher cannot open that window, since nothing suspends
+    // between the two, so these arms pin the two windows it can: a timeout while queued, and one
+    // that lands between the grant's resume and the waiter running.
+
+    @Test
+    fun aDeadlineMetKeepsTheReservation() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val waiter = async { c.node.sampleAwaitReserveWithin(g1, patience = 1_000.milliseconds) }
+        runCurrent()
+        c.fundG1(50L)
+        assertAll(
+            { assertTrue(waiter.isCompleted, "the delegation came in time") },
+            { assertNotNull(waiter.getCompleted()) },
+            { assertEquals(10L, c.node.earmarked(g1), "the caller holds its earmark") },
+        )
+    }
+
+    @Test
+    fun aDeadlinePassedWhileQueuedLeavesNothingEarmarked() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val waiter = async { c.node.sampleAwaitReserveWithin(g1, patience = 100.milliseconds) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: g1 holds nothing, so the waiter queues")
+        c.pump()
+        c.fundG1(50L)
+        assertAll(
+            { assertNull(waiter.getCompleted(), "the deadline passed") },
+            { assertEquals(0, c.node.waitersForTest, "the waiter left its queue") },
+            { assertEquals(0L, c.node.earmarked(g1), "nothing stays earmarked, though g1 was funded after") },
+        )
+    }
+
+    /**
+     * The grant and the deadline land at one instant, the deadline's timer queued first, so the
+     * waiter is resumed with its reservation and cancelled before it runs.
+     */
+    @Test
+    fun aDeadlineThatLandsWithTheGrantLeavesNothingEarmarked() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val waiter = async { c.node.sampleAwaitReserveWithin(g1, patience = 100.milliseconds) }
+        runCurrent()
+        advanceTimeBy(100L)
+        val pendingAtTheDeadline = !waiter.isCompleted
+        c.node.cancel(hold)
+        val earmarkedAtTheGrant = c.node.earmarked(g1)
+        runCurrent()
+        assertAll(
+            { assertTrue(pendingAtTheDeadline, "the rig: the deadline had not fired yet") },
+            { assertEquals(10L, earmarkedAtTheGrant, "the rig: the cancel granted the waiter its earmark") },
+            { assertNull(waiter.getCompleted(), "the deadline won") },
+            { assertEquals(1, c.node.handedBackForTest, "the rig: the grant was handed back") },
             { assertEquals(0L, c.node.earmarked(g1), "nothing stays earmarked") },
         )
     }
