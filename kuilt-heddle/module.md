@@ -86,8 +86,9 @@ What a node does for you:
 - **Lets work wait its turn.** `withReservation(leaf, maximumCost) { id -> … }` is `reserve` that
   waits instead of answering "no holdings": once this peer's own scheduling, a merge, or a
   finished reservation at that leaf frees enough, it runs the block with the reservation, and
-  settles it when the block ends. The block completes it at what the work cost; one left open,
-  because the block returned, threw or was cancelled, is cancelled for it. Waiters at one leaf are
+  settles it when the block ends. The block completes it at what the work cost, or cancels it
+  if the work never ran; one left open, because the block returned, threw or was cancelled, is
+  charged its whole `maximumCost`, so failing never makes work free. Waiters at one leaf are
   served first come, first served, so a small late request never slips past a big early one. It
   answers at once, without running the block, when the leaf cannot be reserved against on this
   peer's view of the tree (`AwaitReserveOutcome.Unreservable`) or the node has shut down or lost

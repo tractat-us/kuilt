@@ -1789,7 +1789,7 @@ the id to the caller instead.
 ```kotlin
 internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
     when (val result = withReservation(leaf, maximumCost = 10L) { id -> complete(id, actualCost = 7L); "ran" }) {
-        // The block ran and settled its reservation, so the hand-back at its end does nothing.
+        // The block ran and settled its reservation, so the charge at its end does nothing.
         is ReservationResult.Ran -> result.value
         // Nothing was reserved, so there is nothing to settle.
         is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${result.leaf.value}: ${result.reason}"
@@ -1798,10 +1798,12 @@ internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
 ```
 
 - **The node holds the id, so nothing around the call can drop it.** The block completes the
-  reservation with what the work cost, or cancels it. One still open when the block ends, by
-  returning, throwing or being cancelled, is cancelled for it, charging nothing. Settling twice is a
-  no-op, so a block that completed its own is not settled again. A cancel charges nothing for work
-  that ran, and its siblings pay for that, so a block that ran work completes it.
+  reservation with what the work cost, or cancels it when the work never ran. One still open when
+  the block ends, by returning, throwing or being cancelled, is completed for it at the whole
+  `maximumCost`, as `FairSharePool.withSlot` charges a slot whose work failed: failing never makes
+  work free. Settling twice is a no-op, so a block that settled its own, at any cost or by a cancel,
+  is charged only that. The last charge never suspends, so it runs from a cancelled caller too; on a
+  node whose seam has torn it throws `IllegalStateException`, which replaces the block's own.
 - **It waits, then reserves.** A caller queues and suspends. When something may have freed
   holdings it wakes, yields, and makes the reservation itself, through the same code `reserve`
   runs; if it still falls short it waits again. Nothing reserves on a waiter's behalf, so a
