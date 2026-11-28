@@ -619,6 +619,16 @@ class HeddleNodeAwaitReserveTest {
         seen.assertThrewNamingTheDispatcher(c)
     }
 
+    /** A complete that charges writes the ledger too, inside its own lock, and wakes the waiter from there. */
+    @Test
+    fun aWaiterResumedInsideAChargingCompleteThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val seen = resumedInside(c) { c.node.complete(hold, actualCost = 30L) }
+        seen.assertThrewNamingTheDispatcher(c)
+    }
+
     private class Resumed(val outcome: AwaitReserveOutcome?, val failure: Throwable?) {
         fun assertThrewNamingTheDispatcher(c: StaticCluster) = assertAll(
             { assertEquals(null, outcome, "the waiter took no answer from inside the write") },
