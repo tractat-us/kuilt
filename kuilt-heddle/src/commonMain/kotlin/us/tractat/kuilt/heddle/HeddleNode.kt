@@ -762,6 +762,8 @@ public class HeddleNode internal constructor(
                 }
             }
         } catch (failure: Exception) { // ALLOW-ise: nothing inside the try suspends
+            // Logged as well as handed over: a waiter cancelled before it takes the failure drops it.
+            logger.error(failure) { "heddle: serving the awaitReserve waiters at ${leaf.value} failed: $failure" }
             queue.forEach { out += Resumption.Fail(it, failure) }
             queue.clear()
         }
