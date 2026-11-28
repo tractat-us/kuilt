@@ -91,6 +91,72 @@ public final class us/tractat/kuilt/identity/DeviceProof$Companion {
 	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/DeviceProofGate {
+	public fun <init> (Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/RevocationList;Ljava/util/Set;Lus/tractat/kuilt/identity/ProofNonces;Ljava/lang/String;)V
+	public fun toString ()Ljava/lang/String;
+	public final fun verify ([BLus/tractat/kuilt/identity/Grant;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/DeviceProofVerdict {
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$BadSignature : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$BadSignature;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$ExpiredNonce : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$ExpiredNonce;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$Malformed : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$Malformed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$Overloaded : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$Overloaded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$Proven : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPass ()Lus/tractat/kuilt/identity/GrantVerdict;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$Replayed : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$Replayed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$UnknownNonce : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$UnknownNonce;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofVerdict$WrongAudience : us/tractat/kuilt/identity/DeviceProofVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DeviceProofVerdict$WrongAudience;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/DidKey {
 	public static final field Companion Lus/tractat/kuilt/identity/DidKey$Companion;
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/identity/DidKey;
