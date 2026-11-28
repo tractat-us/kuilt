@@ -297,6 +297,56 @@ cannot fish for another host's pass. Pass the URL the loom dials: a proof for an
 is refused, which fails closed. The server's half, checking the proof and spending its nonce once,
 is built on `DeviceProof` and `ProofNonces` in `:kuilt-identity`.
 
+## A hub id only its own key can claim
+
+**Intent:** your hub knows which device key each link proved, and you are about to write a
+`LinkAdmission` that compares the principal with the id the link announced, a prefix check on a
+string, or a map from key to the ids it may use. Or a link signed in as one device announced
+another device's id and took its traffic.
+
+**Primitive:** `KeyedPeerId` and `LinkAdmission.keyed()` (`:kuilt-websocket`, every target). A keyed
+id is `<did:key>/<label>`: the device's key, then a label of its own choosing, one per tab.
+`LinkAdmission.keyed()` admits a link only when its principal is a key, `Principal(key.value)`, and
+the id it announced is a `KeyedPeerId` under that same key.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/KeyedPeerIdSamples.kt#sampleKeyedPeerId -->
+```kotlin
+internal suspend fun sampleKeyedPeerId() {
+    // A device names each of its tabs under its own key, one label per tab.
+    val device = DeviceKey.generate()
+    val tab = KeyedPeerId(device.id, "tab-1")
+    check(tab.peerId.value == "${device.id.value}/tab-1")
+
+    // The hub reads the key back out of the id the link announced.
+    check(KeyedPeerId.parse(tab.peerId) == tab)
+
+    // A keyed hub admits a link only when the key its link proved is the key the id sits under.
+    // Pass it as the `admission` of `hubMesh` or `hostedOverlay`.
+    val admission = LinkAdmission.keyed()
+    val proven = Principal(device.id.value)
+    check(admission.admit(proven, tab.peerId))
+    check(admission.admit(proven, KeyedPeerId(device.id, "tab-2").peerId)) // a second tab joins too
+
+    val anotherKey = Principal(DeviceKey.generate().id.value)
+    check(!admission.admit(anotherKey, tab.peerId)) // another key cannot take this device's id
+    check(!admission.admit(null, tab.peerId)) // nor can a link that proved no key
+    check(!admission.admit(proven, PeerId("tab-1"))) // and an id under no key is refused
+}
+```
+
+The check runs where every `LinkAdmission` runs: after the `MeshHello`, before the mesh's
+duplicate-link tiebreak. So a link under another key is closed before it can win that tiebreak and
+displace the live link. Under `LinkAdmission.AcceptAll` it would, by sending a nonce that sorts first.
+
+A label is never empty and never contains `/`, and the constructor refuses one that does, so an id
+splits back into its key and label one way only. `KeyedPeerId.parse` reads the key with
+`DidKey.parse`, so it checks the point is on the curve too, and `parseOrNull` answers `null` for an
+id that is not keyed.
+
+Keyed ids are for hub links. A room's peer ids stay self-chosen. The principal must be the key a
+link proved when it was accepted, not one the link asserts: on a hub with no such proof, every
+principal is `null` and `keyed()` refuses every link.
+
 ## Sending to yourself
 
 **Intent:** loop a frame back to your own peer — replay your own move locally, feed your own replicator, treat "everyone" uniformly by iterating `peers` and sending to each.
