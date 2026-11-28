@@ -1168,11 +1168,14 @@ public class HeddleNode internal constructor(
 
         /**
          * Whether this thread is inside a write to the ledger: one of the node's own, which holds
-         * [lock] throughout, or the replicator's merge of a peer's delta or state, which holds the
-         * replicator's lock and none of the node's (#3820). Under [lock]; the replicator's lock is
-         * taken after it, the order every node write takes the two in.
+         * [lock] throughout, or inside the replicator's lock, which a merge of a peer's delta or
+         * state holds and the node's lock does not (#3820). A merge's waiter can run outside the
+         * merge's own write and still inside that lock, when the resume that ran it was queued
+         * behind an earlier section of the replicator's on the same stack, so the lock is the
+         * question, not the write. Under [lock]; the replicator's lock is taken after it, the order
+         * every node write takes the two in.
          */
-        fun isWritingOnThisThread(): Boolean = writing || quilter.isWritingStateOnThisThread()
+        fun isWritingOnThisThread(): Boolean = writing || quilter.isLockHeldByThisThread()
 
         fun mutate(patch: Patch<EntitlementLedger>): Unit = writing { quilter.mutate { patch } }
 

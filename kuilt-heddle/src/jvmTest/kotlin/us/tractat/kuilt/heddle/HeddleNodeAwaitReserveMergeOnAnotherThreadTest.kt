@@ -85,7 +85,7 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
             val a = HeddleNode(scope, seamA, idA, funded, clock, config(seed = 1), epoch = 1L)
             val b = HeddleNode(scope, seamB, idB, funded, clock, config(seed = 2), epoch = 0L)
-            val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock") as ReentrantLock
+            val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
             // On every merge's stack, under A's replicator lock: hold the merge open, then note whether
             // another thread queued on the lock meanwhile.

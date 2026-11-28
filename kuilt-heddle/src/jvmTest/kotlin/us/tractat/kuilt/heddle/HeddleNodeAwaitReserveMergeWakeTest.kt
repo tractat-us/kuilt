@@ -127,7 +127,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             a = HeddleNode(scope, gateA, idA, minted, clock, configA, epoch = 1L)
             HeddleNode(scope, seamB, idB, delegated, clock, configB, epoch = 0L)
             nodeLock = a.field("lock") as ReentrantLock
-            quilterLock = a.field("ledgerReplicator").field("quilter").field("lock") as ReentrantLock
+            quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             a.beforeLedgerWakeForTest = { wakes += look("ledger wake") }
         }
 

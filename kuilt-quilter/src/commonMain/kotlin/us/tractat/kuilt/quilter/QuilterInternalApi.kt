@@ -4,10 +4,10 @@ package us.tractat.kuilt.quilter
  * Marks what a [Quilter] tells kuilt's own modules about its internals, and nothing else. **It
  * carries no stability promise for consumers.**
  *
- * `:kuilt-heddle` keeps its ledger in a [Quilter] and has to know when its own code is running on
- * the stack of one of that replicator's writes ([Quilter.isWritingStateOnThisThread]). Kotlin's
- * `internal` cannot cross a module boundary, so that declaration is `public` in the binary and
- * gated here instead.
+ * `:kuilt-heddle` keeps its ledger in a [Quilter] and has to know when its own code is running
+ * inside that replicator's lock, as it is when a merge from a peer resumed it inline
+ * ([Quilter.isLockHeldByThisThread]). Kotlin's `internal` cannot cross a module boundary, so that
+ * declaration is `public` in the binary and gated here instead.
  *
  * An annotated declaration may change shape or disappear in any release, patch releases included.
  * Opting in from outside kuilt means depending on that.
