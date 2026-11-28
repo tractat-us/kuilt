@@ -186,6 +186,24 @@ class HeddleNodeWithReservationTest {
     }
 
     @Test
+    fun theTimedSampleRunsWhenHoldingsComeInTimeAndOtherwiseRunsNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val late = async { c.node.sampleWithReservationFor(g1, patience = 100.milliseconds) }
+        runCurrent()
+        advanceTimeBy(150L)
+        runCurrent()
+        val inTime = async { c.node.sampleWithReservationFor(g1, patience = 1_000.milliseconds) }
+        runCurrent()
+        c.fundG1(50L)
+        assertAll(
+            { assertEquals("timed out", late.getCompleted()) },
+            { assertEquals("ran", inTime.getCompleted()) },
+            { assertEquals(7L, c.spentAtE1(), "only the call served in time charged") },
+            { assertEquals(0L, c.node.earmarked(g1)) },
+        )
+    }
+
+    @Test
     fun aLeafThatCannotBeReservedAgainstOrAClosedNodeNeverRunsTheBlock() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val nodeScope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
         val c = onePeer(nodeScope)
