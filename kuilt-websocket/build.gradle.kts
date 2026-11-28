@@ -31,6 +31,9 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API returns Loom/Seam — expose the contract transitively
+            // `DeviceProofDialer` takes a `DeviceKeyStore` and a `DidKey` in its public constructor
+            // (#3778), and `KtorRoomHost` a `DeviceKeyStore` (#3208).
+            api(project(":kuilt-identity"))
             implementation(project(":kuilt-session"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.cbor)
@@ -43,6 +46,10 @@ kotlin {
         // too — kuilt-test supplies assertAll for the multi-assert cases.
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
+            // `DeviceProofDialerTest` signs on the fake key scheme, so it stays on virtual time on
+            // every target, wasmJs included.
+            implementation(project(":kuilt-identity-test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
 
         // jvmAndAndroidMain: Ktor server core ships only for JVM/Android targets —
@@ -52,8 +59,6 @@ kotlin {
         val jvmAndAndroidMain by creating {
             dependsOn(commonMain.get())
             dependencies {
-                // `KtorRoomHost` takes a `DeviceKeyStore` in its public constructor (#3208).
-                api(project(":kuilt-identity"))
                 implementation(libs.ktor.serverCore)
                 implementation(libs.ktor.serverWebsockets)
                 // Shared by JVM and Android: the wss:// dev-cert helpers (tls/) use the OkHttp

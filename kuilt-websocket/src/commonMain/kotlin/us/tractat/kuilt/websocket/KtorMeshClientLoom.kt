@@ -1,6 +1,7 @@
 package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.header
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -11,6 +12,7 @@ import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -45,6 +47,10 @@ import kotlin.random.Random
  * learner identity from the admitted [PeerId]. The default mints a fresh random identity per loom
  * instance.
  *
+ * **Per-dial credentials:** [weft] is invoked fresh inside every [weave] call, the first dial and
+ * every redial, exactly as on [KtorClientLoom]. A [DeviceProofDialer] is the weft that proves this
+ * device's key to the hub on every upgrade: `weft = { dialer.dialContext(url) }`.
+ *
  * **Cancelling a dial:** on the **CIO** or **Darwin** engine, a [weave] cancelled before it returns
  * leaves no socket behind, whatever the handshake had reached: [ownedWebSocketSession] covers the
  * upgrade, and the mesh covers its preamble. The **OkHttp** engine does not abort a dial the far end
@@ -65,6 +71,9 @@ import kotlin.random.Random
  *   tests pass a seeded [Random] so the dedup tiebreak is deterministic.
  * @param policy Delivery policy for the spoke seam's inbound spool. Defaults to
  *   [DeliveryPolicy.Reliable].
+ * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
+ *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.
+ *   Defaults to an empty context. Appended **last**, so no positional caller is re-bound.
  *
  * @see KtorClientLoom the 2-peer relay client (pairs with [KtorServerLoom]/[KtorRoomHost]).
  * @see us.tractat.kuilt.core.MuxServerLoom the hub this spoke joins.
@@ -77,6 +86,7 @@ public class KtorMeshClientLoom(
     public val selfPeerId: PeerId = freshPeerId(),
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
 ) : Loom {
     override fun capability(): TransportCapability =
         TransportCapability(
@@ -105,8 +115,12 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                val urlWithPeer = appendPeerQuery(advertisement.url, selfPeerId)
-                val wsSession = httpClient.ownedWebSocketSession(urlWithPeer)
+                val dialContext = weft()
+                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfPeerId)
+                val wsSession =
+                    httpClient.ownedWebSocketSession(urlWithPeer) {
+                        dialContext.headers.forEach { (key, value) -> header(key, value) }
+                    }
                 peerMesh(
                     selfId = selfPeerId,
                     connections = listOf(WebSocketConnection(wsSession)),
@@ -116,12 +130,4 @@ public class KtorMeshClientLoom(
                 )
             }
         }
-
-    private fun appendPeerQuery(
-        url: String,
-        peerId: PeerId,
-    ): String {
-        val separator = if ('?' in url) '&' else '?'
-        return "$url${separator}${PEER_QUERY_PARAM}=${peerId.value}"
-    }
 }

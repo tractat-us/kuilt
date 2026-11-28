@@ -2,7 +2,6 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
-import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -116,13 +115,7 @@ public class KtorClientLoom(
                     "KtorClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
                 val dialContext = weft()
-                // PEER_QUERY_PARAM is set last so it always wins if dialContext.queryParams
-                // happens to contain a "peer" key — the fabric identity contract (#544) is not
-                // something a credential weft should be able to silently override.
-                val queryParams = linkedMapOf<String, String>()
-                queryParams.putAll(dialContext.queryParams)
-                queryParams[PEER_QUERY_PARAM] = selfPeerId.value
-                val urlWithPeer = appendQueryParams(advertisement.url, queryParams)
+                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfPeerId)
                 val wsSession =
                     httpClient.ownedWebSocketSession(urlWithPeer) {
                         dialContext.headers.forEach { (key, value) -> header(key, value) }
@@ -138,17 +131,4 @@ public class KtorClientLoom(
                 )
             }
         }
-
-    private fun appendQueryParams(
-        url: String,
-        params: Map<String, String>,
-    ): String {
-        if (params.isEmpty()) return url
-        val separator = if ('?' in url) "&" else "?"
-        val encoded =
-            params.entries.joinToString("&") { (key, value) ->
-                "${key.encodeURLParameter()}=${value.encodeURLParameter()}"
-            }
-        return "$url$separator$encoded"
-    }
 }
