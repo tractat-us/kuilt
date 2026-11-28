@@ -14,6 +14,9 @@ import kotlin.test.assertTrue
 class KeyedPeerIdTest {
 
     @Test
+    fun keyedPeerIdSampleRuns() = runTest { sampleKeyedPeerId() }
+
+    @Test
     fun formatsAsKeySlashLabelAndParsesBack() = runTest {
         val key = DidKey.parse(KEY_A)
         val id = KeyedPeerId(key, "tab-1")

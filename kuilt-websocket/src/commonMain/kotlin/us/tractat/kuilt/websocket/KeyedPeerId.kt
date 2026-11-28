@@ -84,6 +84,8 @@ public class KeyedPeerId(
  * unattested link is refused, and so is a link announcing an id that is not keyed at all.
  *
  * It binds ids to keys on a hub's links only. A room's peer ids stay self-chosen.
+ *
+ * @sample us.tractat.kuilt.websocket.sampleKeyedPeerId
  */
 public fun LinkAdmission.Companion.keyed(): LinkAdmission = KeyedLinkAdmission
 
