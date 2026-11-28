@@ -318,6 +318,9 @@ public class GovernedHeddleNode internal constructor(
         return node.settling(id, maximumCost, block)
     }
 
+    /** How many callers wait in [awaitReserve] on this node: a test's witness. */
+    internal val waitersForTest: Int get() = node.waitersForTest
+
     /** The write gate as a waiter's try reads it: shut for good, waiting for this run's enroll, or open. */
     private fun readGate(): GateReading = when (val reason = control.writeGateClosedBecause) {
         null -> GateReading.Open
