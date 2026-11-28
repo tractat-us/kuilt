@@ -46,11 +46,15 @@ internal object StatementCodec {
         null
     }
 
-    /** A time in a layout is its epoch milliseconds as [TIME_SIZE] big-endian bytes. */
-    fun time(epochMillis: Long): ByteArray =
-        ByteArray(TIME_SIZE) { (epochMillis ushr (Byte.SIZE_BITS * (TIME_SIZE - 1 - it))).toByte() }
+    /**
+     * A time in a layout is a count of milliseconds as [TIME_SIZE] big-endian bytes. A [Grant]'s
+     * are epoch milliseconds; a [ProofNonces] nonce's is milliseconds on the issuing instance's
+     * own time source, which no other reader can interpret.
+     */
+    fun time(millis: Long): ByteArray =
+        ByteArray(TIME_SIZE) { (millis ushr (Byte.SIZE_BITS * (TIME_SIZE - 1 - it))).toByte() }
 
-    /** The epoch milliseconds [bytes] holds, or `null` when [bytes] is not [TIME_SIZE] bytes. */
+    /** The milliseconds [bytes] holds, as [time] wrote them, or `null` when [bytes] is not [TIME_SIZE] bytes. */
     fun timeOrNull(bytes: ByteArray): Long? {
         if (bytes.size != TIME_SIZE) return null
         return bytes.fold(0L) { acc, byte -> (acc shl Byte.SIZE_BITS) or (byte.toLong() and 0xFF) }
