@@ -218,7 +218,7 @@ class HeddleRosterTest {
         // stands in for the slice-3 `Quiesce` — this slice ships the quantifier, not the fence.)
         val plane = soloPlane(backgroundScope, RecordingSink())
         assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(a)))
-        val barrier = plane.submit(ControlCommand.Mint(root, a, 1L))
+        val gateMoved = {}, barrier = plane.submit(ControlCommand.Mint(root, a, 1L))
         assertIs<ControlOutcome.Applied>(barrier)
         assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(b)))
 
@@ -363,7 +363,7 @@ class HeddleRosterTest {
         membership: ControlMembershipSink = NO_REMONITOR,
     ) = HeddleControlPlane(
         raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader),
-        self = ReplicaId("solo"), scope = scope, sink = sink, membership = membership, barrier = NO_BARRIER,
+        self = ReplicaId("solo"), scope = scope, sink = sink, membership = membership, gateMoved = {}, barrier = NO_BARRIER,
         initial = EntitlementLedger.ZERO, incarnation = "boot-roster",
     )
 

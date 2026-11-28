@@ -139,6 +139,7 @@ public fun CoroutineScope.heddleGoverned(
         sink = node.asControlSink(),
         membership = node.asMembershipSink(),
         barrier = node.asBarrierSink(),
+        gateMoved = node::gateMoved,
         initial = initialLedger,
         incarnation = incarnation,
     )
@@ -246,6 +247,83 @@ public class GovernedHeddleNode internal constructor(
             null -> node.reserve(leaf, maximumCost)
             else -> GateClosed(self, reason)
         }
+
+    /**
+     * Suspend until this peer can earmark [maximumCost] at leaf [leaf], as [HeddleNode.awaitReserve]
+     * does, with the write gate as one more thing to wait for. It is the timed form with no bound, and
+     * never answers [TimedReserveOutcome.TimedOut].
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): GovernedAwaitReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, Duration.INFINITE)) {
+            is GovernedAwaitReserveOutcome -> outcome
+            TimedReserveOutcome.TimedOut -> error("an unbounded awaitReserve timed out")
+        }
+
+    /**
+     * [HeddleNode.awaitReserve], waiting at most [timeout], on a node with a write gate.
+     *
+     * **Waiting for enrollment is waiting.** A call that arrives before this run's own [enroll]`(self)`
+     * has applied queues at [leaf], as one that finds the leaf short does, and tries again when the
+     * enroll applies, within [timeout]. A gate closed for any other reason, a [depart] or a control
+     * entry this peer cannot read, answers [GateClosed] at once, and every waiter queued when it
+     * closes is answered it too, so no waiter is granted a slot after the departure that promised
+     * none. The gate is read on every try, under the node's lock, beside the holdings it gates.
+     *
+     * Everything else is the static node's: one first-come queue per leaf, [timeout] bounding only the
+     * wait, and the id to [complete] or [cancel] exactly once. Prefer [withReservation].
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): GovernedTimedReserveOutcome =
+        node.awaitReserve(leaf, maximumCost, timeout, ::readGate)
+
+    /**
+     * Run [block] with a reservation of [maximumCost] at [leaf], waiting for it as [awaitReserve]
+     * does, and settle it when [block] ends: [ReservationResult.Ran] with what [block] returned, or,
+     * without running it, what [awaitReserve] answers instead. It is the timed form with no bound.
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        block: suspend (ReservationId) -> T,
+    ): GovernedReservationResult<T> =
+        when (val result = withReservation(leaf, maximumCost, Duration.INFINITE, block)) {
+            is GovernedReservationResult -> result
+            TimedReserveOutcome.TimedOut -> error("an unbounded withReservation timed out")
+        }
+
+    /**
+     * [HeddleNode.withReservation] on a node with a write gate: waits at most [timeout] as
+     * [awaitReserve] does, then runs [block] with the id and settles it once [block] ends, as the static
+     * node's does: an id [block] left unsettled, on return, throw or cancellation, is charged
+     * [maximumCost]. A gate that closes while [block] runs does not cut it short: the reservation was
+     * taken while the gate was open.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        block: suspend (ReservationId) -> T,
+    ): GovernedTimedReservationResult<T> {
+        // No suspension between the wait returning and the `try`, so a cancel cannot land between them.
+        val id = when (val outcome = awaitReserve(leaf, maximumCost, timeout)) {
+            is ReserveOutcome.Reserved -> outcome.id
+            TimedReserveOutcome.TimedOut -> return TimedReserveOutcome.TimedOut
+            is AwaitReserveOutcome.Unreservable -> return outcome
+            AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
+            is GateClosed -> return outcome
+        }
+        return node.settling(id, maximumCost, block)
+    }
+
+    /** The write gate as a waiter's try reads it: shut for good, waiting for this run's enroll, or open. */
+    private fun readGate(): GateReading = when (val reason = control.writeGateClosedBecause) {
+        null -> GateReading.Open
+        GateClosed.Reason.AwaitingEnrollment -> GateReading.NotYet
+        GateClosed.Reason.Departed, is GateClosed.Reason.UnreadableControlEntry -> GateReading.Shut(GateClosed(self, reason))
+    }
 
     /** Complete reservation [id], charging [actualCost] ([HeddleNode.complete]). */
     override fun complete(id: ReservationId, actualCost: Long): Unit = node.complete(id, actualCost)
@@ -565,4 +643,17 @@ public class GovernedHeddleNode internal constructor(
      * holdings remains **specified, not shipped** in v1 (part of #1602). The advisory-retire strand is a
      * distinct, log-serialized recovery: see [reconcile].     */
     public val revocation: RevocationSeam get() = control.revocation
+}
+
+/** A governed node's write gate as [HeddleNode]'s wait reads it on every try. */
+internal sealed interface GateReading {
+
+    /** The gate is open: try as the static node does. */
+    data object Open : GateReading
+
+    /** This run's own enroll has not applied yet: wait, as a short leaf does, and retry when it does. */
+    data object NotYet : GateReading
+
+    /** Closed by a departure or an unreadable entry: answer [answer], at once and to every waiter. */
+    class Shut(val answer: GateClosed) : GateReading
 }

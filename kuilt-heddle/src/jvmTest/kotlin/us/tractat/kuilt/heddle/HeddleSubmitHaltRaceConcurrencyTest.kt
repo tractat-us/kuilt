@@ -64,7 +64,7 @@ class HeddleSubmitHaltRaceConcurrencyTest {
                 scope = scope,
                 sink = ControlLedgerSink { },
                 membership = ControlMembershipSink { },
-                barrier = ControlBarrierSink { SlotFinals.ZERO },
+                gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
                 initial = EntitlementLedger.ZERO,
                 incarnation = "probe",
             )

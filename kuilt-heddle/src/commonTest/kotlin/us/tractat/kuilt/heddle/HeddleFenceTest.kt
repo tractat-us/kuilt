@@ -618,7 +618,7 @@ class HeddleFenceTest {
         val plane = HeddleControlPlane(
             raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader),
             self = self, scope = backgroundScope, sink = sink, membership = ControlMembershipSink { },
-            barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, self) },
+            gateMoved = {}, barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, self) },
             initial = EntitlementLedger.bootstrap(root, emptyMap(), nonce = "cross-parent-genesis"),
             incarnation = "cross-parent",
         )
@@ -705,7 +705,7 @@ class HeddleFenceTest {
          */
         fun peerPlane(replica: ReplicaId): HeddleControlPlane = HeddleControlPlane(
             raft = raft, self = replica, scope = scope, sink = ControlLedgerSink { },
-            membership = ControlMembershipSink { }, barrier = ControlBarrierSink { SlotFinals.ZERO },
+            membership = ControlMembershipSink { }, gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
             initial = initial, incarnation = "peer-${replica.value}",
         )
 
@@ -743,7 +743,7 @@ class HeddleFenceTest {
         )
         val plane = HeddleControlPlane(
             raft = fake, self = self, scope = backgroundScope, sink = node.asControlSink(),
-            membership = node.asMembershipSink(), barrier = node.asBarrierSink(),
+            membership = node.asMembershipSink(), gateMoved = {}, barrier = node.asBarrierSink(),
             initial = initial, incarnation = "fence-boot",
         )
         return Fixture(self, node, plane, fake, initial, backgroundScope, root, g, e1, e3)

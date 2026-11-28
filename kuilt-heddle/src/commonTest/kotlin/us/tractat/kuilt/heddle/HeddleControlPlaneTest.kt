@@ -70,7 +70,7 @@ class HeddleControlPlaneTest {
         val sink = RecordingSink()
         val plane = HeddleControlPlane(
             raft = fake, self = ReplicaId("solo"), scope = backgroundScope,
-            sink = sink, membership = NO_REMONITOR, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-1",
+            sink = sink, membership = NO_REMONITOR, gateMoved = {}, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-1",
         )
         val c = GroupId("c")
         val eA = AttachmentId("eA")
@@ -690,7 +690,7 @@ class HeddleControlPlaneTest {
         val p3 = ReplicaId("p3")
         val plane = HeddleControlPlane(
             raft = fake, self = p3, scope = backgroundScope, sink = sink, membership = NO_REMONITOR,
-            barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, p3) },
+            gateMoved = {}, barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, p3) },
             initial = EntitlementLedger.ZERO, incarnation = "boot-reloc-gate",
         )
         val child = GroupId("g")
@@ -752,7 +752,7 @@ class HeddleControlPlaneTest {
         val sink = RecordingSink()
         val plane = HeddleControlPlane(
             raft = fake, self = solo, scope = backgroundScope, sink = sink, membership = NO_REMONITOR,
-            barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-ack-gate",
+            gateMoved = {}, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-ack-gate",
         )
         val edge = AttachmentId("e")
         assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(solo)))

@@ -423,6 +423,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  * @param barrier the seam the §6.2 step-2 peer-local quiesce barrier runs on ([ControlBarrierSink]).
  *   Required, never defaulted: it gates a functional code path (the fence's whole safety argument),
  *   and a silent no-op default would have a peer answer a barrier it never actually applied.
+ * @param gateMoved called each time [writeGateClosedBecause] changes, after the apply that moved it
+ *   and with no lock held: the data plane's retry signal for a wait that watches the gate (#3807).
+ *   Required, never defaulted, for the reason [barrier] is: a no-op would leave a waiter queued past
+ *   a `depart` it must be refused at.
  * @param initial the projection's initial state — the same ledger the data-plane node bootstraps from.
  * @param nextIndex the first log index to replay from — `1` for a fresh node ([RaftNode.committedFrom]
  *   replays from the start with no gap; replay-0 `committed` would miss an act committed before subscription).
@@ -434,6 +438,7 @@ internal class HeddleControlPlane(
     private val sink: ControlLedgerSink,
     private val membership: ControlMembershipSink,
     private val barrier: ControlBarrierSink,
+    private val gateMoved: () -> Unit,
     initial: EntitlementLedger,
     private val incarnation: String,
     nextIndex: Long = 1L,
@@ -708,6 +713,7 @@ internal class HeddleControlPlane(
      */
     private fun applyEntry(entry: LogEntry) {
         if (halt() != null) return
+        val gateBefore = closedBecause.value
         val decoded = ControlLogCodec.decode(entry.command)
         if (decoded is ControlEntry.Unreadable) {
             logger.error {
@@ -722,6 +728,8 @@ internal class HeddleControlPlane(
                 is ControlEntry.Act -> applyAct(decoded.envelope, entry.index)
             }
         }
+        // Outside the lock, so a waiter's retry never runs inside an apply.
+        if (closedBecause.value != gateBefore) gateMoved()
     }
 
     /**

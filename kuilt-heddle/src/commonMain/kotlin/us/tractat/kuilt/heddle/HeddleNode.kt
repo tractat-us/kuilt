@@ -713,6 +713,11 @@ public class HeddleNode internal constructor(
             is AwaitReserveOutcome.Unreservable -> return outcome
             AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
         }
+        return settling(id, maximumCost, block)
+    }
+
+    /** Run [block] with reservation [id] and settle it at [maximumCost] if [block] did not: both nodes' [withReservation]. */
+    internal suspend fun <T> settling(id: ReservationId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult.Ran<T> {
         // No catch and no NonCancellable: complete never suspends, so it runs even once cancelled.
         try {
             return ReservationResult.Ran(block(id))
@@ -809,10 +814,27 @@ public class HeddleNode internal constructor(
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
      */
-    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): TimedReserveOutcome {
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): TimedReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, timeout) { GateReading.Open }) {
+            is TimedReserveOutcome -> outcome
+            is GateClosed -> error("a static HeddleNode has no write gate, yet awaitReserve answered $outcome")
+        }
+
+    /**
+     * The one wait behind both nodes' [awaitReserve]: the static node's with a [gate] that is always
+     * open, a governed node's with its write gate. [gate] is read under [lock] on every try, after the
+     * node-closed check: [GateReading.NotYet] waits as a short leaf does, and [GateReading.Shut]
+     * answers any woken waiter, head or not, so with [gateMoved] it drains the whole queue.
+     */
+    internal suspend fun awaitReserve(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        gate: () -> GateReading,
+    ): GovernedTimedReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         val waiter = Waiter(leaf, maximumCost)
-        when (val arrival = lock.withLock { arrive(waiter, expired = !timeout.isPositive()) }) {
+        when (val arrival = lock.withLock { arrive(waiter, gate(), expired = !timeout.isPositive()) }) {
             is Turn.Over -> return arrival.outcome
             Turn.Wait -> Unit
         }
@@ -824,7 +846,7 @@ public class HeddleNode internal constructor(
                 // this inline on an immediate dispatcher; `yield` dispatches there, so the reservation,
                 // and whatever the caller does with it, runs after that write has returned.
                 yield()
-                when (val turn = takeTurn(waiter)) {
+                when (val turn = takeTurn(waiter, gate)) {
                     is Turn.Over -> {
                         if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
                         return turn.outcome
@@ -861,9 +883,10 @@ public class HeddleNode internal constructor(
      * A new caller: answered at once when the node is closed, when nobody waits at its leaf and the
      * leaf can answer now, or when its timeout has already passed; queued otherwise. Under [lock].
      */
-    private fun arrive(waiter: Waiter, expired: Boolean): Turn {
+    private fun arrive(waiter: Waiter, gate: GateReading, expired: Boolean): Turn {
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
-        if (waiter.leaf !in waiters) {
+        if (gate is GateReading.Shut) return Turn.Over(gate.answer)
+        if (gate == GateReading.Open && waiter.leaf !in waiters) {
             when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
                 is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
                 is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
@@ -890,14 +913,14 @@ public class HeddleNode internal constructor(
      * that reaches here holding [lock] is an inline one under a write, whose replicator lock this
      * thread already holds and the check refuses.
      */
-    private fun takeTurn(waiter: Waiter): Turn {
+    private fun takeTurn(waiter: Waiter, gate: () -> GateReading): Turn {
         check(!ledgerReplicator.isWritingOnThisThread()) {
             "awaitReserve resumed inside a write to this HeddleNode's ledger (one of its own, or a merge " +
                 "from a peer), on the writer's own stack: its dispatcher does not dispatch a yield. " +
                 "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
                 "dispatches, or an immediate one such as Dispatchers.Main.immediate"
         }
-        return lock.withLock { take(waiter) }
+        return lock.withLock { take(waiter, gate()) }
     }
 
     /**
@@ -905,9 +928,10 @@ public class HeddleNode internal constructor(
      * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
      * does. Under [lock], reached only through [takeTurn].
      */
-    private fun take(waiter: Waiter): Turn {
+    private fun take(waiter: Waiter, gate: GateReading): Turn {
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
-        if (waiters[waiter.leaf]?.firstOrNull() === waiter) {
+        if (gate is GateReading.Shut) return Turn.Over(gate.answer)
+        if (gate == GateReading.Open && waiters[waiter.leaf]?.firstOrNull() === waiter) {
             when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
                 is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
                 is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
@@ -938,6 +962,15 @@ public class HeddleNode internal constructor(
      */
     private fun reservableMayHaveChanged(leaf: GroupId) {
         lock.withLock { waiters[leaf]?.firstOrNull() }?.wake()
+    }
+
+    /**
+     * A governed node's write gate moved: raise [reservableMayHaveChanged] at every leaf with a waiter.
+     * A head answered by a shut gate leaves and wakes the next, so the whole queue is answered. With no
+     * lock held.
+     */
+    internal fun gateMoved() {
+        lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
     }
 
     /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
@@ -974,7 +1007,7 @@ public class HeddleNode internal constructor(
 
     /** How a turn in [awaitReserve] ended: with an answer, or with more waiting. */
     private sealed interface Turn {
-        class Over(val outcome: TimedReserveOutcome) : Turn
+        class Over(val outcome: GovernedTimedReserveOutcome) : Turn
         object Wait : Turn
     }
 
