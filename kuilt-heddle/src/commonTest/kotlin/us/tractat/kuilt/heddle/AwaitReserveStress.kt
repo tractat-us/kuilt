@@ -204,15 +204,13 @@ private suspend fun HeddleNode.acquire(shape: WaitShape, leaf: GroupId, cost: Lo
     }
 
 /**
- * Every run left nothing earmarked or waiting, and the runs did what they claim between them: every
- * caller finished; some were served from the queue, some timed out in it and some were cancelled
- * from outside, so each of those paths ran. Every reservation the timed form made reached its caller,
- * since no suspension lies between its reservation and its caller. The sample must have handed back
- * at least one reservation across the runs, or the window it exists for never opened.
+ * Every run left nothing earmarked or waiting, and every caller finished. Every reservation the timed
+ * form made reached its caller, since no suspension lies between its reservation and its caller.
  *
- * The rig's counts are summed across [tallies], not asserted per run: one run can miss a window. On
- * eight JVM threads, 3,000 callers a run, the sample handed back at least one reservation in 5 of 8
- * seeds, and one seed in 8 had no caller served after waiting.
+ * These are the safety half, and hold on every run. Whether a run opened the windows it exists for
+ * depends on how the threads fell, so that half is [assertStressWindowsOpened], run only in the
+ * gated `AwaitReserveTimeoutWindowsConcurrencyTest`. The window the sample's hand-back covers is
+ * pinned deterministically, on one thread, by `HeddleNodeAwaitReserveTest`'s hand-back arms.
  */
 internal fun assertStressLeftNothing(tallies: List<StressTally>) {
     val shape = tallies.map { it.shape }.distinct().single()
@@ -225,9 +223,21 @@ internal fun assertStressLeftNothing(tallies: List<StressTally>) {
                 { if (shape == WaitShape.TIMED) assertEquals(0L, t.handedBack, "every reservation the timed form made reached its caller: $t") },
             )
         }.toTypedArray(),
-        { assertTrue(tallies.sumOf { it.reservedAfterWaiting } > 0, "the rig: some callers were served after waiting: $tallies") },
-        { assertTrue(tallies.sumOf { it.timedOutAfterWaiting } > 0, "the rig: some callers timed out after waiting: $tallies") },
-        { assertTrue(tallies.sumOf { it.cancelledFromOutside } > 0, "the rig: some callers were cancelled mid-wait: $tallies") },
-        { if (shape == WaitShape.SAFE_WRAPPER) assertTrue(tallies.sumOf { it.handedBack } > 0L, "the rig: the sample's hand-back ran: $tallies") },
+    )
+}
+
+/**
+ * The runs opened their windows between them: some callers were served from the queue, some timed
+ * out in it and some were cancelled from outside, and for the sample at least one reservation was
+ * handed back. Summed across [tallies], since one run can miss a window, and still a measurement of
+ * thread timing rather than a property, so it is asserted only behind `-Pconcurrency.stress.tests`.
+ */
+internal fun assertStressWindowsOpened(tallies: List<StressTally>) {
+    val shape = tallies.map { it.shape }.distinct().single()
+    assertAll(
+        { assertTrue(tallies.sumOf { it.reservedAfterWaiting } > 0, "some callers were served after waiting: $tallies") },
+        { assertTrue(tallies.sumOf { it.timedOutAfterWaiting } > 0, "some callers timed out after waiting: $tallies") },
+        { assertTrue(tallies.sumOf { it.cancelledFromOutside } > 0, "some callers were cancelled mid-wait: $tallies") },
+        { if (shape == WaitShape.SAFE_WRAPPER) assertTrue(tallies.sumOf { it.handedBack } > 0L, "the sample's hand-back ran: $tallies") },
     )
 }

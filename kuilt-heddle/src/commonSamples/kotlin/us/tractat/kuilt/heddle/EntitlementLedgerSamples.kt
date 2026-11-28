@@ -186,12 +186,13 @@ internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: D
 /**
  * Wait for holdings at [leaf], run the work with the reservation, and charge what it cost. The node
  * holds the id for the block's whole life: a block that throws, is cancelled, or returns without
- * settling has its reservation cancelled for it, so nothing stays earmarked whatever the caller's
- * scope does.
+ * settling is charged the whole `maximumCost` for it, so nothing stays earmarked whatever the
+ * caller's scope does, and failing never makes work free. A block whose work never ran calls
+ * `cancel(id)` to pay nothing.
  */
 internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
     when (val result = withReservation(leaf, maximumCost = 10L) { id -> complete(id, actualCost = 7L); "ran" }) {
-        // The block ran and settled its reservation, so the hand-back at its end does nothing.
+        // The block ran and settled its reservation, so the charge at its end does nothing.
         is ReservationResult.Ran -> result.value
         // Nothing was reserved, so there is nothing to settle.
         is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${result.leaf.value}: ${result.reason}"

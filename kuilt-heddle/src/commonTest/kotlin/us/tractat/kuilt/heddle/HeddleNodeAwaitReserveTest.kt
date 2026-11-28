@@ -594,12 +594,42 @@ class HeddleNodeAwaitReserveTest {
 
     /**
      * Under `UnconfinedTestDispatcher` a waiter's `yield` stays on the writer's stack, so its try would
-     * run inside the [HeddleNode.schedule] that woke it, with the node's lock held. It throws there
-     * instead of reserving, and the write it ran inside finishes as if no waiter existed.
+     * run inside the ledger write that woke it, with the node's lock held. It throws there instead of
+     * reserving, and the write it ran inside finishes as if no waiter existed. Two writers, because
+     * every one reaches the ledger through the same guarded handle: a [HeddleNode.schedule] that
+     * delegates, and an [HeddleNode.activate] that gives the leaf a child.
      */
     @Test
-    fun aWaiterResumedInsideAWriteThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aWaiterResumedInsideAScheduleThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
+        val seen = resumedInside(c) {
+            c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+            assertIs<ScheduleOutcome.Delegated>(c.node.schedule(root), "the outer write finished")
+        }
+        seen.assertThrewNamingTheDispatcher(c)
+    }
+
+    @Test
+    fun aWaiterResumedInsideAnActivateThrowsInsteadOfAnswering() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val under = AttachmentRecord(AttachmentId("e3"), g1, GroupId("g3"), Weight.ONE)
+        val seen = resumedInside(c) {
+            assertTrue(c.node.prepare(under) && c.node.activate(under.id), "the outer write finished")
+        }
+        seen.assertThrewNamingTheDispatcher(c)
+    }
+
+    private class Resumed(val outcome: AwaitReserveOutcome?, val failure: Throwable?) {
+        fun assertThrewNamingTheDispatcher(c: StaticCluster) = assertAll(
+            { assertEquals(null, outcome, "the waiter took no answer from inside the write") },
+            { assertTrue(failure?.message.orEmpty().contains("UnconfinedTestDispatcher"), "it named the dispatcher: $failure") },
+            { assertEquals(0L, c.peers[0].node.earmarked(GroupId("g1"))) },
+            { assertEquals(0, c.peers[0].node.waitersForTest, "and left its queue") },
+        )
+    }
+
+    /** Queue one waiter at g1 on the unconfined dispatcher, run [write], and report how the waiter ended. */
+    private fun TestScope.resumedInside(c: StaticCluster, write: () -> Unit): Resumed {
         var failure: Throwable? = null
         var outcome: AwaitReserveOutcome? = null
         backgroundScope.launch {
@@ -611,14 +641,54 @@ class HeddleNodeAwaitReserveTest {
             }
         }
         assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
-        c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
-        val scheduled = c.node.schedule(root)
+        write()
+        return Resumed(outcome, failure)
+    }
+
+    // ── the sample's hand-back window, opened on one thread ──────────────────────
+    //
+    // A hook between the wait's reservation and its return opens the window `sampleAwaitReserveWithin`
+    // exists for: the wait holds a reservation its caller has not yet got. A cancel, or the deadline,
+    // lands there, and the sample hands the reservation back.
+
+    @Test
+    fun aCancelAfterTheWaitReservedIsHandedBackBySampleAwaitReserveWithin() = handBackWindow(byTimeout = false)
+
+    @Test
+    fun aDeadlineAfterTheWaitReservedIsHandedBackBySampleAwaitReserveWithin() = handBackWindow(byTimeout = true)
+
+    private fun handBackWindow(byTimeout: Boolean) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val caller = async { c.node.sampleAwaitReserveWithin(g1, patience = 100.milliseconds) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: the sample waits")
+        var fired = 0
+        var earmarkedInTheWindow = -1L
+        c.node.afterReservedForTest = {
+            fired++
+            earmarkedInTheWindow = c.node.earmarked(g1)
+            // The window: the wait has reserved and not yet returned into the sample's block.
+            if (byTimeout) testScheduler.advanceTimeBy(100L) else caller.cancel()
+        }
+        if (byTimeout) advanceTimeBy(99L)
+        c.node.cancel(hold)
+        runCurrent()
+        c.node.afterReservedForTest = null
+        advanceTimeBy(200L)
+        runCurrent()
         assertAll(
-            { assertIs<ScheduleOutcome.Delegated>(scheduled, "the outer write finished") },
-            { assertEquals(null, outcome, "the waiter reserved nothing") },
-            { assertTrue(failure?.message.orEmpty().contains("UnconfinedTestDispatcher"), "it named the dispatcher: $failure") },
-            { assertEquals(0L, c.node.earmarked(g1)) },
-            { assertEquals(0, c.node.waitersForTest, "and left its queue") },
+            { assertEquals(1, fired, "the rig: the window opened once") },
+            { assertEquals(10L, earmarkedInTheWindow, "the rig: the wait held its reservation in the window") },
+            {
+                if (byTimeout) {
+                    assertEquals(null, caller.getCompleted(), "the rig: the deadline won")
+                } else {
+                    assertTrue(caller.isCancelled, "the rig: the cancel won")
+                }
+            },
+            { assertEquals(0L, c.node.earmarked(g1), "the sample handed the reservation back") },
         )
     }
 }

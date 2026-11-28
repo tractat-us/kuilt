@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * [HeddleNode.withReservation] (#3559): the node holds the reservation for the block's whole life
  * and settles it once the block ends, however it ends, so no scope boundary around the call can drop
- * one; a block that settled its own reservation is not settled again; and a call that reserved
- * nothing never runs its block.
+ * one. One the block left open is charged its whole maximum; one the block settled, at any cost or by
+ * a cancel, is not settled again; and a call that reserved nothing never runs its block.
  *
  * Bounded `pump`s only, never `advanceUntilIdle`: the replicator and liveness timers re-arm forever.
  */
@@ -64,8 +64,9 @@ class HeddleNodeWithReservationTest {
      * The window a caller's own `try`/`finally` cannot close: the wait reserves, and the caller is
      * cancelled while the reservation is on its way back across a `withContext` hop to another
      * dispatcher. Behind the hop [HeddleNode.awaitReserve] drops the id, which stays earmarked;
-     * [HeddleNode.withReservation] behind the same hop hands it back. Both arms cancel the caller at
-     * the same moment: once the waiter has reserved and left its queue.
+     * [HeddleNode.withReservation] behind the same hop settles it, from the `finally` of a cancelled
+     * block, at its maximum. Both arms cancel the caller at the same moment: once the waiter has
+     * reserved and left its queue.
      */
     @Test
     fun aCancelAcrossADispatcherHopDropsAnAwaitReserveButNeverAWithReservation() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -83,8 +84,8 @@ class HeddleNodeWithReservationTest {
             { assertFalse(awaitArm.callerGotTheId, "the rig: the cancel landed before the caller kept the id") },
             { assertEquals(10L, awaitArm.earmarked, "the control: behind the hop, awaitReserve leaves its reservation earmarked") },
             { assertTrue(scopedArm.cancelled, "the rig: the withReservation caller was cancelled") },
-            { assertEquals(0L, scopedArm.earmarked, "withReservation handed the reservation back") },
-            { assertEquals(0L, scopedArm.spent, "the block was cancelled before it completed, so nothing was charged") },
+            { assertEquals(0L, scopedArm.earmarked, "withReservation settled the reservation") },
+            { assertEquals(10L, scopedArm.spent, "the block was cancelled before it completed, so it was charged its whole maximum") },
         )
     }
 
@@ -134,13 +135,13 @@ class HeddleNodeWithReservationTest {
         c.pump()
         assertAll(
             { assertEquals("ran", result.getCompleted()) },
-            { assertEquals(7L, c.spentAtE1(), "the block's complete charged once, and the hand-back changed nothing") },
+            { assertEquals(7L, c.spentAtE1(), "the block's complete charged once, and the charge at its end changed nothing") },
             { assertEquals(0L, c.node.earmarked(g1)) },
         )
     }
 
     @Test
-    fun aBlockThatReturnsWithoutSettlingHasItsReservationCancelled() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aBlockThatReturnsWithoutSettlingIsChargedItsMaximum() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         c.fundG1(50L)
         var earmarkedInside = -1L
@@ -150,21 +151,37 @@ class HeddleNodeWithReservationTest {
         assertAll(
             { assertEquals(ReservationResult.Ran("done"), result.getCompleted()) },
             { assertEquals(10L, earmarkedInside, "the rig: the block held the reservation") },
-            { assertEquals(0L, c.node.earmarked(g1), "it was cancelled when the block ended") },
-            { assertEquals(0L, c.spentAtE1(), "a cancel charges nothing") },
+            { assertEquals(0L, c.node.earmarked(g1), "it was settled when the block ended") },
+            { assertEquals(10L, c.spentAtE1(), "at the whole maximum") },
         )
     }
 
     @Test
-    fun aBlockThatThrowsHasItsReservationHandedBackAndTheThrowGoesOn() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aBlockThatThrowsIsChargedItsMaximumAndTheThrowGoesOn() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         c.fundG1(50L)
         val failure = assertFailsWith<IllegalStateException> {
             c.node.withReservation(g1, maximumCost = 10L) { error("the work failed") }
         }
+        c.pump()
         assertAll(
             { assertEquals("the work failed", failure.message) },
             { assertEquals(0L, c.node.earmarked(g1)) },
+            { assertEquals(10L, c.spentAtE1(), "work that failed still held the reservation, so it pays for all of it") },
+        )
+    }
+
+    @Test
+    fun aBlockThatCancelledItsReservationIsChargedNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val result = async { c.node.withReservation(g1, maximumCost = 10L) { id -> c.node.cancel(id); "refunded" } }
+        runCurrent()
+        c.pump()
+        assertAll(
+            { assertEquals(ReservationResult.Ran("refunded"), result.getCompleted()) },
+            { assertEquals(0L, c.node.earmarked(g1)) },
+            { assertEquals(0L, c.spentAtE1(), "the block's cancel settled it, so the charge at its end did nothing") },
         )
     }
 
