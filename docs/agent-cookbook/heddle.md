@@ -1883,7 +1883,9 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
   `GovernedReservationResult`, which add `GateClosed` to everything the static node answers. A call
   made before this run's own `enroll(self)` has applied waits for it, inside its timeout. A
   `depart`, or a control entry this peer cannot read, answers `GateClosed` at once and to every
-  queued waiter, so nothing is granted after a departure that promised to author nothing more:
+  queued waiter. The gate is not read under the lock that moves it, so a `depart` that applies
+  between a waiter's read and its earmark can still let one through, as it can a plain `reserve`:
+  call `depart` after quiescing local work. A caller reads the answer like this:
 
 <!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleGovernedWithReservation -->
 ```kotlin

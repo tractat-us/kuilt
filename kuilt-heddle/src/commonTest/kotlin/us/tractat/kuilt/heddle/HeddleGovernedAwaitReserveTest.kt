@@ -31,7 +31,7 @@ import kotlin.time.Instant
  * [GovernedHeddleNode.awaitReserve] and [GovernedHeddleNode.withReservation] wait on the write gate
  * as well as on holdings (#3807): a gate awaiting this run's enroll is one more thing to wait for,
  * and a gate shut by a `depart` or an unreadable control entry answers [GateClosed] at once and to
- * every waiter, so no waiter is granted after the departure that promised none.
+ * every waiter queued when it shuts.
  *
  * One governed peer on a [FakeRaftNode] leader, as the other write-gate tests use, because the
  * unreadable-entry arm has to put bytes heddle cannot read into the committed log. The restart arm

@@ -200,7 +200,10 @@ public class GovernedHeddleNode internal constructor(
      *   enrollment to have landed before the first write is what makes it **structural**.
      *
      * While closed, [reserve] and [schedule] — the two entry points through which this node authors
-     * a counter slot — answer [GateClosed], naming why. They used to answer `null` and `0`, which
+     * a counter slot at once — answer [GateClosed], naming why. The four that wait for a slot, both
+     * [awaitReserve]s and both [withReservation]s, are entry points too: they wait while the gate is
+     * awaiting this run's enroll, and answer [GateClosed] for any other reason. [reserve] and
+     * [schedule] used to answer `null` and `0`, which
      * already meant "no holdings" and "nothing to delegate", so a consumer that forgot to enroll got
      * a scheduler that silently did nothing (issue #1892). Reads, [advertise] (an ephemeral, advisory
      * board that authorizes nothing), and every control verb stay open, so a peer can mint, reshape
@@ -266,8 +269,11 @@ public class GovernedHeddleNode internal constructor(
      * has applied queues at [leaf], as one that finds the leaf short does, and tries again when the
      * enroll applies, within [timeout]. A gate closed for any other reason, a [depart] or a control
      * entry this peer cannot read, answers [GateClosed] at once, and every waiter queued when it
-     * closes is answered it too, so no waiter is granted a slot after the departure that promised
-     * none. The gate is read on every try, under the node's lock, beside the holdings it gates.
+     * closes is answered it too. The gate is read on every try, under the node's lock, but it is
+     * written under the control plane's, so a [depart] can apply between that read and the earmark,
+     * as it can for [reserve]: a waiter granted in that window holds a slot taken after the
+     * departure. Keeping that from happening is [depart]'s obligation, not this call's: call it after
+     * quiescing local work.
      *
      * Everything else is the static node's: one first-come queue per leaf, [timeout] bounding only the
      * wait, and the id to [complete] or [cancel] exactly once. Prefer [withReservation].
