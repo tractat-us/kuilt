@@ -773,6 +773,100 @@ class EntitlementLedgerConservationTest {
         const val UNDER_ACK_SEED: Int = 0x1783C0DE
     }
 
+    /**
+     * The `e1` breach the treatment arm's tolerance exists for, **built by hand** (#2745): one
+     * under-ack, its phantom credit spent, and `PerEdgeSafety(e1)` on the strand's strict prefix.
+     *
+     * This is the default-build half of a pair. The randomized arm reaches the case on about one run
+     * in sixty, so pinning its *frequency* takes 1,200 runs and tens of seconds on Kotlin/Native;
+     * that floor now runs opt-in, in [UnderAckFrequencyProbe]. What stays in every build is this:
+     * the state is reachable through the real mutators and a real move, `validate()` names it
+     * exactly, and the breach is exactly the size of the lie. It proves the case is **representable
+     * and diagnosed**. It does not prove the generator still finds it — that is the probe's job,
+     * and neither replaces the other.
+     *
+     * The shape, traced through the ledger rather than by hand:
+     * - alice funds `root → g1` (`e1`) and `g1 → g3` (`e3`) with 10 each and spends all 10 at `g3`,
+     *   which charges `leafSpent(e3)` and `rollupSpent(e1)` 10 apiece;
+     * - `e3` is retired under a raced close and re-homed onto `e3.gen1` with an ack that says she
+     *   spent **6**, not 10. The move credits the live rung with `10 − 6`, so `g3` holds a phantom 4;
+     * - before that 4 is spent only the strand is wrong (`PerEdgeSafety(e3)`, `ClosureViolation(e3)`),
+     *   and `e1` is still covered: charged 10 against issued 10;
+     * - spending it charges `rollupSpent(e1)` with no `issued(e1)` behind it — 14 against 10.
+     *
+     * The ack is a **partial** under-ack (6, not 0) on purpose, for the reason
+     * [randomizedRunWithRelocation] gives: an ack of `0` turns the attribution's `base > acked` rig
+     * check into `base > 0`. This pins #1783 as it stands; a fix that stops the move crediting what
+     * the ack understated changes what this test should expect, as it does the randomized arm's.
+     */
+    @Test
+    fun anUnderAckWhosePhantomCreditIsSpentBreaksPerEdgeSafetyOnTheStrandsPrefix() {
+        val alice = replicas[0]
+        val minted = 1_000L
+        val lie = 4L
+        var l = seeded(minted)
+        l = l.piece(checkNotNull(l.delegate(alice, e1, 10L)) { "delegate on e1 refused" })
+        l = l.piece(checkNotNull(l.delegate(alice, e3, 10L)) { "delegate on e3 refused" })
+        l = l.piece(checkNotNull(l.spend(alice, g3, 10L)) { "spend at g3 refused" })
+
+        // The raced retire of [randomizedRunWithRelocation]'s `reshape`, spelled without `applying`:
+        // a mutator that refused here would otherwise leave the state silently unreshaped.
+        val fresh = rung(1)
+        var staged = l.piece(checkNotNull(l.close(e3)) { "close of e3 refused" })
+        staged = staged.piece(EntitlementLedger.of(lifecycle = mapOf(e3 to Lifecycle.RETIRED)))
+        staged = staged.piece(checkNotNull(staged.prepare(AttachmentRecord(fresh, g1, g3, Weight.ONE))))
+        staged = staged.piece(checkNotNull(staged.activate(fresh)) { "activate of ${fresh.value} refused" })
+
+        val honest = staged.baseFinalsOn(e3, alice)
+        val acked = honest.leafSpent - lie
+        val move = staged.relocationPatch(fresh, mapOf(e3 to mapOf(alice to honest.copy(leafSpent = acked))))
+        val moved = staged.piece(assertIs<Relocation.Moved>(move, "the under-acked move did not move").patch)
+        val phantom = moved.holdings(g3, alice)
+        val beforeSpend = moved.validate()
+        val after = moved.piece(checkNotNull(moved.spend(alice, g3, lie)) { "the phantom spend was refused" })
+        val conflicts = after.validate()
+        val prefix = checkNotNull(after.edge(e1)) { "the prefix edge must be known" }
+
+        // Through the same attribution and counter the randomized arm and the probe use, so the
+        // predicate that counts `prefixSafety` is pinned in every build too, not only `validate()`.
+        val rig = RelocationRig()
+        assertUnderAckIsAttributed(after, conflicts, listOf(UnderAck(e3, alice, acked, lie)), rig)
+
+        assertAll(
+            // The rig fired: an honest ack of 10, understated to a non-zero 6, left exactly the lie at g3.
+            { assertEquals(10L, honest.leafSpent, "the strand's base leaf spend is not what was spent") },
+            { assertEquals(lie, phantom, "the under-acked move did not leave the lie as phantom credit at g3") },
+            {
+                assertEquals(
+                    listOf(LedgerConflict.PerEdgeSafety(e3), LedgerConflict.ClosureViolation(e3)),
+                    beforeSpend,
+                    "before the phantom is spent only the strand may be wrong — e1 is still covered",
+                )
+            },
+            {
+                assertEquals(
+                    listOf(
+                        LedgerConflict.PerEdgeSafety(e1),
+                        LedgerConflict.PerEdgeSafety(e3),
+                        LedgerConflict.ClosureViolation(e3),
+                    ),
+                    conflicts,
+                    "spending the phantom must breach per-edge safety on the strand's strict prefix e1, " +
+                        "and add nothing else",
+                )
+            },
+            {
+                assertEquals(
+                    lie,
+                    prefix.spent + prefix.returned - prefix.issued,
+                    "the breach on e1 is not exactly the under-acked amount — $prefix",
+                )
+            },
+            { assertEquals(1, rig.prefixSafety, "the prefixSafety counter did not count this breach — $rig") },
+            { assertConservationWithRelocation(after, minted, residual = lie) },
+        )
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // The ROLL-UP half of a generation move (issue #2367)
     //
