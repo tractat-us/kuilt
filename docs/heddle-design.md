@@ -2246,8 +2246,9 @@ Weights of 1, 2 and 3/2 in turn read within 10% of these. Three things follow.
 3. The pick alone is 0.9 ms, mostly 192-bit arithmetic that equal weights do not
    need (*Before the index*).
 
-`LeaseScaleProbe`'s `pickChild` row builds a fresh allocator on every repetition,
-on a ledger with 50,000 retired edges, and times five repetitions from the first.
+`LeaseScaleProbe`'s `pickChild` row builds a fresh allocator on every repetition
+and times five repetitions from the first; #3199's 11.1 ms is that row beside
+50,000 retired edges.
 A fresh allocator sees every child for the first time, so the restart rule (§7.2)
 clamps all of them: the row measures a mass wake, not a pick. No index makes a
 mass wake sublinear, since every clamp is a write. This entry reads the target on
