@@ -275,9 +275,10 @@ class ShareLineBasisTest {
     }
 
     /**
-     * The complaint #3799 was filed on, three levels and three unequal siblings: web is owed 12% of
-     * the pool and has had 67% beside its siblings, which reads as far ahead. On either one basis it
-     * is close: owed 60% and had 67% among its siblings, owed 12% and had 15% of the pool.
+     * The shape of the complaint #3799 was filed on, three levels deep beneath siblings of unequal
+     * weight: web is owed 12% of the pool and has had 67% beside its siblings, which reads as far
+     * ahead. On either one basis it is close: owed 60% and had 67% among its siblings, owed 12% and
+     * had 15% of the pool.
      */
     @Test
     fun aRowThatLooksFarAheadAcrossBasesIsCloseOnEach() {

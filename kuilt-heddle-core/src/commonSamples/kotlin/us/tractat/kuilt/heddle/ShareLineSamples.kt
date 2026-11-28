@@ -104,7 +104,8 @@ internal fun sampleShareLineHad() {
     check(line.committed(web) == Rational.of(3L) && line.committed(mobile) == Rational.ONE)
     check(line.had(web) == Rational.of(3L, 4L) && line.had(mobile) == Rational.of(1L, 4L))
     check(line.forgiven(web) == Rational.ZERO && line.forgiven(mobile) == Rational.ZERO)
-    // Nothing forgiven, so lag is the siblings' total times share less had: 4 × (1/2 − 3/4) = −1.
+    // Nothing forgiven, so lag is the siblings' total times owed among siblings less had:
+    // 4 × (1/2 − 3/4) = −1.
     check(line.lag(web) == Rational.of(-1L))
 
     // Docs queues after sitting out four units. It has had none of them, and the two units it would
@@ -121,7 +122,8 @@ internal fun sampleShareLineHad() {
     val f = forgiven.fold(Rational.ZERO, Rational::plus)
     check(n == Rational.of(4L) && f == Rational.of(2L))
     check(joined.had(web) == checkNotNull(joined.committed(web)) / n)
-    check(joined.lag(web) == joined.share(web) * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
+    val owed = checkNotNull(joined.shareAmongSiblings(web))
+    check(joined.lag(web) == owed * (n + f) - checkNotNull(joined.committed(web)) - checkNotNull(joined.forgiven(web)))
 }
 
 /**

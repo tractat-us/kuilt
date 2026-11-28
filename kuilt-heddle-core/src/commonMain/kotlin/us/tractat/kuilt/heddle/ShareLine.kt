@@ -175,8 +175,8 @@ public class ShareLine internal constructor(
      * over the summed weights of its parent's competing children, `w / Σw`, the `share_ℓ` of the
      * identity [had] states. A team of weight 2 beside two siblings of weight 1 reads `1/2`, however
      * far down the tree its parent sits. It is on the basis [had] is on, so the two compare on one
-     * row. [share] is the product of these up the lineage, so `share(group)` is
-     * `shareAmongSiblings(group) · share(parent)`.
+     * row. [share] is the product of these up the lineage, so wherever this reads,
+     * `share(group)` is `shareAmongSiblings(group) · share(parent)`.
      *
      * Over one parent's competing children these add up to `1`, and with [committed] and
      * [forgiven] the identity reads from this line's reads alone:
@@ -194,9 +194,8 @@ public class ShareLine internal constructor(
      * @sample us.tractat.kuilt.heddle.sampleShareLineBases
      */
     public fun shareAmongSiblings(group: GroupId): Rational? {
-        val parent = parentOf[group] ?: return null
-        if (placedFrontOf(group) == null) return null
-        val (numerator, denominator) = fractionOf(group, parent)
+        placedFrontOf(group) ?: return null
+        val (numerator, denominator) = fractionOf(group, parentOf.getValue(group))
         return Rational.of(numerator, denominator)
     }
 
@@ -237,7 +236,6 @@ public class ShareLine internal constructor(
             val front = families[root]?.front as? Front.Fits ?: return null
             return if (front.committedTotal == Int128.ZERO) Rational.ZERO else Rational.ONE
         }
-        if (group !in parentOf) return null
         val hads = ArrayList<Rational>()
         var at = group
         while (at != root) {
