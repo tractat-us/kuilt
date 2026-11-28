@@ -2467,9 +2467,9 @@ internal class SeamRoom(
     }
 
     /**
-     * [currentOnHelloLink], then [retire], under [lock]: whether a failure arm of [seatProvenJoiner]
-     * still owes the joiner a refusal. False sends nothing, whether the challenge went stale or the id's
-     * link changed since the Hello.
+     * [currentOnHelloLink], then [retire], under [lock]: whether a refusal arm of [handleProof] or a
+     * failure arm of [seatProvenJoiner] still owes the joiner a refusal. False sends nothing, whether
+     * the challenge went stale or the id's link changed since the Hello.
      */
     private fun retireOnHelloLink(joinerPeerId: PeerId, generation: Long, helloPrincipal: Principal?): Boolean =
         lock.withLock { currentOnHelloLink(joinerPeerId, generation, helloPrincipal) && retire(joinerPeerId, generation) }
@@ -3236,6 +3236,10 @@ internal class SeamRoom(
      *   not kill.
      * - **A check that cannot run** (the platform's provider fails) is refused retryably.
      *
+     * Every refusal carries the Hello's nonce, so each is sent only while the id still reaches the
+     * link that said Hello ([retireOnHelloLink], #3796). A link that took the id over while the proof
+     * or a pass was checked is sent nothing, and the exchange ends.
+     *
      * The proof is checked under the key the Hello named, in this room's own scheme, so a room on
      * P-256 checks with ECDSA whatever a joiner sends.
      */
@@ -3253,7 +3257,7 @@ internal class SeamRoom(
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.proof.check-failed peer=${sender.value}" }
-            if (pendingChallenges.retire(sender, pending.generation)) {
+            if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
                 val reject = AdmitMessage.Reject("host-failed: the host could not check the proof", RejectCode.HostFailed, pending.keyed.joinerNonce)
                 runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
             }
@@ -3261,7 +3265,7 @@ internal class SeamRoom(
         }
         if (fault != null) {
             logger.info { "room.proof.refused peer=${sender.value} fault=$fault" }
-            if (pendingChallenges.retire(sender, pending.generation)) {
+            if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
                 val reject = AdmitMessage.Reject("bad-proof: $fault", RejectCode.BadProof, pending.keyed.joinerNonce)
                 runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
             }
@@ -3271,7 +3275,7 @@ internal class SeamRoom(
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
             PassCheck.CheckFailed -> {
-                if (pendingChallenges.retire(sender, pending.generation)) {
+                if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
                     val reject = AdmitMessage.Reject("host-failed: the host could not check a pass", RejectCode.HostFailed, pending.keyed.joinerNonce)
                     runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
                 }
