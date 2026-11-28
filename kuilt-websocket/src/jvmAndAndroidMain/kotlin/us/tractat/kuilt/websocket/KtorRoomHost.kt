@@ -80,7 +80,7 @@ public class KtorRoomHost internal constructor(
         pattern: Pattern,
         deviceKeyStore: DeviceKeyStore,
         admission: HostAdmission,
-        principalExtractor: (ApplicationCall) -> Principal? = { null },
+        principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
         path = path,
         pattern = pattern,
