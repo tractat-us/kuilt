@@ -210,3 +210,17 @@ internal suspend fun HeddleNode.sampleWithReservationFor(leaf: GroupId, patience
         TimedReserveOutcome.TimedOut -> "timed out"
         is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
     }
+
+/**
+ * Wait at most [patience] for a governed node's write gate and holdings at [leaf], then run the work
+ * as [sampleWithReservation] does. A node that has not yet applied its own enroll waits for it; one
+ * that departed, or met a control entry it cannot read, answers `GateClosed` at once.
+ */
+internal suspend fun GovernedHeddleNode.sampleGovernedWithReservation(leaf: GroupId, patience: Duration): String =
+    when (val result = withReservation(leaf, maximumCost = 10L, timeout = patience) { id -> complete(id, actualCost = 7L); "ran" }) {
+        is ReservationResult.Ran -> result.value
+        // The block never ran and nothing is held: this peer may not author a slot.
+        is GateClosed -> "gate closed: ${result.reason}"
+        TimedReserveOutcome.TimedOut -> "timed out"
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
+    }
