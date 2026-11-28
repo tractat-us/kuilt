@@ -133,8 +133,11 @@ public interface Room {
     public fun incomingFrom(member: PeerId): Flow<RoomFrame>
 
     /**
-     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each was verified
-     * against at admission — the roster analogue of the per-member [Member.principal].
+     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
+     * announced — the roster analogue of the per-member [Member.principal]. A principal vouches for
+     * the link, not for the id: on a hub an id reaches whichever attested link last announced it,
+     * so an entry can change principal while the peer stays (#3790; see
+     * [us.tractat.kuilt.core.PrincipalRoster.attestedPrincipals]).
      *
      * [Member.principal] stays the *primary* per-member surface (it co-locates the self-asserted
      * `deviceId` and the verified principal on one object, where a mismatch check is a single field
