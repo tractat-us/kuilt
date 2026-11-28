@@ -27,6 +27,36 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+// A `runTest` that times out names the wait it was stuck on, but only if coroutine debug probes are
+// installed: its timeout handler dumps every live coroutine, with the frame it is parked in, to
+// stderr, and otherwise does nothing (#3784). Without them a hung conformance row reds as a bare
+// `UncompletedCoroutinesError` that says which test hung and not which `first { … }` or `toList()`
+// it hung in. kotlinx-coroutines-core is itself the agent that installs them, and it is already on
+// the test classpath. Creation stack traces stay off: they are the expensive half of the probes, and
+// the dump needs only the frame each coroutine is parked in. The dump lands in the class's
+// test-results XML (`system-err`), which CI already uploads on failure.
+abstract class CoroutineDebugAgent : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agent: ConfigurableFileCollection
+
+    override fun asArguments(): List<String> = listOf(
+        "-javaagent:${agent.singleFile.absolutePath}",
+        "-Dkotlinx.coroutines.debug.enable.creation.stack.trace=false",
+    )
+}
+
+tasks.named<Test>("jvmTest") {
+    jvmArgumentProviders.add(
+        objects.newInstance<CoroutineDebugAgent>().apply {
+            agent.from(
+                configurations.named("jvmTestRuntimeClasspath").map { classpath ->
+                    classpath.filter { it.name.startsWith("kotlinx-coroutines-core-jvm-") }
+                },
+            )
+        },
+    )
+}
+
 kotlin {
     sourceSets {
         commonMain.dependencies {
