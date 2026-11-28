@@ -1812,11 +1812,33 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
   changes under a queued waiter, when the group has an active child, no live lineage, or no inbound
   edge on this peer's view. A fresh peer that has not merged the tree yet reads `NoInboundEdge`:
   wait for the tree, then call. `NodeClosed` comes back once the node's scope is cancelled.
-- **A cancelled caller leaks nothing.** A waiter cancelled while queued leaves the queue. One
-  cancelled after its earmark was taken, before it resumed, hands the earmark back with `cancel`.
+- **A cancelled caller leaks nothing, until a timeout wraps the call.** A waiter cancelled while
+  queued leaves the queue. One cancelled after its earmark was taken, before it resumed, hands the
+  earmark back with `cancel`. But `withTimeoutOrNull` can fire after `awaitReserve` has returned
+  and before its block does, and then it drops the `Reserved` the call returned: nothing holds
+  that id, so the earmark stays for good. Keep the id outside the block and cancel it when the
+  timeout wins:
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserveWithin -->
+```kotlin
+internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience: Duration): ReservationId? {
+    var taken: ReservationId? = null
+    val id = withTimeoutOrNull(patience) {
+        (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+    }
+    // The timeout won after the wait took an earmark: hand it back, or it stays earmarked for good.
+    if (id == null) taken?.let { cancel(it) }
+    return id
+}
+```
+
+- **No waiter is resumed under a lock.** A ledger change serves waiters once the write that made
+  it has returned, and `complete` or `cancel` resumes the waiter it serves after letting go of the
+  node's lock. That holds on a dispatcher that dispatches and on an immediate one such as
+  `Dispatchers.Main.immediate`, not on `Dispatchers.Unconfined` or `UnconfinedTestDispatcher`.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
   A governed node has no `awaitReserve` yet, because its write gate would be a third thing to
-  watch. Run the node's scope on a dispatcher that dispatches, not `Dispatchers.Unconfined`.
+  watch.
 
 ## Telling an idle scheduler from a stuck one
 

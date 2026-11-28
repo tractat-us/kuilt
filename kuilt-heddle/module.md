@@ -86,8 +86,11 @@ What a node does for you:
   late request never slips past a big early one. It answers at once, instead of waiting for
   ever, when the leaf cannot be reserved against on this peer's view of the tree
   (`AwaitReserveOutcome.Unreservable`) or the node has shut down (`NodeClosed`), and a caller
-  cancelled mid-wait leaves nothing earmarked. It is on the static node only, and it limits
-  nothing across peers: each peer's waiters wait on that peer's own holdings.
+  cancelled mid-wait leaves nothing earmarked. A timeout is the exception: `withTimeoutOrNull`
+  can drop a reservation the wait already took, so keep its id outside the timeout block and
+  cancel it when the timeout wins (`sampleAwaitReserveWithin` on `awaitReserve` shows how). It is
+  on the static node only, and it limits nothing across peers: each peer's waiters wait on that
+  peer's own holdings.
 - **Notices when a peer goes quiet.** It distinguishes a temporary split from a real crash
   and reports it (`partitionEvents`). It deliberately does **not** claw back a crashed peer's
   share: a wrong reclaim would let two peers spend the same units, so a crashed peer's share
