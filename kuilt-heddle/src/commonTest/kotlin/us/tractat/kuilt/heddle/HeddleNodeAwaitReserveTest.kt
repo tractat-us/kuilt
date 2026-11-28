@@ -579,11 +579,11 @@ class HeddleNodeAwaitReserveTest {
         assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
         c.peers[0].gate.close(CloseReason.Normal)
         c.pump()
-        val scheduleAfterTheTear = runCatching { c.node.schedule(root) }
+        // The rig: the replicator closed, so no write lands.
+        assertFailsWith<IllegalStateException> { c.node.schedule(root) }
         val later = async { c.node.awaitReserve(g1, 10L) }
         runCurrent()
         assertAll(
-            { assertTrue(scheduleAfterTheTear.isFailure, "the rig: the replicator closed, so no write lands: $scheduleAfterTheTear") },
             { assertEquals(AwaitReserveOutcome.NodeClosed, queued.getCompleted()) },
             { assertEquals(AwaitReserveOutcome.NodeClosed, later.getCompleted()) },
             { assertEquals(0, c.node.waitersForTest) },
