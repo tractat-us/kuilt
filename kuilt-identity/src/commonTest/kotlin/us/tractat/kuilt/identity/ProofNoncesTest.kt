@@ -158,6 +158,60 @@ class ProofNoncesTest {
     }
 
     @Test
+    fun aSweepFreesOnlyTheEntriesExpiredAtThatMillisecond() = runTest {
+        // A set of two. A expires at the ttl and B one millisecond later, so the sweep C forces at
+        // the ttl must take A and keep B: a sweep reaching one millisecond further would forget B
+        // while it can still be accepted.
+        val rig = rig(capacity = 2)
+        val a = rig.nonces.issue()
+        val spentA = rig.nonces.spend(rig.fresh(a))
+        rig.advance(1.milliseconds)
+        val b = rig.nonces.issue()
+        val spentB = rig.nonces.spend(rig.fresh(b))
+        rig.advance(TTL - 1.milliseconds)
+        val spentC = rig.nonces.spend(rig.fresh(rig.nonces.issue()))
+        val againA = rig.nonces.check(a)
+        val againB = rig.nonces.spend(rig.fresh(b))
+        assertAll(
+            { assertEquals(listOf(NonceSpend.Spent, NonceSpend.Spent), listOf(spentA, spentB), "precondition: the set filled") },
+            { assertEquals(NonceSpend.Spent, spentC, "the sweep at the ttl made room, so A was taken") },
+            { assertEquals(NonceCheck.Expired, againA, "the rig: A is past its ttl, so forgetting it is safe") },
+            { assertEquals(NonceSpend.Replayed, againB, "B is still live, so it was kept") },
+        )
+    }
+
+    @Test
+    fun aTimeSourceSetBackNeverReopensASweptNonce() = runTest {
+        // Two spent at the start fill a set of two; at the ttl both expire and a third spend
+        // sweeps them out. Then the time source alone steps back, by less than the ttl, so the
+        // clocks still agree and no new secret is drawn. Read without a high-water mark, that step
+        // would make the swept nonce live again under the secret that issued it.
+        val rig = rig(capacity = 2)
+        val swept = rig.nonces.issue()
+        val filled = listOf(rig.nonces.spend(rig.fresh(swept)), rig.nonces.spend(rig.fresh(rig.nonces.issue())))
+        rig.advance(TTL)
+        val sweeper = rig.nonces.spend(rig.fresh(rig.nonces.issue()))
+        rig.time += -STEP_BACK
+        val afterStep = rig.nonces.check(swept)
+        // Issued at the mark, so good until the mark plus the ttl, and the mark gives way the
+        // moment the source passes it again.
+        val issuedAfter = rig.nonces.issue()
+        val issuedAfterFresh = rig.nonces.check(issuedAfter)
+        rig.advance(STEP_BACK + TTL - 1.milliseconds)
+        val lastMoment = rig.nonces.check(issuedAfter)
+        rig.advance(1.milliseconds)
+        val atTtl = rig.nonces.check(issuedAfter)
+        assertAll(
+            { assertEquals(List(2) { NonceSpend.Spent }, filled, "precondition: the set filled") },
+            { assertEquals(NonceSpend.Spent, sweeper, "the rig: the third spend swept both out") },
+            { assertEquals(NonceCheck.Expired, afterStep, "the source set back: the swept nonce is still past its ttl") },
+            { assertIs<NonceCheck.Fresh>(issuedAfterFresh, "the control: a nonce issued after the step") },
+            { assertIs<NonceCheck.Fresh>(lastMoment, "one millisecond before the mark plus the ttl") },
+            { assertEquals(NonceCheck.Expired, atTtl, "at the mark plus the ttl: the mark did not hold time still") },
+        )
+    }
+
+    @Test
     fun aWallStepBackLongerThanTheTtlDrawsANewSecretAndAShorterOneDoesNot() = runTest {
         // Two instances alike in every byte, a set of one so a full set shows. One sees the wall
         // clock set back by a millisecond more than the ttl, the other by exactly the ttl.
@@ -340,6 +394,9 @@ class ProofNoncesTest {
         /** 2023-11-14T22:13:20Z: where every wall clock starts. */
         const val T = 1_700_000_000_000L
         val TTL = 1.seconds
+
+        /** How far [aTimeSourceSetBackNeverReopensASweptNonce] sets the time source back: less than the [TTL]. */
+        val STEP_BACK = 200.milliseconds
         const val SEEDS = 8
         const val STEPS = 400
         const val RECENT = 4
