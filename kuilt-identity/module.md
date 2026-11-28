@@ -50,6 +50,16 @@ cannot let a spent nonce in again. If the wall clock and that clock come to disa
 the minute, as after a clock change or a long sleep, the server draws a new secret, and every
 nonce outstanding is unknown: the device fetches another.
 
+The server's gate. `DeviceProofGate` puts the two together in the one order that is safe: the
+proof must read as one, be made out to an origin and path this server answers on, carry a fresh
+nonce of its own and a good signature, and only then is the nonce spent, so nobody can burn a
+nonce they saw in flight by sending garbage over it. The answer is a `DeviceProofVerdict`: the
+first thing wrong, or `Proven`, the key the device holds. Proven is not known. Beside the key it
+carries the verdict on the pass the device showed, and only a `Valid` pass means the server knows
+the device; a revoked, expired or missing pass still proves the key, and the app treats that device
+as a newcomer. The gate takes the server's own key store, so the key that issues passes and the key
+that trusts them cannot differ.
+
 The check. When a device shows a grant, `GrantTrust` decides whether it is good in this room now:
 issued and signed by this host's own key, naming the device that proved it holds that key, for this
 room, not revoked, not dated more than five minutes ahead of the host's clock, not run out. The

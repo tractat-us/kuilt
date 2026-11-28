@@ -150,6 +150,9 @@ kotlin {
             // DeviceKeyStoreConformanceSuite. `:kuilt-conformance` api's THIS module in its main
             // source set; this is a test-only edge back, so the graph stays acyclic, as in :kuilt-store.
             implementation(project(":kuilt-conformance"))
+            // fakeKeyStore, for DeviceProofGateTest: a gate on it checks signatures without waiting
+            // on WebCrypto, so it runs on virtual time on wasmJs. Another test-only edge back, as above.
+            implementation(project(":kuilt-identity-test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.kotlinx.serialization.cbor)
         }

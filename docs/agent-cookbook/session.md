@@ -723,6 +723,39 @@ internal suspend fun sampleProofNonces() {
 }
 ```
 
+**The server's check, in one call:** `DeviceProofGate`. Do not hand-roll the sequence of `DeviceProof.decode`, an origin check, `ProofNonces.check`, `isSignedBySubject`, `spend` and `GrantTrust.verify`: the order is the security. Build one gate per server from its own `DeviceKeyStore` (never a bare host key: the store's key is the one issuer it trusts), the `RevocationList` its rooms use, the origins it answers on as `https://host[:port]` (configured, never read from `Host`), the `ProofNonces` its nonce route issues from, and the `roomId` a `GrantScope.Room` pass must name. `verify(proof, pass, resource, now)` takes the proof's wire bytes, the decoded pass or `null`, the request path, and the wall clock in epoch ms, which only the pass check reads. It answers the first failure, in order: `Malformed`, `WrongAudience`, `UnknownNonce`, `ExpiredNonce`, `BadSignature`, then the spend's `Replayed`, `ExpiredNonce` or `Overloaded`. Nothing before the signature touches the spent set, so a garbage signature from someone who saw the nonce cannot burn it. A good proof is `DeviceProofVerdict.Proven(key, pass)`, with `pass` the `GrantVerdict`, or `null` when none came. **Proven is not known:** a revoked, expired, foreign or absent pass still proves the key, and only `pass == GrantVerdict.Valid` means the server knows the device; treat the rest as newcomers. Only the gate can build a `Proven`. In a test, build the gate on `fakeKeyStore` (`:kuilt-identity-test`) and the nonces on the test scheduler's `timeSource`, and it runs on virtual time on wasmJs too.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceProofGate -->
+```kotlin
+internal suspend fun sampleDeviceProofGate() {
+    // The server, made once at start-up: its own key store, its rooms' revocations, the origins it
+    // answers on, the nonces its nonce route serves, and the room a pass must cover here.
+    val server = InMemoryDeviceKeyStore() // a real server keeps its key with DeviceKeyStore.platform
+    val nonces = ProofNonces.create()
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), setOf("https://boards.example"), nonces, roomId = "board-1")
+    val now = 1_700_000_000_000L // epoch ms, from your clock: read only to check a pass
+
+    // A device the server let in once, holding the pass it was given.
+    val device = DeviceKey.generate()
+    val pass = Grant.issue(server.deviceKey(), device.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+
+    // It fetches a nonce, signs a proof for the URL it dials, and dials with both in the query.
+    val proof = DeviceProof.sign(device, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val verdict = gate.verify(proof.wire, pass, resource = "/board", now = now)
+    check(verdict is DeviceProofVerdict.Proven && verdict.key == device.id)
+    check(verdict.pass == GrantVerdict.Valid) // only Valid means the server knows the device
+
+    // The same proof again is a replay: a device fetches a fresh nonce for every dial.
+    check(gate.verify(proof.wire, pass, resource = "/board", now = now) == DeviceProofVerdict.Replayed)
+
+    // A device with no pass still proves its key, and is a newcomer: the app decides.
+    val stranger = DeviceKey.generate()
+    val knock = DeviceProof.sign(stranger, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val unknown = gate.verify(knock.wire, pass = null, resource = "/board", now = now)
+    check(unknown is DeviceProofVerdict.Proven && unknown.pass == null)
+}
+```
+
 **A pass to come back:** `Grant`. Do not hand-roll a "remember this device" cookie or a signed blob that lets an *already-admitted* device back in. A grant is not an invite: it names the key of a device the host has already let in once, so a newcomer has nothing to put in it. `Grant.issue(host, subject, scope, issuedAt, notAfter)` is the host's signed statement that the device with key `subject` may return to `GrantScope.Room(roomId)`, or to `GrantScope.AnyRoomOfIssuer`, until `notAfter` (`Grant.NO_EXPIRY` for never). Times are epoch milliseconds you pass in; a grant never reads a clock. `wire` is what the device keeps and presents, and `Grant.decode(wire)` reads it back, `null` on anything malformed. A grant is not a secret, since it is useless without the subject's key. `isSignedByIssuer` checks the signature and nothing else: whether the issuer, subject, room and expiry are right for this room now is `GrantTrust`'s job, below.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIssueGrant -->
