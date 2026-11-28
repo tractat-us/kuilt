@@ -91,9 +91,13 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
         val root = GroupId("root")
         val leaf = GroupId("g1")
         val edge = AttachmentId("e1")
+        // A second leaf no caller uses, so the count of reservations made can be read off it even
+        // when a leak has left the callers' leaf fully earmarked.
+        val probeLeaf = GroupId("probe")
+        val probeEdge = AttachmentId("e-probe")
         val seam = InMemoryLoom().host(Pattern("await-reserve-stress-$seed"))
         val self = ReplicaId(seam.selfId.value)
-        val ledger = buildInitialLedger(root, mapOf(self to 1_000_000L), listOf(AttachmentRecord(edge, root, leaf, Weight.ONE)))
+        val ledger = buildInitialLedger(root, mapOf(self to 1_000_000L), listOf(AttachmentRecord(edge, root, leaf, Weight.ONE), AttachmentRecord(probeEdge, root, probeLeaf, Weight.ONE)))
         val config = HeddleConfig(
             policy = PolicyConfig(quantum = 10L),
             maxHoldingsPerPeer = 10_000_000L,
@@ -102,8 +106,10 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
         )
         val node = HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, config, epoch = 1L)
         node.advertise(edge, Demand(targetOutstanding = FUNDED, maximumUsefulGrant = FUNDED))
+        node.advertise(probeEdge, Demand(targetOutstanding = 1L, maximumUsefulGrant = 1L))
         node.schedule(root)
         check(node.ledger.value.holdings(leaf, self) == FUNDED) { "the rig: the leaf was not funded" }
+        check(node.ledger.value.holdings(probeLeaf, self) >= 1L) { "the rig: the probe leaf was not funded" }
 
         val finished = AtomicInt(0)
         val reserved = AtomicInt(0)
@@ -161,7 +167,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             reservedAfterWaiting = reservedAfterWaiting.load(),
             timedOutAfterWaiting = timedOutAfterWaiting.load(),
             cancelledFromOutside = cancelledFromOutside.load(),
-            made = node.reservationsMadeSoFar(leaf),
+            made = node.reservationsMadeSoFar(probeLeaf),
             earmarked = earmarked,
             waiting = waiting,
         )
@@ -174,10 +180,11 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
 
 /**
  * How many reservations this node has made: ids are numbered from zero in the order they are made,
- * so a probe reservation's number is the count before it. The probe is cancelled at once.
+ * across every leaf, so a probe reservation's number at [probeLeaf] is the count before it. The
+ * probe is cancelled at once.
  */
-private fun HeddleNode.reservationsMadeSoFar(leaf: GroupId): Long {
-    val probe = (reserve(leaf, 1L) as ReserveOutcome.Reserved).id
+private fun HeddleNode.reservationsMadeSoFar(probeLeaf: GroupId): Long {
+    val probe = (reserve(probeLeaf, 1L) as ReserveOutcome.Reserved).id
     cancel(probe)
     return probe.value.substringAfterLast('#').toLong()
 }
