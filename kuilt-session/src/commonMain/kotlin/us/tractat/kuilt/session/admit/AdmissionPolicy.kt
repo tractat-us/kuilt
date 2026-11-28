@@ -88,14 +88,20 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  * - [principal] is **attested by the transport**: who the link the joiner came in on was
  *   authenticated as, before kuilt read a frame from it (a Ktor server's `principalExtractor`, say).
  *   It is the value the admitted [us.tractat.kuilt.session.Member.principal] will carry, and `null`
- *   on a link nothing authenticated. Every field describes the one link the joiner said Hello on, as
- *   the room found it when it took that Hello: the principal is read then and never again. The room
- *   asks the policy, and acts on its answer, only while the id's link is still attested as that
- *   principal. If it is attested as someone else first, the policy is not asked, or no part of its
- *   answer is acted on, and the attempt ends with nothing sent; the joiner is asked about afresh when
- *   it says Hello again.
+ *   on a link nothing authenticated. The room reads the principal of the joiner's peer id when it
+ *   takes the joiner's Hello, and never again. The room asks the policy, and acts on its answer,
+ *   only while the id's link is still attested as that principal. If it is attested as someone else
+ *   first, the policy is not asked, or no part of its answer is acted on, and the attempt ends with
+ *   nothing sent; the joiner is asked about afresh when it says Hello again.
  *   It vouches for the link, not the key: a policy that needs the two to agree, such as the key a
  *   gate checked before the upgrade and the key the joiner then proved, compares them itself.
+ *   **On a hub it is the principal of whichever link held the joiner's peer id when the room took
+ *   the Hello**, and that is not always the link that sent it. A hub maps an id to whichever
+ *   attested link last announced it, and the room takes a Hello off a spool after the hub has
+ *   delivered it. A link authenticated as someone else that announced the id in between is the one
+ *   read, and the check above then passes whenever that link holds the id (#3790). Until a hub
+ *   stamps each frame with its link's principal (#3808), a policy that needs the key and the
+ *   principal to belong together binds them itself, as above.
  * - [deviceId] is **bound** to the key, since the joiner signed over it too, but it is still whatever
  *   the device chose to say. It tells you which id this key goes with, not that the id is unique.
  * - [displayName] is the joiner's **say-so** and nothing more. Show it; never decide on it. A joiner

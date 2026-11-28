@@ -55,6 +55,12 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  *
  * **One admission for every room, too.** Every accepted connection is a room this server hosts, so
  * each asks the same [HostAdmission] about its newcomer: see [us.tractat.kuilt.session.RoomFactory.host].
+ *
+ * **A principal names the connection, not the peer id.** The principal a `principalExtractor`
+ * derives describes the one connection its room rides, and since no two connections share a room,
+ * no other connection can take that room's peer id over. That is a property of one room per
+ * connection, not of attestation: a hub that serves many connections in one room maps an id to
+ * whichever attested connection last announced it (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
  */
 public class KtorRoomHost internal constructor(
     private val path: String,

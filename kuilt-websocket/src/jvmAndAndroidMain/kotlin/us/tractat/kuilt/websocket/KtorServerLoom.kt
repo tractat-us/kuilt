@@ -35,6 +35,10 @@ import kotlin.uuid.Uuid
  *  - Client's [PeerId] is read from the `?peer=<uuid>` query parameter set by
  *    [KtorClientLoom.join]. Connections without a `peer=` parameter are assigned
  *    an `anon-<uuid>` placeholder.
+ *  - That id is the client's say-so. A principal from `principalExtractor` vouches for the
+ *    connection, never for the id it announced: each accepted connection is its own seam, so
+ *    nothing here maps an id across connections, and a hub that does trusts its authenticator's
+ *    mapping of id to link (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
  *
  * @param dispatcher Scheduler for each per-connection seam's read/write loops; the loom
  *   confines it to a single thread via `limitedParallelism(1)`. Production default is

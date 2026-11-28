@@ -13,9 +13,15 @@ import kotlinx.coroutines.flow.StateFlow
  */
 public interface PrincipalRoster {
     /**
-     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each was
-     * verified against at admission. Peers with no attestation are absent. An entry is
-     * removed when its peer's link drops; the map empties when the seam tears down.
+     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
+     * announced. Peers with no attestation are absent. An entry is removed when its peer's link
+     * drops; the map empties when the seam tears down.
+     *
+     * A principal vouches for a **link**, not for the id it is keyed by. A peer id is
+     * self-asserted, so an entry says who the link this id reaches now was authenticated as. It
+     * does not say the id belongs to that principal, or who sent a frame already delivered. A
+     * hub maps an id to whichever attested link last announced it (#3790; see
+     * [RoomHubSeam]).
      */
     public val attestedPrincipals: StateFlow<Map<PeerId, Principal>>
 }

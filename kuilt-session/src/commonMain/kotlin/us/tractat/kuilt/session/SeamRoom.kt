@@ -2276,8 +2276,9 @@ internal class SeamRoom(
      * [asked] is the controller's answer, when it was asked, and the partition episode it was asked
      * about. [released] is the seat an earlier pass released, if any. [vetted] is the policy's answer,
      * once it was asked: it is acted on only while the verdict is still a [SeatDecision.Newcomer], so a
-     * seat the key gained meanwhile is restored instead. [helloPrincipal] is who the link that said
-     * Hello was attested as: every pass first checks the id still reaches that link
+     * seat the key gained meanwhile is restored instead. [helloPrincipal] is who the id's link was
+     * attested as when the room took the Hello (on a hub, not always the link that sent it:
+     * [currentOnHelloLink]): every pass first checks the id still reaches that link
      * ([currentOnHelloLink]), and every arm then reads a challenge it ended as no longer current.
      */
     private fun settleSeat(
@@ -2406,7 +2407,9 @@ internal class SeamRoom(
      * [current] is [currentOnHelloLink]'s verdict for this pass, so the request is built, and an answer
      * acted on, only while the id still reaches the link that said Hello. Every field of the request
      * describes that link, the principal included: it is [helloPrincipal], captured at the Hello and
-     * never read again, and the admitted [Member.principal] is the same value.
+     * never read again, and the admitted [Member.principal] is the same value. On a hub the capture
+     * is a roster read, so it can name a link that took the id after the Hello was delivered: see
+     * [currentOnHelloLink].
      */
     private fun settleNewcomer(
         joinerPeerId: PeerId,
@@ -2451,6 +2454,13 @@ internal class SeamRoom(
      * The baseline is the Hello's link, never a later read: a read at the first pass would already
      * name the second link if it took the id over before then, and every comparison after would agree
      * with it.
+     *
+     * The baseline itself has the same blind spot, one step earlier. It is read from the roster when
+     * the room takes the Hello, and the hub updated that roster when it *delivered* the Hello, before
+     * the spool handed it on. A second link that takes the id in that gap is the baseline, and this
+     * check then passes whenever that link holds the id. Closing it needs the Hello's own principal,
+     * stamped on the frame by the hub (#3808); until then a hub trusts its authenticator's mapping of
+     * id to link (#3790, documented on `RoomHubSeam`).
      *
      * Nothing is sent because the only link this id reaches now is one that never said Hello, as when
      * a sender leaves the seam mid-exchange ([runDetectorRouteWatcher]). The joiner whose Hello it was
@@ -2680,8 +2690,8 @@ internal class SeamRoom(
      * successor is enqueued, and the joiner is added with [held]'s identity and key. The joiner
      * inherits the membership, so the identity is the one the seat was admitted with, not this
      * Hello's, as [restoreSeat] keeps it for a same-id restore. Its [Member.principal] is
-     * [helloPrincipal], that of the link that said Hello, which [currentOnHelloLink] found the id still
-     * reaching in this section.
+     * [helloPrincipal], the principal captured when the room took the Hello, which [currentOnHelloLink]
+     * found the id still attested as in this section.
      *
      * The order is the one #1781 needs on every lane: the `Farewell` is enqueued here, before the
      * roster `Welcome` [admitMember] enqueues for the new member later in this section, so no
@@ -3192,6 +3202,9 @@ internal class SeamRoom(
         val hostNonce = CryptoRand.Default.nextBytes(ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE))
         // Read here, in frame order with the Hello: the link the whole exchange is about (#3773's
         // review). Read any later, a hub that re-registered the id meanwhile would name another link.
+        // It is still a roster read, made after the hub delivered the Hello into the spool, so a link
+        // that took the id between that delivery and here is the one it names. Only a principal
+        // stamped on the frame itself closes that (#3790, #3808).
         val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = attestedPrincipal(sender))
         scope.launch { sendChallenge(sender, keyed, hostNonce, generation) }
     }

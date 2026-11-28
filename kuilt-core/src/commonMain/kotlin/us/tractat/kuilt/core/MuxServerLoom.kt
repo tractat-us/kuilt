@@ -69,6 +69,12 @@ import kotlin.time.Duration.Companion.seconds
  * resume (re-emitting tags after a drop) lives in a separate concern; this [Loom] handles only
  * the server-side re-association.
  *
+ * "Same identity" means the same self-asserted [PeerId], not the same authenticated principal. The
+ * loom trusts its authenticator's mapping of an id to a link, and [authorizer] never sees a
+ * principal, so a connection attested as someone else that announces a live peer's id takes that
+ * id over, its unicast traffic included. See [RoomHubSeam] for what that does and does not promise,
+ * and what will close it (#3790).
+ *
  * [join] throws [UnsupportedOperationException] — this is a server-only [Loom].
  *
  * ## Lifecycle
