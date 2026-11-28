@@ -798,22 +798,21 @@ public class HeddleNode internal constructor(
      * reserves, so on a dispatcher that dispatches, or an immediate one such as
      * `Dispatchers.Main.immediate`, it never runs inside another call. `Dispatchers.Unconfined` and
      * `UnconfinedTestDispatcher` are not supported: a `yield` there stays on the writer's stack. A
-     * waiter that finds itself trying inside one of this node's writes throws
-     * [IllegalStateException] instead of reserving. Two inline resumes are not detected: one after a
-     * write has let go of the node's lock, and one inside a merge from another peer, which the
-     * replicator applies under its own lock, on its own collector, outside any write of this node. On
-     * an immediate dispatcher the merge is still off-stack by design, since the ledger wake and the
-     * waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that. On
-     * `UnconfinedTestDispatcher` it is not: there a merge's waiter reserves with the replicator's lock
-     * held, and nothing refuses it. The timer runs on the node's scope, so [timeout] is measured by
-     * that scope's dispatcher, and it is cancelled when the call ends.
+     * waiter that finds itself trying inside one of this node's writes, or inside a merge from
+     * another peer that the replicator is applying on this thread, throws [IllegalStateException]
+     * instead of reserving. On an immediate dispatcher the merge is off-stack by design, since the
+     * ledger wake and the waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that,
+     * and that on `UnconfinedTestDispatcher` the merge's waiter throws. One inline resume is not
+     * detected: one after a write has let go of the node's lock, where nothing is held. The timer
+     * runs on the node's scope, so [timeout] is measured by that scope's dispatcher, and it is
+     * cancelled when the call ends.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
      * concurrency ceiling across peers is not something this node keeps.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
      * @throws IllegalStateException when the caller's dispatcher resumed it inside one of this node's
-     *   writes, as `Dispatchers.Unconfined` can.
+     *   writes or a merge into its ledger, as `Dispatchers.Unconfined` can.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
      */
@@ -888,15 +887,18 @@ public class HeddleNode internal constructor(
      * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
      * does. Under [lock].
      *
-     * It refuses to run inside one of the node's writes. [lock] is reentrant, so only the writing
-     * thread can see [writing] set here, and only when its dispatcher resumed this waiter on the
-     * writer's stack and its `yield` stayed there.
+     * It refuses to run inside a write to the ledger: one of the node's own, or a merge from a peer
+     * that the replicator applies on its own collector ([LedgerReplicator.isWritingOnThisThread]).
+     * Both answers are read under the lock their write holds, so only the writing thread can see
+     * one set here, and only when its dispatcher resumed this waiter on the writer's stack and its
+     * `yield` stayed there.
      */
     private fun take(waiter: Waiter): Turn {
-        check(!writing) {
-            "awaitReserve resumed inside a write to this HeddleNode, on the writer's own stack: its " +
-                "dispatcher does not dispatch a yield. Dispatchers.Unconfined and UnconfinedTestDispatcher " +
-                "are not supported; use one that dispatches, or an immediate one such as Dispatchers.Main.immediate"
+        check(!ledgerReplicator.isWritingOnThisThread()) {
+            "awaitReserve resumed inside a write to this HeddleNode's ledger (one of its own, or a merge " +
+                "from a peer), on the writer's own stack: its dispatcher does not dispatch a yield. " +
+                "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
+                "dispatches, or an immediate one such as Dispatchers.Main.immediate"
         }
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
         if (waiters[waiter.leaf]?.firstOrNull() === waiter) {
@@ -1157,11 +1159,20 @@ public class HeddleNode internal constructor(
      * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
      * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
      * [lock] with [writing] set: a ledger write resumes the ledger's collectors, and on a dispatcher
-     * that does not dispatch they can run on this stack, so a waiter's try checks [writing] to refuse
-     * to reserve there ([take]). A new writer cannot leave the flag unset, since it has no other way in.
+     * that does not dispatch they can run on this stack, so a waiter's try asks
+     * [isWritingOnThisThread] to refuse to reserve there ([take]). A new writer cannot leave the flag
+     * unset, since it has no other way in.
      */
     private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
         val state: StateFlow<EntitlementLedger> get() = quilter.state
+
+        /**
+         * Whether this thread is inside a write to the ledger: one of the node's own, which holds
+         * [lock] throughout, or the replicator's merge of a peer's delta or state, which holds the
+         * replicator's lock and none of the node's (#3820). Under [lock]; the replicator's lock is
+         * taken after it, the order every node write takes the two in.
+         */
+        fun isWritingOnThisThread(): Boolean = writing || quilter.isWritingStateOnThisThread()
 
         fun mutate(patch: Patch<EntitlementLedger>): Unit = writing { quilter.mutate { patch } }
 
