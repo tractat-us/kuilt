@@ -35,7 +35,7 @@ public sealed interface ReserveOutcome {
  * answer, an [AwaitReserveOutcome], or [TimedOut]. A `when` over this type is exhaustive without an
  * `else`.
  */
-public sealed interface TimedReserveOutcome {
+public sealed interface TimedReserveOutcome : GovernedTimedReserveOutcome {
 
     /**
      * The timeout passed and no earmark was taken. Nothing is held for the caller, so there is nothing
@@ -53,7 +53,7 @@ public sealed interface TimedReserveOutcome {
  * reserved against as this peer sees the tree now, or the node is gone. A `when` over this type is
  * exhaustive without an `else`, and the untimed call cannot answer [TimedReserveOutcome.TimedOut].
  */
-public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
+public sealed interface AwaitReserveOutcome : TimedReserveOutcome, GovernedAwaitReserveOutcome {
 
     /**
      * No reservation can be taken at [leaf] as the tree stands on this peer now, for [reason], so the
@@ -100,7 +100,7 @@ public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
  * [ReservationResult], or [TimedReserveOutcome.TimedOut], when the wait ran out and the block never
  * ran. A `when` over this type is exhaustive without an `else`.
  */
-public sealed interface TimedReservationResult<out T>
+public sealed interface TimedReservationResult<out T> : GovernedTimedReservationResult<T>
 
 /**
  * What [HeddleNode.withReservation] did: ran the block with a reservation and answers what it
@@ -109,11 +109,42 @@ public sealed interface TimedReservationResult<out T>
  * every arm but [Ran] nothing was reserved, so nothing is held. A `when` over this type is exhaustive
  * without an `else`.
  */
-public sealed interface ReservationResult<out T> : TimedReservationResult<T> {
+public sealed interface ReservationResult<out T> : TimedReservationResult<T>, GovernedReservationResult<T> {
 
     /** The block ran with a reservation and returned [value]; the reservation has been settled. */
     public data class Ran<out T>(public val value: T) : ReservationResult<T>
 }
+
+/**
+ * What the timed [GovernedHeddleNode.awaitReserve] did: everything the static node's timed form can
+ * answer, a [TimedReserveOutcome], or [GateClosed]. A `when` over this type is exhaustive without an
+ * `else`.
+ *
+ * Each governed type is a supertype of its static counterpart, so a static answer is a governed one,
+ * and [GateClosed] is on the governed side only: a static [HeddleNode] has no write gate.
+ */
+public sealed interface GovernedTimedReserveOutcome
+
+/**
+ * What the untimed [GovernedHeddleNode.awaitReserve] did: an [AwaitReserveOutcome], or [GateClosed]
+ * when this peer's write gate is shut for a reason other than waiting for its own enrollment. A gate
+ * awaiting enrollment is one more thing the call waits for. A `when` over this type is exhaustive
+ * without an `else`.
+ */
+public sealed interface GovernedAwaitReserveOutcome : GovernedTimedReserveOutcome
+
+/**
+ * What the timed [GovernedHeddleNode.withReservation] did: a [TimedReservationResult], or
+ * [GateClosed], when its block never ran. A `when` over this type is exhaustive without an `else`.
+ */
+public sealed interface GovernedTimedReservationResult<out T>
+
+/**
+ * What the untimed [GovernedHeddleNode.withReservation] did: a [ReservationResult], or [GateClosed],
+ * when its block never ran and nothing was reserved. A `when` over this type is exhaustive without an
+ * `else`.
+ */
+public sealed interface GovernedReservationResult<out T> : GovernedTimedReservationResult<T>
 
 /**
  * What [HeddleNode.schedule] and [GovernedHeddleNode.schedule] did: delegated something, found
@@ -190,7 +221,10 @@ public sealed interface ScheduleOutcome {
 public data class GateClosed(
     public val replica: ReplicaId,
     public val reason: Reason,
-) : ReserveOutcome, ScheduleOutcome {
+) : ReserveOutcome,
+    ScheduleOutcome,
+    GovernedAwaitReserveOutcome,
+    GovernedReservationResult<Nothing> {
 
     /** Why a governed node's write gate is closed. */
     public sealed interface Reason {
