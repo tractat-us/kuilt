@@ -56,8 +56,9 @@ internal class StressTally(
 
 /**
  * [callers] callers at one leaf of a node on [pool], each waiting up to a random 0–2 ms for 1–10
- * units of 40 (10 for [WaitShape.SAFE_WRAPPER], which runs the sample itself), through [shape]. A third are also cancelled from outside after a random few
- * microseconds. A caller that reserved completes or cancels, after a random yield. Once every caller
+ * units of [FUNDED] (10 for [WaitShape.SAFE_WRAPPER], which runs the sample itself), through
+ * [shape]. A third are also cancelled from outside after a random few microseconds. A caller that
+ * reserved completes, charging 0 or 1, or cancels, after a random yield. Once every caller
  * has finished, the tally reads what the node still has earmarked and waiting, which must both be
  * zero: every reservation that reached a caller has been settled, so anything left was dropped.
  *
@@ -81,9 +82,9 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             random = Random(seed),
         )
         val node = HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, config, epoch = 1L)
-        node.advertise(edge, Demand(targetOutstanding = 40L, maximumUsefulGrant = 40L))
+        node.advertise(edge, Demand(targetOutstanding = FUNDED, maximumUsefulGrant = FUNDED))
         node.schedule(root)
-        check(node.ledger.value.holdings(leaf, self) == 40L) { "the rig: the leaf was not funded" }
+        check(node.ledger.value.holdings(leaf, self) == FUNDED) { "the rig: the leaf was not funded" }
 
         val finished = AtomicInt(0)
         val reserved = AtomicInt(0)
@@ -94,16 +95,22 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             // The sample asks for a fixed 10; the other shapes draw their own size.
             val cost = if (shape == WaitShape.SAFE_WRAPPER) SAMPLE_COST else r.nextLong(1, 11)
             val patience = r.nextLong(0, 3).milliseconds
+            // Arrivals spread over 20 ms, so the queue turns over and many callers reach the head.
+            val arrival = r.nextLong(0, 20_000).microseconds
+            val outsideCancel = arrival + r.nextLong(0, 1_500).microseconds
+            val yieldFirst = r.nextBoolean()
+            val charge = if (r.nextBoolean()) r.nextLong(0, 2) else null
             val caller = scope.launch {
                 var held: ReservationId? = null
                 try {
+                    delay(arrival)
                     held = node.acquire(shape, leaf, cost, patience)
                     if (held == null) {
                         timedOut.incrementAndFetch()
                     } else {
                         reserved.incrementAndFetch()
-                        if (r.nextBoolean()) yield()
-                        if (r.nextBoolean()) node.complete(held, actualCost = r.nextLong(0, cost + 1)) else node.cancel(held)
+                        if (yieldFirst) yield()
+                        if (charge != null) node.complete(held, actualCost = charge) else node.cancel(held)
                     }
                 } finally {
                     // Settling twice is a no-op, so this covers a caller cancelled between reserving and settling.
@@ -113,7 +120,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             }
             if (i % 3 == 0) {
                 scope.launch {
-                    delay(r.nextLong(0, 1_500).microseconds)
+                    delay(outsideCancel)
                     if (caller.isActive) cancelledFromOutside.incrementAndFetch()
                     caller.cancelAndJoin()
                 }
@@ -138,6 +145,9 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
 
 /** What [sampleAwaitReserveWithin] asks for. */
 private const val SAMPLE_COST = 10L
+
+/** What the leaf holds at the start. Completes charge 0 or 1, so it lasts the run. */
+private const val FUNDED = 100L
 
 /** One caller's wait, in [shape]: the id it holds, or `null` when it holds nothing. */
 private suspend fun HeddleNode.acquire(shape: WaitShape, leaf: GroupId, cost: Long, patience: kotlin.time.Duration): ReservationId? =
