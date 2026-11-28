@@ -373,6 +373,41 @@ class AdmissionRequestPrincipalTest {
         )
     }
 
+    /**
+     * The policy's failure arm refuses only the link that said Hello, as the window's does. The policy
+     * is asked about Ada's link, and while it decides, Ada's id is attested anew as Mallory; then it
+     * throws. Its refusal would carry Ada's nonce to Mallory's link, so nothing is sent, and nobody is
+     * seated. A throwing policy with no relink refuses retryably
+     * (`HostAdmissionPolicyTest.throwingPolicyRejectsRetryablyAndRoomSurvives`), the control.
+     */
+    @Test
+    fun aPolicyFailureAfterTheLinkWasTakenOverSendsNoRefusal() = runTest {
+        val joiner = PeerId("joiner-0")
+        val adaKey = fakeDeviceKey(1)
+        val roster = MutableStateFlow(mapOf(joiner to ADA))
+        val asked = mutableListOf<AdmissionRequest>()
+        val admission = HostAdmission(
+            AdmissionPolicy { request ->
+                asked += request
+                roster.update { it + (joiner to MALLORY) }
+                error("the app's allow-list store is down")
+            },
+            RevocationList.inMemory(),
+        )
+        val host = rawHost(joiners = setOf(joiner), admission = admission, adopted = { RosteredSeam(it, roster) })
+
+        val heardBefore = host.sentTo(joiner).size
+        host.admit(joiner, adaKey, nonce = 1)
+        val heardAfter = host.sentTo(joiner).drop(heardBefore)
+
+        assertAll(
+            { assertEquals(listOf<Principal?>(ADA), asked.map { it.principal }, "rig: the policy was asked once, about Ada's link") },
+            { assertEquals(MALLORY, roster.value[joiner], "rig: and the id's link was Mallory's when it threw") },
+            { assertEquals(emptyList(), heardAfter.filterIsInstance<AdmitMessage.Reject>(), "the link that took the id over hears no refusal") },
+            { assertNull(host.member(joiner), "nobody is seated under it") },
+        )
+    }
+
     @Test
     fun anUnattestedLinksRequestCarriesNoPrincipal() = runTest {
         val mesh = InMemoryLoom()
