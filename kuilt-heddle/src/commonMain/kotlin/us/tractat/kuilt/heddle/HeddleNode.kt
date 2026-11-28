@@ -801,7 +801,11 @@ public class HeddleNode internal constructor(
      * waiter that finds itself trying inside one of this node's writes throws
      * [IllegalStateException] instead of reserving. Two inline resumes are not detected: one after a
      * write has let go of the node's lock, and one inside a merge from another peer, which the
-     * replicator applies under its own lock, on its own collector, outside any write of this node. The timer runs on the node's scope, so [timeout] is measured by
+     * replicator applies under its own lock, on its own collector, outside any write of this node. On
+     * an immediate dispatcher the merge is still off-stack by design, since the ledger wake and the
+     * waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that. On
+     * `UnconfinedTestDispatcher` it is not: there a merge's waiter reserves with the replicator's lock
+     * held, and nothing refuses it. The timer runs on the node's scope, so [timeout] is measured by
      * that scope's dispatcher, and it is cancelled when the call ends.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
