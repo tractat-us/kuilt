@@ -2475,6 +2475,8 @@ internal class SeamRoom(
      * **Under [lock].** The link half of [currentOnHelloLink]: whether [joinerPeerId] still reaches the
      * link [helloPrincipal] was attested for at the Hello. When it does not, the exchange ends here: its
      * challenge [generation] is retired, if it is still current, and the caller sends nothing.
+     * [helloPrincipal] is a roster read made when the room took the Hello, so on a hub it is not
+     * necessarily the sender's (#3790, #3808): see the baseline paragraph on [currentOnHelloLink].
      *
      * [sendChallenge] asks this alone, so a challenge a newer Hello has replaced still goes out as it
      * did before (#3810): that joiner drops it by its nonce, and a Proof answering it is dropped by
