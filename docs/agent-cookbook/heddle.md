@@ -1774,7 +1774,49 @@ ledger and stays in step over the wire on its own; the spend path takes no coord
 
 `reserve` answers `ReserveOutcome.Reserved(id)` or `NoHoldings` (the lane is out of entitlement
 until a scheduling round delegates more), and on a governed node `GateClosed` too. `schedule`
-answers a `ScheduleOutcome`; the next section reads it.
+answers a `ScheduleOutcome`; the section after next reads it.
+
+## Waiting for holdings on a node
+
+**Intent:** leaf work should wait until this peer can cover it, rather than poll `reserve` and
+retry on every `NoHoldings`.
+**Primitive:** `HeddleNode.awaitReserve(leaf, maximumCost)` (`:kuilt-heddle`). It suspends until
+the earmark fits and answers the same `ReserveOutcome.Reserved` that `reserve` does, so the id
+goes to `complete` or `cancel` as before.
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserve -->
+```kotlin
+internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L)) {
+        // Holdings came in, or an earlier reservation here finished. Run the work, then charge what it cost.
+        is ReserveOutcome.Reserved -> {
+            complete(outcome.id, actualCost = 7L)
+            "ran"
+        }
+        // Not a lane on this peer's view of the tree: it has an active child, no live lineage, or no inbound edge yet.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${outcome.leaf.value}: ${outcome.reason}"
+        // The node's scope was cancelled, so nothing would ever wake the wait.
+        AwaitReserveOutcome.NodeClosed -> "node closed"
+    }
+```
+
+- **Two things wake it.** The ledger changing, which is how this peer's own `schedule` and a
+  merge arrive, and a local `complete` or `cancel` at that leaf. Each peer delegates only its own
+  holdings, so another peer's `schedule` never wakes this one; a merge does when it brings back
+  this peer's own earlier writes, as after a restart.
+- **First come, first served at one leaf.** Only the head of a leaf's queue is tried. While it
+  does not fit, nothing behind it is, however small, and a plain `reserve` there answers
+  `NoHoldings` too. A request bigger than the leaf will ever hold waits and blocks the queue, so
+  size requests to what the tree hands down.
+- **It never waits on the impossible.** `Unreservable` comes back at once, or as soon as the tree
+  changes under a queued waiter, when the group has an active child, no live lineage, or no inbound
+  edge on this peer's view. A fresh peer that has not merged the tree yet reads `NoInboundEdge`:
+  wait for the tree, then call. `NodeClosed` comes back once the node's scope is cancelled.
+- **A cancelled caller leaks nothing.** A waiter cancelled while queued leaves the queue. One
+  cancelled after its earmark was taken, before it resumed, hands the earmark back with `cancel`.
+- **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
+  A governed node has no `awaitReserve` yet, because its write gate would be a third thing to
+  watch. Run the node's scope on a dispatcher that dispatches, not `Dispatchers.Unconfined`.
 
 ## Telling an idle scheduler from a stuck one
 

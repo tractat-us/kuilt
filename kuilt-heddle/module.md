@@ -43,7 +43,8 @@ and a snapshot to survive a restart, and no `Seam` or Raft underneath.
   long-running one passes the ceiling past which the ledger's virtual-time reads saturate, and
   `boundMetrics` reports how far its peak child stands against it; no pick depends on it. Only a
   governed node adds `GateClosed`, with a `Reason`, when this peer may not author entitlement at
-  all.
+  all. `AwaitReserveOutcome` is what `HeddleNode.awaitReserve` answers: the same `Reserved`, or
+  `Unreservable` / `NodeClosed` when the wait could never end in one.
 - `HeddleNode` / `heddleStatic` — the node that runs the tally, demand board, reservations,
   and liveness over a `Seam`, and its fixed-roster bootstrap (see below).
 - `GovernedHeddleNode` / `heddleGoverned` — the same node with runtime supply creation and
@@ -79,6 +80,14 @@ What a node does for you:
 - **Hands out and charges for work.** `schedule(parent)` runs allocation rounds, delegating
   this peer's share down toward the children that want it. Leaf work `reserve`s a slice,
   runs, then `complete`s it — and completing the same reservation twice charges exactly once.
+- **Lets work wait its turn.** `awaitReserve` is `reserve` that waits instead of answering "no
+  holdings": it returns once this peer's own scheduling, a merge, or a finished reservation at
+  that leaf frees enough. Waiters at one leaf are served first come, first served, so a small
+  late request never slips past a big early one. It answers at once, instead of waiting for
+  ever, when the leaf cannot be reserved against on this peer's view of the tree
+  (`AwaitReserveOutcome.Unreservable`) or the node has shut down (`NodeClosed`), and a caller
+  cancelled mid-wait leaves nothing earmarked. It is on the static node only, and it limits
+  nothing across peers: each peer's waiters wait on that peer's own holdings.
 - **Notices when a peer goes quiet.** It distinguishes a temporary split from a real crash
   and reports it (`partitionEvents`). It deliberately does **not** claw back a crashed peer's
   share: a wrong reclaim would let two peers spend the same units, so a crashed peer's share
