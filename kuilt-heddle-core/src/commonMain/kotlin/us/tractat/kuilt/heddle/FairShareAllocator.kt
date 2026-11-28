@@ -912,7 +912,7 @@ public class FairShareAllocator(
         val unseated = edges.filter { it.gauge == null }.mapTo(HashSet()) { it.record.id }
         val wakers = edges.filter { isWaker(it) }.mapTo(HashSet()) { it.record.id }
         // A waker this peer saw leave comes back by the clock; one it never saw leave is clamped.
-        val returners = edges.filter { isReturner(it) }.mapTo(HashSet()) { it.record.id }
+        val returners = returnersAmong(wakers)
         val joiners = HashSet(unseated).apply { addAll(wakers) }
         if (joiners.isNotEmpty()) {
             val shifts = edges.filter { it.record.id in returners }.associate { it.record.id to shiftOf(it, clock) }
@@ -1018,6 +1018,9 @@ public class FairShareAllocator(
     private fun forgetDepartedChildren(edges: List<PolicyEdge>, s: EntitlementLedger, parent: GroupId) {
         val observed = observedUnder.under(parent, s)
         if (observed.isEmpty()) return
+        // Each id in [edges] is distinct, so when every observed id is among them none has left,
+        // and the usual call ends here without building a set of [edges].
+        if (edges.count { it.record.id in observed } == observed.size) return
         val present = edges.mapTo(HashSet()) { it.record.id }
         val departed = observed.filterTo(HashSet()) { id ->
             id !in present && id in demandingObserved && s.record(id)?.parent == parent
@@ -1036,11 +1039,11 @@ public class FairShareAllocator(
     private fun wasAsking(edge: PolicyEdge): Boolean = demandingObserved[edge.record.id] == true && edge.gauge != null
 
     /**
-     * Whether [edge] is a **returner**: a waker ([isWaker]) this peer saw stop asking, so it holds a
-     * departure against its parent's clock. A returner comes back moved by that clock ([moveReturners]);
-     * every other waker is clamped ([clampWakers]) (#3376).
+     * The **returners** among [wakers]: the wakers ([isWaker]) this peer saw stop asking, so each
+     * holds a departure against its parent's clock. A returner comes back moved by that clock
+     * ([moveReturners]); every other waker is clamped ([clampWakers]) (#3376).
      */
-    private fun isReturner(edge: PolicyEdge): Boolean = isWaker(edge) && edge.record.id in departures
+    private fun returnersAmong(wakers: Set<AttachmentId>): Set<AttachmentId> = wakers.filterTo(HashSet()) { it in departures }
 
     /**
      * Run [parent]'s clock over [edges] ([runClock]), then mark every child this peer last saw asking
@@ -1054,9 +1057,11 @@ public class FairShareAllocator(
      * left for the next call's entry, where [settleJoiners] moves it.
      */
     private fun markDepartures(parent: GroupId, edges: List<PolicyEdge>): Int128 {
-        val clock = runClock(parent, edges)
-        for (edge in edges) {
-            if (!wasAsking(edge) || HeddlePolicy.isDemanding(edge)) continue
+        // Read once: running the clock writes the clock and what each child kept, not who was asking.
+        val asking = edges.filter(::wasAsking)
+        val clock = runClock(parent, edges, asking)
+        for (edge in asking) {
+            if (HeddlePolicy.isDemanding(edge)) continue
             departures[edge.record.id] = clock
             observe(parent, edge.record.id, demanding = false)
         }
@@ -1075,8 +1080,8 @@ public class FairShareAllocator(
      * returner is moved that sliver further: the penalty side. A shift is a distance, so no position
      * enters it.
      */
-    private fun runClock(parent: GroupId, edges: List<PolicyEdge>): Int128 {
-        val step = clockStep(parent, edges.filter(::wasAsking)) { served[it] }
+    private fun runClock(parent: GroupId, edges: List<PolicyEdge>, asking: List<PolicyEdge>): Int128 {
+        val step = clockStep(parent, asking) { served[it] }
         for (edge in edges) {
             val kept = checkedSub(edge.baseIssued, edge.summary.returned)
             // Written only when it moved, so a trial holds what the step changed, not every child (#3199).
@@ -1368,6 +1373,8 @@ private class Slots<K : Comparable<K>, V : Any> private constructor(private val 
     private val own = HashMap<K, Any>()
 
     operator fun get(key: K): V? {
+        // A layer a step has not written to yet, the usual case, costs one lookup, not two.
+        if (below != null && own.isEmpty()) return below[key]
         val mine = own[key] ?: return below?.get(key)
         @Suppress("UNCHECKED_CAST")
         return if (mine === Removed) null else mine as V
