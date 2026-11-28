@@ -73,7 +73,7 @@ class KtorMeshClientLoomWeftTest {
                     { assertEquals(2, dials, "the weft runs once per dial, the redial included") },
                     {
                         assertEquals(
-                            listOf(
+                            listOf<Triple<String?, String?, String?>>(
                                 Triple("ticket 1&", "trace-1", "client"),
                                 Triple("ticket 2&", "trace-2", "client"),
                             ),

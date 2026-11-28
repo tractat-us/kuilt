@@ -81,10 +81,11 @@ class DeviceProofDialerTest {
         listOf(otherIssuers, named, otherRoom).forEach { store.keepGrant(it) }
 
         val presented = passIn(DeviceProofDialer(store, host.id, ROOM, someNonce).dialContext(BOARD_URL))
+        val held = store.grants().size
         val strangerPass = DeviceProofDialer(store, fakeDeviceKey(STRANGER_HOST).id, ROOM, someNonce).dialContext(BOARD_URL)
 
         assertAll(
-            { assertEquals(3, store.grants().size, "the store holds all three passes") },
+            { assertEquals(3, held, "the store holds all three passes") },
             { assertEquals(named, presented, "the named issuer's pass covering this room") },
             {
                 assertNull(
