@@ -82,12 +82,12 @@ class HeddleGovernedAwaitReserveTest {
             assertTrue(keeper.ledger.value.holdings(LEAF, replica) >= COST, "rig: the other peer holds the replica's funded leaf")
 
             val fresh = cluster.restartAsTheSameReplica(RESTARTED).node
+            // Undispatched, and before anything runs: the boot pumped nothing, so no merge has landed.
             val waiting = async(start = CoroutineStart.UNDISPATCHED) { fresh.awaitReserve(LEAF, COST) }
-            runCurrent()
             assertAll(
                 { assertFalse(waiting.isCompleted, "it waits for its enroll") },
                 { assertEquals(1, fresh.waitersForTest, "rig: it is queued") },
-                { assertEquals(0L, fresh.ledger.value.holdings(LEAF, replica), "rig: nothing has merged in yet") },
+                { assertEquals(0L, fresh.ledger.value.holdings(LEAF, replica), "rig: it arrived before anything merged in") },
             )
 
             var pumps = 0
