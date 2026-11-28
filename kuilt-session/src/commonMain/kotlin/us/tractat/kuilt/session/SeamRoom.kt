@@ -2012,17 +2012,14 @@ internal class SeamRoom(
                     // The challenge ran out while the policy decided: nothing is owed, and the joiner's
                     // own admit deadline ends the attempt. A later Hello is asked about afresh.
                     PolicyAnswer.TimedOut -> return
-                    PolicyAnswer.Failed -> {
-                        if (retireOnHelloLink(joinerPeerId, generation, helloPrincipal)) {
-                            val reject = AdmitMessage.Reject(
-                                "admission-policy-failed: the host's admission policy failed",
-                                RejectCode.AdmissionPolicyFailed,
-                                keyed.joinerNonce,
-                            )
-                            runCatchingCancellable { seam.sendTo(joinerPeerId, AdmitMessage.encode(reject)) }
-                        }
-                        return
-                    }
+                    PolicyAnswer.Failed -> return refuseOnHelloLink(
+                        joinerPeerId,
+                        keyed,
+                        generation,
+                        helloPrincipal,
+                        "admission-policy-failed: the host's admission policy failed",
+                        RejectCode.AdmissionPolicyFailed,
+                    )
                 }
                 is SeatOutcome.AwaitWindow -> {
                     logger.debug { "room.admit.await-window peer=${joinerPeerId.value} seat=${seating.seat.value}" }
@@ -2042,11 +2039,14 @@ internal class SeamRoom(
                     if (asked?.peerId != seating.peerId) asked = null
                     val answer = askWindow(seating.peerId, keyed.key)
                     if (answer == WindowAnswer.Failed) {
-                        if (retireOnHelloLink(joinerPeerId, generation, helloPrincipal)) {
-                            val reject = AdmitMessage.Reject("host-failed: the host could not consult its reconnect window", RejectCode.HostFailed, keyed.joinerNonce)
-                            runCatchingCancellable { seam.sendTo(joinerPeerId, AdmitMessage.encode(reject)) }
-                        }
-                        return
+                        return refuseOnHelloLink(
+                            joinerPeerId,
+                            keyed,
+                            generation,
+                            helloPrincipal,
+                            "host-failed: the host could not consult its reconnect window",
+                            RejectCode.HostFailed,
+                        )
                     }
                     asked = AskedWindow(seating.peerId, seating.episode, answer)
                 }
@@ -3270,30 +3270,16 @@ internal class SeamRoom(
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.proof.check-failed peer=${sender.value}" }
-            if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
-                val reject = AdmitMessage.Reject("host-failed: the host could not check the proof", RejectCode.HostFailed, pending.keyed.joinerNonce)
-                runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
-            }
-            return
+            return refuseOnHelloLink(sender, pending, "host-failed: the host could not check the proof", RejectCode.HostFailed)
         }
         if (fault != null) {
             logger.info { "room.proof.refused peer=${sender.value} fault=$fault" }
-            if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
-                val reject = AdmitMessage.Reject("bad-proof: $fault", RejectCode.BadProof, pending.keyed.joinerNonce)
-                runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
-            }
-            return
+            return refuseOnHelloLink(sender, pending, "bad-proof: $fault", RejectCode.BadProof)
         }
         val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key)) {
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
-            PassCheck.CheckFailed -> {
-                if (retireOnHelloLink(sender, pending.generation, pending.principal)) {
-                    val reject = AdmitMessage.Reject("host-failed: the host could not check a pass", RejectCode.HostFailed, pending.keyed.joinerNonce)
-                    runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
-                }
-                return
-            }
+            PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
         seatProvenJoiner(sender, pending.keyed, pending.generation, pending.deadline, pass, pending.principal)
     }
