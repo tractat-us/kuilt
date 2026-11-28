@@ -23,6 +23,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -122,7 +123,7 @@ class ProofRefusalOnHelloLinkTest {
                 fired = fired,
                 linkAfter = roster.value[joiner],
                 heard = host.sentTo(joiner).drop(heardBefore),
-                helloNonce = hello.joinerNonce,
+                helloNonce = assertNotNull(hello.joinerNonce, "rig: the Hello carries a nonce"),
                 asked = asked.filter { it.key == adaKey.id },
                 seated = host.member(joiner),
             ),
