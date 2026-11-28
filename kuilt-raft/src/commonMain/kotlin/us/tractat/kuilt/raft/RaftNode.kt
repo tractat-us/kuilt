@@ -351,8 +351,12 @@ public interface RaftNode {
      * - Under [ClientIdentity.Durable] the id is the same in every run, so an earlier run's entry
      *   answers `true`.
      *
-     * The default answers `true` for every entry, so a fake or a delegate that does not override it
-     * never rules an entry out. Safe to call from any thread.
+     * The default answers `true` for every entry, so an implementation that does not override it
+     * never rules an entry out. A Kotlin delegate (`RaftNode by engine`) forwards this member like
+     * any other and answers with its delegate's result. **An implementation whose [propose] stamps
+     * entries under a client id other than its delegate's must override this, or answer `true`:**
+     * inheriting the delegate's answer would rule out its own entries, and a consumer that trusts a
+     * `false` would refuse a write that applied. Safe to call from any thread.
      */
     public fun mayHaveProposed(entry: LogEntry): Boolean = true
 

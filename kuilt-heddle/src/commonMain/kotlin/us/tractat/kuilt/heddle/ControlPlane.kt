@@ -1135,7 +1135,11 @@ internal class HeddleControlPlane(
         /** The entry under its key was its own act, and decided [outcome]. */
         class Decided(val outcome: ControlOutcome) : Resolution
 
-        /** The entry at [heldAt] took its key with a different act: an earlier run's, under a reused incarnation. */
+        /**
+         * The entry at [heldAt] took its key and is not this run's: a different act, or the same act
+         * proposed by an earlier run under a reused incarnation (the Raft node ruled the entry out as
+         * its own).
+         */
         class KeyHeldBy(val heldAt: Long) : Resolution
     }
 

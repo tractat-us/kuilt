@@ -2972,8 +2972,9 @@ mint, issued at the same sequence number before replay reaches the earlier entry
 refused the same way when Raft can prove that entry is not this run's
 (`RaftNode.mayHaveProposed`, #3731): a new process draws a new
 `ClientIdentity.Auto` client id, so the earlier entry carries an id this run never
-held. Under a `ClientIdentity.Durable` id the runs share one id and that check
-cannot see the reuse, so the identical mint is resolved by the earlier entry and
+held. Under a `ClientIdentity.Durable` id the runs share one id, and a Raft node
+that keeps the default `mayHaveProposed` (a test fake, say) rules nothing out; either
+way that check cannot see the reuse, so the identical mint is resolved by the earlier entry and
 mints once. That errs toward too little supply, never too much.
 
 **The control log is read in full or not at all** (#1738). The log is the truth
