@@ -668,9 +668,12 @@ public class HeddleNode internal constructor(
      * [ReserveOutcome.Reserved] with the id to [complete] or [cancel], as [reserve] does. Where
      * [reserve] answers `NoHoldings` and leaves the caller to poll, this waits.
      *
-     * **What wakes it.** Two things free holdings here, and the wait watches both: the [ledger]
-     * changing, which is how a delegation another peer or [schedule] made arrives, and a local
-     * [complete] or [cancel] releasing an earmark at [leaf], which the ledger never shows.
+     * **What wakes it.** Two things free holdings here, and the wait watches both. One is the
+     * [ledger] changing: this peer's own [schedule] delegating down to [leaf], or a merge bringing
+     * in a delegation this peer had not seen, as when a restarted peer's earlier writes come back by
+     * anti-entropy. Another peer's [schedule] never raises this peer's holdings, since each peer
+     * delegates only its own. The other is a local [complete] or [cancel] releasing an earmark at [leaf], which the
+     * ledger never shows.
      *
      * **First come, first served at one leaf.** The waiters at [leaf] form one queue, and only its
      * head is tried: while the head's request cannot be covered, nobody behind it is, however small,

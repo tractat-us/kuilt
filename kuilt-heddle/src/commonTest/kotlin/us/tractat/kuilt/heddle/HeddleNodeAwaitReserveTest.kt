@@ -1,0 +1,331 @@
+package us.tractat.kuilt.heddle
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+/**
+ * [HeddleNode.awaitReserve] (#3559): it wakes on a ledger change and on a local release, serves one
+ * leaf's waiters first come first served, leaks no earmark when its caller is cancelled at any point
+ * of a grant, and answers instead of waiting when the leaf cannot be reserved against.
+ *
+ * Every waiter's state is read without suspending (`isCompleted`, `getCompleted`, the node's
+ * counters), so a regression reds here instead of hanging on a wait nobody serves. Bounded `pump`s
+ * only, never `advanceUntilIdle`: the replicator and liveness timers re-arm forever.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class HeddleNodeAwaitReserveTest {
+
+    private val root = GroupId("root")
+    private val g1 = GroupId("g1")
+    private val g2 = GroupId("g2")
+    private val e1 = AttachmentId("e1")
+    private val e2 = AttachmentId("e2")
+    private fun flatTopology(): List<AttachmentRecord> = listOf(
+        AttachmentRecord(e1, root, g1, Weight.ONE),
+        AttachmentRecord(e2, root, g2, Weight.ONE),
+    )
+
+    /** One static peer minted 100 at the root, over root → {g1, g2}, on [nodeScope]. */
+    private suspend fun TestScope.onePeer(nodeScope: CoroutineScope = backgroundScope): StaticCluster =
+        staticCluster(root, peers = 1, mint = mapOf(0 to 100L), topology = flatTopology(), nodeScope = nodeScope)
+            .also { it.pump() }
+
+    private val StaticCluster.node: HeddleNode get() = peers[0].node
+
+    /** Delegate down e1 until g1's edge carries [outstanding], through the node's own [HeddleNode.schedule]. */
+    private fun StaticCluster.fundG1(outstanding: Long) {
+        node.advertise(e1, Demand(targetOutstanding = outstanding, maximumUsefulGrant = outstanding))
+        node.schedule(root)
+        pump()
+    }
+
+    private fun StaticCluster.heldAtG1(): Long = node.ledger.value.holdings(g1, node.self)
+
+    // ── wakes ────────────────────────────────────────────────────────────────────
+
+    @Test
+    fun aDelegationThisPeerSchedulesWakesTheWaiter() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val waiter = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: g1 holds nothing, so the waiter queues")
+        // `schedule` serves no waiter itself: only the ledger wake can see what it delegated.
+        c.fundG1(50L)
+        assertAll(
+            { assertTrue(waiter.isCompleted, "the delegation woke the waiter") },
+            { assertIs<ReserveOutcome.Reserved>(waiter.getCompleted()) },
+            { assertEquals(10L, c.node.earmarked(g1)) },
+            { assertEquals(50L, c.heldAtG1(), "the rig: the schedule delegated 50 to g1") },
+        )
+    }
+
+    /**
+     * A restarted peer boots from its mint and gets its own earlier delegation back from the others
+     * by anti-entropy: a merge, not a local write, is what raises its holdings. Peer A here has
+     * forgotten delegating 50 to g1; peer B still carries it.
+     */
+    @Test
+    fun aMergeThatBringsBackThisPeersDelegationWakesTheWaiter() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val loom = InMemoryLoom()
+        val seamA = loom.host(Pattern("await-reserve-merge"))
+        val seamB = loom.join(InMemoryTag("peer-1"))
+        val a = ReplicaId(seamA.selfId.value)
+        val b = ReplicaId(seamB.selfId.value)
+        val minted = buildInitialLedger(root, mapOf(a to 100L, b to 0L), flatTopology())
+        val delegated = minted.piece(checkNotNull(minted.delegate(a, e1, 50L)) { "rig: the delegation refused" })
+        val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+        val nodeA = HeddleNode(backgroundScope, seamA, a, minted, clock, heddleTestConfig(seed = 1), epoch = 1L)
+        HeddleNode(backgroundScope, seamB, b, delegated, clock, heddleTestConfig(seed = 2), epoch = 0L)
+        val waiter = async { nodeA.sampleAwaitReserve(g1) }
+        runCurrent()
+        assertEquals(1, nodeA.waitersForTest, "the rig: A holds nothing at g1 until the merge")
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertAll(
+            { assertTrue(waiter.isCompleted, "the merge woke the waiter") },
+            { assertEquals("ran", waiter.getCompleted()) },
+            { assertEquals(7L, nodeA.ledger.value.edge(e1)?.spent, "the sample charged what it ran") },
+        )
+    }
+
+    @Test
+    fun aLocalCompleteWakesTheWaiterBeforeAnyLedgerWake() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val waiter = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: everything at g1 is earmarked")
+        c.node.complete(hold, 30L)
+        // Read before any dispatch: the ledger wake has not run, so only `complete` itself can have served it.
+        val queued = c.node.waitersForTest
+        val earmarked = c.node.earmarked(g1)
+        runCurrent()
+        assertAll(
+            { assertEquals(0, queued, "complete served the waiter") },
+            { assertEquals(10L, earmarked, "the waiter's earmark, taken inside complete") },
+            { assertIs<ReserveOutcome.Reserved>(waiter.getCompleted()) },
+        )
+    }
+
+    /** A cancel charges nothing, so the ledger does not move at all: the local release is the only wake. */
+    @Test
+    fun aLocalCancelWakesTheWaiter() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val waiter = async { c.node.awaitReserve(g1, 50L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: everything at g1 is earmarked")
+        val ledgerBefore = c.node.ledger.value
+        c.node.cancel(hold)
+        c.pump()
+        assertAll(
+            { assertEquals(ledgerBefore, c.node.ledger.value, "the rig: a cancel leaves the ledger as it was") },
+            { assertIs<ReserveOutcome.Reserved>(waiter.getCompleted()) },
+            { assertEquals(50L, c.node.earmarked(g1)) },
+        )
+    }
+
+    // ── first come, first served ─────────────────────────────────────────────────
+
+    @Test
+    fun aLaterSmallerRequestDoesNotJumpTheHeadOfTheLine() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val first = async { c.node.awaitReserve(g1, 40L) }
+        runCurrent()
+        val second = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        // 35 is left: too little for the head's 40, enough for the 10 behind it.
+        c.node.complete(hold, 15L)
+        c.pump()
+        val freeAfterTheComplete = c.heldAtG1() - c.node.earmarked(g1)
+        val aReserveBehindThem = c.node.reserve(g1, 5L)
+        val bothWaiting = !first.isCompleted && !second.isCompleted
+        // Delegate 50 more: both now fit, and are served in arrival order.
+        c.fundG1(85L)
+        assertAll(
+            { assertEquals(35L, freeAfterTheComplete, "the rig: 35 free, which would cover the second") },
+            { assertTrue(bothWaiting, "neither was served: the head did not fit, and nobody behind it was tried") },
+            { assertEquals(ReserveOutcome.NoHoldings, aReserveBehindThem, "a reserve does not jump the queue either") },
+            { assertIs<ReserveOutcome.Reserved>(first.getCompleted()) },
+            { assertIs<ReserveOutcome.Reserved>(second.getCompleted()) },
+            { assertEquals(50L, c.node.earmarked(g1)) },
+        )
+    }
+
+    @Test
+    fun aCancelledHeadLetsTheWaiterBehindItIn() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 45L))
+        val head = launch { c.node.awaitReserve(g1, 40L) }
+        runCurrent()
+        val behind = async { c.node.awaitReserve(g1, 5L) }
+        runCurrent()
+        val bothQueued = c.node.waitersForTest
+        head.cancel()
+        runCurrent()
+        assertAll(
+            { assertEquals(2, bothQueued, "the rig: the 5 waits behind the 40, though 5 is free") },
+            { assertIs<ReserveOutcome.Reserved>(behind.getCompleted(), "the head left, so the 5 is served") },
+            { assertEquals(50L, c.node.earmarked(g1)) },
+        )
+    }
+
+    // ── cancellation ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun aWaiterCancelledWhileQueuedLeavesNoTrace() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val waiter = launch { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
+        waiter.cancel()
+        runCurrent()
+        // Read before funding: a waiter left in the queue would be granted, then handed back, and hide this.
+        val queued = c.node.waitersForTest
+        c.fundG1(50L)
+        assertAll(
+            { assertEquals(0, queued, "the cancelled waiter left its queue") },
+            { assertEquals(0, c.node.handedBackForTest, "nothing was granted to it, so nothing was handed back") },
+            { assertEquals(0L, c.node.earmarked(g1)) },
+            { assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L), "all of g1 is free") },
+        )
+    }
+
+    @Test
+    fun aWaiterCancelledJustBeforeItsResumeHandsTheEarmarkBack() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        var ran = false
+        val waiter = launch {
+            c.node.awaitReserve(g1, 10L)
+            ran = true
+        }
+        runCurrent()
+        var fired = 0
+        c.node.beforeGrantResumeForTest = {
+            fired++
+            waiter.cancel()
+        }
+        c.node.cancel(hold)
+        c.node.beforeGrantResumeForTest = {}
+        runCurrent()
+        assertAll(
+            { assertEquals(1, fired, "the rig: the hook cancelled the waiter once, just before its resume") },
+            { assertEquals(1, c.node.handedBackForTest, "the earmark was handed back") },
+            { assertFalse(ran, "the waiter never got past awaitReserve") },
+            { assertEquals(0L, c.node.earmarked(g1), "nothing stays earmarked") },
+            { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+
+    @Test
+    fun aWaiterCancelledAfterItsResumeButBeforeItRunsHandsTheEarmarkBack() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        var ran = false
+        val waiter = launch {
+            c.node.awaitReserve(g1, 10L)
+            ran = true
+        }
+        runCurrent()
+        c.node.cancel(hold)
+        // The rig: granted and resumed, but the test dispatcher has not run it yet.
+        val earmarkedAtTheGrant = c.node.earmarked(g1)
+        val completedAtTheGrant = waiter.isCompleted
+        waiter.cancel()
+        runCurrent()
+        assertAll(
+            { assertEquals(10L, earmarkedAtTheGrant, "the rig: the waiter's earmark was taken") },
+            { assertFalse(completedAtTheGrant, "the rig: the waiter had not run") },
+            { assertEquals(1, c.node.handedBackForTest, "the earmark was handed back") },
+            { assertFalse(ran, "the waiter never got past awaitReserve") },
+            { assertEquals(0L, c.node.earmarked(g1), "nothing stays earmarked") },
+        )
+    }
+
+    // ── answers instead of waiting ───────────────────────────────────────────────
+
+    @Test
+    fun aGroupThatCannotBeReservedAgainstAnswersAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val parent = async { c.node.awaitReserve(root, 10L) }
+        val unknown = async { c.node.awaitReserve(GroupId("nowhere"), 10L) }
+        runCurrent()
+        assertAll(
+            { assertEquals(AwaitReserveOutcome.Unreservable(root, AwaitReserveOutcome.Reason.HasActiveChildren), parent.getCompleted()) },
+            { assertEquals(AwaitReserveOutcome.Unreservable(GroupId("nowhere"), AwaitReserveOutcome.Reason.NoLiveLineage), unknown.getCompleted()) },
+            { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+
+    @Test
+    fun theRootOfATreeWithNoChildrenAnswersAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = staticCluster(root, peers = 1, mint = mapOf(0 to 100L), topology = emptyList())
+        c.pump()
+        val waiter = async { c.peers[0].node.awaitReserve(root, 10L) }
+        runCurrent()
+        assertEquals(AwaitReserveOutcome.Unreservable(root, AwaitReserveOutcome.Reason.IsTheRoot), waiter.getCompleted())
+    }
+
+    @Test
+    fun aQueuedWaiterIsAnsweredWhenItsLeafGainsAnActiveChild() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val waiter = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues at g1, a leaf")
+        val under = AttachmentRecord(AttachmentId("e3"), g1, GroupId("g3"), Weight.ONE)
+        val reshaped = c.node.prepare(under) && c.node.activate(under.id)
+        c.pump()
+        assertAll(
+            { assertTrue(reshaped, "the rig: g1 gained an active child") },
+            { assertEquals(AwaitReserveOutcome.Unreservable(g1, AwaitReserveOutcome.Reason.HasActiveChildren), waiter.getCompleted()) },
+            { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+
+    @Test
+    fun aClosedNodeAnswersItsWaitersAndEveryLaterCall() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val nodeScope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+        val c = onePeer(nodeScope)
+        val queued = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
+        nodeScope.cancel()
+        runCurrent()
+        val later = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertAll(
+            { assertEquals(AwaitReserveOutcome.NodeClosed, queued.getCompleted()) },
+            { assertEquals(AwaitReserveOutcome.NodeClosed, later.getCompleted()) },
+            { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+}
