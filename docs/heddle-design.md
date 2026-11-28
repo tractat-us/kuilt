@@ -3579,8 +3579,8 @@ Each needs a ruling before the first slice of the ceiling across peers (#3813).
   the lender's own next work, which saves a round trip and strands permits on
   idle peers.
 - **A ceiling per machine,** "this peer runs at most `k` beneath `X`", is a
-  different knob with no agreement in it. Ruled out of this design unless asked
-  for.
+  different knob with no agreement in it. Proposed: left out of this design until
+  someone asks for it.
 - **A version handshake for heddle's data plane.** Nothing stops an old static
   peer from running uncapped beside new ones. Leave that to "upgrade together", as
   heddle already asks of a governed cluster, or give the data plane a version
