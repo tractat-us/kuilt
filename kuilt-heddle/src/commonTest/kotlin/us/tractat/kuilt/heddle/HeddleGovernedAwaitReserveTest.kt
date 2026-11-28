@@ -157,6 +157,21 @@ class HeddleGovernedAwaitReserveTest {
             )
         }
 
+    @Test
+    fun theSampleRunsOnAFundedLeafAndAnswersGateClosedAfterADepart() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val peer = enrolledWithAnEmptyLeaf()
+            fund(peer)
+            val ran = peer.node.sampleGovernedWithReservation(LEAF, patience = 1.seconds)
+            assertIs<ControlOutcome.Applied>(peer.node.depart())
+            runCurrent()
+            val refused = peer.node.sampleGovernedWithReservation(LEAF, patience = 1.seconds)
+            assertAll(
+                { assertEquals("ran", ran) },
+                { assertEquals("gate closed: Departed", refused) },
+            )
+        }
+
     private class Peer(val node: GovernedHeddleNode, val raft: FakeRaftNode) {
         val self: ReplicaId get() = node.self
         val waiters: Int get() = node.waitersForTest

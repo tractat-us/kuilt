@@ -96,7 +96,9 @@ What a node does for you:
   `TimedOut` holding nothing. `awaitReserve` is the same wait handing the id to the caller, for an
   id that must outlive a block. The caller then owns it, and a cancel landing while the answer
   crosses a `withContext`, an `async`/`await` or a `withTimeoutOrNull` drops it, earmarked for
-  good, so prefer `withReservation`. Both are on the static node only, and limit nothing across
+  good, so prefer `withReservation`. A `GovernedHeddleNode` has both too, and waits on its write
+  gate as well: before its own enroll applies it waits, and after a `depart` or an unreadable
+  control entry it answers `GateClosed`, to every waiter at once. Neither limits anything across
   peers: each peer's waiters wait on that peer's own holdings.
 - **Notices when a peer goes quiet.** It distinguishes a temporary split from a real crash
   and reports it (`partitionEvents`). It deliberately does **not** claw back a crashed peer's

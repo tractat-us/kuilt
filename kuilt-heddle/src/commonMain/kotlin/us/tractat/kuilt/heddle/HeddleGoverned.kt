@@ -300,6 +300,7 @@ public class GovernedHeddleNode internal constructor(
      * taken while the gate was open.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleGovernedWithReservation
      */
     public suspend fun <T> withReservation(
         leaf: GroupId,
