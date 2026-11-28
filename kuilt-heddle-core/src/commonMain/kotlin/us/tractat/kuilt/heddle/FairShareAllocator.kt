@@ -128,9 +128,12 @@ public class FairShareAllocator(
     private var observedUnder = ObservedIndex()
 
     /**
-     * Whether this is a trial ([trial]): its maps are layers over another allocator's, and its
-     * observations reach [observedUnder] only when [commit] lands them, since that index is the
-     * other allocator's.
+     * Whether this is a trial ([trial]): its maps are layers over another allocator's, and the
+     * observations it makes or drops reach [observedUnder] only when [commit] lands them, since that
+     * index is the other allocator's. One write does reach the shared index from inside a trial,
+     * refused trials included: [ObservedIndex.under] places ids loaded from an [AllocatorMemory]
+     * under the parent their records name. That is harmless: an edge's record names one parent for
+     * as long as the ledger holds it, so the placement is the one any later read would make.
      */
     private var isTrial = false
 
@@ -321,12 +324,15 @@ public class FairShareAllocator(
             val applied = ledger.mutateOrSkip { s ->
                 // Again on each round's state: a merge between two rounds can bring the set over.
                 if (!childWeightsFit(s, parent)) return@mutateOrSkip null
+                // One build serves the round (#3199): marking departures writes the clock, what each
+                // child kept and who was asking, and no field a PolicyEdge reads.
+                val edges = policyEdges(s, parent, demand)
                 // Before each pick, on the state it lands on: the clock over the last grant, and any
                 // child that grant filled seen leaving at it, not at the next call (#3416 review).
-                markDepartures(parent, policyEdges(s, parent, demand))
+                markDepartures(parent, edges)
                 // A merge between rounds can carry the load past the limit; the next call's first round names it.
-                if (!stepFits(parent, policyEdges(s, parent, demand))) return@mutateOrSkip null
-                val grant = pickOne(s, parent, earmarked) { policyEdges(s, parent, demand) } ?: return@mutateOrSkip null
+                if (!stepFits(parent, edges)) return@mutateOrSkip null
+                val grant = pickOne(s, parent, earmarked) { edges } ?: return@mutateOrSkip null
                 // A full edge stops the call here; the next call's first round names it (#3475).
                 if (!grantFits(s, grant)) return@mutateOrSkip null
                 s.delegate(self, grant.attachment, grant.amount)
@@ -1026,8 +1032,8 @@ public class FairShareAllocator(
             id !in present && id in demandingObserved && s.record(id)?.parent == parent
         }
         for (id in departed) {
+            // Only ever on a trial ([settleJoiners]): the index learns of the drop when [commit] lands it.
             demandingObserved.remove(id)
-            if (!isTrial) observedUnder.drop(parent, id)
             wakeOffsets.remove(id)
             served.remove(id)
             departures.remove(id)
