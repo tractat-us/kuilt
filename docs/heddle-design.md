@@ -3515,6 +3515,14 @@ version 2. `GovernedHeddleNode.awaitReserve` (#3807) is independent of all five.
 
 #### Settled — don't reopen
 
+- Ruled 2026-11-28 (#3813): accept the restart residual, bounded by what the
+  restarted peer had lent and closed at its first merge, documented beside #1782.
+- Ruled: the proposer alone owes a lowering.
+- Ruled: the static node ships in v1, with permits fixed at bootstrap.
+- Ruled: a lender lends every free permit on a want.
+- Ruled: a ceiling per machine is out of this design until someone asks for it.
+- Ruled: no data-plane version handshake. Every peer upgrades together, as a
+  governed cluster already must.
 - Reusing `perChildOutstandingCap` as the per-node form: it is policy-wide,
   counted in service units, and trims a grant rather than skipping a candidate
   (#3324).
@@ -3562,29 +3570,7 @@ version 2. `GovernedHeddleNode.awaitReserve` (#3807) is independent of all five.
 
 #### Open
 
-Each needs a ruling before the first slice of the ceiling across peers (#3813).
-
-- **The restart residual.** Accept it, bounded by what the restarted peer had lent
-  and closed at its first merge (recommended), or close it. Closing it needs either
-  a signal that one anti-entropy exchange has completed, which does not exist
-  (#1782), or rows scoped to an incarnation, so a restarted peer starts with no
-  permits. That second form has no residual but strands the dead incarnation's
-  permits at every restart, which is #3735's repeat counted in capacity.
-- **Who owes a lowering.** The proposer alone (recommended), so one live peer
-  gathers and burns it; or a split over the enrolled peers, which pays sooner but
-  stalls on whichever of them is down.
-- **The static node.** Ship it with permits fixed at bootstrap (recommended), or
-  ship the ceiling on the governed node only.
-- **Lending all free permits on a want** (recommended), or keeping some back for
-  the lender's own next work, which saves a round trip and strands permits on
-  idle peers.
-- **A ceiling per machine,** "this peer runs at most `k` beneath `X`", is a
-  different knob with no agreement in it. Proposed: left out of this design until
-  someone asks for it.
-- **A version handshake for heddle's data plane.** Nothing stops an old static
-  peer from running uncapped beside new ones. Leave that to "upgrade together", as
-  heddle already asks of a governed cluster, or give the data plane a version
-  of its own.
+None. Every question this entry raised was ruled on 2026-11-28 (#3813).
 
 ### 11.3 Previewing the next picks
 
