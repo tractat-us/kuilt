@@ -2468,8 +2468,19 @@ internal class SeamRoom(
      * anyway. Logged once per exchange: the next pass finds the challenge retired, and reads nothing
      * else.
      */
-    private fun currentOnHelloLink(joinerPeerId: PeerId, generation: Long, helloPrincipal: Principal?): Boolean {
-        if (!pendingChallenges.isCurrent(joinerPeerId, generation)) return false
+    private fun currentOnHelloLink(joinerPeerId: PeerId, generation: Long, helloPrincipal: Principal?): Boolean =
+        pendingChallenges.isCurrent(joinerPeerId, generation) && stillOnHelloLink(joinerPeerId, generation, helloPrincipal)
+
+    /**
+     * **Under [lock].** The link half of [currentOnHelloLink]: whether [joinerPeerId] still reaches the
+     * link [helloPrincipal] was attested for at the Hello. When it does not, the exchange ends here: its
+     * challenge [generation] is retired, if it is still current, and the caller sends nothing.
+     *
+     * [sendChallenge] asks this alone, so a challenge a newer Hello has replaced still goes out as it
+     * did before (#3810): that joiner drops it by its nonce, and a Proof answering it is dropped by
+     * [PendingChallenges.take], never refused.
+     */
+    private fun stillOnHelloLink(joinerPeerId: PeerId, generation: Long, helloPrincipal: Principal?): Boolean {
         if (attestedPrincipal(joinerPeerId) == helloPrincipal) return true
         retire(joinerPeerId, generation)
         logger.info { "room.admit.principal-changed peer=${joinerPeerId.value}: its link was attested anew mid-exchange; the exchange ends" }
@@ -2477,12 +2488,41 @@ internal class SeamRoom(
     }
 
     /**
-     * [currentOnHelloLink], then [retire], under [lock]: whether a refusal arm of [handleProof] or a
-     * failure arm of [seatProvenJoiner] still owes the joiner a refusal. False sends nothing, whether
-     * the challenge went stale or the id's link changed since the Hello.
+     * [currentOnHelloLink], then [retire], under [lock]: whether the exchange still owes the joiner a
+     * refusal. False sends nothing, whether the challenge went stale or the id's link changed since the
+     * Hello. Only [refuseOnHelloLink] asks it.
      */
     private fun retireOnHelloLink(joinerPeerId: PeerId, generation: Long, helloPrincipal: Principal?): Boolean =
         lock.withLock { currentOnHelloLink(joinerPeerId, generation, helloPrincipal) && retire(joinerPeerId, generation) }
+
+    /**
+     * End [joinerPeerId]'s exchange with a refusal of [reason] and [code], answering the nonce of
+     * [keyed], its Hello, if the challenge [generation] still owes one on the link that said Hello
+     * ([retireOnHelloLink]). Every refusal sent once the host has opened a challenge, outside the pass
+     * that decides a seat, is sent from here (#3810): a sign failure ([sendChallenge]), the three arms of
+     * [handleProof], and the two failure arms of [seatProvenJoiner]. The `Reject` is built here, so
+     * none of them can name another Hello's nonce, and none of them retires the challenge itself, so
+     * none can send to a link that took the id over since the Hello (#3796).
+     *
+     * A refusal [settleSeat] decides is not sent from here: it retires the challenge in the same
+     * section that decides it, and [seatProvenJoiner] sends what that pass returns.
+     */
+    private suspend fun refuseOnHelloLink(
+        joinerPeerId: PeerId,
+        keyed: KeyedHello,
+        generation: Long,
+        helloPrincipal: Principal?,
+        reason: String,
+        code: RejectCode,
+    ) {
+        if (!retireOnHelloLink(joinerPeerId, generation, helloPrincipal)) return
+        val reject = AdmitMessage.Reject(reason, code, keyed.joinerNonce)
+        runCatchingCancellable { seam.sendTo(joinerPeerId, AdmitMessage.encode(reject)) }
+    }
+
+    /** [refuseOnHelloLink] for the exchange [pending] is, from [handleProof]. */
+    private suspend fun refuseOnHelloLink(sender: PeerId, pending: PendingChallenges.Pending, reason: String, code: RejectCode) =
+        refuseOnHelloLink(sender, pending.keyed, pending.generation, pending.principal, reason, code)
 
     /**
      * **Under [lock].** The id that took [peerId]'s seat over under [key], while it still holds that
@@ -3205,8 +3245,9 @@ internal class SeamRoom(
         // It is still a roster read, made after the hub delivered the Hello into the spool, so a link
         // that took the id between that delivery and here is the one it names. Only a principal
         // stamped on the frame itself closes that (#3790, #3808).
-        val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = attestedPrincipal(sender))
-        scope.launch { sendChallenge(sender, keyed, hostNonce, generation) }
+        val helloPrincipal = attestedPrincipal(sender)
+        val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = helloPrincipal)
+        scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal) }
     }
 
     /**
@@ -3214,19 +3255,23 @@ internal class SeamRoom(
      * whose provider fails, a room id a layout cannot carry — refuses the joiner with a retryable
      * `Reject` and retires the entry. The failure is never let out of this launched coroutine: on
      * Kotlin/Native an escaped throw aborts the process, and the joiner would hear nothing.
+     *
+     * Both answers go only to the link that said Hello, attested as [helloPrincipal] (#3810). The
+     * signing runs after the Hello, on a launched coroutine and through the platform's provider, so a
+     * second link can take the id over first. The refusal is sent through [refuseOnHelloLink], as
+     * every other refusal is. The challenge is sent only while [stillOnHelloLink] holds, and otherwise
+     * the exchange ends: it names the first joiner's nonce, under the host's signature, and nothing
+     * the second link could answer it with would be about its own Hello.
      */
-    private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long) {
+    private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long, helloPrincipal: Principal?) {
         val statement = try {
             KeyAdmission.signChallenge(device.key, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.challenge.sign-failed peer=${sender.value}" }
-            if (pendingChallenges.retire(sender, generation)) {
-                val reject = AdmitMessage.Reject("host-failed: the host could not sign its challenge", RejectCode.HostFailed, keyed.joinerNonce)
-                runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(reject)) }
-            }
-            return
+            return refuseOnHelloLink(sender, keyed, generation, helloPrincipal, "host-failed: the host could not sign its challenge", RejectCode.HostFailed)
         }
+        if (!lock.withLock { stillOnHelloLink(sender, generation, helloPrincipal) }) return
         runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(statement))) }
             .onFailure { logger.debug { "room.challenge.send-failed peer=${sender.value}: $it" } }
     }
