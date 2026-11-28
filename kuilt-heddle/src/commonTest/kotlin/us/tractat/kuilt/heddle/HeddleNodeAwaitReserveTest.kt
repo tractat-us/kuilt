@@ -4,13 +4,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -20,12 +24,15 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
@@ -463,6 +470,155 @@ class HeddleNodeAwaitReserveTest {
             { assertEquals(AwaitReserveOutcome.NodeClosed, queued.getCompleted()) },
             { assertEquals(AwaitReserveOutcome.NodeClosed, later.getCompleted()) },
             { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+
+    // ── a waiter's own timer, and a zero timeout behind a queue ──────────────────
+
+    /**
+     * Only the head tries. The waiter behind it is woken by its own timer, with 5 free that would
+     * cover it: it times out and takes nothing, rather than reserving past the head.
+     */
+    @Test
+    fun aWaiterBehindTheHeadWokenByItsTimerTakesNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 45L))
+        val head = async { c.node.awaitReserve(g1, 40L) }
+        runCurrent()
+        val behind = async { c.node.awaitReserve(g1, 5L, timeout = 100.milliseconds) }
+        runCurrent()
+        assertEquals(2, c.node.waitersForTest, "the rig: both queued, with 5 free")
+        advanceTimeBy(150L)
+        runCurrent()
+        assertAll(
+            { assertEquals(TimedReserveOutcome.TimedOut, behind.getCompleted(), "the 5 behind the head timed out") },
+            { assertEquals(45L, c.node.earmarked(g1), "and took nothing") },
+            { assertFalse(head.isCompleted, "the head still waits") },
+        )
+        head.cancel()
+    }
+
+    /** A zero timeout behind a waiter answers at once without trying, since trying would jump the queue. */
+    @Test
+    fun aTimeoutOfZeroBehindAWaiterAnswersTimedOutUntried() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 45L))
+        val head = async { c.node.awaitReserve(g1, 40L) }
+        runCurrent()
+        val zero = async { c.node.awaitReserve(g1, 5L, timeout = Duration.ZERO) }
+        runCurrent()
+        assertAll(
+            { assertEquals(TimedReserveOutcome.TimedOut, zero.getCompleted(), "5 is free, but the head is first") },
+            { assertEquals(45L, c.node.earmarked(g1)) },
+            { assertEquals(1, c.node.waitersForTest, "the zero timeout never queued") },
+        )
+        head.cancel()
+    }
+
+    /**
+     * A timed call's timer is a coroutine on the node's scope, and it ends with the call: a call served
+     * long before its timeout leaves no timer behind. Counted as the node scope's children, which are
+     * otherwise steady once the node has started.
+     */
+    @Test
+    fun aTimedCallLeavesNoTimerBehindOnceItIsServed() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val nodeJob = Job(backgroundScope.coroutineContext[Job])
+        val c = onePeer(CoroutineScope(backgroundScope.coroutineContext + nodeJob))
+        c.pump()
+        val before = nodeJob.children.count()
+        val waiter = async { c.node.awaitReserve(g1, 10L, timeout = 10.minutes) }
+        runCurrent()
+        val whileWaiting = nodeJob.children.count()
+        c.fundG1(50L)
+        val after = nodeJob.children.count()
+        assertAll(
+            { assertEquals(before + 1, whileWaiting, "the rig: the waiting call's timer is one child of the node's scope") },
+            { assertIs<ReserveOutcome.Reserved>(waiter.getCompleted(), "the rig: served long before its timeout") },
+            { assertEquals(before, after, "the timer ended with the call") },
+        )
+        nodeJob.cancel()
+    }
+
+    // ── wakes that must not be lost ──────────────────────────────────────────────
+
+    /** A complete whose buffered-charge retry throws after the earmark was released still wakes the head. */
+    @Test
+    fun aCompleteThatThrowsAfterReleasingItsEarmarkStillWakesTheWaiter() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        c.fundG1(50L)
+        val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
+        val waiter = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: everything at g1 is earmarked")
+        var faults = 0
+        c.node.beforeFlushForTest = {
+            faults++
+            error("a buffered charge's retry failed")
+        }
+        assertFailsWith<IllegalStateException> { c.node.cancel(hold) }
+        c.node.beforeFlushForTest = null
+        runCurrent()
+        assertAll(
+            { assertEquals(1, faults, "the rig: the retry threw once, inside the cancel") },
+            { assertIs<ReserveOutcome.Reserved>(waiter.getCompleted(), "the released earmark still woke the waiter") },
+            { assertEquals(10L, c.node.earmarked(g1)) },
+        )
+    }
+
+    /**
+     * The seam tears and the node's scope lives on. The replicator closes itself when its seam ends,
+     * so nothing can move the ledger again: a queued waiter and a later arrival are both answered.
+     */
+    @Test
+    fun aTornSeamAnswersItsWaitersAndEveryLaterCall() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val queued = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
+        c.peers[0].gate.close(CloseReason.Normal)
+        c.pump()
+        val scheduleAfterTheTear = runCatching { c.node.schedule(root) }
+        val later = async { c.node.awaitReserve(g1, 10L) }
+        runCurrent()
+        assertAll(
+            { assertTrue(scheduleAfterTheTear.isFailure, "the rig: the replicator closed, so no write lands: $scheduleAfterTheTear") },
+            { assertEquals(AwaitReserveOutcome.NodeClosed, queued.getCompleted()) },
+            { assertEquals(AwaitReserveOutcome.NodeClosed, later.getCompleted()) },
+            { assertEquals(0, c.node.waitersForTest) },
+        )
+    }
+
+    // ── an unsupported dispatcher fails loudly ───────────────────────────────────
+
+    /**
+     * Under `UnconfinedTestDispatcher` a waiter's `yield` stays on the writer's stack, so its try would
+     * run inside the [HeddleNode.schedule] that woke it, with the node's lock held. It throws there
+     * instead of reserving, and the write it ran inside finishes as if no waiter existed.
+     */
+    @Test
+    fun aWaiterResumedInsideAWriteThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        var failure: Throwable? = null
+        var outcome: AwaitReserveOutcome? = null
+        backgroundScope.launch {
+            try {
+                outcome = c.node.awaitReserve(g1, 10L)
+            } catch (e: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
+                failure = e
+            }
+        }
+        assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
+        c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+        val scheduled = c.node.schedule(root)
+        assertAll(
+            { assertIs<ScheduleOutcome.Delegated>(scheduled, "the outer write finished") },
+            { assertEquals(null, outcome, "the waiter reserved nothing") },
+            { assertTrue(failure?.message.orEmpty().contains("UnconfinedTestDispatcher"), "it named the dispatcher: $failure") },
+            { assertEquals(0L, c.node.earmarked(g1)) },
+            { assertEquals(0, c.node.waitersForTest, "and left its queue") },
         )
     }
 }
