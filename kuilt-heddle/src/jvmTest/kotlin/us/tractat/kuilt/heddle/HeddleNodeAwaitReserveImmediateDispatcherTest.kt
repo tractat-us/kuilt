@@ -85,6 +85,28 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
     }
 
     /**
+     * The ledger wake itself, not the waiter it wakes: it yields before it takes the node's lock to
+     * find the waiters. Resumed inline inside a write instead, it would take the node's lock while
+     * the replicator's is held, the reverse of a `schedule`'s order; the waiter's own `yield` cannot
+     * prevent that, so this is the arm that pins the wake's.
+     */
+    @Test
+    fun theLedgerWakeRunsOnlyAfterAWriteOnTheNodesOwnThreadReturns() = immediateRig { rig ->
+        rig.watchLedgerWake()
+        rig.write {
+            node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+            node.schedule(root)
+        }
+        rig.drainUntil("the ledger wake ran") { rig.ledgerWakes.isNotEmpty() }
+        val wakes = rig.ledgerWakes.toList()
+        assertAll(
+            { assertTrue(wakes.none { it.nodeLock }, "no ledger wake ran under the node lock: $wakes") },
+            { assertTrue(wakes.none { it.quilterLock }, "no ledger wake ran under the replicator's lock: $wakes") },
+            { assertTrue(wakes.none { it.insideWrite }, "every ledger wake ran after the write returned: $wakes") },
+        )
+    }
+
+    /**
      * The consequence, not the mechanism: a waiter that schedules from its resume leaves the allocator
      * remembering what a sequential run remembers. The sequential run is the same script on a
      * dispatcher that always dispatches, where nothing can run inside the write.
@@ -158,6 +180,13 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             Seen(what, nodeLock.isHeldByCurrentThread, quilterLock.isHeldByCurrentThread, writing.get())
 
         fun <T> onMain(block: () -> T): T = main.onMain(block)
+
+        /** What each ledger wake saw, from the node's test hook after the wake's `yield`. */
+        val ledgerWakes = CopyOnWriteArrayList<Seen>()
+
+        fun watchLedgerWake() {
+            node.beforeLedgerWakeForTest = { ledgerWakes += look("ledger wake") }
+        }
 
         /** Launch one waiter for 10 at g1 from the main thread, run [then] once it resumes, and wait until it has queued. */
         fun queueWaiter(then: () -> Unit = {}) {
