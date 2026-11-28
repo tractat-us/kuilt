@@ -7,6 +7,27 @@ public final class us/tractat/kuilt/websocket/DeviceProofDialer {
 	public final fun dialContext (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/websocket/KeyedPeerId {
+	public static final field Companion Lus/tractat/kuilt/websocket/KeyedPeerId$Companion;
+	public static final field SEPARATOR C
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/websocket/KeyedPeerId$Companion {
+	public final fun parse-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun parseOrNull-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/websocket/KeyedPeerIdKt {
+	public static final fun keyed (Lus/tractat/kuilt/core/fabric/LinkAdmission$Companion;)Lus/tractat/kuilt/core/fabric/LinkAdmission;
+}
+
 public final class us/tractat/kuilt/websocket/KtorClientLoom : us/tractat/kuilt/core/Loom {
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lus/tractat/kuilt/core/DeliveryPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
