@@ -199,3 +199,32 @@ internal suspend fun sampleProofNonces() {
     val again = nonces.check(served)
     check(again is NonceCheck.Fresh && nonces.spend(again) == NonceSpend.Replayed)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleDeviceProofGate() {
+    // The server, made once at start-up: its own key store, its rooms' revocations, the origins it
+    // answers on, the nonces its nonce route serves, and the room a pass must cover here.
+    val server = InMemoryDeviceKeyStore() // a real server keeps its key with DeviceKeyStore.platform
+    val nonces = ProofNonces.create()
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), setOf("https://boards.example"), nonces, roomId = "board-1")
+    val now = 1_700_000_000_000L // epoch ms, from your clock: read only to check a pass
+
+    // A device the server let in once, holding the pass it was given.
+    val device = DeviceKey.generate()
+    val pass = Grant.issue(server.deviceKey(), device.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+
+    // It fetches a nonce, signs a proof for the URL it dials, and dials with both in the query.
+    val proof = DeviceProof.sign(device, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val verdict = gate.verify(proof.wire, pass, resource = "/board", now = now)
+    check(verdict is DeviceProofVerdict.Proven && verdict.key == device.id)
+    check(verdict.pass == GrantVerdict.Valid) // only Valid means the server knows the device
+
+    // The same proof again is a replay: a device fetches a fresh nonce for every dial.
+    check(gate.verify(proof.wire, pass, resource = "/board", now = now) == DeviceProofVerdict.Replayed)
+
+    // A device with no pass still proves its key, and is a newcomer: the app decides.
+    val stranger = DeviceKey.generate()
+    val knock = DeviceProof.sign(stranger, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val unknown = gate.verify(knock.wire, pass = null, resource = "/board", now = now)
+    check(unknown is DeviceProofVerdict.Proven && unknown.pass == null)
+}

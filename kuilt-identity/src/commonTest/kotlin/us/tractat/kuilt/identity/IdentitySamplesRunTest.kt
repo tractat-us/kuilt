@@ -13,7 +13,7 @@ import kotlin.test.Test
  * answers each defect with its own verdict and lets a fresh pass in after a revocation, and a
  * revocation kept in a store is still there when the host reopens it, and a device proof round-trips
  * under its subject's signature until one byte changes, and a server's nonce is spent once and then
- * runs out.
+ * runs out, and a server's gate proves a device's key once and reads the pass beside it.
  */
 class IdentitySamplesRunTest {
     @Test
@@ -39,4 +39,7 @@ class IdentitySamplesRunTest {
 
     @Test
     fun proofNoncesSampleRuns(): TestResult = runTest { sampleProofNonces() }
+
+    @Test
+    fun deviceProofGateSampleRuns(): TestResult = runTest { sampleDeviceProofGate() }
 }
