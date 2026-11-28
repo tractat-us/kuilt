@@ -3184,7 +3184,8 @@ the rest of the machines are. That is a ceiling. It gives up keeping every slot
 busy, on purpose, and only where someone set it. Without one in heddle, the
 caller has to enforce it outside, beside the fairness it interacts with. This
 section records how a ceiling is declared, enforced and reported in the
-single-process engine, `LocalHeddle` (`kuilt-heddle-core/module.md`).
+single-process engine, `LocalHeddle` (`kuilt-heddle-core/module.md`), and the
+design for one across peers, on `HeddleNode`, which is not built.
 
 #### Before it: the caller owned concurrency
 
@@ -3283,6 +3284,235 @@ caller could do neither.
 ceiling is not one: it filters candidates using the engine's own open leases,
 and never decides whether the caller runs anything.
 
+#### Future: a ceiling across peers, on `HeddleNode` (#3813)
+
+Pulled forward as a design by @keddie, 2026-11-28 (#3559's amended ruling), so
+that `awaitReserve` (#3805) lands on a foundation a ceiling fits. Nothing here is
+built, and the Open questions below need rulings.
+
+**In plain terms.** Four machines share a build farm, and the operator says
+"never more than three release builds at once, across all of them". Nobody is in
+charge, and the network can split in two. So hand out three passes, call them
+*permits*, and let a machine start a release build only while it holds a free
+one. A machine with a spare permit and nothing to spend it on hands it to one
+that is waiting. A permit is never copied, only handed over, so however the
+network splits, at most three builds run. A machine that is cut off keeps the
+permits in its pocket, and cannot use the ones it cannot reach.
+
+**Recognition: this is `BoundedCounter` again.** The ledger (§4) holds
+entitlement as quota per peer that moves only when the giver writes its own row.
+A ceiling is the same thing with one difference: a permit comes back when the
+work ends, where entitlement is spent. So the count splits in two, and only one
+half is replicated.
+
+- **The allowance, replicated.** Per capped node `X` and per peer `r`: `granted(r)`
+  (from the log on a governed node, from bootstrap on a static one), `lent(r→q)`
+  written only by `r`, and `burned(r)` written only by `r`. Then
+  `allowance(r) = granted(r) + Σ lent(q→r) − Σ lent(r→q) − burned(r)`. These are
+  `BoundedCounter`'s rows, with `spent` renamed `burned`.
+- **The use, local.** `inUse(r, X)` is the number of open reservations on this
+  peer whose captured path crosses `X`, derived from the reservation table as
+  `LocalHeddle` derives its count from its open leases. Nothing new is stored,
+  as no earmark is (§4.4).
+
+The check is local. A reservation needs `inUse(r, X) < allowance(r, X)` at every
+capped node on its path, under the node lock, in the same `attempt` that checks
+holdings (#3805). A lend needs `allowance − inUse ≥ amount` and writes only the
+lender's row. So `Σ inUse(r, X) ≤ Σ allowance(r, X) = granted(X) − burned(X)`
+holds at every instant, on both sides of any partition, by invariant 7's
+argument. No `reserve` or `complete` waits on anything.
+
+**Where the count lives.**
+
+| | exact | the minority side of a partition | cost per reservation |
+|---|---|---|---|
+| The Raft log counts every reservation | yes | starts nothing | a commit per `reserve` and per `complete` |
+| A fixed split per peer, never moved | yes | runs its own share | none, but an idle peer's share is wasted |
+| **Permits per peer that move by lending** | yes | runs what it holds | none; a lend per rebalance, with no log |
+
+Only creating or destroying permits is non-monotone, and that is §9's first
+question, the mint. The log sees a ceiling being set and nothing else, so
+invariant 13 holds as it stands, with permits beside entitlement in its "mint".
+
+**Units, and whether it is `LocalHeddle`'s knob.** Counted in reservations, one
+each whatever its `maximumCost`: the reservation is `HeddleNode`'s lease, and a
+cost is a bound, not a use (#3324 settled leases for the same reason). The
+meaning is `maxConcurrent`'s: no ceiling, 0 pauses, a negative value is refused.
+The declaration differs. `HeddleNode` takes attachment records, not a `Topology`,
+and a count every peer respects must be agreed, which one engine reading its own
+topology never needed.
+
+- **Static:** `heddleStatic(…, permits: Map<GroupId, Map<ReplicaId, Long>>)`,
+  split per peer in advance like `mint`, and fixed for the node's life.
+- **Governed:** one new control act, `Ceiling(group, limit: Long?)`, through the log.
+
+`LocalHeddle` is the case of one peer: all `N` permits in one pocket, none lent.
+So its count stays where #3324 put it, and every §11.2 row above stands.
+
+**Setting it on a governed node.** The apply reads the group's current target
+`T` from the log alone, which every peer computes the same.
+
+- **None to `n`** opens a pool, keyed by the act's index: `n` permits granted,
+  split evenly over `enrolledAt(index)` (§9), the remainder to the lowest ids in
+  sorted order. Permits from an earlier pool for the group count for nothing.
+- **Raising `T` to `n`** grants the extra `n − T` the same way. Adding is safe in
+  any apply order: a peer that has applied less holds less.
+- **Lowering `T` to `n`** makes the proposer owe `T − n`. A peer that owes burns
+  each permit as it frees, before it reserves or lends with it, and asks for
+  permits as a borrower does until the debt is paid. It preempts nothing, as in
+  `LocalHeddle`, and until the debt is paid the ceiling in force lies between `n`
+  and `T`.
+- **`n` to none** stops enforcement and drops the pool.
+
+A ceiling is in force on a peer from the moment that peer applies its act. A
+minority cannot commit one, and keeps the ceiling it last applied.
+
+**Lending.** A peer with work waiting beneath `X` and no free permit there (a
+waiter held at the ceiling, or demand advertised beneath `X`) publishes a *want*
+on a new board, ephemeral and TTL'd as demand is (§6). A peer with free permits at
+`X` and no waiting work of its own beneath it lends them to the wanters, split by
+want, ties broken by sorted `ReplicaId`. A peer about to `depart` lends its free
+permits first. Lending is advice: a lend that lands after the want has gone just
+moves a free permit.
+
+**How a permit freed on another peer wakes a waiter here.** Not directly: a
+permit freed on `B` is `B`'s, and raises nothing on `A`. The path is one
+replication hop. `B` completes, its lending pass sees `A`'s want, it writes the
+lend, the lend merges at `A`, and `A` raises `reservableMayHaveChanged` (#3805)
+for each leaf with a waiter beneath `X`. `A`'s head retries `attempt`, which now
+passes. Within one peer the fan-out widens too: a `complete` beneath `X` must
+wake every waiting leaf beneath `X`, not only its own.
+
+**Who takes a freed permit, within one peer.** Leaves beneath one ceiling now
+wait on one another. A freed permit goes to the oldest waiting head beneath `X`,
+by an arrival number each waiter takes on the node. A plain `reserve` beneath `X`
+answers `AtCeiling` while any waiter beneath `X` waits on `X`, which carries
+#3805's "never jumps a queue" from the leaf up to the capped node. The wake order
+then decides nothing, so the waiter map's hash order does not matter.
+
+**Fairness.** `LocalHeddle`'s rule, applied per peer. `schedule` filters its
+demand: an edge at or beneath a capped node where this peer holds no free permit
+does not count as demanding on this peer. So the capped subtree is idle at its
+parent, its siblings get this peer's entitlement, and it comes back by its
+parent's clock with no banked credit (invariant 6). The shared
+`FairShareAllocator` needs no change, since its demand is a function the node
+passes in. Without the filter, `schedule` would keep delegating into a subtree
+that cannot spend, charging it committed service for grants it cannot use and
+starving its siblings. Two peers may see one child differently, one with a
+permit and one without, which is the divergent but convergent scheduling §8.1
+already allows. Entitlement already delegated into a capped leaf stays
+outstanding and is charged, as the restart rule charges it (#3721).
+
+**Reporting.** `reserve` gains `ReserveOutcome.AtCeiling(group, limit, held)`:
+`group` is the capped node nearest the root on the path where this peer has no
+free permit, `limit` the ceiling in force, and `held` this peer's allowance. So
+"the ceiling is 8, this peer holds 2 and both are busy" is one answer. The order is
+`GateClosed`, then the reasons a leaf cannot be reserved, then `AtCeiling`, then
+`NoHoldings`, as `LocalHeddle` puts `AT_CEILING` before `SUPPLY_EXHAUSTED`.
+`awaitReserve` waits on it, so `AwaitReserveOutcome` gains no arm. A read,
+`ceiling(group)`, answers the limit, and this peer's allowance, use, debt and want.
+
+**Crashes and restarts.**
+
+- **A peer that restarts under the same `ReplicaId`** gets its allowance back as
+  anti-entropy returns its rows, with nothing in use, since its reservations died
+  with it.
+- **A peer that never returns** strands its permits, as §8.1 strands entitlement,
+  until revocation through the fence (§9's third question) ships, and that
+  feature must revoke permits with holdings. The cost is capacity, never safety:
+  the ceiling in force drops by what it held. Compare #3735, where a stranded
+  grant costs fairness again at every restart. Here a stranded permit costs one
+  permit until it is reclaimed, and a restart costs nothing.
+- **The restart residual.** A restarted peer sees its own rows from before the
+  crash only once they come back. Until then it believes it holds permits it had
+  lent, and can run up to that many too many. It is the ledger's cross-incarnation
+  gap (relocation design §6.5 residual 2, #1782), bounded by what the peer had
+  lent, and it closes at the first merge of its old rows.
+
+**Wire and snapshot.**
+
+- **A new `NamedMux` channel** carries the permit lattice, on a `Quilter` of its
+  own, and the want board. The ledger channel, `EntitlementLedger`, its
+  serializer and `LocalHeddleSnapshot` are unchanged. `HeddleNode` keeps no
+  snapshot: permits come back by anti-entropy, as the ledger does.
+- **The control log** gains `ControlCommand.Ceiling`, and its `KHCL` version byte
+  goes from 1 to 2. A version-2 reader reads version 1, since a governed peer
+  replays from index 1. A version-1 peer halts at the first `Ceiling` (§9, read in
+  full or not at all), so an old peer stops writing rather than run uncapped.
+- **The protocol version** goes up by one in each PR that changes what a peer
+  sends. A static cluster has no log to stop an old build, which ignores the new
+  channel and runs uncapped, so upgrade it together.
+- **Public API:** `ReserveOutcome.AtCeiling`, a new arm, so an exhaustive `when`
+  over `ReserveOutcome` stops compiling until it decides; `ceiling(group)`;
+  `heddleStatic`'s `permits`; and `GovernedHeddleNode.setCeiling`, answering
+  `ControlOutcome`.
+
+The permit lattice is arithmetic, so it goes in `:kuilt-heddle-core`, where the
+module split puts the ledger. The lending, the want board and the wiring go in
+`:kuilt-heddle`.
+
+**The honest seam.** The count is exact everywhere and never waits on the log,
+and the price is that availability goes where the permits are. One side of a
+partition runs only what it holds, even while the other side sits idle. A dead
+peer's permits are gone until revocation ships. A restarted peer can overrun
+briefly, by what it had lent. And the ceiling counts reservations, not work, so
+work that outlives the process that reserved it goes uncounted once that process
+restarts, as it does for an earmark today.
+
+**Enforcers.**
+
+- **The check lives in `attempt`,** the one place a reservation is made (#3805).
+  A ceiling adds a waiting arm to its sealed result, and every `when` over that
+  result is exhaustive with no `else`, so the compiler stops each caller until it
+  decides what the arm means.
+- **Rows only their owner writes,** by the permit lattice's type: a private
+  constructor, and mutators that take the writer and touch only its row, as
+  `BoundedCounter`'s do.
+- **The demand filter is one function** `schedule` reads, pinned by the fairness
+  test below.
+
+**Tests**, on `staticCluster` and on `governedCluster` over `MultiNodeRaftSim`
+(`HeddleClusterTestSupport`), advanced by bounded `pump`s:
+
+1. **Conservation, under partitions.** Seeded random histories over three peers
+   (reserve, complete, lend, burn, partition, heal, restart) assert after every
+   step that the open reservations beneath `X`, summed across peers, never exceed
+   `granted − burned`, and that every causally complete view agrees on the
+   allowances. Each history asserts its rigs fired: some `AtCeiling` refusal,
+   some lend, and a step where the sum sat at the ceiling, so a fixture that never
+   reaches the ceiling reds rather than passes. Draws walk sorted keys only. It
+   runs on JVM, `macosArm64` and wasmJs, since the coverage is the union.
+2. **A partition keeps each side to its own.** Three peers, a ceiling of 3 split
+   2/1/0. Cut the peer holding 1 off while the majority has a free permit and the
+   minority has a waiter. The minority's waiter stays held, the majority runs at
+   most 2, and on heal a lend reaches the waiter, which is answered without
+   polling.
+3. **The cross-peer wake.** A waiter on `A` held at the ceiling is served by `B`'s
+   `complete`, through the lend and the merge. Its positive control drops the
+   lend, and the timed form then answers `TimedOut`.
+4. **Leaves beneath one ceiling.** A freed permit goes to the oldest head beneath
+   `X`, whichever leaf completed. A plain `reserve` beneath `X` answers
+   `AtCeiling` while a waiter there waits on `X`.
+5. **Fairness.** A capped leaf on a peer with no free permit draws no grant, and
+   its sibling takes the entitlement. When a permit arrives the leaf comes back at
+   its parent's front, its position compared exactly, with no credit for the wait.
+6. **Governed acts.** Raising, lowering and removing on `MultiNodeRaftSim`. A
+   minority cannot commit a `Ceiling`, and keeps running on the one it applied. A
+   lowering preempts nothing, and the ceiling in force reaches the target once the
+   proposer has burned its debt. Its proposer cut off holds the ceiling at the old
+   value, pinned.
+7. **Restarts.** A static peer restarted under the same `ReplicaId` recovers its
+   allowance after one merge. The residual is pinned at its bound: before the
+   merge it can run exactly as many extra as it had lent.
+8. **Mixed versions.** The codec test reads a version-2 `Ceiling` on a version-1
+   reader as `Unreadable(version = 2)`.
+
+**Order of work**, one PR each: the permit lattice and its conservation property
+in core; the static wiring (the bootstrap parameter, the check, `AtCeiling`, the
+wider wake and the no-jump rule at the capped node); lending and the want board;
+the demand filter and its fairness test; the governed act and control log
+version 2. `GovernedHeddleNode.awaitReserve` (#3807) is independent of all five.
+
 #### Settled — don't reopen
 
 - Reusing `perChildOutstandingCap` as the per-node form: it is policy-wide,
@@ -3305,6 +3535,56 @@ and never decides whether the caller runs anything.
   ceiling without a word when the marker was missing. Nesting it in `template`
   makes that document impossible to write, so no second problem kind is needed
   (#3368).
+- Counting every reservation across peers through the Raft log: exact, but a
+  minority starts nothing, every `reserve` and `complete` waits for a commit, and
+  invariant 13 keeps the log off the spend path at any frequency (#3813).
+- A fixed split per peer that never moves: exact and available, but a share on an
+  idle peer is lost to the busy ones (#3813).
+- A merged count of reservations in use, read before reserving: two peers that
+  each read `N − 1` both start, and the count then reads `N + 1`. Only quota on
+  rows its owner writes can be checked locally (#3813).
+- Leases on permits that return when they expire, to reclaim a crashed peer's: a
+  holder whose clock runs slow, or whose check runs late, keeps running past the
+  expiry, and a wrong reclaim is the overspend §8.1 forbids (#3813).
+- Folding the ceiling into entitlement, by capping what is delegated beneath a
+  node: a cost is not a count, and entitlement is spent rather than returned
+  (#3813, #3324).
+- A share of permits computed from each peer's holdings: a computed share is not
+  conserved, since two peers compute it from two views (#3813).
+- Lending permits through the log: lends conserve, so the log adds no safety, and
+  it would sit on the rebalancing path a busy cluster takes all the time (#3813).
+- Declaring it with `Topology`'s `maxConcurrent`: `HeddleNode` takes no
+  `Topology`, and a count every peer respects has to be agreed (#3813).
+- Granting a raised ceiling to its proposer alone: a proposer on the minority side
+  would leave the majority with no permits until the heal (#3813).
+- Counting permits in held cost rather than in reservations: as in `LocalHeddle`,
+  a reservation's cost is a bound, not a use (#3813, #3324).
+
+#### Open
+
+Each needs a ruling before the first slice of the ceiling across peers (#3813).
+
+- **The restart residual.** Accept it, bounded by what the restarted peer had lent
+  and closed at its first merge (recommended), or close it. Closing it needs either
+  a signal that one anti-entropy exchange has completed, which does not exist
+  (#1782), or rows scoped to an incarnation, so a restarted peer starts with no
+  permits. That second form has no residual but strands the dead incarnation's
+  permits at every restart, which is #3735's repeat counted in capacity.
+- **Who owes a lowering.** The proposer alone (recommended), so one live peer
+  gathers and burns it; or a split over the enrolled peers, which pays sooner but
+  stalls on whichever of them is down.
+- **The static node.** Ship it with permits fixed at bootstrap (recommended), or
+  ship the ceiling on the governed node only.
+- **Lending all free permits on a want** (recommended), or keeping some back for
+  the lender's own next work, which saves a round trip and strands permits on
+  idle peers.
+- **A ceiling per machine,** "this peer runs at most `k` beneath `X`", is a
+  different knob with no agreement in it. Ruled out of this design unless asked
+  for.
+- **A version handshake for heddle's data plane.** Nothing stops an old static
+  peer from running uncapped beside new ones. Leave that to "upgrade together", as
+  heddle already asks of a governed cluster, or give the data plane a version
+  of its own.
 
 ### 11.3 Previewing the next picks
 
