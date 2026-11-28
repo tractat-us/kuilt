@@ -246,6 +246,57 @@ session that has gone idle.
 
 The same promise is what `Loom.weave` asks of any fabric: see its KDoc if you are writing one.
 
+## Proving the device's key on every dial
+
+**Intent:** a server wants to know which device is knocking before a room starts, and the request
+carries nothing but a URL: a browser's WebSocket upgrade, or a plain HTTP call. You are about to put
+a signed token in the query, cache one proof for the life of the app, or read the issuer or the
+origin to sign for out of the server's answer.
+**Primitive:** `DeviceProofDialer` (`:kuilt-websocket`, every target), passed to `KtorMeshClientLoom`
+or `KtorClientLoom` as the `weft`. Each `dialContext(url)` call fetches a fresh nonce, signs a
+`DeviceProof` for the origin and path of `url` with the device's own key, and answers the
+`WebSocketDialContext` that carries it as `kuilt-proof`, with the named issuer's pass as
+`kuilt-pass`.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/WebSocketSamples.kt#sampleDeviceProofDialer -->
+```kotlin
+internal suspend fun sampleDeviceProofDialer() {
+    // The device, and the pass the board's host gave it last time.
+    val store = InMemoryDeviceKeyStore()
+    val host = DeviceKey.generate()
+    store.keepGrant(Grant.issue(host, store.deviceKey().id, GrantScope.AnyRoomOfIssuer, issuedAt = 0, notAfter = Grant.NO_EXPIRY))
+
+    // The app names the host whose pass to show; the server never gets to choose it.
+    // fetchNonce is a GET to the server's nonce route, base64url-decoded; here it is canned.
+    var fetched = 0
+    val dialer = DeviceProofDialer(store, issuer = host.id, roomId = "board-1") { _ ->
+        fetched++
+        "nonce $fetched".encodeToByteArray()
+    }
+
+    // Wire it in as the loom's weft, so every dial, reconnects too, proves the key afresh:
+    //   KtorMeshClientLoom(httpClient, weft = { dialer.dialContext("wss://boards.example/board") })
+    val first = dialer.dialContext("wss://boards.example/board")
+    val second = dialer.dialContext("wss://boards.example/board")
+    check(fetched == 2) // one nonce per dial: a replayed proof would be refused
+
+    // The proof names the origin and path dialled, wss as https, and the device's own key.
+    val proof = checkNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(first.queryParams.getValue("kuilt-proof"))))
+    check(proof.audience == "https://boards.example" && proof.resource == "/board")
+    check(proof.subject == store.deviceKey().id && proof.isSignedBySubject())
+    check("kuilt-pass" in second.queryParams) // and the host's pass rides beside it
+}
+```
+
+The server spends each nonce once, so a proof that is reused is refused: a reconnect to the URL used
+last would replay itself. That is why it is a weft, which the loom runs on every dial, and never a
+value baked into the URL. The audience is the origin of the URL you pass, `ws` as `http` and `wss` as
+`https`, never anything the server sends. So a hostile server relaying a real one's nonce gets a
+proof made out to itself. The issuer is the app's to name, from the pass it was given, so a server
+cannot fish for another host's pass. Pass the URL the loom dials: a proof for another origin or path
+is refused, which fails closed. The server's half, checking the proof and spending its nonce once,
+is built on `DeviceProof` and `ProofNonces` in `:kuilt-identity`.
+
 ## Sending to yourself
 
 **Intent:** loop a frame back to your own peer — replay your own move locally, feed your own replicator, treat "everyone" uniformly by iterating `peers` and sending to each.
