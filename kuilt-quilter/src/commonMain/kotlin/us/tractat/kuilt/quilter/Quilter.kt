@@ -340,9 +340,13 @@ public class Quilter<S : Quilted<S>>(
      *
      * Another thread's section never makes it `true`: the answer is read under the lock, which that
      * section holds throughout, so a caller on another thread waits it out (a synchronous critical
-     * section, never a suspension) and then reads `false`. So take it only after any lock that a
-     * caller of [apply] or [mutate] holds while calling them, never before, or the two orders can
-     * deadlock.
+     * section, never a suspension) and then reads `false`. That wait can be long, since a full-state
+     * encode and the decode and merge of each incoming frame run under the lock, so ask holding no
+     * lock of your own: whatever you hold is held through it. Whether this thread is inside the lock
+     * depends only on this thread's stack, so asking before taking your own lock gives the answer
+     * asking under it would. Where you must ask under a lock of your own, it has to be one that every
+     * caller of [apply] or [mutate] takes before this replicator's, never after, or the two orders
+     * can deadlock.
      */
     @QuilterInternalApi
     public fun isLockHeldByThisThread(): Boolean = lock.isHeldByThisThread()

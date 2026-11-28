@@ -237,13 +237,6 @@ public class HeddleNode internal constructor(
      */
     private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
 
-    /**
-     * Whether this thread is inside a write to the ledger ([LedgerReplicator]), which holds [lock] throughout.
-     * A waiter's try finds it set only when it runs on that writer's own stack, which a dispatcher that
-     * dispatches a `yield` never allows ([take]). Under [lock].
-     */
-    private var writing = false
-
     /** The node's scope's job, or `null` for a scope that has none and so can never be cancelled. */
     private val scopeJob: Job? = scope.coroutineContext[Job]
 
@@ -831,7 +824,7 @@ public class HeddleNode internal constructor(
                 // this inline on an immediate dispatcher; `yield` dispatches there, so the reservation,
                 // and whatever the caller does with it, runs after that write has returned.
                 yield()
-                when (val turn = lock.withLock { take(waiter) }) {
+                when (val turn = takeTurn(waiter)) {
                     is Turn.Over -> {
                         if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
                         return turn.outcome
@@ -883,23 +876,36 @@ public class HeddleNode internal constructor(
     }
 
     /**
-     * A woken waiter's try: at the head of its queue it reserves, as [reserve] would; behind the head
-     * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
-     * does. Under [lock].
+     * A woken waiter's try ([take]), refused when it runs inside a write to the ledger: one of the
+     * node's own, or a merge from a peer that the replicator applies on its own collector
+     * ([LedgerReplicator.isWritingOnThisThread]). Only the writing thread can see that, and only when
+     * its dispatcher resumed this waiter on the writer's stack and its `yield` stayed there.
      *
-     * It refuses to run inside a write to the ledger: one of the node's own, or a merge from a peer
-     * that the replicator applies on its own collector ([LedgerReplicator.isWritingOnThisThread]).
-     * Both answers are read under the lock their write holds, so only the writing thread can see
-     * one set here, and only when its dispatcher resumed this waiter on the writer's stack and its
-     * `yield` stayed there.
+     * **Asked before [lock], never under it.** The answer is read under the replicator's lock, which
+     * another thread holds through a full-state encode or the decode and merge of a frame. Asked
+     * under [lock], the waiter would hold the node's lock through that wait, and every node call
+     * would queue behind it. Asked first, nothing is held while it waits. It is the same answer at
+     * both points: it depends only on this thread's stack, and between the two this thread only
+     * takes [lock], which enters no write. Every wake is sent with no lock held, so the only stack
+     * that reaches here holding [lock] is an inline one under a write, whose replicator lock this
+     * thread already holds and the check refuses.
      */
-    private fun take(waiter: Waiter): Turn {
+    private fun takeTurn(waiter: Waiter): Turn {
         check(!ledgerReplicator.isWritingOnThisThread()) {
             "awaitReserve resumed inside a write to this HeddleNode's ledger (one of its own, or a merge " +
                 "from a peer), on the writer's own stack: its dispatcher does not dispatch a yield. " +
                 "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
                 "dispatches, or an immediate one such as Dispatchers.Main.immediate"
         }
+        return lock.withLock { take(waiter) }
+    }
+
+    /**
+     * A woken waiter's try: at the head of its queue it reserves, as [reserve] would; behind the head
+     * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
+     * does. Under [lock], reached only through [takeTurn].
+     */
+    private fun take(waiter: Waiter): Turn {
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
         if (waiters[waiter.leaf]?.firstOrNull() === waiter) {
             when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
@@ -1158,39 +1164,29 @@ public class HeddleNode internal constructor(
     /**
      * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
      * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
-     * [lock] with [writing] set: a ledger write resumes the ledger's collectors, and on a dispatcher
-     * that does not dispatch they can run on this stack, so a waiter's try asks
-     * [isWritingOnThisThread] to refuse to reserve there ([take]). A new writer cannot leave the flag
-     * unset, since it has no other way in.
+     * [lock] and then the replicator's lock: a ledger write resumes the ledger's collectors, and on a
+     * dispatcher that does not dispatch they can run on this stack, so a waiter's try asks
+     * [isWritingOnThisThread] to refuse to reserve there ([takeTurn]). A new writer cannot write
+     * outside the replicator's lock, since it has no other way in.
      */
     private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
         val state: StateFlow<EntitlementLedger> get() = quilter.state
 
         /**
-         * Whether this thread is inside a write to the ledger: one of the node's own, which holds
-         * [lock] throughout, or inside the replicator's lock, which a merge of a peer's delta or
-         * state holds and the node's lock does not (#3820). A merge's waiter can run outside the
+         * Whether this thread is inside the replicator's lock: a write of the node's own, which
+         * holds it throughout ([mutate], [mutateOrSkip]), or a merge of a peer's delta or state,
+         * which holds it and not the node's lock (#3820). A merge's waiter can run outside the
          * merge's own write and still inside that lock, when the resume that ran it was queued
          * behind an earlier section of the replicator's on the same stack, so the lock is the
-         * question, not the write. Under [lock]; the replicator's lock is taken after it, the order
-         * every node write takes the two in.
+         * question, not the write. Asked with no lock of the node's held ([takeTurn]): the answer
+         * waits out another thread's section, which must not hold up [lock].
          */
-        fun isWritingOnThisThread(): Boolean = writing || quilter.isLockHeldByThisThread()
+        fun isWritingOnThisThread(): Boolean = quilter.isLockHeldByThisThread()
 
-        fun mutate(patch: Patch<EntitlementLedger>): Unit = writing { quilter.mutate { patch } }
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock { quilter.mutate { patch } }
 
         fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            writing { quilter.mutateOrSkip(transform) }
-
-        private inline fun <R> writing(block: () -> R): R = lock.withLock {
-            val outer = writing
-            writing = true
-            try {
-                block()
-            } finally {
-                writing = outer
-            }
-        }
+            lock.withLock { quilter.mutateOrSkip(transform) }
     }
 
     /**
