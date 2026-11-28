@@ -31,15 +31,26 @@ public sealed interface ReserveOutcome {
 }
 
 /**
+ * What the timed [HeddleNode.awaitReserve] did when it stopped waiting: everything the untimed form can
+ * answer, an [AwaitReserveOutcome], or [TimedOut]. A `when` over this type is exhaustive without an
+ * `else`.
+ */
+public sealed interface TimedReserveOutcome {
+
+    /** The timeout passed and no earmark was taken. Nothing is held for the caller, so there is nothing to cancel. */
+    public data object TimedOut : TimedReserveOutcome
+}
+
+/**
  * What [HeddleNode.awaitReserve] did when it stopped waiting: took the earmark, or found that the wait
  * could not end in one.
  *
  * There is no "no holdings" arm, because waiting for holdings is the call's whole job. Every arm but
  * [ReserveOutcome.Reserved] is an answer it gives instead of waiting for ever: the group cannot be
  * reserved against as this peer sees the tree now, or the node is gone. A `when` over this type is
- * exhaustive without an `else`.
+ * exhaustive without an `else`, and the untimed call cannot answer [TimedReserveOutcome.TimedOut].
  */
-public sealed interface AwaitReserveOutcome {
+public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
 
     /**
      * No reservation can be taken at [leaf] as the tree stands on this peer now, for [reason], so the
