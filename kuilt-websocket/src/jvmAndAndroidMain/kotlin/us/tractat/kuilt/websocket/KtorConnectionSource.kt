@@ -41,6 +41,9 @@ import kotlin.time.Duration
  *   [withPrincipal]), landing on the hub's per-peer roster at mesh admission. No out-of-band
  *   `peer → principal` map. Defaults to no attestation.
  *
+ *   It may suspend, to check a signature or ask a store, say. The connection is emitted only once
+ *   it answers, so a slow extractor holds back that one upgrade and nobody else's.
+ *
  *   **Extraction alone enforces nothing.** An extractor without a matching
  *   [us.tractat.kuilt.core.fabric.LinkAdmission] on the consuming mesh/overlay collects
  *   attestations but admits every connection anyway — pair it with an admission policy
@@ -50,7 +53,7 @@ public class KtorConnectionSource(
     application: Application,
     path: String,
     pingPeriod: Duration = DEFAULT_PING_PERIOD,
-    private val principalExtractor: (ApplicationCall) -> Principal? = { null },
+    private val principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
 ) : ConnectionSource {
     private val connections = Channel<Connection>(capacity = Channel.UNLIMITED)
 

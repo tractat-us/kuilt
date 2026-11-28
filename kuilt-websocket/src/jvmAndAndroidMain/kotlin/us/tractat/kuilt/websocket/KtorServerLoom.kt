@@ -52,7 +52,9 @@ import kotlin.uuid.Uuid
  *   the WebSocket accept handler, where auth has already run, and the result rides the
  *   connection through to the admitted [us.tractat.kuilt.session.Member.principal], and to the
  *   [us.tractat.kuilt.session.admit.AdmissionRequest.principal] a host's policy decides a newcomer
- *   on — no out-of-band `peer → principal` map. Defaults to no attestation.
+ *   on — no out-of-band `peer → principal` map. Defaults to no attestation. It may suspend, to
+ *   check a signature or ask a store, say: the seam is handed to [nextLink] only once it answers,
+ *   so a slow extractor holds back that one upgrade and nobody else's.
  * @param connectivity Live device-reachability observer driving every accepted [Seam]'s
  *   [Seam.capability] (#1725). Defaults to [UnobservedConnectivity], under which a seam reports the
  *   honest [FabricAvailability.Unknown] floor exactly as before. A server loom runs on JVM or
@@ -67,7 +69,7 @@ public class KtorServerLoom(
     public val selfPeerId: PeerId = PeerId("server-${Uuid.random()}"),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val pingPeriod: Duration = DEFAULT_PING_PERIOD,
-    private val principalExtractor: (ApplicationCall) -> Principal? = { null },
+    private val principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     private val connectivity: ConnectivityObserver = UnobservedConnectivity,
 ) : Loom {
     /**
