@@ -1780,9 +1780,9 @@ answers a `ScheduleOutcome`; the section after next reads it.
 
 **Intent:** leaf work should wait until this peer can cover it, rather than poll `reserve` and
 retry on every `NoHoldings`.
-**Primitive:** `HeddleNode.awaitReserve(leaf, maximumCost)` (`:kuilt-heddle`). It suspends until
-the earmark fits and answers the same `ReserveOutcome.Reserved` that `reserve` does, so the id
-goes to `complete` or `cancel` as before.
+**Primitive:** `HeddleNode.awaitReserve(leaf, maximumCost)`, or with a `timeout` (`:kuilt-heddle`).
+It suspends until the earmark fits and answers the same `ReserveOutcome.Reserved` that `reserve`
+does, so the id goes to `complete` or `cancel` as before.
 
 <!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserve -->
 ```kotlin
@@ -1800,42 +1800,72 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
     }
 ```
 
+- **It waits, then reserves.** A caller queues and suspends. When something may have freed
+  holdings it wakes, yields, and makes the reservation itself, through the same code `reserve`
+  runs; if it still falls short it waits again. Nothing reserves on a waiter's behalf, so a
+  reservation only ever reaches the caller that made it.
 - **Two things wake it.** The ledger changing, which is how this peer's own `schedule` and a
   merge arrive, and a local `complete` or `cancel` at that leaf. Each peer delegates only its own
   holdings, so another peer's `schedule` never wakes this one; a merge does when it brings back
   this peer's own earlier writes, as after a restart.
-- **First come, first served at one leaf.** Only the head of a leaf's queue is tried. While it
-  does not fit, nothing behind it is, however small, and a plain `reserve` there answers
-  `NoHoldings` too. A request bigger than the leaf will ever hold waits and blocks the queue, so
-  size requests to what the tree hands down.
-- **It never waits on the impossible.** `Unreservable` comes back at once, or as soon as the tree
-  changes under a queued waiter, when the group has an active child, no live lineage, or no inbound
-  edge on this peer's view. A fresh peer that has not merged the tree yet reads `NoInboundEdge`:
-  wait for the tree, then call. `NodeClosed` comes back once the node's scope is cancelled.
-- **A cancelled caller leaks nothing, until a timeout wraps the call.** A waiter cancelled while
-  queued leaves the queue. One cancelled after its earmark was taken, before it resumed, hands the
-  earmark back with `cancel`. But `withTimeoutOrNull` can fire after `awaitReserve` has returned
-  and before its block does, and then it drops the `Reserved` the call returned: nothing holds
-  that id, so the earmark stays for good. Keep the id outside the block and cancel it when the
-  timeout wins:
+- **First come, first served at one leaf.** Only the head of a leaf's queue tries. While it does
+  not fit, nothing behind it does, however small, and a plain `reserve` there answers
+  `NoHoldings` too. A waiter leaves the queue only when its call ends, so a head keeps its turn
+  from its wake to its try, and one that leaves by reserving, timing out, failing or being
+  cancelled wakes the next. A request bigger than the leaf will ever hold waits and blocks the
+  queue, so size requests to what the tree hands down.
+- **It never waits on the impossible.** `Unreservable` comes back at once, or once a queued waiter
+  reaches the head after the tree changed, when the group has an active child, no live lineage, or
+  no inbound edge on this peer's view. A fresh peer that has not merged the tree yet reads
+  `NoInboundEdge`: wait for the tree, then call. `NodeClosed` comes back once the node's scope is
+  cancelled.
+- **Bound the wait with the timed form.** `awaitReserve(leaf, maximumCost, timeout)` answers
+  `TimedReserveOutcome.TimedOut` once the timeout passes with nothing taken. The timeout bounds the
+  waiting only, never the reservation, so a timed-out call holds nothing and a reservation is
+  never dropped. A timeout of zero tries once.
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserveFor -->
+```kotlin
+internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: Duration): ReservationId? =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L, timeout = patience)) {
+        is ReserveOutcome.Reserved -> outcome.id
+        // Nothing was taken, so there is nothing to cancel.
+        TimedReserveOutcome.TimedOut -> null
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> null
+    }
+```
+
+- **Not `withTimeoutOrNull` around the untimed form, unless you keep the id.** That timeout, or a
+  cancel of the caller, can win after `awaitReserve` has returned and before the block does, and
+  `withTimeoutOrNull` then drops the `Reserved` the call returned: nothing holds that id, so the
+  earmark stays for good. Measured on eight threads, 3,000 callers a run: the bare shape left
+  11 to 84 units earmarked in each of five runs, the timed form and this one none. If a timeout
+  already surrounds your work, keep the id outside the block:
 
 <!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleAwaitReserveWithin -->
 ```kotlin
 internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience: Duration): ReservationId? {
     var taken: ReservationId? = null
-    val id = withTimeoutOrNull(patience) {
-        (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+    var kept = false
+    try {
+        val id = withTimeoutOrNull(patience) {
+            (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+        }
+        kept = id != null
+        return id
+    } finally {
+        // The wait took an earmark the caller never got: hand it back, or it stays earmarked for good.
+        if (!kept) taken?.let { cancel(it) }
     }
-    // The timeout won after the wait took an earmark: hand it back, or it stays earmarked for good.
-    if (id == null) taken?.let { cancel(it) }
-    return id
 }
 ```
 
-- **No waiter is resumed under a lock.** A ledger change serves waiters once the write that made
-  it has returned, and `complete` or `cancel` resumes the waiter it serves after letting go of the
-  node's lock. That holds on a dispatcher that dispatches and on an immediate one such as
-  `Dispatchers.Main.immediate`, not on `Dispatchers.Unconfined` or `UnconfinedTestDispatcher`.
+- **No reservation is made on a writer's stack.** The wakes go out once the write that caused them
+  has let go of the node's lock and the replicator's, and a woken waiter yields before it
+  reserves. So on a dispatcher that dispatches, or an immediate one such as
+  `Dispatchers.Main.immediate`, a waiter never runs inside the `schedule` or `complete` that woke
+  it. `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported. The timer runs on
+  the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
   A governed node has no `awaitReserve` yet, because its write gate would be a third thing to
   watch.
