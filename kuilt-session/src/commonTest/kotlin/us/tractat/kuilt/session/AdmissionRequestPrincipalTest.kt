@@ -5,7 +5,6 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -238,9 +237,6 @@ class AdmissionRequestPrincipalTest {
                 { assertEquals(emptyList(), seen.heardByTheNewLink.filterIsInstance<AdmitMessage.Reject>(), "the link that took the id over is sent no refusal") },
             )
         }
-
-    /** A seam that reports [attestedPrincipals] beside [inner]'s frames, as a hub does. */
-    private class RosteredSeam(inner: Seam, override val attestedPrincipals: StateFlow<Map<PeerId, Principal>>) : Seam by inner, PrincipalRoster
 
     /**
      * The release arm (Decided 18): Eve claims Bob's id under her own key while Bob's seat is held

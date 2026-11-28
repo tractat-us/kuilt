@@ -10,11 +10,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
@@ -347,6 +349,9 @@ internal class RawHost(
         alive.forEach { assertTrue(member(it)?.liveness == Liveness.Connected, "rig: ${it.value} stayed connected") }
     }
 }
+
+/** A seam that reports [attestedPrincipals] beside [inner]'s frames, as a hub does: a [rawHost]'s `adopted`. */
+internal class RosteredSeam(inner: Seam, override val attestedPrincipals: StateFlow<Map<PeerId, Principal>>) : Seam by inner, PrincipalRoster
 
 /**
  * A [RawHost] for [joiners], on device [HOST_DEVICE], with an observed controller, deciding newcomers
