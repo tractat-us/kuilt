@@ -799,8 +799,9 @@ public class HeddleNode internal constructor(
      * `Dispatchers.Main.immediate`, it never runs inside another call. `Dispatchers.Unconfined` and
      * `UnconfinedTestDispatcher` are not supported: a `yield` there stays on the writer's stack. A
      * waiter that finds itself trying inside one of this node's writes throws
-     * [IllegalStateException] instead of reserving; one resumed inline after a write has let go of the
-     * node's lock is not detected. The timer runs on the node's scope, so [timeout] is measured by
+     * [IllegalStateException] instead of reserving. Two inline resumes are not detected: one after a
+     * write has let go of the node's lock, and one inside a merge from another peer, which the
+     * replicator applies under its own lock, on its own collector, outside any write of this node. The timer runs on the node's scope, so [timeout] is measured by
      * that scope's dispatcher, and it is cancelled when the call ends.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
