@@ -759,7 +759,7 @@ public class HeddleNode internal constructor(
             // Every way out leaves the queue here, so the head's turn passes to the next waiter
             // whether this call reserved, timed out, threw or was cancelled.
             timer?.cancel()
-            lock.withLock { leave(waiter) }?.wake()
+            if (lock.withLock { leave(waiter) }) reservableMayHaveChanged(waiter.leaf)
         }
     }
 
@@ -801,13 +801,27 @@ public class HeddleNode internal constructor(
         return if (waiter.expired) Turn.Over(TimedReserveOutcome.TimedOut) else Turn.Wait
     }
 
-    /** [waiter] leaves its queue, answering the waiter now at the head if [waiter] was the head. Under [lock]. */
-    private fun leave(waiter: Waiter): Waiter? {
-        val queue = waiters[waiter.leaf] ?: return null
+    /** [waiter] leaves its queue, answering whether it was the head, so the turn has passed on. Under [lock]. */
+    private fun leave(waiter: Waiter): Boolean {
+        val queue = waiters[waiter.leaf] ?: return false
         val wasHead = queue.firstOrNull() === waiter
         queue.remove(waiter)
         if (queue.isEmpty()) waiters.remove(waiter.leaf)
-        return if (wasHead) queue.firstOrNull() else null
+        return wasHead
+    }
+
+    /**
+     * Something changed that might let a reservation at [leaf] succeed now: wake the head of its queue
+     * to try again. **The one place a retry is raised.** Its callers today are a ledger change (for
+     * every leaf with a waiter), a local [complete] or [cancel] at [leaf], and a head leaving its
+     * queue, which hands the next waiter its turn. It carries no reason, because the woken head only
+     * retries [attempt] and waits again if that still falls short; so a further limit enforced inside
+     * [attempt], such as a ceiling across peers, plugs in by calling this when its own condition eases,
+     * with no change to the queue or the timeout. Called with no lock held, so the wake never runs
+     * inside a write.
+     */
+    private fun reservableMayHaveChanged(leaf: GroupId) {
+        lock.withLock { waiters[leaf]?.first() }?.wake()
     }
 
     /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
@@ -817,9 +831,6 @@ public class HeddleNode internal constructor(
             lock.withLock { waiter.expired = true }
             waiter.wake()
         }
-
-    /** The head of every queue: who a ledger change may have let in. Under [lock]. */
-    private fun heads(): List<Waiter> = waiters.values.map { it.first() }
 
     /** The node's scope has completed: every waiter, and every later caller, is answered [AwaitReserveOutcome.NodeClosed]. Under [lock]. */
     private fun closeWaiters(): List<Waiter> {
@@ -879,7 +890,7 @@ public class HeddleNode internal constructor(
      * @throws IllegalArgumentException if [actualCost] is out of range (state untouched).
      */
     override fun complete(id: ReservationId, actualCost: Long) {
-        val head = lock.withLock {
+        val released = lock.withLock {
             val reservation = reservations[id] ?: return
             require(actualCost in 0L..reservation.maximumCost) {
                 "actualCost $actualCost must be in 0..${reservation.maximumCost}"
@@ -888,11 +899,11 @@ public class HeddleNode internal constructor(
             reservations.remove(id)
             earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
             flushBufferedCharges()
-            // The released earmark is the one wake the ledger never shows (#3559).
-            waiters[reservation.leaf]?.first()
+            reservation.leaf
         }
-        // Woken once the lock is let go, so the waiter never runs inside this call (#3559).
-        head?.wake()
+        // The released earmark is the one change the ledger never shows (#3559), raised once the lock
+        // is let go, so a waiter never runs inside this call.
+        reservableMayHaveChanged(released)
     }
 
     /**
@@ -1237,7 +1248,7 @@ public class HeddleNode internal constructor(
             // node lock and the replicator's lock. `yield` dispatches there, so the wakes go out once
             // the write is over, with no lock held.
             yield()
-            lock.withLock { heads() }.forEach { it.wake() }
+            lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
         }
         // Last: on a scope already complete the handler runs here, at once.
         scopeJob?.invokeOnCompletion { lock.withLock { closeWaiters() }.forEach { it.wake() } }
