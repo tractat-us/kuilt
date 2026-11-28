@@ -494,7 +494,7 @@ public class ShareLine internal constructor(
          * Multiplying level by level would throw on an ancestor's share that does not fit while
          * this one does. [share] and [hadOfPool] both multiply through here.
          */
-        private fun productOf(fractions: List<LongArray>): Rational {
+        internal fun productOf(fractions: List<LongArray>): Rational {
             val numerators = LongArray(fractions.size) { fractions[it][0] }
             val denominators = LongArray(fractions.size) { fractions[it][1] }
             for (i in numerators.indices) {
