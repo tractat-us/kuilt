@@ -30,9 +30,10 @@ import kotlin.test.assertTrue
  *
  * - A `Prepare` carries the per-run nonce now, so it applies on every peer whatever the earlier run
  *   left in the log.
- * - A mint keeps the reproducible key, so a different mint at a reused key is refused, loudly, and
- *   mints nothing. The residual, an identical mint re-issued before replay minting once, is not
- *   asserted here: it is the documented cost of keeping `MintId` reproducible.
+ * - A mint keeps the reproducible key, so a mint at a reused key is refused, loudly, and mints
+ *   nothing. A different mint is told apart by its command. An identical one re-issued before replay
+ *   is told apart by the Raft client id its resolving entry was proposed under (#3731): the earlier
+ *   run's entry was not this run's, so it cannot answer this run's call.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HeddleReusedIncarnationTest {
@@ -44,10 +45,16 @@ class HeddleReusedIncarnationTest {
     fun prepareIssuedAfterReplayUnderAReusedIncarnationReachesEveryPeer() = prepareArm(beforeReplay = false)
 
     @Test
-    fun differentMintIssuedBeforeReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = true)
+    fun differentMintIssuedBeforeReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = true, amount = SUPPLY + 1L)
 
     @Test
-    fun differentMintIssuedAfterReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = false)
+    fun differentMintIssuedAfterReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = false, amount = SUPPLY + 1L)
+
+    @Test
+    fun identicalMintIssuedBeforeReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = true, amount = SUPPLY)
+
+    @Test
+    fun identicalMintIssuedAfterReplayUnderAReusedIncarnationIsRefused() = mintArm(beforeReplay = false, amount = SUPPLY)
 
     private fun prepareArm(beforeReplay: Boolean) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val run = reusedIncarnationRun(beforeReplay) { it.prepare(NEW_EDGE) }
@@ -63,10 +70,11 @@ class HeddleReusedIncarnationTest {
         )
     }
 
-    private fun mintArm(beforeReplay: Boolean) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val run = reusedIncarnationRun(beforeReplay) { it.mint(it.self, SUPPLY + 1L) }
-        val newMints = run.cluster.controlLog(RESTARTED).filter { (_, envelope) ->
-            envelope.command == ControlCommand.Mint(ACCEPTANCE_ROOT, run.replica, SUPPLY + 1L)
+    private fun mintArm(beforeReplay: Boolean, amount: Long) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val run = reusedIncarnationRun(beforeReplay) { it.mint(it.self, amount) }
+        // The new run's entries only: an identical mint's command is the old entry's too.
+        val newMints = run.cluster.controlLog(RESTARTED).filter { (index, envelope) ->
+            index != run.oldIndex && envelope.command == ControlCommand.Mint(ACCEPTANCE_ROOT, run.replica, amount)
         }
         assertAll(
             *run.rig(),
@@ -76,7 +84,7 @@ class HeddleReusedIncarnationTest {
                 assertEquals(if (beforeReplay) 1 else 0, newMints.size, "the rig: the new mint's entries in the log: $newMints")
             },
             {
-                val refused = assertIs<ControlOutcome.Conflict>(run.outcome, "a different mint at a reused key is refused")
+                val refused = assertIs<ControlOutcome.Conflict>(run.outcome, "a mint of $amount at a reused key is refused")
                 val reason = assertIs<ControlConflict.Refused>(refused.conflict).reason
                 assertTrue(run.baseKey in reason && "incarnation" in reason, "the refusal names the reuse: $reason")
             },
