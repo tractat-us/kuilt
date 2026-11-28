@@ -812,7 +812,7 @@ public class HeddleNode internal constructor(
 
     /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
     private fun expireAfter(waiter: Waiter, timeout: Duration): Job =
-        scope.launch(CoroutineName("heddle.awaitReserve.timeout")) {
+        scopeRef.launch(CoroutineName("heddle.awaitReserve.timeout")) {
             delay(timeout)
             lock.withLock { waiter.expired = true }
             waiter.wake()
