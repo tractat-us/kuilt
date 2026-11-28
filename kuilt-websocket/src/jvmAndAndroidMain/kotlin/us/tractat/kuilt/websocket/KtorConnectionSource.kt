@@ -45,6 +45,13 @@ import kotlin.time.Duration
  *   [us.tractat.kuilt.core.fabric.LinkAdmission] on the consuming mesh/overlay collects
  *   attestations but admits every connection anyway — pair it with an admission policy
  *   (`hostedOverlay(admission = ...)` / `gameHosted(admission = ...)`) to actually gate entry.
+ *
+ *   **The principal vouches for the connection, not for the peer id it announces** (#3790). The
+ *   hub maps an id to whichever attested connection last announced it, so a connection
+ *   authenticated as someone else can take a live peer's id over. A `LinkAdmission` that binds an
+ *   id to its principal refuses that on a `hostedOverlay`; a [us.tractat.kuilt.core.MuxServerLoom]
+ *   takes no such policy. See [us.tractat.kuilt.core.RoomHubSeam] for what the hub does and does
+ *   not promise.
  */
 public class KtorConnectionSource(
     application: Application,
