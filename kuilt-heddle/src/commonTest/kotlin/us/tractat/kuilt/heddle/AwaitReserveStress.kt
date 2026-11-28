@@ -59,13 +59,14 @@ internal class StressTally(
     val made: Long,
     val earmarked: Long,
     val waiting: Int,
+    val phases: CallerPhases.Report,
 ) {
     val handedBack: Long get() = made - reserved
 
     override fun toString(): String =
         "$shape callers=$callers finished=$finished reserved=$reserved reservedAfterWaiting=$reservedAfterWaiting " +
             "timedOutAfterWaiting=$timedOutAfterWaiting cancelledFromOutside=$cancelledFromOutside made=$made " +
-            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting"
+            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting $phases"
 }
 
 /**
@@ -116,6 +117,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
         val reservedAfterWaiting = AtomicInt(0)
         val timedOutAfterWaiting = AtomicInt(0)
         val cancelledFromOutside = AtomicInt(0)
+        val phases = CallerPhases(callers)
         val jobs = (0 until callers).map { i ->
             val r = Random(seed * 1_000_003 + i)
             // The sample asks for a fixed 10; the other shapes draw their own size.
@@ -127,14 +129,17 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             val holdFor = r.nextInt(0, 4)
             val settle = r.nextBoolean()
             val caller = scope.launch {
+                phases.enter(i, CallerPhases.Phase.ARRIVING)
                 var held: ReservationId? = null
                 try {
                     delay(arrival)
+                    phases.enter(i, CallerPhases.Phase.WAITING)
                     val wait = observingSuspension { node.acquire(shape, leaf, cost, patience) }
                     held = wait.value
                     if (held == null) {
                         if (wait.suspended) timedOutAfterWaiting.incrementAndFetch()
                     } else {
+                        phases.enter(i, CallerPhases.Phase.HOLDING)
                         reserved.incrementAndFetch()
                         if (wait.suspended) reservedAfterWaiting.incrementAndFetch()
                         repeat(holdFor) { yield() }
@@ -144,8 +149,10 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
                     // Settling twice is a no-op, so this covers a caller cancelled between reserving and settling.
                     held?.let(node::cancel)
                     finished.incrementAndFetch()
+                    phases.enter(i, CallerPhases.Phase.FINISHED)
                 }
             }
+            phases.track(i, caller)
             if (i % 3 == 0) {
                 scope.launch {
                     delay(outsideCancel)
@@ -170,6 +177,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             made = node.reservationsMadeSoFar(probeLeaf),
             earmarked = earmarked,
             waiting = waiting,
+            phases = phases.report { it % 3 == 0 },
         )
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
@@ -204,7 +212,8 @@ private suspend fun HeddleNode.acquire(shape: WaitShape, leaf: GroupId, cost: Lo
     }
 
 /**
- * Every run left nothing earmarked or waiting, and every caller finished. Every reservation the timed
+ * Every run left nothing earmarked or waiting, and every caller finished, except one cancelled from
+ * outside before a thread ever ran it ([CallerPhases]). Every reservation the timed
  * form made reached its caller, since no suspension lies between its reservation and its caller.
  *
  * These are the safety half, and hold on every run. Whether a run opened the windows it exists for
@@ -217,7 +226,9 @@ internal fun assertStressLeftNothing(tallies: List<StressTally>) {
     assertAll(
         *tallies.flatMap { t ->
             listOf(
-                { assertEquals(t.callers, t.finished, "the rig: every caller finished: $t") },
+                { assertEquals(t.callers, t.finished + t.phases.notStarted, "every caller finished, or was cancelled before it started: $t") },
+                { assertEquals(emptyList(), t.phases.notStartedWithoutAnOutsideCancel, "only a cancel kept a caller from starting: $t") },
+                { assertEquals(emptyList(), t.phases.lost, "no caller that started was lost: $t") },
                 { assertEquals(0L, t.earmarked, "nothing stays earmarked: $t") },
                 { assertEquals(0, t.waiting, "nobody is left waiting: $t") },
                 { if (shape == WaitShape.TIMED) assertEquals(0L, t.handedBack, "every reservation the timed form made reached its caller: $t") },

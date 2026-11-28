@@ -39,11 +39,12 @@ internal class LivenessTally(
     val earmarked: Long,
     val waiting: Int,
     val ledgerMoved: Boolean,
+    val phases: CallerPhases.Report,
 ) {
     override fun toString(): String =
         "seed=$seed finishedInTime=$finishedInTime finished=$finished/$callers " +
             "reservedAfterWaiting=$reservedAfterWaiting cancelledFromOutside=$cancelledFromOutside " +
-            "earmarked=$earmarked waiting=$waiting ledgerMoved=$ledgerMoved"
+            "earmarked=$earmarked waiting=$waiting ledgerMoved=$ledgerMoved $phases"
 }
 
 /**
@@ -83,6 +84,7 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
         val finished = AtomicInt(0)
         val reservedAfterWaiting = AtomicInt(0)
         val cancelledFromOutside = AtomicInt(0)
+        val phases = CallerPhases(callers)
         val finishedInTime = withTimeoutOrNull(cap) {
             val jobs = (0 until callers).map { i ->
                 val r = Random(seed * 7_919 + i)
@@ -90,11 +92,14 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
                 val arrival = r.nextLong(0, 30_000).microseconds
                 val settle = r.nextInt(4)
                 val caller = scope.launch {
+                    phases.enter(i, CallerPhases.Phase.ARRIVING)
                     var held: ReservationId? = null
                     try {
                         delay(arrival)
+                        phases.enter(i, CallerPhases.Phase.WAITING)
                         val wait = observingSuspension { node.awaitReserve(leaf, cost) }
                         held = (wait.value as ReserveOutcome.Reserved).id
+                        phases.enter(i, CallerPhases.Phase.HOLDING)
                         if (wait.suspended) reservedAfterWaiting.incrementAndFetch()
                         if (settle == 0) yield()
                         // Only zero-cost settles: a charge would move the ledger and wake every leaf.
@@ -102,8 +107,10 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
                     } finally {
                         held?.let(node::cancel)
                         finished.incrementAndFetch()
+                        phases.enter(i, CallerPhases.Phase.FINISHED)
                     }
                 }
+                phases.track(i, caller)
                 if (i % 4 == 0) {
                     scope.launch {
                         delay(arrival + r.nextLong(0, 3_000).microseconds)
@@ -127,6 +134,7 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
             earmarked = node.earmarked(leaf),
             waiting = node.waitersForTest,
             ledgerMoved = node.ledger.value != atStart,
+            phases = phases.report { it % 4 == 0 },
         )
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
@@ -148,7 +156,9 @@ internal fun assertLivenessHeld(tallies: List<LivenessTally>) {
         *tallies.flatMap { t ->
             listOf(
                 { assertTrue(t.finishedInTime, "every caller was served or cancelled in time, so no wake was lost: $t") },
-                { assertEquals(t.callers, t.finished, "the rig: every caller finished: $t") },
+                { assertEquals(t.callers, t.finished + t.phases.notStarted, "every caller finished, or was cancelled before it started: $t") },
+                { assertEquals(emptyList(), t.phases.notStartedWithoutAnOutsideCancel, "only a cancel kept a caller from starting: $t") },
+                { assertEquals(emptyList(), t.phases.lost, "no caller that started was lost: $t") },
                 { assertTrue(!t.ledgerMoved, "the rig: the ledger never moved, so no ledger wake ran: $t") },
                 { assertTrue(t.reservedAfterWaiting >= t.callers / 10, "the rig: at least a tenth reserved after waiting: $t") },
                 { assertTrue(t.cancelledFromOutside > 0, "the rig: some callers were cancelled mid-wait: $t") },
