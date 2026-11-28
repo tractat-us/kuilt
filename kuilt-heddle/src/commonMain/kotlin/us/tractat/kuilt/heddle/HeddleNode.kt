@@ -3,21 +3,30 @@ package us.tractat.kuilt.heddle
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.EphemeralMapTracker
@@ -29,6 +38,7 @@ import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import kotlin.jvm.JvmInline
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleNode")
@@ -112,15 +122,17 @@ public class HeddleNode internal constructor(
     private val demandSeam: Seam = mux.channel(DEMAND_CHANNEL)
     private val livenessSeam: Seam = mux.channel(LIVENESS_CHANNEL)
 
-    private val ledgerQuilter: Quilter<EntitlementLedger> = Quilter(
-        seam = ledgerSeam,
-        initial = initialLedger,
-        valueSerializer = ReplicatedLedgerSerializer,
-        scope = scope,
-        replica = self,
-        config = config.quilter,
-        clock = MonotonicMillis { clock().toEpochMilliseconds() },
-        random = config.random,
+    private val ledgerReplicator = LedgerReplicator(
+        Quilter(
+            seam = ledgerSeam,
+            initial = initialLedger,
+            valueSerializer = ReplicatedLedgerSerializer,
+            scope = scope,
+            replica = self,
+            config = config.quilter,
+            clock = MonotonicMillis { clock().toEpochMilliseconds() },
+            random = config.random,
+        ),
     )
 
     /**
@@ -129,7 +141,7 @@ public class HeddleNode internal constructor(
      * / [validate][EntitlementLedger.validate] off the latest value; collect the flow to
      * observe convergence.
      */
-    public val ledger: StateFlow<EntitlementLedger> get() = ledgerQuilter.state
+    public val ledger: StateFlow<EntitlementLedger> get() = ledgerReplicator.state
 
     // ── demand board: an EphemeralMap broadcast best-effort, aged out by local time ──
     private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
@@ -179,11 +191,11 @@ public class HeddleNode internal constructor(
      */
     private val allocator = FairShareAllocator(self, config.policy)
 
-    /** The allocator's view of [ledgerQuilter]: it reads the converged ledger and writes through it. */
+    /** The allocator's view of [ledgerReplicator]: it reads the converged ledger and writes through it. */
     private val ledgerCell = object : LedgerCell {
-        override val current: EntitlementLedger get() = ledgerQuilter.state.value
+        override val current: EntitlementLedger get() = ledgerReplicator.state.value
         override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            ledgerQuilter.mutateOrSkip(transform)
+            ledgerReplicator.mutateOrSkip(transform)
     }
 
     /**
@@ -217,6 +229,23 @@ public class HeddleNode internal constructor(
      * exactly as it strands an uncompleted reservation, which is the pre-existing, accepted class.
      */
     private val bufferedCharges = ArrayList<BufferedCharge>()
+
+    /**
+     * The callers suspended in [awaitReserve], one first-in-first-out queue per leaf; a leaf with no
+     * waiter has no entry. A waiter stays queued until its own call ends, so the head of a queue is
+     * always the caller whose turn it is. Under [lock].
+     */
+    private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
+
+    /**
+     * Whether this thread is inside a write to the ledger ([LedgerReplicator]), which holds [lock] throughout.
+     * A waiter's try finds it set only when it runs on that writer's own stack, which a dispatcher that
+     * dispatches a `yield` never allows ([take]). Under [lock].
+     */
+    private var writing = false
+
+    /** The node's scope's job, or `null` for a scope that has none and so can never be cancelled. */
+    private val scopeJob: Job? = scope.coroutineContext[Job]
 
     private val selfPeer = PeerId(self.value)
     private val scopeRef = scope
@@ -333,7 +362,7 @@ public class HeddleNode internal constructor(
         // strand that is not yet marked, and the finals read below must include it.
         flushBufferedCharges()
         var decision: OwnRelocation? = null
-        ledgerQuilter.mutateOrSkip { s -> ownRelocation(s, child).also { decision = it }.patch }
+        ledgerReplicator.mutateOrSkip { s -> ownRelocation(s, child).also { decision = it }.patch }
         val made = checkNotNull(decision) { "mutateOrSkip ran no transform" }
         // Under the lock still, so no completion runs between the read above and this mark.
         if (made.outcome is ReconcileOwnOutcome.Repaired || made.outcome == ReconcileOwnOutcome.NothingToRepair) {
@@ -395,7 +424,7 @@ public class HeddleNode internal constructor(
      */
     internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
         lock.withLock {
-            ledgerQuilter.mutate { patch }
+            ledgerReplicator.mutate(patch)
             // An Activate published here may be exactly the live inbound generation a buffered
             // charge was waiting for (§6.2 step 2.1), so retry them while the lock is already held.
             flushBufferedCharges()
@@ -592,28 +621,353 @@ public class HeddleNode internal constructor(
      * A static node has no write gate, so it never answers [GateClosed]. The earmark is **local state, not replicated** (design §4.4): the reserved
      * units simply stay `outstanding` on the leaf edge until spent, which the accounting
      * already charges. A crashed peer strands its earmarks (design §8.1).
+     *
+     * **It never jumps a queue.** While an [awaitReserve] waits at [leaf], this answers
+     * [ReserveOutcome.NoHoldings] whatever is available, so a stream of small reserves cannot starve
+     * the larger request at the head of the line: a reserve is a waiter that will not wait.
      */
     override fun reserve(leaf: GroupId, maximumCost: Long): ReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         return lock.withLock {
-            val s = ledger.value
-            // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
-            // hand down (`schedule`), and work reserved there would bypass the split. This is the
-            // predicate `spend` gates on, and it is false exactly when `activeChildren` (the
-            // allocator's descent) is non-empty, so the two cannot disagree (#3191). Then
-            // capture the entitlement path NOW, while the topology is valid (design §4.4):
-            // the completion charges these exact captured edges, never a later recompute.
-            if (!s.isLeaf(leaf)) return@withLock ReserveOutcome.NoHoldings
-            // quarantined lineage → refuse
-            val captured = s.lineageOf(leaf) ?: return@withLock ReserveOutcome.NoHoldings
-            if (captured.isEmpty()) return@withLock ReserveOutcome.NoHoldings // a root leaf has no edge to charge
-            val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
-            if (available < maximumCost) return@withLock ReserveOutcome.NoHoldings
-            val id = ReservationId("$self#${reservationSeq++}")
-            reservations[id] = Reservation(leaf, maximumCost, captured)
-            earmarks[leaf] = (earmarks[leaf] ?: 0L) + maximumCost
-            ReserveOutcome.Reserved(id)
+            if (leaf in waiters) return@withLock ReserveOutcome.NoHoldings
+            when (val attempt = attempt(leaf, maximumCost)) {
+                is Attempt.Taken -> ReserveOutcome.Reserved(attempt.id)
+                Attempt.Short, is Attempt.Refused -> ReserveOutcome.NoHoldings
+            }
         }
+    }
+
+    /**
+     * Take an earmark of [maximumCost] at [leaf] on the current ledger, or say why not: the group
+     * cannot be reserved against at all, or it can and its available holdings fall short. The one
+     * place a reservation is made: [reserve] calls it when nobody waits at [leaf], and an
+     * [awaitReserve] caller calls it on its own coroutine when it is the head of [leaf]'s queue.
+     * Always under [lock].
+     */
+    private fun attempt(leaf: GroupId, maximumCost: Long): Attempt {
+        val s = ledger.value
+        // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
+        // hand down (`schedule`), and work reserved there would bypass the split. This is the
+        // predicate `spend` gates on, and it is false exactly when `activeChildren` (the
+        // allocator's descent) is non-empty, so the two cannot disagree (#3191). Then
+        // capture the entitlement path NOW, while the topology is valid (design §4.4):
+        // the completion charges these exact captured edges, never a later recompute.
+        if (!s.isLeaf(leaf)) return Attempt.Refused(AwaitReserveOutcome.Reason.HasActiveChildren)
+        // quarantined lineage → refuse
+        val captured = s.lineageOf(leaf) ?: return Attempt.Refused(AwaitReserveOutcome.Reason.NoLiveLineage)
+        // no inbound edge to charge: the root, or a group this peer has not heard of
+        if (captured.isEmpty()) return Attempt.Refused(AwaitReserveOutcome.Reason.NoInboundEdge)
+        val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
+        if (available < maximumCost) return Attempt.Short
+        val id = ReservationId("$self#${reservationSeq++}")
+        reservations[id] = Reservation(leaf, maximumCost, captured)
+        earmarks[leaf] = (earmarks[leaf] ?: 0L) + maximumCost
+        return Attempt.Taken(id)
+    }
+
+    /** What [attempt] found. */
+    private sealed interface Attempt {
+        class Taken(val id: ReservationId) : Attempt
+        object Short : Attempt
+        class Refused(val reason: AwaitReserveOutcome.Reason) : Attempt
+    }
+
+    /**
+     * Wait for holdings at [leaf], earmark [maximumCost] there, run [block] with the reservation's
+     * id, and settle it once [block] ends. Answers [ReservationResult.Ran] with what [block] returned,
+     * or, without running it, what [awaitReserve] answers instead of a reservation. **Prefer it to
+     * [awaitReserve]:** the node holds the id for the block's whole life, so no cancel and no timeout
+     * anywhere around the call can drop a reservation it made.
+     *
+     * [block] completes the reservation with what the work cost ([complete]), or cancels it
+     * ([cancel]) when the work never ran. One still open when [block] ends, by returning, throwing or
+     * being cancelled, is completed here at the whole [maximumCost], and the throwable or the
+     * cancellation goes on to the caller: a block cannot run work and then dodge its charge by
+     * failing, as `FairSharePool.withSlot` in `:kuilt-heddle-coroutines` charges a block that fails. Settling twice is a no-op, so one that [block] settled, at any cost or by a
+     * cancel, is charged only what [block] said. That last charge never suspends, so it runs from a
+     * cancelled caller too. It can throw: on a node whose seam has torn the replicator refuses the
+     * charge with [IllegalStateException], which then replaces the block's own throwable.
+     *
+     * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleWithReservation
+     */
+    public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
+        when (val result = withReservation(leaf, maximumCost, Duration.INFINITE, block)) {
+            is ReservationResult -> result
+            TimedReserveOutcome.TimedOut -> error("an unbounded withReservation timed out")
+        }
+
+    /**
+     * [withReservation] that waits at most [timeout] for the reservation: [TimedReserveOutcome.TimedOut]
+     * when it passes with nothing taken, and [block] never runs. The timeout bounds the wait only, as
+     * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        block: suspend (ReservationId) -> T,
+    ): TimedReservationResult<T> {
+        // No suspension between the wait returning and the `try`, so a cancel cannot land between them.
+        val id = when (val outcome = awaitReserve(leaf, maximumCost, timeout)) {
+            is ReserveOutcome.Reserved -> outcome.id
+            TimedReserveOutcome.TimedOut -> return TimedReserveOutcome.TimedOut
+            is AwaitReserveOutcome.Unreservable -> return outcome
+            AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
+        }
+        // No catch and no NonCancellable: complete never suspends, so it runs even once cancelled.
+        try {
+            return ReservationResult.Ran(block(id))
+        } finally {
+            complete(id, maximumCost)
+        }
+    }
+
+    /**
+     * Suspend until this peer can earmark [maximumCost] at leaf [leaf], and answer
+     * [ReserveOutcome.Reserved] with the id to [complete] or [cancel], as [reserve] does. Where
+     * [reserve] answers `NoHoldings` and leaves the caller to poll, this waits. It is the timed
+     * form with no bound, so everything said there holds here, and it never answers
+     * [TimedReserveOutcome.TimedOut].
+     *
+     * The caller owns the id it is handed, and a cancel can drop it on the way back to the caller
+     * (see the timed form). [withReservation] owns it instead, and is the safe default.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, Duration.INFINITE)) {
+            is AwaitReserveOutcome -> outcome
+            TimedReserveOutcome.TimedOut -> error("an unbounded awaitReserve timed out")
+        }
+
+    /**
+     * Wait at most [timeout] until this peer can earmark [maximumCost] at leaf [leaf], and answer
+     * [ReserveOutcome.Reserved] with the id to [complete] or [cancel], or
+     * [TimedReserveOutcome.TimedOut] once [timeout] has passed with nothing taken. A [timeout] of
+     * zero or less never waits: it tries once when nobody waits at [leaf], and answers `TimedOut`
+     * untried when someone does, since trying would jump their queue.
+     *
+     * **It waits, then reserves.** The caller queues, suspends until something may have freed
+     * holdings, and then makes the reservation itself, on its own coroutine, the same way [reserve]
+     * does; if the holdings still fall short it waits again. Nothing reserves on a waiter's behalf,
+     * so a reservation can only ever be handed to the caller that made it, and the timeout bounds
+     * only the waiting: it is never in force while the reservation is made.
+     *
+     * **What wakes it.** The [ledger] changing: this peer's own [schedule] delegating down to
+     * [leaf], or a merge bringing in a delegation this peer had not seen, as when a restarted peer's
+     * earlier writes come back by anti-entropy. Another peer's [schedule] never raises this peer's
+     * holdings, since each peer delegates only its own. And a local [complete] or [cancel] releasing
+     * an earmark at [leaf], which the ledger never shows.
+     *
+     * **First come, first served at one leaf.** The waiters at [leaf] form one queue, and only its
+     * head tries to reserve: while the head's request cannot be covered, nobody behind it is, however
+     * small, and [reserve] answers `NoHoldings` there too. A waiter leaves the queue only when its call
+     * ends, so the head keeps its turn from the moment it is woken until it has tried; a head that
+     * leaves, by reserving, timing out, failing or being cancelled, wakes the waiter behind it.
+     * Waiters at different leaves do not wait on one another.
+     *
+     * **When it does not wait.** It answers [AwaitReserveOutcome.Unreservable] when [leaf] cannot be
+     * reserved against as this peer sees the tree: it has an active child, no live lineage
+     * (quarantined, or its edge not active yet), or no inbound edge at all (the root, or a group
+     * this peer has not heard of yet). A queued waiter is answered the same once it is the head and
+     * the tree has changed under it. It answers [AwaitReserveOutcome.NodeClosed] once the node's
+     * scope is cancelled or the seam under it tears. A request larger than this leaf will ever hold
+     * is not refused: it waits, and holds up the queue behind it, so size requests to what the tree
+     * hands down.
+     *
+     * **A reservation can be dropped after this returns.** The call itself drops nothing: a cancelled
+     * waiter leaves the queue before it has reserved anything, and a reservation is returned with no
+     * suspension after it is made. But the caller's code between this return and the line that keeps
+     * the id may suspend, and a cancel landing there drops the id, which then stays earmarked for
+     * good. Every scope boundary that resumes the caller is such a point: `withContext` onto another
+     * dispatcher, `async { … }.await()`, and `withTimeoutOrNull` or `withTimeout` around the call,
+     * whose own timeout can also fire there. A `try`/`finally` in the caller that cancels the id it
+     * got does not help, since the id never reached it. [withReservation] has none of these points,
+     * so use it unless the id must outlive a block; otherwise keep the id from inside the boundary,
+     * as `sampleAwaitReserveWithin` does.
+     *
+     * **No reservation is made on a writer's stack.** The wakes are sent once the write that caused
+     * them has let go of the node's lock and the replicator's, and a woken waiter yields before it
+     * reserves, so on a dispatcher that dispatches, or an immediate one such as
+     * `Dispatchers.Main.immediate`, it never runs inside another call. `Dispatchers.Unconfined` and
+     * `UnconfinedTestDispatcher` are not supported: a `yield` there stays on the writer's stack. A
+     * waiter that finds itself trying inside one of this node's writes throws
+     * [IllegalStateException] instead of reserving. Two inline resumes are not detected: one after a
+     * write has let go of the node's lock, and one inside a merge from another peer, which the
+     * replicator applies under its own lock, on its own collector, outside any write of this node. On
+     * an immediate dispatcher the merge is still off-stack by design, since the ledger wake and the
+     * waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that. On
+     * `UnconfinedTestDispatcher` it is not: there a merge's waiter reserves with the replicator's lock
+     * held, and nothing refuses it. The timer runs on the node's scope, so [timeout] is measured by
+     * that scope's dispatcher, and it is cancelled when the call ends.
+     *
+     * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
+     * concurrency ceiling across peers is not something this node keeps.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the caller's dispatcher resumed it inside one of this node's
+     *   writes, as `Dispatchers.Unconfined` can.
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): TimedReserveOutcome {
+        require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
+        val waiter = Waiter(leaf, maximumCost)
+        when (val arrival = lock.withLock { arrive(waiter, expired = !timeout.isPositive()) }) {
+            is Turn.Over -> return arrival.outcome
+            Turn.Wait -> Unit
+        }
+        val timer = if (timeout.isInfinite()) null else expireAfter(waiter, timeout)
+        try {
+            while (true) {
+                waiter.receive()
+                // Off the waker's stack before reserving. A wake sent from a write's caller resumes
+                // this inline on an immediate dispatcher; `yield` dispatches there, so the reservation,
+                // and whatever the caller does with it, runs after that write has returned.
+                yield()
+                when (val turn = lock.withLock { take(waiter) }) {
+                    is Turn.Over -> {
+                        if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
+                        return turn.outcome
+                    }
+                    Turn.Wait -> Unit
+                }
+            }
+        } finally {
+            // Every way out leaves the queue here, so the head's turn passes to the next waiter
+            // whether this call reserved, timed out, threw or was cancelled.
+            timer?.cancel()
+            if (lock.withLock { leave(waiter) }) reservableMayHaveChanged(waiter.leaf)
+        }
+    }
+
+    /**
+     * Called in [awaitReserve] after a waiter's try has reserved and before the call returns: a test
+     * opens the window between the two there, with no lock held.
+     */
+    internal var afterReservedForTest: (() -> Unit)? = null
+
+    /** How many callers wait in [awaitReserve] on this node: a test's witness. */
+    internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
+
+    /**
+     * Whether nothing will serve a wait any more: the node's scope is cancelled, or the seam the ledger
+     * rides has torn, after which the replicator closes itself and no write reaches the ledger. Each
+     * signal wakes every waiter once it holds ([wakeEveryWaiter]), and is true before that wake, so a
+     * waiter queued before it is woken and one arriving after it is answered. Under [lock].
+     */
+    private fun nodeClosed(): Boolean = scopeJob?.isActive == false || ledgerSeam.state.value is SeamState.Torn
+
+    /**
+     * A new caller: answered at once when the node is closed, when nobody waits at its leaf and the
+     * leaf can answer now, or when its timeout has already passed; queued otherwise. Under [lock].
+     */
+    private fun arrive(waiter: Waiter, expired: Boolean): Turn {
+        if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
+        if (waiter.leaf !in waiters) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+                is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
+                is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
+                Attempt.Short -> Unit
+            }
+        }
+        if (expired) return Turn.Over(TimedReserveOutcome.TimedOut)
+        waiters.getOrPut(waiter.leaf) { ArrayDeque() }.addLast(waiter)
+        return Turn.Wait
+    }
+
+    /**
+     * A woken waiter's try: at the head of its queue it reserves, as [reserve] would; behind the head
+     * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
+     * does. Under [lock].
+     *
+     * It refuses to run inside one of the node's writes. [lock] is reentrant, so only the writing
+     * thread can see [writing] set here, and only when its dispatcher resumed this waiter on the
+     * writer's stack and its `yield` stayed there.
+     */
+    private fun take(waiter: Waiter): Turn {
+        check(!writing) {
+            "awaitReserve resumed inside a write to this HeddleNode, on the writer's own stack: its " +
+                "dispatcher does not dispatch a yield. Dispatchers.Unconfined and UnconfinedTestDispatcher " +
+                "are not supported; use one that dispatches, or an immediate one such as Dispatchers.Main.immediate"
+        }
+        if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
+        if (waiters[waiter.leaf]?.firstOrNull() === waiter) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+                is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
+                is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
+                Attempt.Short -> Unit
+            }
+        }
+        return if (waiter.expired) Turn.Over(TimedReserveOutcome.TimedOut) else Turn.Wait
+    }
+
+    /** [waiter] leaves its queue, answering whether it was the head, so the turn has passed on. Under [lock]. */
+    private fun leave(waiter: Waiter): Boolean {
+        val queue = waiters[waiter.leaf] ?: return false
+        val wasHead = queue.firstOrNull() === waiter
+        queue.remove(waiter)
+        if (queue.isEmpty()) waiters.remove(waiter.leaf)
+        return wasHead
+    }
+
+    /**
+     * Something changed that might let a reservation at [leaf] succeed now: wake the head of its queue
+     * to try again. **The one place a retry is raised.** Its callers today are a ledger change (for
+     * every leaf with a waiter), a local [complete] or [cancel] at [leaf], and a head leaving its
+     * queue, which hands the next waiter its turn. It carries no reason, because the woken head only
+     * retries [attempt] and waits again if that still falls short; so a further limit enforced inside
+     * [attempt], such as a ceiling across peers, plugs in by calling this when its own condition eases,
+     * with no change to the queue or the timeout. Called with no lock held, so the wake never runs
+     * inside a write.
+     */
+    private fun reservableMayHaveChanged(leaf: GroupId) {
+        lock.withLock { waiters[leaf]?.firstOrNull() }?.wake()
+    }
+
+    /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
+    private fun expireAfter(waiter: Waiter, timeout: Duration): Job =
+        scopeRef.launch(CoroutineName("heddle.awaitReserve.timeout")) {
+            delay(timeout)
+            lock.withLock { waiter.expired = true }
+            waiter.wake()
+        }
+
+    /** The node has closed ([nodeClosed]): wake every waiter, each of which then answers `NodeClosed`. With no lock held. */
+    private fun wakeEveryWaiter() {
+        lock.withLock { waiters.values.flatten() }.forEach { it.wake() }
+    }
+
+    /**
+     * One caller in [awaitReserve]. Compared by identity, so a waiter that leaves removes only itself.
+     * [wake] is conflated, so a wake sent while the waiter is busy trying is kept for its next wait
+     * rather than lost.
+     */
+    private class Waiter(val leaf: GroupId, val maximumCost: Long) {
+        private val wakes = Channel<Unit>(Channel.CONFLATED)
+
+        /** Whether the waiter's timeout has passed. Under [lock]. */
+        var expired = false
+
+        /** Wake the waiter to look again. Never suspends; sent only with no lock held. */
+        fun wake() {
+            wakes.trySend(Unit)
+        }
+
+        suspend fun receive() = wakes.receive()
+    }
+
+    /** How a turn in [awaitReserve] ended: with an answer, or with more waiting. */
+    private sealed interface Turn {
+        class Over(val outcome: TimedReserveOutcome) : Turn
+        object Wait : Turn
     }
 
     /**
@@ -643,15 +997,24 @@ public class HeddleNode internal constructor(
      * @throws IllegalArgumentException if [actualCost] is out of range (state untouched).
      */
     override fun complete(id: ReservationId, actualCost: Long) {
-        lock.withLock {
-            val reservation = reservations[id] ?: return
-            require(actualCost in 0L..reservation.maximumCost) {
-                "actualCost $actualCost must be in 0..${reservation.maximumCost}"
+        var released: GroupId? = null
+        try {
+            lock.withLock {
+                val reservation = reservations[id] ?: return
+                require(actualCost in 0L..reservation.maximumCost) {
+                    "actualCost $actualCost must be in 0..${reservation.maximumCost}"
+                }
+                if (actualCost > 0L) charge(reservation.capturedPath, actualCost)
+                reservations.remove(id)
+                earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
+                released = reservation.leaf
+                flushBufferedCharges()
             }
-            if (actualCost > 0L) charge(reservation.capturedPath, actualCost)
-            reservations.remove(id)
-            earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
-            flushBufferedCharges()
+        } finally {
+            // The released earmark is the one change the ledger never shows (#3559), raised once the
+            // lock is let go, so a waiter never runs inside this call; and raised even when a buffered
+            // charge's retry throws after the release, or the waiter would sleep on a freed earmark.
+            released?.let(::reservableMayHaveChanged)
         }
     }
 
@@ -667,7 +1030,7 @@ public class HeddleNode internal constructor(
         }
         // A refusal here is an invariant violation, not an outcome — but it must still not
         // publish anything on its way to the throw (#2090).
-        val charged = ledgerQuilter.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
+        val charged = ledgerReplicator.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
         check(charged) { "spendCaptured returned null for captured path $path — charge lost" }
     }
 
@@ -698,11 +1061,15 @@ public class HeddleNode internal constructor(
      * or a strand's finals are about to be read.
      */
     private fun flushBufferedCharges() {
+        beforeFlushForTest?.invoke()
         if (bufferedCharges.isEmpty()) return
         val retry = bufferedCharges.toList()
         bufferedCharges.clear()
         for (pending in retry) charge(pending.capturedPath, pending.amount)
     }
+
+    /** Called under [lock] at the start of every [flushBufferedCharges]; a throw rigs a buffered charge's retry failing. */
+    internal var beforeFlushForTest: (() -> Unit)? = null
 
     /**
      * Cancel reservation [id] — a completion charging zero service (design §4.4). It is for work
@@ -784,7 +1151,33 @@ public class HeddleNode internal constructor(
      * there, once.
      */
     private fun applyIfPresent(op: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-        lock.withLock { ledgerQuilter.mutateOrSkip(op) }
+        lock.withLock { ledgerReplicator.mutateOrSkip(op) }
+
+    /**
+     * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
+     * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
+     * [lock] with [writing] set: a ledger write resumes the ledger's collectors, and on a dispatcher
+     * that does not dispatch they can run on this stack, so a waiter's try checks [writing] to refuse
+     * to reserve there ([take]). A new writer cannot leave the flag unset, since it has no other way in.
+     */
+    private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
+        val state: StateFlow<EntitlementLedger> get() = quilter.state
+
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = writing { quilter.mutate { patch } }
+
+        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
+            writing { quilter.mutateOrSkip(transform) }
+
+        private inline fun <R> writing(block: () -> R): R = lock.withLock {
+            val outer = writing
+            writing = true
+            try {
+                block()
+            } finally {
+                writing = outer
+            }
+        }
+    }
 
     /**
      * The replica roster for the §8.2 bound: every peer visible on the seam, plus self, plus
@@ -965,6 +1358,9 @@ public class HeddleNode internal constructor(
         internal const val LIVENESS_CHANNEL: String = "heddle.liveness"
     }
 
+    /** Called in the ledger wake, after its `yield` and before it wakes anyone: a test reads the locks held there. */
+    internal var beforeLedgerWakeForTest: (() -> Unit)? = null
+
     // Last in the class body, so every field the collectors read is filled before any of them
     // runs (#2482).
     init {
@@ -982,5 +1378,31 @@ public class HeddleNode internal constructor(
         scope.launch {
             peersFlow.collect { peers -> reconcileDetectors(peers) }
         }
+        // awaitReserve's ledger wake: a merged delegation, or this peer's own schedule, can cover a
+        // waiting head at any leaf (#3559). Nothing in the body throws; a failure here is the flow's.
+        ledger.pumpIn(
+            scope,
+            onFailure = { half, failure ->
+                logger.error(failure) { "heddle: the awaitReserve ledger wake failed ($half): $failure" }
+                PumpVerdict.CONTINUE
+            },
+            name = "heddle.awaitReserve",
+        ) {
+            // Off the writer's stack first. On an immediate dispatcher (`Dispatchers.Main.immediate`)
+            // a write made on the scope's own thread resumes this collector inline, inside the write's
+            // node lock and the replicator's lock. `yield` dispatches there, so the wakes go out once
+            // the write is over, with no lock held. Without it, a merge resumed this way would take the
+            // node lock while holding the replicator's, the reverse of a `schedule`'s order.
+            yield()
+            beforeLedgerWakeForTest?.invoke()
+            lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
+        }
+        // A torn ledger seam closes the replicator, so nothing will move the ledger again (#3559).
+        scope.launch(CoroutineName("heddle.awaitReserve.torn")) {
+            ledgerSeam.state.first { it is SeamState.Torn }
+            wakeEveryWaiter()
+        }
+        // Last: on a scope already complete the handler runs here, at once.
+        scopeJob?.invokeOnCompletion { wakeEveryWaiter() }
     }
 }

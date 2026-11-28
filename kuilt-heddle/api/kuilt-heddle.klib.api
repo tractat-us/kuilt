@@ -17,6 +17,67 @@ abstract interface us.tractat.kuilt.heddle/RevocationSeam { // us.tractat.kuilt.
     abstract suspend fun revoke(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.heddle/GroupId): us.tractat.kuilt.heddle/RevocationOutcome // us.tractat.kuilt.heddle/RevocationSeam.revoke|revoke(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.heddle.GroupId){}[0]
 }
 
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/ReservationResult : us.tractat.kuilt.heddle/TimedReservationResult<#A> { // us.tractat.kuilt.heddle/ReservationResult|null[0]
+    final class <#A1: out kotlin/Any?> Ran : us.tractat.kuilt.heddle/ReservationResult<#A1> { // us.tractat.kuilt.heddle/ReservationResult.Ran|null[0]
+        constructor <init>(#A1) // us.tractat.kuilt.heddle/ReservationResult.Ran.<init>|<init>(1:0){}[0]
+
+        final val value // us.tractat.kuilt.heddle/ReservationResult.Ran.value|{}value[0]
+            final fun <get-value>(): #A1 // us.tractat.kuilt.heddle/ReservationResult.Ran.value.<get-value>|<get-value>(){}[0]
+
+        final fun component1(): #A1 // us.tractat.kuilt.heddle/ReservationResult.Ran.component1|component1(){}[0]
+        final fun copy(#A1 = ...): us.tractat.kuilt.heddle/ReservationResult.Ran<#A1> // us.tractat.kuilt.heddle/ReservationResult.Ran.copy|copy(1:0){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/ReservationResult.Ran.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/ReservationResult.Ran.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.heddle/ReservationResult.Ran.toString|toString(){}[0]
+    }
+}
+
+sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.heddle/TimedReservationResult // us.tractat.kuilt.heddle/TimedReservationResult|null[0]
+
+sealed interface us.tractat.kuilt.heddle/AwaitReserveOutcome : us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/AwaitReserveOutcome|null[0]
+    sealed interface Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason|null[0]
+        final object HasActiveChildren : us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren|null[0]
+            final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren.equals|equals(kotlin.Any?){}[0]
+            final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren.hashCode|hashCode(){}[0]
+            final fun toString(): kotlin/String // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.HasActiveChildren.toString|toString(){}[0]
+        }
+
+        final object NoInboundEdge : us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoInboundEdge|null[0]
+            final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoInboundEdge.equals|equals(kotlin.Any?){}[0]
+            final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoInboundEdge.hashCode|hashCode(){}[0]
+            final fun toString(): kotlin/String // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoInboundEdge.toString|toString(){}[0]
+        }
+
+        final object NoLiveLineage : us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoLiveLineage|null[0]
+            final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoLiveLineage.equals|equals(kotlin.Any?){}[0]
+            final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoLiveLineage.hashCode|hashCode(){}[0]
+            final fun toString(): kotlin/String // us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason.NoLiveLineage.toString|toString(){}[0]
+        }
+    }
+
+    final class Unreservable : us.tractat.kuilt.heddle/AwaitReserveOutcome, us.tractat.kuilt.heddle/ReservationResult<kotlin/Nothing> { // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable|null[0]
+        constructor <init>(us.tractat.kuilt.heddle/GroupId, us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason) // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.<init>|<init>(us.tractat.kuilt.heddle.GroupId;us.tractat.kuilt.heddle.AwaitReserveOutcome.Reason){}[0]
+
+        final val leaf // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.leaf|{}leaf[0]
+            final fun <get-leaf>(): us.tractat.kuilt.heddle/GroupId // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.leaf.<get-leaf>|<get-leaf>(){}[0]
+        final val reason // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.reason|{}reason[0]
+            final fun <get-reason>(): us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.heddle/GroupId // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.component1|component1(){}[0]
+        final fun component2(): us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.heddle/GroupId = ..., us.tractat.kuilt.heddle/AwaitReserveOutcome.Reason = ...): us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.copy|copy(us.tractat.kuilt.heddle.GroupId;us.tractat.kuilt.heddle.AwaitReserveOutcome.Reason){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.heddle/AwaitReserveOutcome.Unreservable.toString|toString(){}[0]
+    }
+
+    final object NodeClosed : us.tractat.kuilt.heddle/AwaitReserveOutcome, us.tractat.kuilt.heddle/ReservationResult<kotlin/Nothing> { // us.tractat.kuilt.heddle/AwaitReserveOutcome.NodeClosed|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/AwaitReserveOutcome.NodeClosed.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/AwaitReserveOutcome.NodeClosed.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.heddle/AwaitReserveOutcome.NodeClosed.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.heddle/ControlConflict { // us.tractat.kuilt.heddle/ControlConflict|null[0]
     final class DualInbound : us.tractat.kuilt.heddle/ControlConflict { // us.tractat.kuilt.heddle/ControlConflict.DualInbound|null[0]
         constructor <init>(us.tractat.kuilt.heddle/GroupId, us.tractat.kuilt.heddle/AttachmentId, us.tractat.kuilt.heddle/AttachmentId) // us.tractat.kuilt.heddle/ControlConflict.DualInbound.<init>|<init>(us.tractat.kuilt.heddle.GroupId;us.tractat.kuilt.heddle.AttachmentId;us.tractat.kuilt.heddle.AttachmentId){}[0]
@@ -208,7 +269,7 @@ sealed interface us.tractat.kuilt.heddle/ReconcileOwnOutcome { // us.tractat.kui
 }
 
 sealed interface us.tractat.kuilt.heddle/ReserveOutcome { // us.tractat.kuilt.heddle/ReserveOutcome|null[0]
-    final class Reserved : us.tractat.kuilt.heddle/ReserveOutcome { // us.tractat.kuilt.heddle/ReserveOutcome.Reserved|null[0]
+    final class Reserved : us.tractat.kuilt.heddle/AwaitReserveOutcome, us.tractat.kuilt.heddle/ReserveOutcome { // us.tractat.kuilt.heddle/ReserveOutcome.Reserved|null[0]
         constructor <init>(us.tractat.kuilt.heddle/ReservationId) // us.tractat.kuilt.heddle/ReserveOutcome.Reserved.<init>|<init>(us.tractat.kuilt.heddle.ReservationId){}[0]
 
         final val id // us.tractat.kuilt.heddle/ReserveOutcome.Reserved.id|{}id[0]
@@ -280,6 +341,14 @@ sealed interface us.tractat.kuilt.heddle/ScheduleOutcome { // us.tractat.kuilt.h
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/ScheduleOutcome.NothingToDelegate.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/ScheduleOutcome.NothingToDelegate.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.heddle/ScheduleOutcome.NothingToDelegate.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/TimedReserveOutcome|null[0]
+    final object TimedOut : us.tractat.kuilt.heddle/TimedReservationResult<kotlin/Nothing>, us.tractat.kuilt.heddle/TimedReserveOutcome { // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.heddle/TimedReserveOutcome.TimedOut.toString|toString(){}[0]
     }
 }
 
@@ -481,6 +550,10 @@ final class us.tractat.kuilt.heddle/HeddleNode : us.tractat.kuilt.heddle/FairSha
     final fun reserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long): us.tractat.kuilt.heddle/ReserveOutcome // us.tractat.kuilt.heddle/HeddleNode.reserve|reserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long){}[0]
     final fun retire(us.tractat.kuilt.heddle/AttachmentId): kotlin/Boolean // us.tractat.kuilt.heddle/HeddleNode.retire|retire(us.tractat.kuilt.heddle.AttachmentId){}[0]
     final fun schedule(us.tractat.kuilt.heddle/GroupId): us.tractat.kuilt.heddle/ScheduleOutcome // us.tractat.kuilt.heddle/HeddleNode.schedule|schedule(us.tractat.kuilt.heddle.GroupId){}[0]
+    final suspend fun <#A1: kotlin/Any?> withReservation(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.heddle/ReservationId, #A1>): us.tractat.kuilt.heddle/ReservationResult<#A1> // us.tractat.kuilt.heddle/HeddleNode.withReservation|withReservation(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.heddle.ReservationId,0:0>){0§<kotlin.Any?>}[0]
+    final suspend fun <#A1: kotlin/Any?> withReservation(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.time/Duration, kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.heddle/ReservationId, #A1>): us.tractat.kuilt.heddle/TimedReservationResult<#A1> // us.tractat.kuilt.heddle/HeddleNode.withReservation|withReservation(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.heddle.ReservationId,0:0>){0§<kotlin.Any?>}[0]
+    final suspend fun awaitReserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long): us.tractat.kuilt.heddle/AwaitReserveOutcome // us.tractat.kuilt.heddle/HeddleNode.awaitReserve|awaitReserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long){}[0]
+    final suspend fun awaitReserve(us.tractat.kuilt.heddle/GroupId, kotlin/Long, kotlin.time/Duration): us.tractat.kuilt.heddle/TimedReserveOutcome // us.tractat.kuilt.heddle/HeddleNode.awaitReserve|awaitReserve(us.tractat.kuilt.heddle.GroupId;kotlin.Long;kotlin.time.Duration){}[0]
 
     final object Companion // us.tractat.kuilt.heddle/HeddleNode.Companion|null[0]
 }

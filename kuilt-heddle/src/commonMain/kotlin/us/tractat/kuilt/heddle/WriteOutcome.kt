@@ -12,16 +12,107 @@ import us.tractat.kuilt.crdt.ReplicaId
  */
 public sealed interface ReserveOutcome {
 
-    /** The earmark was taken; complete or cancel [id] exactly once. */
-    public data class Reserved(public val id: ReservationId) : ReserveOutcome
+    /**
+     * The earmark was taken; complete or cancel [id] exactly once. [HeddleNode.awaitReserve] answers
+     * the same type when its wait ends in a reservation, so both calls hand back one kind of id.
+     */
+    public data class Reserved(public val id: ReservationId) : ReserveOutcome, AwaitReserveOutcome
 
     /**
-     * Nothing to earmark: this peer's spendable holdings at the leaf cannot cover the request, or
-     * the group cannot be reserved against at all — a non-leaf, a root with no inbound edge to
-     * charge, or a quarantined lineage. This is the ordinary "lane exhausted" answer, and it clears
-     * by itself once entitlement flows in.
+     * Nothing to earmark, for one of three reasons. This peer's spendable holdings at the leaf cannot
+     * cover the request. The group cannot be reserved against at all — a non-leaf, a root with no
+     * inbound edge to charge, or a quarantined lineage. Or, on a [HeddleNode], a caller already waits
+     * in [HeddleNode.awaitReserve] at the leaf, and a reserve never jumps that queue. Only the first
+     * is the ordinary "lane exhausted" answer that clears once entitlement flows in. The third clears
+     * when the waiters ahead are served or leave, which never happens while the head of the queue
+     * waits for more than the leaf will ever hold.
      */
     public data object NoHoldings : ReserveOutcome
+}
+
+/**
+ * What the timed [HeddleNode.awaitReserve] did when it stopped waiting: everything the untimed form can
+ * answer, an [AwaitReserveOutcome], or [TimedOut]. A `when` over this type is exhaustive without an
+ * `else`.
+ */
+public sealed interface TimedReserveOutcome {
+
+    /**
+     * The timeout passed and no earmark was taken. Nothing is held for the caller, so there is nothing
+     * to cancel. The timed [HeddleNode.withReservation] answers it too, and its block never ran.
+     */
+    public data object TimedOut : TimedReserveOutcome, TimedReservationResult<Nothing>
+}
+
+/**
+ * What [HeddleNode.awaitReserve] did when it stopped waiting: took the earmark, or found that the wait
+ * could not end in one.
+ *
+ * There is no "no holdings" arm, because waiting for holdings is the call's whole job. Every arm but
+ * [ReserveOutcome.Reserved] is an answer it gives instead of waiting for ever: the group cannot be
+ * reserved against as this peer sees the tree now, or the node is gone. A `when` over this type is
+ * exhaustive without an `else`, and the untimed call cannot answer [TimedReserveOutcome.TimedOut].
+ */
+public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
+
+    /**
+     * No reservation can be taken at [leaf] as the tree stands on this peer now, for [reason], so the
+     * call did not wait. A waiter already queued there is answered this as soon as the tree changes
+     * under it. It is a reading of this peer's view, not a verdict on the tree: a group whose edge has
+     * not reached this peer yet reads as [Reason.NoInboundEdge], and one whose last active child
+     * closes becomes reservable again. Wait for the tree you need, then call again.
+     */
+    public data class Unreservable(public val leaf: GroupId, public val reason: Reason) :
+        AwaitReserveOutcome,
+        ReservationResult<Nothing>
+
+    /** Why [Unreservable]: the three reasons [HeddleNode.reserve] answers `NoHoldings` without reading holdings. */
+    public sealed interface Reason {
+
+        /** The group has an ACTIVE child edge, so its holdings are the scheduler's to hand down ([EntitlementLedger.isLeaf]). */
+        public data object HasActiveChildren : Reason
+
+        /**
+         * Edges into the group are on this peer's view, but no live path runs from it to the root
+         * ([EntitlementLedger.lineageOf]): its inbound edge is not active yet, or its lineage is
+         * quarantined, with two live inbound edges, a cycle or a divergent record on the way up.
+         */
+        public data object NoLiveLineage : Reason
+
+        /**
+         * No edge into the group is on this peer's view, so there is nothing to charge: it is the
+         * root, or a group this peer has not heard of yet.
+         */
+        public data object NoInboundEdge : Reason
+    }
+
+    /**
+     * Nothing will serve the wait: the node's scope has been cancelled, or the seam its ledger rides
+     * has torn, which closes the replicator, so no merge reaches the ledger and no local write lands
+     * on it. A node in that state takes no new wait: a call made after it answers this at once, and
+     * every queued waiter is answered it as soon as the scope completes or the seam tears.
+     */
+    public data object NodeClosed : AwaitReserveOutcome, ReservationResult<Nothing>
+}
+
+/**
+ * What the timed [HeddleNode.withReservation] did: everything the untimed form can answer, a
+ * [ReservationResult], or [TimedReserveOutcome.TimedOut], when the wait ran out and the block never
+ * ran. A `when` over this type is exhaustive without an `else`.
+ */
+public sealed interface TimedReservationResult<out T>
+
+/**
+ * What [HeddleNode.withReservation] did: ran the block with a reservation and answers what it
+ * returned, in [Ran], or never ran it, because the leaf cannot be reserved against
+ * ([AwaitReserveOutcome.Unreservable]) or the node is gone ([AwaitReserveOutcome.NodeClosed]). In
+ * every arm but [Ran] nothing was reserved, so nothing is held. A `when` over this type is exhaustive
+ * without an `else`.
+ */
+public sealed interface ReservationResult<out T> : TimedReservationResult<T> {
+
+    /** The block ran with a reservation and returned [value]; the reservation has been settled. */
+    public data class Ran<out T>(public val value: T) : ReservationResult<T>
 }
 
 /**

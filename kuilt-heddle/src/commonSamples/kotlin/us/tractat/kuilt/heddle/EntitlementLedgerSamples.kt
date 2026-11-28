@@ -1,8 +1,10 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -125,4 +127,86 @@ internal fun HeddleNode.sampleReconcileOwn(child: GroupId): String =
         is ReconcileOwnOutcome.TwoLiveEdges -> "close all but one of ${outcome.edges.map { it.value }}"
         is ReconcileOwnOutcome.CrossParent -> "retired edges hang off ${outcome.foreign.values.map { it.value }}, not ${outcome.liveParent.value}"
         is ReconcileOwnOutcome.Refused -> "refused: ${outcome.reason}"
+    }
+
+/**
+ * Wait for holdings at [leaf] instead of polling [HeddleNode.reserve]. The call returns once this
+ * peer can earmark the request, in turn behind any earlier waiter at the same leaf, or at once when
+ * the leaf cannot be reserved against at all.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L)) {
+        // Holdings came in, or an earlier reservation here finished. Run the work, then charge what it cost.
+        is ReserveOutcome.Reserved -> {
+            complete(outcome.id, actualCost = 7L)
+            "ran"
+        }
+        // Not a lane on this peer's view of the tree: it has an active child, no live lineage, or no inbound edge yet.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${outcome.leaf.value}: ${outcome.reason}"
+        // The node's scope was cancelled, so nothing would ever wake the wait.
+        AwaitReserveOutcome.NodeClosed -> "node closed"
+    }
+
+/**
+ * The untimed [HeddleNode.awaitReserve] inside `withTimeoutOrNull`, for a caller that already has a
+ * timeout around its work. Prefer the timed form. Here a timeout, or a cancel of this caller, can win
+ * after the wait has returned and before the block does, and `withTimeoutOrNull` then drops the
+ * reservation the wait took. So the id is kept outside the block and handed back unless the caller
+ * got it.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience: Duration): ReservationId? {
+    var taken: ReservationId? = null
+    var kept = false
+    try {
+        val id = withTimeoutOrNull(patience) {
+            (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+        }
+        kept = id != null
+        return id
+    } finally {
+        // The wait took an earmark the caller never got: hand it back, or it stays earmarked for good.
+        if (!kept) taken?.let { cancel(it) }
+    }
+}
+
+/**
+ * Wait at most [patience] for holdings at [leaf]. The timeout bounds only the waiting, never the
+ * reservation, so a call that timed out holds nothing and the timeout cannot drop a reservation it
+ * made. The id is the caller's to settle from here, and a cancel at any suspension before the caller
+ * keeps it drops it; [sampleWithReservationFor] has no such point.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserveFor(leaf: GroupId, patience: Duration): ReservationId? =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L, timeout = patience)) {
+        is ReserveOutcome.Reserved -> outcome.id
+        // Nothing was taken, so there is nothing to cancel.
+        TimedReserveOutcome.TimedOut -> null
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> null
+    }
+
+/**
+ * Wait for holdings at [leaf], run the work with the reservation, and charge what it cost. The node
+ * holds the id for the block's whole life: a block that throws, is cancelled, or returns without
+ * settling is charged the whole `maximumCost` for it, so nothing stays earmarked whatever the
+ * caller's scope does, and failing never makes work free. A block whose work never ran calls
+ * `cancel(id)` to pay nothing.
+ */
+internal suspend fun HeddleNode.sampleWithReservation(leaf: GroupId): String =
+    when (val result = withReservation(leaf, maximumCost = 10L) { id -> complete(id, actualCost = 7L); "ran" }) {
+        // The block ran and settled its reservation, so the charge at its end does nothing.
+        is ReservationResult.Ran -> result.value
+        // Nothing was reserved, so there is nothing to settle.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${result.leaf.value}: ${result.reason}"
+        AwaitReserveOutcome.NodeClosed -> "node closed"
+    }
+
+/**
+ * Wait at most [patience] for holdings at [leaf], then run the work as [sampleWithReservation] does.
+ * The timeout bounds the wait, never the work.
+ */
+internal suspend fun HeddleNode.sampleWithReservationFor(leaf: GroupId, patience: Duration): String =
+    when (val result = withReservation(leaf, maximumCost = 10L, timeout = patience) { id -> complete(id, actualCost = 7L); "ran" }) {
+        is ReservationResult.Ran -> result.value
+        // The wait ran out; the block never ran, and nothing is held.
+        TimedReserveOutcome.TimedOut -> "timed out"
+        is AwaitReserveOutcome.Unreservable, AwaitReserveOutcome.NodeClosed -> "not reservable"
     }

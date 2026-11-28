@@ -58,6 +58,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Surviving a restart](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#surviving-a-restart)
 - [Refusals and limits](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#refusals-and-limits)
 - [Fair share across peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#fair-share-across-peers)
+- [Waiting for holdings on a node](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#waiting-for-holdings-on-a-node)
 - [Telling an idle scheduler from a stuck one](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#telling-an-idle-scheduler-from-a-stuck-one)
 - [Repairing a reweight on a static cluster](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#repairing-a-reweight-on-a-static-cluster)
 - [Minting quota and reshaping with agreement](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#minting-quota-and-reshaping-with-agreement)
