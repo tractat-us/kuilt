@@ -33,8 +33,9 @@ import kotlin.time.Instant
  * every waiter, so no waiter is granted after the departure that promised none.
  *
  * One governed peer on a [FakeRaftNode] leader, as the other write-gate tests use, because the
- * unreadable-entry arm has to put bytes heddle cannot read into the committed log. Every arm reaches
- * a waiter that is really queued ([HeddleNode.waitersForTest]) before the gate moves.
+ * unreadable-entry arm has to put bytes heddle cannot read into the committed log. The restart arm
+ * alone runs on the governed cluster rig, which it needs for a second peer to keep the ledger. Every
+ * arm reaches a waiter that is really queued ([HeddleNode.waitersForTest]) before the gate moves.
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class HeddleGovernedAwaitReserveTest {
@@ -59,6 +60,54 @@ class HeddleGovernedAwaitReserveTest {
             assertIs<ReserveOutcome.Reserved>(waiting.await(), "the enroll applied and the leaf filled, so it reserves")
         }
 
+    /**
+     * The path where the gate opening is the only wake left: a peer restarted as the same replica
+     * waits before its enroll applies, its holdings come back by merge first, and only then does the
+     * enroll apply. The merge wakes the waiter to a gate still awaiting enrollment, so it parks again,
+     * and nothing in the ledger moves after that; without the gate's own wake it would wait for good.
+     *
+     * Its holdings cannot be funded with a `schedule` here, which the closed gate refuses, so this
+     * arm runs on the governed cluster rig: the replica funds its leaf in its first run, the other
+     * peer keeps the ledger across the restart, and the merge is how a real restart gets them back.
+     */
+    @Test
+    fun aRestartedPeerWhoseHoldingsMergeInBeforeItsEnrollIsServedWhenTheEnrollApplies() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val cluster = governedCluster(size = 2, quantum = 10L, cap = 1_000L)
+            cluster.bootstrap(listOf(LANE), mint = mapOf(RESTARTED to SUPPLY))
+            val replica = cluster.peers[RESTARTED].replica
+            fund(cluster.peers[RESTARTED].node) { cluster.pump() }
+            cluster.pump()
+            val keeper = cluster.peers[1 - RESTARTED].node
+            assertTrue(keeper.ledger.value.holdings(LEAF, replica) >= COST, "rig: the other peer holds the replica's funded leaf")
+
+            val fresh = cluster.restartAsTheSameReplica(RESTARTED).node
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { fresh.awaitReserve(LEAF, COST) }
+            runCurrent()
+            assertAll(
+                { assertFalse(waiting.isCompleted, "it waits for its enroll") },
+                { assertEquals(1, fresh.waitersForTest, "rig: it is queued") },
+                { assertEquals(0L, fresh.ledger.value.holdings(LEAF, replica), "rig: nothing has merged in yet") },
+            )
+
+            var pumps = 0
+            while (fresh.ledger.value.holdings(LEAF, replica) < COST && pumps++ < 20) cluster.pump()
+            assertAll(
+                { assertTrue(fresh.ledger.value.holdings(LEAF, replica) >= COST, "rig: the merge brought its holdings back") },
+                { assertFalse(fresh.isWritable, "rig: and its enroll has not applied") },
+                { assertFalse(waiting.isCompleted, "woken by the merge to a gate awaiting enrollment, it waits on") },
+                { assertEquals(1, fresh.waitersForTest) },
+            )
+
+            cluster.applied("the restarted replica enrolls") { fresh.enroll(replica) }
+            runCurrent()
+            assertAll(
+                { assertTrue(fresh.isWritable, "rig: the enroll applied") },
+                { assertTrue(waiting.isCompleted, "the gate opening wakes it, with no ledger change behind it") },
+                { assertIs<ReserveOutcome.Reserved>(waiting.getCompleted()) },
+            )
+        }
+
     @Test
     fun aTimedWaiterBeforeEnrollmentTimesOutWhenTheEnrollNeverComes() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -74,11 +123,12 @@ class HeddleGovernedAwaitReserveTest {
     @Test
     fun aDepartAnswersEveryQueuedWaiterAndALaterCallAtOnce() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val peer = enrolledWithAnEmptyLeaf()
+            val peer = enrolledWithAnEmptyLeaf(OTHER_LANE)
             val first = async(start = CoroutineStart.UNDISPATCHED) { peer.node.awaitReserve(LEAF, COST) }
             val second = async(start = CoroutineStart.UNDISPATCHED) { peer.node.awaitReserve(LEAF, COST) }
+            val elsewhere = async(start = CoroutineStart.UNDISPATCHED) { peer.node.awaitReserve(OTHER, COST) }
             runCurrent()
-            assertEquals(2, peer.waiters, "rig: both wait on the empty leaf")
+            assertEquals(3, peer.waiters, "rig: two wait on one empty leaf and one on another")
 
             assertIs<ControlOutcome.Applied>(peer.node.depart())
             runCurrent()
@@ -88,6 +138,7 @@ class HeddleGovernedAwaitReserveTest {
                 { assertTrue(first.isCompleted && second.isCompleted, "the gate's move answers the queue, with no ledger change") },
                 { assertEquals(closed, first.getCompleted()) },
                 { assertEquals(closed, second.getCompleted()) },
+                { assertEquals(closed, elsewhere.getCompleted(), "and the queue at every other leaf") },
                 { assertEquals(closed, later.getCompleted(), "a call after the depart answers at once") },
                 { assertEquals(0, peer.waiters) },
             )
@@ -182,24 +233,34 @@ class HeddleGovernedAwaitReserveTest {
     }
 
     /** Schedule at the root until [peer]'s leaf holds at least half the supply, asserting the rig got there. */
-    private fun TestScope.fund(peer: Peer) {
-        peer.node.advertise(LANE.id, Demand(SUPPLY, SUPPLY))
+    private fun TestScope.fund(peer: Peer) = fund(peer.node) { runCurrent() }
+
+    /** Schedule at the root until [node]'s leaf holds at least half the supply, running [settle] after each call. */
+    private fun fund(node: GovernedHeddleNode, settle: () -> Unit) {
+        fun held() = node.ledger.value.holdings(LEAF, node.self)
+        node.advertise(LANE.id, Demand(SUPPLY, SUPPLY))
         repeat(20) {
-            if (peer.held() >= SUPPLY / 2) return
-            peer.node.schedule(ROOT)
-            runCurrent()
+            if (held() >= SUPPLY / 2) return
+            node.schedule(ROOT)
+            settle()
         }
-        error("rig: the leaf never filled, holding ${peer.held()}")
+        error("rig: the leaf never filled, holding ${held()}")
     }
 
-    private suspend fun TestScope.enrolledWithAnEmptyLeaf(): Peer {
+    /** One enrolled peer holding [SUPPLY] at the root, with [LANE] and every one of [more] active and empty. */
+    private suspend fun TestScope.enrolledWithAnEmptyLeaf(vararg more: AttachmentRecord): Peer {
         val peer = boot()
         assertIs<ControlOutcome.Applied>(peer.node.enroll(peer.self))
         assertIs<ControlOutcome.Applied>(peer.node.mint(peer.self, SUPPLY))
-        assertIs<ControlOutcome.Applied>(peer.node.prepare(LANE))
-        assertIs<ControlOutcome.Applied>(peer.node.activate(LANE.id))
+        for (lane in listOf(LANE) + more) {
+            assertIs<ControlOutcome.Applied>(peer.node.prepare(lane))
+            assertIs<ControlOutcome.Applied>(peer.node.activate(lane.id))
+        }
         runCurrent()
-        assertEquals(0L, peer.held(), "rig: the leaf starts empty")
+        assertAll(
+            { assertEquals(0L, peer.held(), "rig: the leaf starts empty") },
+            { more.forEach { assertEquals(0L, peer.node.ledger.value.holdings(it.child, peer.self), "rig: ${it.child} starts empty") } },
+        )
         return peer
     }
 
@@ -218,6 +279,11 @@ class HeddleGovernedAwaitReserveTest {
         val ROOT = GroupId("root")
         val LANE: AttachmentRecord = draft("root") { lane("leaf") }.lower().single()
         val LEAF: GroupId = LANE.child
+        val OTHER_LANE: AttachmentRecord = draft("root") { lane("other") }.lower().single()
+        val OTHER: GroupId = OTHER_LANE.child
+
+        /** The governed cluster's peer that funds its leaf, then restarts as the same replica. */
+        const val RESTARTED = 1
         const val SUPPLY = 100L
         const val COST = 10L
         val CONFIG = HeddleConfig(
