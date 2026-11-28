@@ -12,8 +12,11 @@ import us.tractat.kuilt.crdt.ReplicaId
  */
 public sealed interface ReserveOutcome {
 
-    /** The earmark was taken; complete or cancel [id] exactly once. */
-    public data class Reserved(public val id: ReservationId) : ReserveOutcome
+    /**
+     * The earmark was taken; complete or cancel [id] exactly once. [HeddleNode.awaitReserve] answers
+     * the same type when its wait ends in a reservation, so both calls hand back one kind of id.
+     */
+    public data class Reserved(public val id: ReservationId) : ReserveOutcome, AwaitReserveOutcome
 
     /**
      * Nothing to earmark: this peer's spendable holdings at the leaf cannot cover the request, or
@@ -22,6 +25,50 @@ public sealed interface ReserveOutcome {
      * by itself once entitlement flows in.
      */
     public data object NoHoldings : ReserveOutcome
+}
+
+/**
+ * What [HeddleNode.awaitReserve] did when it stopped waiting: took the earmark, or found that the wait
+ * could not end in one.
+ *
+ * There is no "no holdings" arm, because waiting for holdings is the call's whole job. Every arm but
+ * [ReserveOutcome.Reserved] is an answer it gives instead of waiting for ever: the group cannot be
+ * reserved against as this peer sees the tree now, or the node is gone. A `when` over this type is
+ * exhaustive without an `else`.
+ */
+public sealed interface AwaitReserveOutcome {
+
+    /**
+     * No reservation can be taken at [leaf] as the tree stands on this peer now, for [reason], so the
+     * call did not wait. A waiter already queued there is answered this as soon as the tree changes
+     * under it. It is a reading of this peer's view, not a verdict on the tree: a group whose edge has
+     * not reached this peer yet reads as [Reason.NoLiveLineage], and one whose last active child
+     * closes becomes reservable again. Wait for the tree you need, then call again.
+     */
+    public data class Unreservable(public val leaf: GroupId, public val reason: Reason) : AwaitReserveOutcome
+
+    /** Why [Unreservable]: the three reasons [HeddleNode.reserve] answers `NoHoldings` without reading holdings. */
+    public sealed interface Reason {
+
+        /** The group has an ACTIVE child edge, so its holdings are the scheduler's to hand down ([EntitlementLedger.isLeaf]). */
+        public data object HasActiveChildren : Reason
+
+        /**
+         * The group has no live path to the root on this peer's view: its lineage is quarantined, or
+         * no edge into it has reached this peer ([EntitlementLedger.lineageOf]).
+         */
+        public data object NoLiveLineage : Reason
+
+        /** The group is the root, which has no inbound edge to charge. */
+        public data object IsTheRoot : Reason
+    }
+
+    /**
+     * The node's scope has been cancelled, so nothing will serve the wait: no merge reaches the
+     * ledger, and a node shutting down takes no new reservation. A call made after that answers it
+     * at once, and every queued waiter is answered it when the scope completes.
+     */
+    public data object NodeClosed : AwaitReserveOutcome
 }
 
 /**

@@ -126,3 +126,21 @@ internal fun HeddleNode.sampleReconcileOwn(child: GroupId): String =
         is ReconcileOwnOutcome.CrossParent -> "retired edges hang off ${outcome.foreign.values.map { it.value }}, not ${outcome.liveParent.value}"
         is ReconcileOwnOutcome.Refused -> "refused: ${outcome.reason}"
     }
+
+/**
+ * Wait for holdings at [leaf] instead of polling [HeddleNode.reserve]. The call returns once this
+ * peer can earmark the request, in turn behind any earlier waiter at the same leaf, or at once when
+ * the leaf cannot be reserved against at all.
+ */
+internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
+    when (val outcome = awaitReserve(leaf, maximumCost = 10L)) {
+        // Holdings came in, or an earlier reservation here finished. Run the work, then charge what it cost.
+        is ReserveOutcome.Reserved -> {
+            complete(outcome.id, actualCost = 7L)
+            "ran"
+        }
+        // Not a lane on this peer's view of the tree: it has an active child, no live lineage yet, or is the root.
+        is AwaitReserveOutcome.Unreservable -> "cannot reserve at ${outcome.leaf.value}: ${outcome.reason}"
+        // The node's scope was cancelled, so nothing would ever wake the wait.
+        AwaitReserveOutcome.NodeClosed -> "node closed"
+    }
