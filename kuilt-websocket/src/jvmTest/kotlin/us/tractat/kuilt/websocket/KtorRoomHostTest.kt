@@ -30,6 +30,7 @@ import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -99,6 +100,49 @@ class KtorRoomHostTest {
                 assertIs<PrincipalAttested>(seam, "accepted seam must carry the verified principal")
                 assertEquals(Principal("device-9"), seam.principal)
                 clientLink.close(CloseReason.Normal)
+            }
+        }
+
+    /**
+     * The relay path's half of #3779: an extractor that suspends before it answers, as one checking
+     * a signature does. It parks until the test has seen it entered with no seam handed out; its
+     * answer must then be the accepted seam's principal. A loom that hands the seam out before the
+     * answer, or without it, fails the principal check; an extractor that cannot suspend does not
+     * compile.
+     */
+    @Test
+    fun `principal from a suspending extractor rides the accepted connection`() =
+        testApplication {
+            val entered = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Principal>()
+            val loom =
+                KtorServerLoom(
+                    application = application,
+                    path = serverPath,
+                    selfPeerId = serverPeerId,
+                    principalExtractor = {
+                        entered.complete(Unit)
+                        answer.await()
+                    },
+                )
+            val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
+
+            coroutineScope {
+                val seamDeferred = async { loom.nextLink() }
+                val advertisement =
+                    WebSocketAdvertisement(
+                        url = "ws://localhost$serverPath",
+                        serverPeerId = serverPeerId,
+                        sessionName = "client",
+                    )
+                val clientLink = async { clientLoom.join(advertisement) }
+                withTimeout(5_000) { entered.await() }
+                assertFalse(seamDeferred.isCompleted, "rig: no seam is handed out while the extractor is suspended")
+
+                answer.complete(Principal("device-9"))
+                val seam = withTimeout(5_000) { seamDeferred.await() }
+                assertEquals(Principal("device-9"), (seam as? PrincipalAttested)?.principal)
+                clientLink.await().close(CloseReason.Normal)
             }
         }
 
