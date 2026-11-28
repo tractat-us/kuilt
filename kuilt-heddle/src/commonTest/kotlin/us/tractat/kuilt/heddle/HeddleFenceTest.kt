@@ -433,7 +433,7 @@ class HeddleFenceTest {
             HeddleControlPlane(
                 sim.nodes.getValue(id), replica, backgroundScope, sinks.getValue(id), ControlMembershipSink { },
                 ControlBarrierSink { edge -> sinks.getValue(id).snapshot().baseFinalsOn(edge, replica) },
-                EntitlementLedger.ZERO, "inc-${id.value}",
+                {}, EntitlementLedger.ZERO, "inc-${id.value}",
             )
         }
         sim.awaitLeader()
