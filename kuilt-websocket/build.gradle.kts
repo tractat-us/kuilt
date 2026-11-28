@@ -33,6 +33,7 @@ kotlin {
             api(project(":kuilt-core"))  // public API returns Loom/Seam — expose the contract transitively
             // `DeviceProofDialer` takes a `DeviceKeyStore` and a `DidKey` in its public constructor
             // (#3778), and `KtorRoomHost` a `DeviceKeyStore` (#3208).
+            // `KeyedPeerId` names a `DidKey` in its public constructor (#3781).
             api(project(":kuilt-identity"))
             implementation(project(":kuilt-session"))
             implementation(libs.kotlinx.coroutines.core)

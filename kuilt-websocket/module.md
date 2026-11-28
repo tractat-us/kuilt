@@ -19,6 +19,15 @@ and path being dialled, and puts it in the query with the pass from the host the
 proof's origin comes from the URL, never from the server, so a server relaying another's nonce gets a
 proof it cannot use.
 
+## Hub ids that belong to a key
+
+On a hub, a peer id is whatever a link announces, so a link signed in as one device can announce
+another device's id and take its traffic. A `KeyedPeerId` is `<did:key>/<label>`: a device key, then
+a label the device picks, one per tab. Give the hub `LinkAdmission.keyed()` as its `admission`, and
+a link joins only when the key it proved is the key its id sits under, as `Principal(key.value)`.
+An unattested link is refused, and so is an id that is not keyed. A room's peer ids stay
+self-chosen.
+
 ## Device connectivity
 
 Pass a caller-owned observer to `KtorClientLoom`'s `connectivity` parameter:

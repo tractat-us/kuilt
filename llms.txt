@@ -32,6 +32,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Your own transport](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#your-own-transport)
 - [A cancelled dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-cancelled-dial)
 - [Proving the device's key on every dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#proving-the-devices-key-on-every-dial)
+- [A hub id only its own key can claim](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-hub-id-only-its-own-key-can-claim)
 - [Sending to yourself](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#sending-to-yourself)
 - [Payload limits](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#payload-limits)
 - [Long-lived pumps](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#long-lived-pumps)
