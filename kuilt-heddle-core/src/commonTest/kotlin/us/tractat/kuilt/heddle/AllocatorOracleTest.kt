@@ -84,7 +84,7 @@ class AllocatorOracleTest {
             val call = run.step(r, tally)
             val after = run.observe()
             tally.count(before, after)
-            lines += "$step $call mem=${digest(after.memoryText)} snap=${digest(after.snapshotText)}"
+            lines += "$step $call mem=${oracleDigest(after.memoryText)} snap=${oracleDigest(after.snapshotText)}"
             before = after
         }
         return lines
@@ -204,7 +204,7 @@ class AllocatorOracleTest {
             tally.lines++
             val groups = l.allEdges().sorted().filter { l.lifecycle(it) == Lifecycle.ACTIVE }.mapNotNull { l.record(it)?.child }
             val read = groups.joinToString(";") { g -> "${g.value}:${line.share(g)}:${line.lag(g)}:${line.had(g)}:${line.committed(g)}:${line.forgiven(g)}" }
-            return "line ${digest(read)}"
+            return "line ${oracleDigest(read)}"
         }
 
         private fun preview(r: Random): String {
@@ -232,7 +232,7 @@ class AllocatorOracleTest {
                 memory = state.allocatorMemory,
                 ledger = state.ledger,
                 openLeaves = state.leases.map { it.leaf }.toSet(),
-                memoryText = render(state.allocatorMemory),
+                memoryText = renderMemory(state.allocatorMemory),
                 snapshotText = Json.encodeToString(LocalHeddleSnapshot.serializer(), snapshot),
             )
         }
@@ -294,28 +294,6 @@ class AllocatorOracleTest {
     /** A [LeaseOutcome], short: a trace line per call stays one screen wide. */
     private fun spell(out: LeaseOutcome): String =
         if (out is LeaseOutcome.Done) "done ${out.charged}/${out.overrun}/${out.unrecorded}" else out.toString()
-
-    // ── digests ─────────────────────────────────────────────────────────────────────────────────
-
-    /** [memory] in key order, every map spelled out, so its digest moves when any entry does. */
-    private fun render(memory: AllocatorMemory): String = buildString {
-        append("w"); memory.wakeOffsets.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
-        append("|o"); memory.demandingObserved.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
-        append("|c"); memory.clocks.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
-        append("|s"); memory.served.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
-        append("|d"); memory.departures.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
-        append("|r"); memory.shiftRemainders.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v.numerator).append('/').append(v.denominator) }
-    }
-
-    /** FNV-1a over [text]'s UTF-16 code units, its top 48 bits as 12 hex digits: the same on every target. */
-    private fun digest(text: String): String {
-        var hash = -0x340d631b7bdddcdbL
-        for (c in text) {
-            hash = hash xor c.code.toLong()
-            hash *= 0x100000001b3L
-        }
-        return (hash ushr 16).toString(16).padStart(12, '0')
-    }
 
     // ── generators ──────────────────────────────────────────────────────────────────────────────
 
@@ -414,4 +392,26 @@ class AllocatorOracleTest {
         val NAMES = listOf("a", "b", "c", "d", "e", "f", "g", "h", "i")
         val RUNTIME_NAMES = listOf("x", "y", "z")
     }
+}
+
+// ── digests, shared with AllocatorScheduleOracleTest ────────────────────────────────────────────
+
+/** [memory] in key order, every map spelled out, so its digest moves when any entry does. */
+internal fun renderMemory(memory: AllocatorMemory): String = buildString {
+    append("w"); memory.wakeOffsets.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
+    append("|o"); memory.demandingObserved.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
+    append("|c"); memory.clocks.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
+    append("|s"); memory.served.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
+    append("|d"); memory.departures.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v) }
+    append("|r"); memory.shiftRemainders.forEach { (k, v) -> append(' ').append(k.value).append('=').append(v.numerator).append('/').append(v.denominator) }
+}
+
+/** FNV-1a over [text]'s UTF-16 code units, its top 48 bits as 12 hex digits: the same on every target. */
+internal fun oracleDigest(text: String): String {
+    var hash = -0x340d631b7bdddcdbL
+    for (c in text) {
+        hash = hash xor c.code.toLong()
+        hash *= 0x100000001b3L
+    }
+    return (hash ushr 16).toString(16).padStart(12, '0')
 }
