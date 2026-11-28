@@ -157,3 +157,17 @@ tasks.withType<AbstractTestTask>().configureEach {
         filter.excludeTestsMatching("*ReservationLeanBenchmark.*")
     }
 }
+
+// ── The allocator oracle recorder (#3199) is a tool, opt-in ─────────────────────────────────────
+//
+// `AllocatorOracleRecorder` rewrites the two oracle fixtures under `src/commonTest` from the engine
+// in the tree, so it must never run as part of a build. Same task-level exclusion as the probe
+// above, so a recorder nobody asked for is absent from the XML rather than present and green:
+//   ./gradlew :kuilt-heddle-core:jvmTest -Pheddle.oracle.record=true --tests '*AllocatorOracleRecorder'
+val runOracleRecorder = providers.gradleProperty("heddle.oracle.record").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runOracleRecorder) {
+        filter.excludeTestsMatching("*AllocatorOracleRecorder")
+        filter.excludeTestsMatching("*AllocatorOracleRecorder.*")
+    }
+}

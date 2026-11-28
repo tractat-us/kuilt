@@ -104,8 +104,8 @@ public class FairShareAllocator(
      * two ways. [AllocatorMemory] refuses one, so a loaded memory holds none, and every write
      * goes through [writeWakeOffset].
      */
-    private val wakeOffsets = HashMap<AttachmentId, Int128>()
-    private val demandingObserved = HashMap<AttachmentId, Boolean>()
+    private var wakeOffsets = Slots<AttachmentId, Int128>()
+    private var demandingObserved = Slots<AttachmentId, Boolean>()
 
     /**
      * Each parent's net-service clock (#3376): how far its asking children's kept service has moved
@@ -113,16 +113,29 @@ public class FairShareAllocator(
      * refunds outweigh its grants runs it backward. Only ever read as a difference against
      * [departures].
      */
-    private val clocks = HashMap<GroupId, Int128>()
+    private var clocks = Slots<GroupId, Int128>()
 
     /** Each child's `baseIssued − returned` when its parent's clock last ran: what the next run measures from. */
-    private val served = HashMap<AttachmentId, Long>()
+    private var served = Slots<AttachmentId, Long>()
 
     /** Where its parent's clock stood when this peer saw a child stop asking, until it asks again. */
-    private val departures = HashMap<AttachmentId, Int128>()
+    private var departures = Slots<AttachmentId, Int128>()
 
     /** How far each child's shifts so far have run past its parent's clock, under one tick ([shiftOf]). */
-    private val shiftRemainders = HashMap<AttachmentId, ShiftRemainder>()
+    private var shiftRemainders = Slots<AttachmentId, ShiftRemainder>()
+
+    /** [demandingObserved]'s ids by the parent they sit under, so a step reads one level of it, not the tree (#3199). */
+    private var observedUnder = ObservedIndex()
+
+    /**
+     * Whether this is a trial ([trial]): its maps are layers over another allocator's, and the
+     * observations it makes or drops reach [observedUnder] only when [commit] lands them, since that
+     * index is the other allocator's. One write does reach the shared index from inside a trial,
+     * refused trials included: [ObservedIndex.under] places ids loaded from an [AllocatorMemory]
+     * under the parent their records name. That is harmless: an edge's record names one parent for
+     * as long as the ledger holds it, so the placement is the one any later read would make.
+     */
+    private var isTrial = false
 
     /**
      * An allocator that resumes from [memory], as if it were the allocator [memory] was exported
@@ -136,6 +149,8 @@ public class FairShareAllocator(
         served.putAll(memory.served)
         departures.putAll(memory.departures)
         shiftRemainders.putAll(memory.shiftRemainders)
+        // A memory does not say which parent an edge sits under; the first step that reads it finds out.
+        observedUnder.load(memory.demandingObserved.keys)
     }
 
     /**
@@ -145,12 +160,12 @@ public class FairShareAllocator(
      */
     public val memory: AllocatorMemory
         get() = AllocatorMemory(
-            wakeOffsets = wakeOffsets.entries.sortedBy { it.key }.associate { it.key to it.value },
-            demandingObserved = demandingObserved.entries.sortedBy { it.key }.associate { it.key to it.value },
-            clocks = clocks.entries.sortedBy { it.key }.associate { it.key to it.value },
-            served = served.entries.sortedBy { it.key }.associate { it.key to it.value },
-            departures = departures.entries.sortedBy { it.key }.associate { it.key to it.value },
-            shiftRemainders = shiftRemainders.entries.sortedBy { it.key }.associate { it.key to it.value },
+            wakeOffsets = wakeOffsets.inKeyOrder(),
+            demandingObserved = demandingObserved.inKeyOrder(),
+            clocks = clocks.inKeyOrder(),
+            served = served.inKeyOrder(),
+            departures = departures.inKeyOrder(),
+            shiftRemainders = shiftRemainders.inKeyOrder(),
         )
 
     /**
@@ -158,12 +173,41 @@ public class FairShareAllocator(
      * the other alone: [memory] without the sort, for a caller that copies on every call.
      */
     internal fun fork(): FairShareAllocator = FairShareAllocator(self, policy).also {
-        it.wakeOffsets.putAll(wakeOffsets)
-        it.demandingObserved.putAll(demandingObserved)
-        it.clocks.putAll(clocks)
-        it.served.putAll(served)
-        it.departures.putAll(departures)
-        it.shiftRemainders.putAll(shiftRemainders)
+        it.wakeOffsets = wakeOffsets.copy()
+        it.demandingObserved = demandingObserved.copy()
+        it.clocks = clocks.copy()
+        it.served = served.copy()
+        it.departures = departures.copy()
+        it.shiftRemainders = shiftRemainders.copy()
+        it.observedUnder = observedUnder.copy()
+    }
+
+    /**
+     * An allocator that reads what this one remembers and writes only layers over it (#3199): a
+     * step tried on it costs what the step writes, not what the memory holds, and [commit] lands
+     * the writes here. Until then this allocator is unchanged, so a demand view that reads it reads
+     * the memory as it stood before the step, as it did when the trial was a whole [fork].
+     */
+    private fun trial(): FairShareAllocator = FairShareAllocator(self, policy).also {
+        check(!isTrial) { "a trial is taken over an allocator, not over another trial" }
+        it.wakeOffsets = wakeOffsets.layer()
+        it.demandingObserved = demandingObserved.layer()
+        it.clocks = clocks.layer()
+        it.served = served.layer()
+        it.departures = departures.layer()
+        it.shiftRemainders = shiftRemainders.layer()
+        it.observedUnder = observedUnder
+        it.isTrial = true
+    }
+
+    /** Land [trial]'s writes, a step at [parent], on this allocator: every observation it made or dropped is of a child of [parent]. */
+    private fun commit(trial: FairShareAllocator, parent: GroupId) {
+        trial.wakeOffsets.commit()
+        trial.clocks.commit()
+        trial.served.commit()
+        trial.departures.commit()
+        trial.shiftRemainders.commit()
+        trial.demandingObserved.commit { edge, kept -> if (kept) observedUnder.place(parent, edge) else observedUnder.drop(parent, edge) }
     }
 
     /**
@@ -173,11 +217,18 @@ public class FairShareAllocator(
      * so without this a forgotten edge's entries would stay for good.
      */
     internal fun forget(edges: Set<AttachmentId>) {
-        wakeOffsets.keys.removeAll(edges)
-        demandingObserved.keys.removeAll(edges)
-        served.keys.removeAll(edges)
-        departures.keys.removeAll(edges)
-        shiftRemainders.keys.removeAll(edges)
+        wakeOffsets.removeAll(edges)
+        demandingObserved.removeAll(edges)
+        served.removeAll(edges)
+        departures.removeAll(edges)
+        shiftRemainders.removeAll(edges)
+        observedUnder.forget(edges)
+    }
+
+    /** Record that [edge], a child of [parent], was last seen demanding or not; nothing is written when that is already so. */
+    private fun observe(parent: GroupId, edge: AttachmentId, demanding: Boolean) {
+        if (demandingObserved[edge] != demanding) demandingObserved[edge] = demanding
+        if (!isTrial) observedUnder.place(parent, edge)
     }
 
     /** The demanding state [edge] was last observed in, or `null` when it has never been observed. */
@@ -273,12 +324,15 @@ public class FairShareAllocator(
             val applied = ledger.mutateOrSkip { s ->
                 // Again on each round's state: a merge between two rounds can bring the set over.
                 if (!childWeightsFit(s, parent)) return@mutateOrSkip null
+                // One build serves the round (#3199): marking departures writes the clock, what each
+                // child kept and who was asking, and no field a PolicyEdge reads.
+                val edges = policyEdges(s, parent, demand)
                 // Before each pick, on the state it lands on: the clock over the last grant, and any
                 // child that grant filled seen leaving at it, not at the next call (#3416 review).
-                markDepartures(parent, policyEdges(s, parent, demand))
+                markDepartures(parent, edges)
                 // A merge between rounds can carry the load past the limit; the next call's first round names it.
-                if (!stepFits(parent, s, demand)) return@mutateOrSkip null
-                val grant = pickOne(s, parent, earmarked, demand) ?: return@mutateOrSkip null
+                if (!stepFits(parent, edges)) return@mutateOrSkip null
+                val grant = pickOne(s, parent, earmarked) { edges } ?: return@mutateOrSkip null
                 // A full edge stops the call here; the next call's first round names it (#3475).
                 if (!grantFits(s, grant)) return@mutateOrSkip null
                 s.delegate(self, grant.attachment, grant.amount)
@@ -298,20 +352,18 @@ public class FairShareAllocator(
     private fun childWeightsFit(s: EntitlementLedger, parent: GroupId): Boolean =
         weightsFitTheBudget(s.activeChildren(parent).mapNotNull { s.record(it.attachment)?.weight })
 
-    /** Take [fork]'s wake memory as this allocator's own: the half of a first round that is not in the ledger. */
+    /**
+     * Take [fork]'s wake memory as this allocator's own: the half of a first round that is not in
+     * the ledger. [fork] is a [fork] that is dropped once adopted, so its maps are taken, not copied.
+     */
     private fun adoptMemoryOf(fork: FairShareAllocator) {
-        wakeOffsets.clear()
-        wakeOffsets.putAll(fork.wakeOffsets)
-        demandingObserved.clear()
-        demandingObserved.putAll(fork.demandingObserved)
-        clocks.clear()
-        clocks.putAll(fork.clocks)
-        served.clear()
-        served.putAll(fork.served)
-        departures.clear()
-        departures.putAll(fork.departures)
-        shiftRemainders.clear()
-        shiftRemainders.putAll(fork.shiftRemainders)
+        wakeOffsets = fork.wakeOffsets
+        demandingObserved = fork.demandingObserved
+        clocks = fork.clocks
+        served = fork.served
+        departures = fork.departures
+        shiftRemainders = fork.shiftRemainders
+        observedUnder = fork.observedUnder
     }
 
     /**
@@ -348,8 +400,9 @@ public class FairShareAllocator(
         if (!fork.childWeightsFit(s, parent)) return FirstRound.OverBudget
         val cell = ValueCell(s)
         // A step past the position limit refuses the whole call, as a full lifetime counter does (design §7.1).
-        if (fork.settleJoiners(parent, cell, demand) == Landing.PastLimit) return FirstRound.LifetimeExhausted
-        val picked = fork.pickOne(cell.current, parent, earmarked, demand)
+        val landing = fork.settleJoiners(parent, cell, demand) as? Landing.Kept ?: return FirstRound.LifetimeExhausted
+        // The pick reads the edges the step left, not a second build of them (#3199).
+        val picked = fork.pickOne(cell.current, parent, earmarked) { landing.edges }
         // After the pick, on this peer's view, before anything is written (#3475).
         if (picked != null && !grantFits(cell.current, picked)) return FirstRound.LifetimeExhausted
         val delegated = picked?.let { grant ->
@@ -433,9 +486,11 @@ public class FairShareAllocator(
         eligible: (AttachmentId) -> Demand,
     ): ChildStep {
         val cell = ValueCell(ledger)
-        if (settleJoiners(parent, cell, waiting) == Landing.PastLimit) return ChildStep.PastLimit
+        val landing = settleJoiners(parent, cell, waiting) as? Landing.Kept ?: return ChildStep.PastLimit
         val seated = cell.current
-        val grant = pickOne(seated, parent, earmarked = 0L, eligible) ?: return ChildStep.NoPick
+        // The edges the step left, read with [eligible]'s demand: the one build of this level (#3199).
+        val grant = pickOne(seated, parent, earmarked = 0L) { landing.edges.map { it.withDemand(eligible(it.record.id)) } }
+            ?: return ChildStep.NoPick
         return ChildStep.Picked(ChildPick(seated, grant))
     }
 
@@ -492,8 +547,7 @@ public class FairShareAllocator(
         if (!childWeightsFit(ledger, parent)) return Placement.Refused
         val step = scopedTo(parent, ledger.activeChildren(parent).map { it.attachment })
         val cell = ValueCell(ledger)
-        if (step.settleJoiners(parent, cell, waiting) == Landing.PastLimit) return Placement.Refused
-        val edges = step.policyEdges(cell.current, parent, waiting)
+        val edges = (step.settleJoiners(parent, cell, waiting) as? Landing.Kept ?: return Placement.Refused).edges
         return Placement.Placed(
             positions = edges.associate { it.record.id to HeddlePolicy.effectiveTicksWide(it) },
             forgiven = edges.associate { it.record.id to forgivenTicks(it) },
@@ -520,7 +574,7 @@ public class FairShareAllocator(
     private fun scopedTo(parent: GroupId, children: List<AttachmentId>): FairShareAllocator = FairShareAllocator(self, policy).also { s ->
         for (edge in children) {
             wakeOffsets[edge]?.let { s.wakeOffsets[edge] = it }
-            demandingObserved[edge]?.let { s.demandingObserved[edge] = it }
+            demandingObserved[edge]?.let { s.observe(parent, edge, it) }
             served[edge]?.let { s.served[edge] = it }
             departures[edge]?.let { s.departures[edge] = it }
             shiftRemainders[edge]?.let { s.shiftRemainders[edge] = it }
@@ -675,14 +729,17 @@ public class FairShareAllocator(
         s: EntitlementLedger,
         parent: GroupId,
         earmarked: Long,
-        demand: (AttachmentId) -> Demand,
+        edgesIn: () -> List<PolicyEdge>,
     ): Grant? {
         val localHoldings = s.holdings(parent, self) - earmarked
         if (localHoldings <= 0L) return null
-        val edges = policyEdges(s, parent, demand).filter { it.gauge != null }
+        val edges = edgesIn().filter { it.gauge != null }
         if (edges.isEmpty()) return null
         return HeddlePolicy.pick(edges, policy, localHoldings)
     }
+
+    /** [this] edge with [demand] as its appetite: the same edge when that is the one it already reads. */
+    private fun PolicyEdge.withDemand(demand: Demand): PolicyEdge = if (demand == this.demand) this else copy(demand = demand)
 
     /**
      * The policy's view of [parent]'s active children in [s]: each edge's immutable record, its
@@ -747,49 +804,58 @@ public class FairShareAllocator(
      * Publishes at most one patch.
      *
      * **It is kept only if it fits the [POSITION_LIMIT]** (design §7.1). The step is worked out on a
-     * [fork] and a copy of the ledger value, and adopted only when every value it formed stayed in
-     * 128 bits, the parent's load after it is at most the limit, and its clock is within the limit
-     * of zero. Otherwise it answers [Landing.PastLimit] and writes nothing at [parent], the wake
-     * memory included.
+     * [trial] and a copy of the ledger value, and committed only when every value it formed stayed
+     * in 128 bits, the parent's load after it is at most the limit, and its clock is within the
+     * limit of zero. Otherwise it answers [Landing.PastLimit] and writes nothing at [parent], the
+     * wake memory included. The trial holds only what the step writes (#3199): a fork of the whole
+     * memory, taken here once, cost every edge of the tree on every pick at every level.
      */
     private fun settleJoiners(
         parent: GroupId,
         ledger: LedgerCell,
         demand: (AttachmentId) -> Demand,
     ): Landing {
-        val trial = fork()
+        val trial = trial()
         val cell = ValueCell(ledger.current)
-        val landed = try {
-            trial.landJoiners(parent, cell, demand) && trial.stepFits(parent, cell.current, demand)
+        val edges = try {
+            trial.landJoiners(parent, cell, demand)?.takeIf { trial.stepFits(parent, it) }
         } catch (_: ArithmeticException) {
             // A value the step formed left 128 bits: past the limit, refused rather than thrown.
-            false
+            null
         }
-        if (!landed) return Landing.PastLimit
+        if (edges == null) return Landing.PastLimit
         cell.written?.let { delta -> ledger.mutateOrSkip { Patch(delta) } }
-        adoptMemoryOf(trial)
-        return Landing.Kept
+        commit(trial, parent)
+        return Landing.Kept(edges)
     }
 
     /** Where a seat and wake step at a parent stands against the [POSITION_LIMIT]. */
-    internal enum class Landing {
-        /** Kept: it fits, and it was written. */
-        Kept,
+    internal sealed interface Landing {
+        /**
+         * Kept: it fits, and it was written. [edges] are the parent's children as the step left
+         * them, seats and clamps included, read with the step's demand: what a build of them on the
+         * seated ledger would answer, without the build.
+         */
+        class Kept(val edges: List<PolicyEdge>) : Landing
 
         /** Past the limit: nothing was written. */
-        PastLimit,
+        data object PastLimit : Landing
     }
 
     /**
-     * Whether [parent]'s state in [s], as this allocator reads it, is one a pick may take its step
-     * in: the load of its active children's effective positions at most the [POSITION_LIMIT], and
-     * its clock within the limit of zero. A load that cannot be formed at all, which only a merged
-     * or restored state can hold, does not fit.
+     * Whether [parent]'s state, [edges] as this allocator reads them, is one a pick may take its
+     * step in: the load of their effective positions at most the [POSITION_LIMIT], and its clock
+     * within the limit of zero. A load that cannot be formed at all, which only a merged or restored
+     * state can hold, does not fit.
      */
-    private fun stepFits(parent: GroupId, s: EntitlementLedger, demand: (AttachmentId) -> Demand): Boolean {
+    private fun stepFits(parent: GroupId, edges: List<PolicyEdge>): Boolean {
         val clock = clocks[parent] ?: Int128.ZERO
         if (clock > POSITION_LIMIT || clock < Int128.ZERO - POSITION_LIMIT) return false
-        return loadFitsAt(s, parent, demand)
+        return try {
+            loadFits(edges.asSequence().map(HeddlePolicy::effectiveTicksWide))
+        } catch (_: ArithmeticException) {
+            false
+        }
     }
 
     /**
@@ -827,24 +893,32 @@ public class FairShareAllocator(
             false
         }
 
-    /** [settleJoiners]' step itself, on this allocator: `false` when a landing it formed was past the limit. */
+    /**
+     * [settleJoiners]' step itself, on this allocator: [parent]'s children as the step leaves
+     * them, or `null` when a landing it formed was past the limit.
+     *
+     * The children are built once, before the step, and only the joiners are read again after it
+     * (#3199): a seat writes a joiner's gauge and nothing else of its edge, a clamp or a return its
+     * wake offset and nothing else, and no other child's edge moves. Reading the pick's edges from
+     * the list built before the seats would leave every newborn unseated, which a pick skips.
+     */
     private fun landJoiners(
         parent: GroupId,
         ledger: LedgerCell,
         demand: (AttachmentId) -> Demand,
-    ): Boolean {
+    ): List<PolicyEdge>? {
         val edges = policyEdges(ledger.current, parent, demand)
         forgetDepartedChildren(edges, ledger.current, parent)
         if (edges.isEmpty()) {
             clocks.remove(parent)
-            return true
+            return edges
         }
 
         val clock = markDepartures(parent, edges)
         val unseated = edges.filter { it.gauge == null }.mapTo(HashSet()) { it.record.id }
         val wakers = edges.filter { isWaker(it) }.mapTo(HashSet()) { it.record.id }
         // A waker this peer saw leave comes back by the clock; one it never saw leave is clamped.
-        val returners = edges.filter { isReturner(it) }.mapTo(HashSet()) { it.record.id }
+        val returners = returnersAmong(wakers)
         val joiners = HashSet(unseated).apply { addAll(wakers) }
         if (joiners.isNotEmpty()) {
             val shifts = edges.filter { it.record.id in returners }.associate { it.record.id to shiftOf(it, clock) }
@@ -852,16 +926,21 @@ public class FairShareAllocator(
             val front = joinFront(landed(edges, shifts), joiners - returners)
             if (unseated.isNotEmpty()) {
                 val seats = seatPatch(ledger.current, unseated, front)
-                if (seats !is Seats.Fit) return false
+                if (seats !is Seats.Fit) return null
                 seats.patch?.let { patch -> ledger.mutateOrSkip { patch } }
             }
             // An unseated waker is a newborn: its seat puts it at the front, and a clamp would count
             // the front twice (#3454 review).
-            if (!clampWakers(edges, wakers - returners - unseated, front)) return false
+            if (!clampWakers(edges, wakers - returners - unseated, front)) return null
             moveReturners(edges, shifts)
         }
-        for (edge in edges) demandingObserved[edge.record.id] = HeddlePolicy.isDemanding(edge)
-        return true
+        for (edge in edges) observe(parent, edge.record.id, HeddlePolicy.isDemanding(edge))
+        if (joiners.isEmpty()) return edges
+        val seated = ledger.current
+        return edges.map { edge ->
+            val id = edge.record.id
+            if (id !in joiners) edge else edge.copy(gauge = seated.gauge(id), offsetTicks = wakeOffsets[id] ?: Int128.ZERO)
+        }
     }
 
     /**
@@ -937,30 +1016,40 @@ public class FairShareAllocator(
     }
 
     /**
-     * Forget the clamp state of edges that have left [parent]'s active set. Entries for other
-     * parents are untouched — both maps are keyed by attachment id across the whole tree.
+     * Forget the clamp state of edges that have left [parent]'s active set: every id observed under
+     * [parent], by its record in [s], that is not among [edges]. Entries for other parents are
+     * untouched, and not read either: [observedUnder] names [parent]'s ids, so this scans one level
+     * of the tree rather than all of it (#3199).
      */
     private fun forgetDepartedChildren(edges: List<PolicyEdge>, s: EntitlementLedger, parent: GroupId) {
+        val observed = observedUnder.under(parent, s)
+        if (observed.isEmpty()) return
+        // Each id in [edges] is distinct, so when every observed id is among them none has left,
+        // and the usual call ends here without building a set of [edges].
+        if (edges.count { it.record.id in observed } == observed.size) return
         val present = edges.mapTo(HashSet()) { it.record.id }
-        val departed = demandingObserved.keys.filterTo(HashSet()) { id ->
-            id !in present && s.record(id)?.parent == parent
+        val departed = observed.filterTo(HashSet()) { id ->
+            id !in present && id in demandingObserved && s.record(id)?.parent == parent
         }
-        demandingObserved.keys.removeAll(departed)
-        wakeOffsets.keys.removeAll(departed)
-        served.keys.removeAll(departed)
-        departures.keys.removeAll(departed)
-        shiftRemainders.keys.removeAll(departed)
+        for (id in departed) {
+            // Only ever on a trial ([settleJoiners]): the index learns of the drop when [commit] lands it.
+            demandingObserved.remove(id)
+            wakeOffsets.remove(id)
+            served.remove(id)
+            departures.remove(id)
+            shiftRemainders.remove(id)
+        }
     }
 
     /** Whether this peer last saw [edge] asking, and it is seated: a child its parent's clock counts. */
     private fun wasAsking(edge: PolicyEdge): Boolean = demandingObserved[edge.record.id] == true && edge.gauge != null
 
     /**
-     * Whether [edge] is a **returner**: a waker ([isWaker]) this peer saw stop asking, so it holds a
-     * departure against its parent's clock. A returner comes back moved by that clock ([moveReturners]);
-     * every other waker is clamped ([clampWakers]) (#3376).
+     * The **returners** among [wakers]: the wakers ([isWaker]) this peer saw stop asking, so each
+     * holds a departure against its parent's clock. A returner comes back moved by that clock
+     * ([moveReturners]); every other waker is clamped ([clampWakers]) (#3376).
      */
-    private fun isReturner(edge: PolicyEdge): Boolean = isWaker(edge) && edge.record.id in departures
+    private fun returnersAmong(wakers: Set<AttachmentId>): Set<AttachmentId> = wakers.filterTo(HashSet()) { it in departures }
 
     /**
      * Run [parent]'s clock over [edges] ([runClock]), then mark every child this peer last saw asking
@@ -974,11 +1063,13 @@ public class FairShareAllocator(
      * left for the next call's entry, where [settleJoiners] moves it.
      */
     private fun markDepartures(parent: GroupId, edges: List<PolicyEdge>): Int128 {
-        val clock = runClock(parent, edges)
-        for (edge in edges) {
-            if (!wasAsking(edge) || HeddlePolicy.isDemanding(edge)) continue
+        // Read once: running the clock writes the clock and what each child kept, not who was asking.
+        val asking = edges.filter(::wasAsking)
+        val clock = runClock(parent, edges, asking)
+        for (edge in asking) {
+            if (HeddlePolicy.isDemanding(edge)) continue
             departures[edge.record.id] = clock
-            demandingObserved[edge.record.id] = false
+            observe(parent, edge.record.id, demanding = false)
         }
         return clock
     }
@@ -995,9 +1086,13 @@ public class FairShareAllocator(
      * returner is moved that sliver further: the penalty side. A shift is a distance, so no position
      * enters it.
      */
-    private fun runClock(parent: GroupId, edges: List<PolicyEdge>): Int128 {
-        val step = clockStep(parent, edges.filter(::wasAsking), served)
-        for (edge in edges) served[edge.record.id] = checkedSub(edge.baseIssued, edge.summary.returned)
+    private fun runClock(parent: GroupId, edges: List<PolicyEdge>, asking: List<PolicyEdge>): Int128 {
+        val step = clockStep(parent, asking) { served[it] }
+        for (edge in edges) {
+            val kept = checkedSub(edge.baseIssued, edge.summary.returned)
+            // Written only when it moved, so a trial holds what the step changed, not every child (#3199).
+            if (served[edge.record.id] != kept) served[edge.record.id] = kept
+        }
         val before = clocks[parent] ?: Int128.ZERO
         if (step == Int128.ZERO) return before
         return (before + step).also { clocks[parent] = it }
@@ -1253,11 +1348,11 @@ public class FairShareAllocator(
          * up. Zero when none was asking or none kept anything. A pure function of its inputs; the
          * caller decides who was asking ([wasAsking]) and records the new [served].
          */
-        fun clockStep(parent: GroupId, asking: List<PolicyEdge>, served: Map<AttachmentId, Long>): Int128 {
+        fun clockStep(parent: GroupId, asking: List<PolicyEdge>, served: (AttachmentId) -> Long?): Int128 {
             if (asking.isEmpty()) return Int128.ZERO
             var kept = 0L
             for (edge in asking) {
-                val last = served[edge.record.id] ?: continue
+                val last = served(edge.record.id) ?: continue
                 kept = checkedAdd(kept, checkedSub(checkedSub(edge.baseIssued, edge.summary.returned), last))
             }
             if (kept == 0L) return Int128.ZERO
@@ -1268,6 +1363,142 @@ public class FairShareAllocator(
             return mulDiv(kept.timesWide(CLOCK_TICKS_PER_UNIT), l, sum, Rounding.CEILING)
                 ?: throw ArithmeticException("Int128 overflow: a clock step of $kept units at ${parent.value}")
         }
+    }
+}
+
+/**
+ * One map of a [FairShareAllocator]'s wake memory. A base holds its entries; a [layer] holds only
+ * what was written over another and reads the rest from it, so a trial step costs what it writes,
+ * not what the memory holds (#3199), and [commit] lands those writes on the map below. Values are
+ * never `null`: absence is the only empty state, as in the map it replaces.
+ */
+private class Slots<K : Comparable<K>, V : Any> private constructor(private val below: Slots<K, V>?) {
+    constructor() : this(null)
+
+    /** A base's entries, or a layer's writes, where [Removed] marks a key the layer removed. */
+    private val own = HashMap<K, Any>()
+
+    operator fun get(key: K): V? {
+        // A layer a step has not written to yet, the usual case, costs one lookup, not two.
+        if (below != null && own.isEmpty()) return below[key]
+        val mine = own[key] ?: return below?.get(key)
+        @Suppress("UNCHECKED_CAST")
+        return if (mine === Removed) null else mine as V
+    }
+
+    operator fun contains(key: K): Boolean = get(key) != null
+
+    operator fun set(key: K, value: V) {
+        own[key] = value
+    }
+
+    fun remove(key: K) {
+        if (below == null) own.remove(key) else own[key] = Removed
+    }
+
+    /** A layer over this map: reads through to it, writes nothing to it until [commit]. */
+    fun layer(): Slots<K, V> {
+        check(below == null) { "a layer is taken over a base" }
+        return Slots(this)
+    }
+
+    /** Land this layer's writes on the map below, calling [landed] for each key with whether it is now present. */
+    fun commit(landed: (K, Boolean) -> Unit = { _, _ -> }) {
+        val base = checkNotNull(below) { "only a layer commits" }
+        for ((key, value) in own) {
+            val kept = value !== Removed
+            @Suppress("UNCHECKED_CAST")
+            if (kept) base[key] = value as V else base.remove(key)
+            landed(key, kept)
+        }
+        own.clear()
+    }
+
+    fun putAll(entries: Map<K, V>) {
+        requireBase()
+        own.putAll(entries)
+    }
+
+    fun removeAll(keys: Set<K>) {
+        requireBase()
+        own.keys.removeAll(keys)
+    }
+
+    /** The entries in key order, a copy. */
+    fun inKeyOrder(): Map<K, V> {
+        requireBase()
+        @Suppress("UNCHECKED_CAST")
+        return own.entries.sortedBy { it.key }.associate { it.key to it.value as V }
+    }
+
+    fun copy(): Slots<K, V> {
+        requireBase()
+        return Slots<K, V>().also { it.own.putAll(own) }
+    }
+
+    private fun requireBase() = check(below == null) { "a bulk operation on a layer" }
+
+    /** What a layer holds for a key it removed. */
+    private object Removed
+}
+
+/**
+ * Which of a [FairShareAllocator]'s observed edges sit under each parent (#3199), so the step at
+ * one parent finds the children that left it by reading that parent's, not the whole tree's.
+ *
+ * Every id the allocator has observed is under exactly one parent here, the parent of the edge it
+ * was observed on, or [unplaced] when it came from an [AllocatorMemory], which does not say. An
+ * edge's record names one parent for as long as the ledger holds it (a second, conflicting record
+ * makes it divergent, which reads as no record), so the parent an id was placed under is the one a
+ * read of its record would name. [under] places the unplaced ids whose records the ledger holds.
+ */
+private class ObservedIndex {
+    private val byParent = HashMap<GroupId, HashSet<AttachmentId>>()
+    private val unplaced = HashSet<AttachmentId>()
+
+    fun place(parent: GroupId, edge: AttachmentId) {
+        if (unplaced.isNotEmpty()) unplaced.remove(edge)
+        byParent.getOrPut(parent) { HashSet() }.add(edge)
+    }
+
+    fun drop(parent: GroupId, edge: AttachmentId) {
+        unplaced.remove(edge)
+        val under = byParent[parent] ?: return
+        under.remove(edge)
+        if (under.isEmpty()) byParent.remove(parent)
+    }
+
+    fun load(edges: Collection<AttachmentId>) {
+        unplaced.addAll(edges)
+    }
+
+    /** Drop [edges] wherever they sit: their records are gone, so their parents cannot be read. */
+    fun forget(edges: Set<AttachmentId>) {
+        unplaced.removeAll(edges)
+        val emptied = ArrayList<GroupId>()
+        for ((parent, under) in byParent) {
+            under.removeAll(edges)
+            if (under.isEmpty()) emptied += parent
+        }
+        for (parent in emptied) byParent.remove(parent)
+    }
+
+    /**
+     * The ids observed under [parent], once every unplaced id whose record [s] holds is placed. An
+     * id [s] holds no record for stays unplaced, as it is under no parent [s] can name. A view:
+     * read it before the index changes.
+     */
+    fun under(parent: GroupId, s: EntitlementLedger): Set<AttachmentId> {
+        if (unplaced.isNotEmpty()) {
+            val found = unplaced.mapNotNull { edge -> s.record(edge)?.let { edge to it.parent } }
+            for ((edge, at) in found) place(at, edge)
+        }
+        return byParent[parent].orEmpty()
+    }
+
+    fun copy(): ObservedIndex = ObservedIndex().also { copy ->
+        for ((parent, under) in byParent) copy.byParent[parent] = HashSet(under)
+        copy.unplaced.addAll(unplaced)
     }
 }
 

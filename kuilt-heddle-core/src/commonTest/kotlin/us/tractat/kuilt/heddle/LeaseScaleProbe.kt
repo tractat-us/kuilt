@@ -98,6 +98,8 @@ class LeaseScaleProbe {
         // Where an acquire's time goes: each ledger primitive it leans on, timed alone on the same ledger.
         val probe = heddle.snapshot().ledger
         val someChild = children.first().child
+        val warm = heddle.allocator.fork()
+        val funded = probe.piece(checkNotNull(probe.delegate(self, laneEdge.id, 3L)).delta)
         val primitives = listOf(
             "activeChildren" to { probe.activeChildren(lane).size.toLong() },
             "holdings" to { probe.holdings(lane, self) },
@@ -108,6 +110,15 @@ class LeaseScaleProbe {
             "pickChild" to {
                 val wants = Demand(targetOutstanding = 1L shl 40, maximumUsefulGrant = 3L)
                 FairShareAllocator(self, PolicyConfig(quantum = Long.MAX_VALUE)).pickChild(lane, probe, { wants }, { wants })?.grant?.amount ?: -1L
+            },
+            // The row above starts from an allocator that has seen nothing, so every seated child is
+            // a first sighting and is clamped (the restart rule); and the lane holds nothing once
+            // every lease's reservation has gone down to a child, so it picks no child either, and
+            // answers -1. This one is the pick an acquire makes at the lane: on a copy of the
+            // engine's allocator, which has watched every child ask, with one reservation at the lane.
+            "warmPickChild" to {
+                val wants = Demand(targetOutstanding = 1L shl 40, maximumUsefulGrant = 3L)
+                checkNotNull(warm.pickChild(lane, funded, { wants }, { wants })) { "the warm pick at a funded lane picked no child" }.grant.amount
             },
             "liftLineages" to { probe.withDelegableLineages(everyone, ROOT).size.toLong() },
             "liftLive" to { probe.withLiveLineages(everyone).size.toLong() },
