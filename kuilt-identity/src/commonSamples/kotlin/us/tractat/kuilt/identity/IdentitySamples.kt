@@ -194,8 +194,8 @@ internal suspend fun sampleProofNonces() {
     check(nonces.spend(fresh) == NonceSpend.Spent)
 
     // The same proof again is a replay, whoever sends it. A minute on, it is Expired instead,
-    // and if the wall clock jumps the server draws a new secret, so it is Unknown: either way the
-    // device fetches another.
+    // and if the wall clock and the server's own time come to disagree by more than the ttl, the
+    // server draws a new secret, so it is Unknown: either way the device fetches another.
     val again = nonces.check(served)
     check(again is NonceCheck.Fresh && nonces.spend(again) == NonceSpend.Replayed)
 }
