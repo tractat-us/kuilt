@@ -1063,6 +1063,59 @@ class HeddleControlPlaneTest {
         )
     }
 
+    /**
+     * `gateMoved` is the only wake a governed `awaitReserve` gets when its gate opens with no ledger
+     * change, as on a restarted peer whose holdings merged in before its enroll applied (#3807). So it
+     * fires once for each of the three moves (this run's enroll opening the gate, its depart closing
+     * it, an unreadable entry latching it) and on no act that leaves the gate where it was. The hook
+     * records the gate it reads, which shows it runs after the apply that moved it.
+     */
+    @Test
+    fun gateMovedFiresOnceForEachMoveOfTheGateAndOnNothingElse() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
+        val self = ReplicaId("solo")
+        val acme = ReplicaId("acme")
+        val seen = mutableListOf<GateClosed.Reason?>()
+        lateinit var plane: HeddleControlPlane
+        plane = HeddleControlPlane(
+            fake, self, backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER,
+            { seen += plane.writeGateClosedBecause }, EntitlementLedger.ZERO, "boot-gate-moved",
+        )
+        fun moves(): List<GateClosed.Reason?> = seen.toList()
+
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 100L)))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(acme)))
+        val beforeEnroll = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(self)))
+        val afterEnroll = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(self)))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 50L)))
+        val whileOpen = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Depart(self)))
+        val afterDepart = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 25L)))
+        val whileDeparted = moves()
+        val bytes = byteArrayOf(0xFF.toByte(), 0x00, 0x42)
+        assertIs<ControlEntry.Unreadable>(ControlLogCodec.decode(bytes), "rig: the codec cannot read it")
+        val unreadable = fake.pushCommitted(bytes)
+        runCurrent()
+        val afterLatch = moves()
+        fake.pushCommitted(bytes)
+        runCurrent()
+
+        val latched = GateClosed.Reason.UnreadableControlEntry(unreadable.index, ControlLogCodec.UNTAGGED_VERSION)
+        assertAll(
+            { assertEquals(emptyList(), beforeEnroll, "a mint and another replica's enroll leave the gate awaiting enrollment") },
+            { assertEquals(listOf(null), afterEnroll, "this run's enroll opens the gate, once") },
+            { assertEquals(afterEnroll, whileOpen, "a second enroll and a mint leave the gate open") },
+            { assertEquals(listOf(null, GateClosed.Reason.Departed), afterDepart, "the depart closes it, once") },
+            { assertEquals(afterDepart, whileDeparted, "a mint after the depart leaves it closed") },
+            { assertEquals(listOf(null, GateClosed.Reason.Departed, latched), afterLatch, "the unreadable entry latches it, once") },
+            { assertEquals(afterLatch, moves(), "nothing after the latch moves it") },
+            { assertEquals(latched, plane.writeGateClosedBecause, "rig: the plane latched") },
+        )
+    }
+
     // ─────────────────────────────────────────────────────────────────────────────
     // harness helpers
     // ─────────────────────────────────────────────────────────────────────────────
