@@ -122,15 +122,17 @@ public class HeddleNode internal constructor(
     private val demandSeam: Seam = mux.channel(DEMAND_CHANNEL)
     private val livenessSeam: Seam = mux.channel(LIVENESS_CHANNEL)
 
-    private val ledgerQuilter: Quilter<EntitlementLedger> = Quilter(
-        seam = ledgerSeam,
-        initial = initialLedger,
-        valueSerializer = ReplicatedLedgerSerializer,
-        scope = scope,
-        replica = self,
-        config = config.quilter,
-        clock = MonotonicMillis { clock().toEpochMilliseconds() },
-        random = config.random,
+    private val ledgerReplicator = LedgerReplicator(
+        Quilter(
+            seam = ledgerSeam,
+            initial = initialLedger,
+            valueSerializer = ReplicatedLedgerSerializer,
+            scope = scope,
+            replica = self,
+            config = config.quilter,
+            clock = MonotonicMillis { clock().toEpochMilliseconds() },
+            random = config.random,
+        ),
     )
 
     /**
@@ -139,7 +141,7 @@ public class HeddleNode internal constructor(
      * / [validate][EntitlementLedger.validate] off the latest value; collect the flow to
      * observe convergence.
      */
-    public val ledger: StateFlow<EntitlementLedger> get() = ledgerQuilter.state
+    public val ledger: StateFlow<EntitlementLedger> get() = ledgerReplicator.state
 
     // ── demand board: an EphemeralMap broadcast best-effort, aged out by local time ──
     private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
@@ -189,11 +191,11 @@ public class HeddleNode internal constructor(
      */
     private val allocator = FairShareAllocator(self, config.policy)
 
-    /** The allocator's view of [ledgerQuilter]: it reads the converged ledger and writes through it. */
+    /** The allocator's view of [ledgerReplicator]: it reads the converged ledger and writes through it. */
     private val ledgerCell = object : LedgerCell {
-        override val current: EntitlementLedger get() = ledgerQuilter.state.value
+        override val current: EntitlementLedger get() = ledgerReplicator.state.value
         override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            ledgerQuilter.mutateOrSkip(transform)
+            ledgerReplicator.mutateOrSkip(transform)
     }
 
     /**
@@ -236,7 +238,7 @@ public class HeddleNode internal constructor(
     private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
 
     /**
-     * Whether this thread is inside one of the node's writes ([write]), which hold [lock] throughout.
+     * Whether this thread is inside a write to the ledger ([LedgerReplicator]), which holds [lock] throughout.
      * A waiter's try finds it set only when it runs on that writer's own stack, which a dispatcher that
      * dispatches a `yield` never allows ([take]). Under [lock].
      */
@@ -355,12 +357,12 @@ public class HeddleNode internal constructor(
      *
      * @sample us.tractat.kuilt.heddle.sampleReconcileOwn
      */
-    public fun reconcileOwn(child: GroupId): ReconcileOwnOutcome = write {
+    public fun reconcileOwn(child: GroupId): ReconcileOwnOutcome = lock.withLock {
         // Flush first: a buffered charge waiting for a live edge may still cross an edge of this
         // strand that is not yet marked, and the finals read below must include it.
         flushBufferedCharges()
         var decision: OwnRelocation? = null
-        ledgerQuilter.mutateOrSkip { s -> ownRelocation(s, child).also { decision = it }.patch }
+        ledgerReplicator.mutateOrSkip { s -> ownRelocation(s, child).also { decision = it }.patch }
         val made = checkNotNull(decision) { "mutateOrSkip ran no transform" }
         // Under the lock still, so no completion runs between the read above and this mark.
         if (made.outcome is ReconcileOwnOutcome.Repaired || made.outcome == ReconcileOwnOutcome.NothingToRepair) {
@@ -421,8 +423,8 @@ public class HeddleNode internal constructor(
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
      */
     internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
-        write {
-            ledgerQuilter.mutate { patch }
+        lock.withLock {
+            ledgerReplicator.mutate(patch)
             // An Activate published here may be exactly the live inbound generation a buffered
             // charge was waiting for (§6.2 step 2.1), so retry them while the lock is already held.
             flushBufferedCharges()
@@ -449,7 +451,7 @@ public class HeddleNode internal constructor(
     internal fun asBarrierSink(): ControlBarrierSink = ControlBarrierSink { edge -> quiesceLocally(edge) }
 
     /** [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. */
-    private fun quiesceLocally(edge: AttachmentId): SlotFinals = write {
+    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLock {
         quiescedEdges += edge
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
@@ -534,7 +536,7 @@ public class HeddleNode internal constructor(
      * `warn`, naming its active edges and their weights, so a caller that discards the outcome
      * still sees it. It logs again only after some call there answers anything else.
      */
-    public fun schedule(parent: GroupId): ScheduleOutcome = write {
+    public fun schedule(parent: GroupId): ScheduleOutcome = lock.withLock {
         val outcome = allocator.schedule(parent, ledgerCell, earmarked = earmarks[parent] ?: 0L, demand = ::liveDemand)
             .toScheduleOutcome()
         if (outcome !is ScheduleOutcome.WeightBudget) {
@@ -678,11 +680,13 @@ public class HeddleNode internal constructor(
      * anywhere around the call can drop a reservation it made.
      *
      * [block] completes the reservation with what the work cost ([complete]), or cancels it
-     * ([cancel]). One still open when [block] ends, by returning, throwing or being cancelled, is
-     * cancelled here, charging nothing, and the throwable or the cancellation goes on to the caller.
-     * Settling twice is a no-op, so one that [block] settled is never handed back again. A cancel
-     * charges nothing for work that ran, which its siblings then pay for, so a block that ran work
-     * completes it.
+     * ([cancel]) when the work never ran. One still open when [block] ends, by returning, throwing or
+     * being cancelled, is completed here at the whole [maximumCost], and the throwable or the
+     * cancellation goes on to the caller: a block cannot run work and then dodge its charge by
+     * failing, as `FairSharePool.withSlot` in `:kuilt-heddle-coroutines` charges a block that fails. Settling twice is a no-op, so one that [block] settled, at any cost or by a
+     * cancel, is charged only what [block] said. That last charge never suspends, so it runs from a
+     * cancelled caller too. It can throw: on a node whose seam has torn the replicator refuses the
+     * charge with [IllegalStateException], which then replaces the block's own throwable.
      *
      * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
      *
@@ -716,11 +720,11 @@ public class HeddleNode internal constructor(
             is AwaitReserveOutcome.Unreservable -> return outcome
             AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
         }
-        // No catch and no NonCancellable: cancel never suspends, so it runs even once cancelled.
+        // No catch and no NonCancellable: complete never suspends, so it runs even once cancelled.
         try {
             return ReservationResult.Ran(block(id))
         } finally {
-            cancel(id)
+            complete(id, maximumCost)
         }
     }
 
@@ -824,7 +828,10 @@ public class HeddleNode internal constructor(
                 // and whatever the caller does with it, runs after that write has returned.
                 yield()
                 when (val turn = lock.withLock { take(waiter) }) {
-                    is Turn.Over -> return turn.outcome
+                    is Turn.Over -> {
+                        if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
+                        return turn.outcome
+                    }
                     Turn.Wait -> Unit
                 }
             }
@@ -835,6 +842,12 @@ public class HeddleNode internal constructor(
             if (lock.withLock { leave(waiter) }) reservableMayHaveChanged(waiter.leaf)
         }
     }
+
+    /**
+     * Called in [awaitReserve] after a waiter's try has reserved and before the call returns: a test
+     * opens the window between the two there, with no lock held.
+     */
+    internal var afterReservedForTest: (() -> Unit)? = null
 
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
@@ -981,7 +994,7 @@ public class HeddleNode internal constructor(
     override fun complete(id: ReservationId, actualCost: Long) {
         var released: GroupId? = null
         try {
-            write {
+            lock.withLock {
                 val reservation = reservations[id] ?: return
                 require(actualCost in 0L..reservation.maximumCost) {
                     "actualCost $actualCost must be in 0..${reservation.maximumCost}"
@@ -1012,7 +1025,7 @@ public class HeddleNode internal constructor(
         }
         // A refusal here is an invariant violation, not an outcome — but it must still not
         // publish anything on its way to the throw (#2090).
-        val charged = ledgerQuilter.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
+        val charged = ledgerReplicator.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
         check(charged) { "spendCaptured returned null for captured path $path — charge lost" }
     }
 
@@ -1133,20 +1146,31 @@ public class HeddleNode internal constructor(
      * there, once.
      */
     private fun applyIfPresent(op: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-        write { ledgerQuilter.mutateOrSkip(op) }
+        lock.withLock { ledgerReplicator.mutateOrSkip(op) }
 
     /**
-     * Run [block], one of the node's writes, under [lock] with [writing] set. A write to the ledger can
-     * resume the ledger's collectors inline, on this stack, so a waiter's try checks [writing] to
-     * refuse a dispatcher that would let it reserve here ([take]).
+     * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
+     * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
+     * [lock] with [writing] set: a ledger write resumes the ledger's collectors, and on a dispatcher
+     * that does not dispatch they can run on this stack, so a waiter's try checks [writing] to refuse
+     * to reserve there ([take]). A new writer cannot leave the flag unset, since it has no other way in.
      */
-    private inline fun <R> write(block: () -> R): R = lock.withLock {
-        val outer = writing
-        writing = true
-        try {
-            block()
-        } finally {
-            writing = outer
+    private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
+        val state: StateFlow<EntitlementLedger> get() = quilter.state
+
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = writing { quilter.mutate { patch } }
+
+        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
+            writing { quilter.mutateOrSkip(transform) }
+
+        private inline fun <R> writing(block: () -> R): R = lock.withLock {
+            val outer = writing
+            writing = true
+            try {
+                block()
+            } finally {
+                writing = outer
+            }
         }
     }
 
