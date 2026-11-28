@@ -2,7 +2,8 @@ package us.tractat.kuilt.heddle
 
 /**
  * [AllocatorOracleTest]'s recorded trace: what [AllocatorOracleTest.trace] answered for each seed, one
- * string per seed, on the engine before #3199's constant-factor work. Generated; do not edit by hand.
+ * string per seed. Written by `AllocatorOracleRecorder`, never by hand; the PR that last changed it says
+ * which engine it records.
  */
 internal val ALLOCATOR_ORACLE_TRACE: List<String> = listOf(
     """

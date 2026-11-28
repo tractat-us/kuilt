@@ -27,8 +27,9 @@ import kotlin.test.fail
  * nest up to three deep, and some groups are wide, with up to nine lanes.
  *
  * The trace is the output of [trace] on the engine at the commit that adds this file. To regenerate
- * it after a change that is *meant* to move a pick, print [trace] for each seed and replace the
- * fixture, and say in the PR which change it records. Every draw is from a `List` this file built
+ * it after a change that is *meant* to move a pick, run `AllocatorOracleRecorder`, which writes this
+ * fixture and [AllocatorScheduleOracleTest]'s, and say in the PR which change the diff records. Every
+ * draw is from a `List` this file built
  * and sorted, never from a hash-ordered view, so a seed walks one trajectory on every target.
  *
  * [Tally] counts what the histories reached, and the test asserts floors under those counts, so a

@@ -44,7 +44,9 @@ class AllocatorScheduleOracleTest {
         println("SCHEDULE-ORACLE $tally")
         assertAll(
             { assertEquals(SEEDS * STEPS, tally.calls, "calls replayed") },
-            // Floors sit about a fifth below the counts recorded: see the PR that set them.
+            // Floors sit about a fifth below the counts recorded: delegated 155 (125 granting twice or more),
+            // empty with a memory change 110, at the root 187, at a group 345, seats 152, forgets 59,
+            // born 102, closed 111, releases 24, spends 24, restarts 102.
             { assertTrue(tally.delegated >= FLOOR_DELEGATED, "schedules that delegated ${tally.delegated}") },
             { assertTrue(tally.laterRounds >= FLOOR_LATER_ROUNDS, "schedules that granted twice or more ${tally.laterRounds}") },
             { assertTrue(tally.emptyWithMemory >= FLOOR_EMPTY_WITH_MEMORY, "empty schedules that kept a memory change ${tally.emptyWithMemory}") },
@@ -196,17 +198,17 @@ class AllocatorScheduleOracleTest {
     internal companion object {
         const val SEEDS = 12
         const val STEPS = 120
-        const val FLOOR_DELEGATED = 0
-        const val FLOOR_LATER_ROUNDS = 0
-        const val FLOOR_EMPTY_WITH_MEMORY = 0
-        const val FLOOR_ROOT = 0
-        const val FLOOR_GROUP = 0
-        const val FLOOR_SEATS = 0
-        const val FLOOR_FORGETS = 0
-        const val FLOOR_BORNS = 0
-        const val FLOOR_CLOSES = 0
-        const val FLOOR_RELEASES = 0
-        const val FLOOR_SPENDS = 0
-        const val FLOOR_RESTARTS = 0
+        const val FLOOR_DELEGATED = 125
+        const val FLOOR_LATER_ROUNDS = 100
+        const val FLOOR_EMPTY_WITH_MEMORY = 88
+        const val FLOOR_ROOT = 150
+        const val FLOOR_GROUP = 275
+        const val FLOOR_SEATS = 120
+        const val FLOOR_FORGETS = 47
+        const val FLOOR_BORNS = 80
+        const val FLOOR_CLOSES = 88
+        const val FLOOR_RELEASES = 19
+        const val FLOOR_SPENDS = 19
+        const val FLOOR_RESTARTS = 80
     }
 }
