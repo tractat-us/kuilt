@@ -690,18 +690,26 @@ public class HeddleNode internal constructor(
      * refused: it waits, and holds up the queue behind it, so size requests to what the tree hands
      * down.
      *
-     * **Cancelling the caller leaks nothing.** A waiter cancelled while queued leaves the queue, and
-     * the next one is tried. One cancelled after its earmark was taken but before it resumed hands
-     * the earmark back with [cancel], so nothing stays earmarked for a caller that has gone.
+     * **Cancelling the caller leaks nothing, until a timeout wraps the call.** A waiter cancelled
+     * while queued leaves the queue, and the next one is tried. One cancelled after its earmark was
+     * taken but before it resumed hands the earmark back with [cancel]. But `withTimeoutOrNull`
+     * can fire after this call has returned and before its block does, and it then drops the
+     * [ReserveOutcome.Reserved] this returned: nothing holds that id, so the earmark stays for good.
+     * Keep the id outside the block and [cancel] it when the timeout wins, as the second sample does.
      *
-     * Waiters are served on the node's scope, which must dispatch: on `Dispatchers.Unconfined` a
-     * merge would resume the wake inside the replicator's own lock.
+     * **No waiter is resumed under a lock.** A ledger change serves the waiters once the write that
+     * made it has returned, and [complete] or [cancel] resumes the waiter it serves after letting go
+     * of the node's lock. That holds on a dispatcher that dispatches and on an immediate one such as
+     * `Dispatchers.Main.immediate`. It does not hold on `Dispatchers.Unconfined` or
+     * `UnconfinedTestDispatcher`, which never yield: there a write resumes its waiters inside its own
+     * locks, so run the node's scope elsewhere.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
      * concurrency ceiling across peers is not something this node keeps.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
