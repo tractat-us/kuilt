@@ -37,8 +37,11 @@ public sealed interface ReserveOutcome {
  */
 public sealed interface TimedReserveOutcome {
 
-    /** The timeout passed and no earmark was taken. Nothing is held for the caller, so there is nothing to cancel. */
-    public data object TimedOut : TimedReserveOutcome
+    /**
+     * The timeout passed and no earmark was taken. Nothing is held for the caller, so there is nothing
+     * to cancel. The timed [HeddleNode.withReservation] answers it too, and its block never ran.
+     */
+    public data object TimedOut : TimedReserveOutcome, TimedReservationResult<Nothing>
 }
 
 /**
@@ -59,7 +62,9 @@ public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
      * not reached this peer yet reads as [Reason.NoInboundEdge], and one whose last active child
      * closes becomes reservable again. Wait for the tree you need, then call again.
      */
-    public data class Unreservable(public val leaf: GroupId, public val reason: Reason) : AwaitReserveOutcome
+    public data class Unreservable(public val leaf: GroupId, public val reason: Reason) :
+        AwaitReserveOutcome,
+        ReservationResult<Nothing>
 
     /** Why [Unreservable]: the three reasons [HeddleNode.reserve] answers `NoHoldings` without reading holdings. */
     public sealed interface Reason {
@@ -82,11 +87,32 @@ public sealed interface AwaitReserveOutcome : TimedReserveOutcome {
     }
 
     /**
-     * The node's scope has been cancelled, so nothing will serve the wait: no merge reaches the
-     * ledger, and a node shutting down takes no new reservation. A call made after that answers it
-     * at once, and every queued waiter is answered it when the scope completes.
+     * Nothing will serve the wait: the node's scope has been cancelled, or the seam its ledger rides
+     * has torn, which closes the replicator, so no merge reaches the ledger and no local write lands
+     * on it. A node in that state takes no new wait: a call made after it answers this at once, and
+     * every queued waiter is answered it as soon as the scope completes or the seam tears.
      */
-    public data object NodeClosed : AwaitReserveOutcome
+    public data object NodeClosed : AwaitReserveOutcome, ReservationResult<Nothing>
+}
+
+/**
+ * What the timed [HeddleNode.withReservation] did: everything the untimed form can answer, a
+ * [ReservationResult], or [TimedReserveOutcome.TimedOut], when the wait ran out and the block never
+ * ran. A `when` over this type is exhaustive without an `else`.
+ */
+public sealed interface TimedReservationResult<out T>
+
+/**
+ * What [HeddleNode.withReservation] did: ran the block with a reservation and answers what it
+ * returned, in [Ran], or never ran it, because the leaf cannot be reserved against
+ * ([AwaitReserveOutcome.Unreservable]) or the node is gone ([AwaitReserveOutcome.NodeClosed]). In
+ * every arm but [Ran] nothing was reserved, so nothing is held. A `when` over this type is exhaustive
+ * without an `else`.
+ */
+public sealed interface ReservationResult<out T> : TimedReservationResult<T> {
+
+    /** The block ran with a reservation and returned [value]; the reservation has been settled. */
+    public data class Ran<out T>(public val value: T) : ReservationResult<T>
 }
 
 /**
