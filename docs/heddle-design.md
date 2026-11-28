@@ -2207,6 +2207,304 @@ credit, entitlement recall) are policy-layer only and must not touch
 conservation or path accounting. §7.4 works the first of them through:
 a request length of a group's own.
 
+#### Future: an ordered candidate index for the pick (#3199)
+
+Ruled by @keddie, 2026-11-25 (#3199): the constant factors first, then this
+design pass, which must say how the index keeps the mean the seat, the clamp and
+the pick all read. Nothing here is built.
+
+**In plain terms.** Each time a slot frees, the scheduler looks at every child
+of a busy group to choose who goes next. It adds up where they all stand, takes
+the average, and checks each child against it. With 5,000 children that is
+5,000 sums and comparisons per slot, and nearly all of them match the last slot's,
+because one slot moves one child. The index keeps the children sorted between
+slots, with the totals already added up. A pick reads the front of the line and
+the totals, and touches only the children that moved.
+
+**What a pick costs now.** Measured on `main` at `b4e1421000`, JVM, one run,
+load 4–7 on 16 cores. One lane of active children and no retired edges, 100
+timed calls after 30 warm-ups, from a scratch probe that is not committed:
+
+| per call, 5,000 children (and 500) | µs |
+|---|---|
+| whole `acquire` | 7,244 (778) |
+| `pickChild`, on a warm allocator | 2,658 (280) |
+| `pickChild`, on a fresh allocator each call | 3,679 (406) |
+| one build of the policy input, a `PolicyEdge` per child | 740 (74) |
+| `HeddlePolicy.pick` alone, on a built input | 923 (71) |
+| `HeddlePolicy.frontWide` alone | 221 (19) |
+| one hash-set membership test per child | 101 (2) |
+
+Weights of 1, 2 and 3/2 in turn read within 10% of these. Three things follow.
+
+1. All of it is linear: ten times the children costs ten times as much.
+2. Once the constant-factor slice builds the input once per level, the floor is
+   one build, one pick and the step's own pass: about 2 ms at 5,000, at the
+   target rather than under it. Inside `acquire` each build also reads the lifted
+   demand view per child, which this probe's constant demand leaves out; the
+   4.6 ms between the first two rows is not broken down here.
+3. The pick alone is 0.9 ms, mostly 192-bit arithmetic that equal weights do not
+   need (*Before the index*).
+
+`LeaseScaleProbe`'s `pickChild` row builds a fresh allocator on every repetition
+and times five repetitions from the first; #3199's 11.1 ms is that row beside
+50,000 retired edges.
+A fresh allocator sees every child for the first time, so the restart rule (§7.2)
+clamps all of them: the row measures a mass wake, not a pick. No index makes a
+mass wake sublinear, since every clamp is a write. This entry reads the target on
+a warm allocator, and *Open* asks which the ruling meant.
+
+**Before the index: two constant factors in the policy.** Neither changes a pick.
+
+- `compareVirtualWide` of two equal weights is a comparison of the two positions,
+  since `ka == kb`; the two 192-bit `mulDiv`s are not needed.
+- The eligibility bound `⌈V · w · G⌉` depends on the weight alone, so a pick
+  forms it once per distinct weight, not once per candidate.
+
+**The observation the index rests on.** In `LocalHeddle` every candidate of a
+pick asks for the same grant, the call's reservation `r` (§7.4: one length per
+slot). The allocator's quantum and cap are unbounded and each level holds `r`, so
+nothing trims it, and `descend` checks that every grant is exactly `r`. So the
+deadline is `(p + r · G) / (G · w)`.
+
+- Among children of one weight, that orders exactly as `(p, id)` does, whatever
+  `r` is.
+- Eligibility, `p ≤ ⌈V · w · G⌉`, is a threshold on `p` within one weight, so the
+  eligible children of one weight are a prefix of that order.
+
+Hence the winner among the eligible children of weight `w` is the first candidate
+of weight `w`, if that one is eligible, and if it is not, no child of weight `w`
+is. The pick is the least `(deadline, id)` over the eligible heads of the weight
+classes: `K` comparisons for `K` distinct weights, in place of `n`.
+
+Across weights no single order serves, because the deadline's slope in `r` is
+`1 / w`: two children of different weights trade places as `r` changes. That is
+why the classes stay apart (*Settled*).
+
+**The index.** One per parent, kept by the allocator beside its wake memory, over
+the parent's active children:
+
+- For each distinct weight, the classes in order of `(numerator, denominator)`: a
+  balanced search tree of that weight's active children, seated or not, keyed on
+  `(effective position, AttachmentId)`. Each node carries four sums over its
+  subtree: the number of candidates (seated and demanding), the sum of their
+  effective positions as an `Int128`, the number of children the clock counts
+  (last seen asking, and seated), and the load, every child's `|position|`, as
+  an exact wide sum.
+- For the parent: each class's counts in those sets, the children whose service
+  changed since the parent's clock last ran, and the lifted waiting set the index
+  last observed.
+
+From those, each value the step and the pick read is a lookup. `K` is the number
+of distinct weights, `j` the joiners and `c` the children whose service changed:
+
+| read | today | from the index |
+|---|---|---|
+| the front over the demanding set, `Σp / (G · Σw)` | a pass over every child | the roots' candidate sums, and `L` and `S` over the classes: `O(K)` |
+| the joiners' front: that set less the joiners | a pass | the above less each joiner's term: `O(K + j)` |
+| the fallback front: the furthest-ahead child | a pass | each class's last node, compared across classes: `O(K log n)` |
+| the load `Σ|p|`, against the position limit | a pass | the roots' load sums: `O(K)` |
+| the clock step: kept service over the asking weight | a pass | the changed children, over the asking classes' weight: `O(c + K)` |
+| the pick: the least eligible deadline | a pass | each class's first candidate, found by the candidate counts: `O(K log n)` |
+
+**The mean the seat, the clamp and the pick all read.** It is one maintained
+pair, read at three moments of one call. A child's term is in it while the child
+is a candidate, at its effective position. `Σp` is the candidates' summed
+positions. `Σw` is formed from the classes the way `VirtualTime.mean` forms it from
+the children: `L` the least common multiple of the candidate classes'
+denominators, and `S = Σ cₖ · nₖ · L / dₖ`, with `cₖ` the class's candidate count.
+A least common multiple does not depend on order or repeats, so the `VirtualTime`
+it returns is the triple `(Σp, S, L)` the scan builds, and every seat, clamp and
+comparison read off it is the same expression on the same numbers. `S`'s terms
+are all positive, so it leaves `Long` exactly when the scan's fold does.
+
+- **The seat and the clamp** read it before the step lands. A newborn is not a
+  candidate yet, since it has no gauge. Each returner is first moved to where its
+  shift puts it, since `joinFront` counts it there (#3446). The clamped wakers'
+  terms are left out for the length of the read, the exclusion `joinFront` makes.
+- **The landing** moves each joiner. A seat inserts the newborn at its seat, and a
+  clamp moves the waker to its new effective position. Each is one delete and one
+  insert in its class, and each adjusts the sums by its own term.
+- **The pick** reads the pair after the landing, over every candidate, joiners at
+  their landed positions. When the call's eligible set lifts to its waiting set,
+  as it does in every `acquire` with `eligible == waiting`, the pick's candidates
+  are the step's demanding children and its `V` is this front. For a smaller
+  eligible set, see *What stays linear*.
+
+**What moves a child.** Each change is a delete and an insert of the children it
+touches, `O(log n)` each. Nothing else is visited.
+
+| event | children touched |
+|---|---|
+| a grant down an edge: `acquire`, `admit`, `extend`, an overrun at `complete` | the edge it crosses at each level |
+| a refund: `shrink`, `cancel`, the unused part at `complete` | the edges it crosses |
+| a newborn seated | the newborn |
+| a waker clamped, a returner shifted | the waker |
+| a child starts or stops asking | it enters or leaves the candidate counts and sums |
+| a reweight | the old edge leaves and the new one joins, since a reweight is a new edge |
+| a child activated, closed or forgotten | inserted or removed |
+| a reload, a `restore`, an engine over a hand-built ledger | the parent's index is dropped and built again at its next pick |
+
+**Exact and deterministic.** No floating point: every key and sum is the `Int128`
+it is today. The trees are ordered by `(position, id)` and the classes by weight,
+both total orders on values, so no walk depends on hashing. A tree's shape varies
+with history and changes only the cost. Ties in deadline break by id across
+classes as within one. The scan's left fold throws when a partial sum leaves 128
+bits, and a sum kept in another order might not, so the index is read only while
+its load is at most `2¹²⁷ − 1`, where no partial sum in any order can overflow.
+Past that the call takes today's scan. Only a merged or restored state gets
+there, and the position limit refuses its step anyway. Step 3's assertion stays:
+a class scan that finds no eligible head fails the same way.
+
+**Kept in step by identity, not by a list.** The index is a cache, so the danger
+is a stale one. Two rules turn a stale index into a slow pick, never a wrong one.
+
+- The index records the ledger value it was last advanced to, and a pick reads it
+  only when handed **that** value, by identity. Any other ledger takes today's
+  scan. The one way to advance it is a single function that pieces a delta into
+  the ledger and updates the index from the edges the delta names. So the index
+  cannot be told of a change that did not happen, or miss one that did, provided
+  a delta names every edge it writes. A property test pins that proviso: for
+  random deltas, every edge whose summary, record, gauge, base issuance or
+  lifecycle differs once the delta is pieced in is one the delta names.
+- The wake offsets and the observed demand already change through one writer
+  each, `writeWakeOffset` and the step's observation loop, and those writers
+  update the index too.
+
+The type that carries a ledger with its index has a private constructor and that
+one advancing function, so no call site can pair the two by hand. On the twin
+test below, a count of scan fallbacks shows when a code path stops advancing it.
+
+**Persistent, because the allocator is forked on every call.** `LocalHeddle`'s
+`atomically` forks the allocator for each call, and the step works its trial on
+a fork as well. A mutable index copied on each fork costs `O(n)`, the cost being
+removed. So the trees are persistent: an update copies the `O(log n)` nodes on
+its path and shares the rest, and a fork shares the root. Nothing on
+`:kuilt-heddle-core`'s classpath is a persistent sorted collection, and
+kotlinx-collections-immutable offers no sorted map, so the tree is written in the
+module: a weight-balanced or AVL tree with path copying.
+
+**What it costs.**
+
+- **Memory:** one node per active child, an estimated 150 bytes on the JVM, about
+  0.75 MB for a lane of 5,000. Each changed child copies `log₂ n` nodes, about
+  2 KB at 5,000, garbage once the call returns.
+- **Snapshot and restore:** nothing changes. The index is derived: it is not in
+  `AllocatorMemory`, not in snapshot format 1, not on the wire. A restored engine
+  builds each parent's index at that parent's first pick, with one sort of its
+  children, `O(n log n)`.
+- **ABI:** nothing changes. `FairShareAllocator.pickChild` and `schedule` keep
+  their signatures and stay the scan. The indexed path is internal, and only
+  `LocalHeddle` enters it.
+
+**Who else reads the front.**
+
+- **`previewPicks`** plays acquires forward on a scratch engine over a fork of the
+  allocator. With a persistent index the fork is `O(1)` and each previewed pick
+  `O(K log n)`, so previewing `k` picks stops costing `k` scans.
+- **`explain`** reads the front at each level of a leaf's lineage: `O(K)` a level,
+  on the ledger the trial's descent advanced the index to.
+- **`ShareLine`** answers for every competing group, so it stays linear in the
+  tree. It can read each child's position from the index rather than build a
+  `PolicyEdge`, which saves only a constant.
+
+**What stays linear — the honest seam.**
+
+1. **The waiting set is an argument.** `acquire`, `admit`, `extend` and `complete`
+   take the whole waiting set on every call, and the lift reads all of it
+   (#3199's second cost). The index learns who started or stopped asking by
+   comparing the lifted set with the last one it saw: a hash probe per waiting
+   group, about 0.1 ms at 5,000. A pick's arithmetic goes sublinear; the call
+   does not, until the waiting set arrives as changes (*Open*).
+2. **A slot only some children can run.** When `eligible` lifts to less than
+   `waiting`, the pick's mean is over the eligible candidates, a different subset
+   each call. The pick then reads each eligible child's position from the index
+   and does the scan's arithmetic over those alone: linear in the eligible
+   children, never in the rest, and with no ledger reads.
+3. **A mass wake.** An allocator restarted or built fresh clamps every child it
+   first sees asking (the restart rule). That is `n` writes, `O(n log n)` with the
+   index, once.
+4. **Many distinct weights.** The pick compares `K` class heads. With every child
+   at a weight of its own, `K = n` and it is a scan again, at no worse a constant.
+5. **`FairShareAllocator.schedule`,** the replicated node's loop. Its ledger moves
+   through merges that the allocator never sees as deltas, so the identity check
+   fails and it scans. And its grants trim per child, by each child's remaining
+   need, so within a class the deadline order is not the position order. It
+   stays as it is.
+
+The step's per-child writes, `demandingObserved` and `served` for every child on
+every call, are not on this list: with the index the step writes only the
+children whose state changed, which leaves the same maps. The identity rule is
+what makes that safe, and the twin test is what checks it.
+
+**The oracle.**
+
+- **The committed trace.** The constant-factor slice records the picks and
+  `AllocatorMemory` after every call from today's engine over random histories
+  (#3199). The indexed engine reproduces it exactly.
+- **A twin.** The same random histories drive an indexed engine and one held to
+  the scan by an internal switch, as `keepingEverythingForTest` is. After every
+  call the test compares the outcome, `snapshot()`, `explain` for every leaf, and
+  `previewPicks`. The histories mix `acquire` with `eligible == waiting` and with
+  a strict subset, `complete`, `cancel`, `shrink`, `extend`, `admit`, a reweight,
+  a reload and a restore. Waiting sets grow and shrink between calls, and weights
+  come in one class and in several. Seeded draws walk sorted collections only.
+  It runs on JVM, `macosArm64` and wasmJs, since the coverage is the union.
+- **A rebuild check.** After every call the test builds each touched parent's
+  index from nothing and compares every node's sums with the kept ones, so a drift
+  the picks happen not to show still reds.
+- **Positive controls,** committed, each of which reds the twin: an advance that
+  skips one edge its delta names; `writeWakeOffset` not updating the index; a
+  class head taken without its eligibility check; deadlines compared across
+  classes by position alone. The fallback count is asserted zero on the driven
+  histories, so a path that stops advancing the index reds rather than only
+  slowing down.
+
+**When to build it.** Straight after the constant-factor slice, whatever the
+re-measure says (ruled 2026-11-28, #3199). The 2 ms target is the warm `pickChild`
+at 5,000 children on JVM; the probe keeps its fresh-allocator row beside the warm
+one, as the cost of a restart's mass wake, which no index makes sublinear.
+
+#### Settled — don't reopen
+
+- Build the index now, not only if the re-measure misses: ruled 2026-11-28 (#3199).
+- The 2 ms target is the warm `pickChild`, not the fresh-allocator row (#3199).
+- One tree keyed on virtual deadline, with the least eligible time beneath each
+  node, as a kernel's EEVDF keeps it: the deadline here is `ev + r / w` with `r`
+  the call's reservation, so the order between two weights moves with `r`, and
+  the tree would be rebuilt for each reservation (#3199).
+- One tree keyed on virtual time across every weight, each node holding the lower
+  envelope of its subtree's deadline lines, to answer "the least `ev + r / w`
+  with `ev ≤ V`" for any `r`: exact over `Int128` fractions it is a kinetic
+  structure, `O(log² n)` a query and much harder to prove. The weight classes give
+  the same answer in `O(K log n)`, and a lane carries few weights (#3199).
+- A heap per class: it gives the head, but neither the ordered walk nor a delete
+  by id without a second map, and a persistent heap with deletes is no simpler
+  than a balanced tree (#3199).
+- A mutable tree copied on fork: `atomically` and the step's trial fork the
+  allocator on every call, so the copy is the `O(n)` being removed (#3199).
+- `Double` keys with an exact check on near ties: the policy is exact by rule, and
+  a key whose order can be wrong needs the exact comparison on every near tie
+  anyway (#3199).
+- Keeping the index in step through a list, at each call site, of the edges the
+  call changed: a missed site leaves the index stale and the picks wrong, with
+  nothing to show it. The identity check and the one advancing function turn a
+  missed site into a scan (#3199).
+- Persisting the index in snapshot format 1 or in `AllocatorMemory`: it is
+  derived, a restore rebuilds it with one sort per parent, and format 1 is frozen
+  (#3199).
+- Indexing `schedule` too: its ledger moves by merges it does not see, and its
+  grants trim per child, so neither the identity check nor the class order holds
+  there (#3199).
+
+#### Open
+
+- **Whether `LocalHeddle` should take the waiting set as changes,** a standing set
+  the caller adds to and takes from. Without it every call stays linear in the
+  waiting set, at a hash probe a group. With it, an `acquire` could be sublinear
+  end to end. It is a public API addition. Ruled not now; revisit once the index
+  has landed (#3199).
+
 ### 7.4 Request length: the slot's, and what a group's own would take
 
 When a slot frees, the scheduler asks two things of each group that wants it.
