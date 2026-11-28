@@ -199,6 +199,36 @@ care which hub topology is underneath.
   populated map a directly hosted `Mesh` does, with no session- or
   game-layer code aware of which topology sits underneath.
 
+### What a principal promises, and what it does not
+
+A principal tells you who a connection was signed in as. It does not tell you
+that the peer id the connection announced belongs to them. A peer id is not a
+secret, and a hub sends an id's traffic to whichever signed-in connection
+announced it last. So Mallory's connection, signed in as Mallory, can announce
+Ada's id and take it over: the hub's roster then names Mallory for that id, and
+messages for Ada, a room's `Welcome` among them, go to Mallory's connection.
+
+That is a stated limit, not an accident (#3790). A hub trusts its
+authenticator's mapping of a peer id to a link.
+
+- **What the room closes.** `SeamRoom` notes an id's principal when it takes a
+  joiner's Hello. If that principal changes before the room acts, it ends the
+  attempt and sends nothing (#3773).
+- **What it cannot close.** The hub updates its roster when it *delivers* a
+  frame, and the room reads frames later, off a spool. If Mallory takes the id
+  between Ada's Hello arriving and the room reading it, the room notes
+  Mallory's principal beside Ada's Hello. If Mallory then sends again after Ada
+  does, every later check agrees, and the policy sees Ada's proven key beside
+  Mallory's principal.
+- **What will close it.** Peer ids bound to a device key (#3781), so a
+  connection can announce only an id its key proves. And a hub that stamps
+  each delivered frame with the principal of its link (#3808), so a reader
+  gets a frame's own principal rather than a roster read.
+
+Until then, a `Mesh` deployment whose ids name their principal can refuse a
+mismatch with a binding `LinkAdmission`. A `MuxServerLoom` has no such hook:
+its `RoomAuthorizer` never sees a principal.
+
 ## The contract
 
 ```kotlin
