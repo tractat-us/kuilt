@@ -143,6 +143,22 @@ tasks.withType<AbstractTestTask>().configureEach {
     }
 }
 
+// ── The under-ack frequency floor (#2673) is opt-in (#2745) ─────────────────────────────────────
+//
+// `UnderAckFrequencyProbe` makes 1,200 randomized relocation runs to put a floor under how often an
+// under-ack breaks per-edge safety on its strand's prefix: ~49 s of CI across the two native targets
+// for a reachability property. Every build keeps the breach built by hand in
+// `EntitlementLedgerConservationTest` instead. Same mechanism as the scale probe above, for the same
+// reasons, behind its own flag:
+//   ./gradlew :kuilt-heddle-core:jvmTest -Pheddle.underAck.probe=true --tests '*UnderAckFrequencyProbe*'
+val runUnderAckProbe = providers.gradleProperty("heddle.underAck.probe").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runUnderAckProbe) {
+        filter.excludeTestsMatching("*UnderAckFrequencyProbe")
+        filter.excludeTestsMatching("*UnderAckFrequencyProbe.*")
+    }
+}
+
 // ── The reservation-lean ensemble (#3239) is a benchmark, opt-in (#3724) ────────────────────────
 //
 // `ReservationLeanBenchmark` runs about 500 rigs to pin a statistical bound: 26 s on the JVM and
