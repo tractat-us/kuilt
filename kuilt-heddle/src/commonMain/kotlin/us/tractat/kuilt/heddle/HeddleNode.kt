@@ -821,7 +821,7 @@ public class HeddleNode internal constructor(
      * inside a write.
      */
     private fun reservableMayHaveChanged(leaf: GroupId) {
-        lock.withLock { waiters[leaf]?.first() }?.wake()
+        lock.withLock { waiters[leaf]?.firstOrNull() }?.wake()
     }
 
     /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
