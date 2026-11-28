@@ -148,19 +148,25 @@ internal suspend fun HeddleNode.sampleAwaitReserve(leaf: GroupId): String =
     }
 
 /**
- * Wait at most [patience] for holdings at [leaf], and leave nothing earmarked when the wait runs out.
- * A timeout can fire after [HeddleNode.awaitReserve] has returned and before the block does, and
- * `withTimeoutOrNull` then drops the reservation the wait took. So the id is kept outside the block,
- * and handed back when the timeout won.
+ * The untimed [HeddleNode.awaitReserve] inside `withTimeoutOrNull`, for a caller that already has a
+ * timeout around its work. Prefer the timed form. Here a timeout, or a cancel of this caller, can win
+ * after the wait has returned and before the block does, and `withTimeoutOrNull` then drops the
+ * reservation the wait took. So the id is kept outside the block and handed back unless the caller
+ * got it.
  */
 internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience: Duration): ReservationId? {
     var taken: ReservationId? = null
-    val id = withTimeoutOrNull(patience) {
-        (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+    var kept = false
+    try {
+        val id = withTimeoutOrNull(patience) {
+            (awaitReserve(leaf, maximumCost = 10L) as? ReserveOutcome.Reserved)?.id?.also { taken = it }
+        }
+        kept = id != null
+        return id
+    } finally {
+        // The wait took an earmark the caller never got: hand it back, or it stays earmarked for good.
+        if (!kept) taken?.let { cancel(it) }
     }
-    // The timeout won after the wait took an earmark: hand it back, or it stays earmarked for good.
-    if (id == null) taken?.let { cancel(it) }
-    return id
 }
 
 /**
