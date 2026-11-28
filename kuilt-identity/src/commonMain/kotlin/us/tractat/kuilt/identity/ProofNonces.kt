@@ -35,21 +35,24 @@ import kotlin.time.TimeSource
  *
  * **Time runs one way, so no clock step can reopen a spent nonce.** A nonce is good until [ttl] has
  * passed on the instance's monotonic [TimeSource] since it was issued, and its spent random part is
- * kept exactly that long, on the same source. That source never moves back, so acceptance and
- * retention end at one instant however the wall clock is set, and nothing is forgotten while it
- * could still be accepted. At most [capacity] spent nonces are kept; when every one of them is
- * still live, [spend] answers [NonceSpend.Overloaded], failing closed, rather than forget a live
- * one. Expired entries are swept before a full set refuses, so they never cost a refusal.
+ * kept exactly that long, on the same source. That source does not move back, and the instance
+ * reads it through a high-water mark, so no reading it acts on is below one it has already acted
+ * on, even from a source that does step back. So acceptance and retention end at one instant
+ * however either clock is set, and nothing is forgotten while it could still be accepted. At most
+ * [capacity] spent nonces are kept; when every one of them is still live, [spend] answers
+ * [NonceSpend.Overloaded], failing closed, rather than forget a live one. Expired entries are
+ * swept before a full set refuses, so they never cost a refusal.
  *
  * **When the two clocks disagree, a new secret is drawn.** The instance also reads the wall
  * [Clock], and compares how much time each clock says has passed since the secret was drawn. When
  * they differ by more than [ttl], it draws a new secret and starts an empty spent set. That covers
- * a wall clock stepped back or forward, and a machine that slept while its time source, as some
- * platforms' do, stopped counting. Every outstanding nonce is then [NonceCheck.Unknown], which the
- * device recovers from by fetching another, and a [NonceCheck.Fresh] checked before the change is
- * [NonceSpend.Expired] after it. So a nonce is good for [ttl] on the time source and for less than
- * three [ttl]s of wall-clock time, however long the machine sleeps. The new secret is drawn on the
- * next [issue] or [check], since [spend] never suspends; until then [spend] refuses.
+ * a wall clock stepped back or forward, and a machine that slept while its time source stopped
+ * counting, which phones and laptops do on most sleeps. Every outstanding nonce is then
+ * [NonceCheck.Unknown], which the device recovers from by fetching another, and a
+ * [NonceCheck.Fresh] checked before the change is [NonceSpend.Expired] after it. So a nonce is good
+ * for [ttl] on the time source and for less than three [ttl]s of wall-clock time, however long the
+ * machine sleeps. The new secret is drawn on the next [issue] or [check], since [spend] never
+ * suspends; until then [spend] refuses.
  *
  * **One process.** The secret, the spent set and the time `issuedAt` counts on all belong to this
  * instance. That is why a nonce needs no lower bound on its time: no nonce this instance issued is
@@ -75,8 +78,8 @@ public class ProofNonces private constructor(
     private val ttlMillis = ttl.inWholeMilliseconds
     private val lock = reentrantLock()
 
-    /** The instance's own time: what `issuedAt` counts from. */
-    private val origin = timeSource.markNow()
+    /** The instance's own time: what `issuedAt` counts from, and never less than it has read before. */
+    private val source = HighWaterMark(timeSource)
 
     /** The current secret and the nonces spent under it. Replaced whole when the clocks disagree. */
     private var epoch = Epoch(firstKey, clock.now(), Duration.ZERO)
@@ -88,7 +91,7 @@ public class ProofNonces private constructor(
      */
     public suspend fun issue(): ByteArray {
         val epoch = currentEpoch()
-        val issuedAt = origin.elapsedNow().inWholeMilliseconds
+        val issuedAt = source.now().inWholeMilliseconds
         val body = byteArrayOf(FORMAT) + StatementCodec.time(issuedAt) + random.nextBytes(RANDOM_SIZE)
         return body + epoch.mac(body)
     }
@@ -107,7 +110,7 @@ public class ProofNonces private constructor(
         val body = nonce.copyOfRange(0, BODY_SIZE)
         if (!constantTimeEquals(epoch.mac(body), nonce.copyOfRange(BODY_SIZE, NONCE_SIZE))) return NonceCheck.Unknown
         val issuedAt = checkNotNull(StatementCodec.timeOrNull(body.copyOfRange(1, 1 + StatementCodec.TIME_SIZE)))
-        if (!isLive(issuedAt, origin.elapsedNow().inWholeMilliseconds)) return NonceCheck.Expired
+        if (!isLive(issuedAt, source.now().inWholeMilliseconds)) return NonceCheck.Expired
         return NonceCheck.Fresh(this, epoch, issuedAt, RandomPart.of(body, 1 + StatementCodec.TIME_SIZE))
     }
 
@@ -126,7 +129,7 @@ public class ProofNonces private constructor(
         require(fresh.owner === this) { "this nonce was checked by another ProofNonces instance" }
         val expiry = fresh.issuedAt + ttlMillis
         return lock.withLock {
-            val elapsed = origin.elapsedNow()
+            val elapsed = source.now()
             val at = elapsed.inWholeMilliseconds
             val current = epoch
             when {
@@ -149,10 +152,10 @@ public class ProofNonces private constructor(
      * with that epoch and uses it.
      */
     private suspend fun currentEpoch(): Epoch {
-        lock.withLock { epoch.takeIf { it.clocksAgree(origin.elapsedNow()) } }?.let { return it }
+        lock.withLock { epoch.takeIf { it.clocksAgree(source.now()) } }?.let { return it }
         val key = drawKey(random)
         return lock.withLock {
-            val elapsed = origin.elapsedNow()
+            val elapsed = source.now()
             if (!epoch.clocksAgree(elapsed)) epoch = Epoch(key, clock.now(), elapsed)
             epoch
         }
@@ -174,6 +177,26 @@ public class ProofNonces private constructor(
     private fun isLive(issuedAt: Long, at: Long): Boolean = at < issuedAt + ttlMillis
 
     override fun toString(): String = "ProofNonces(ttl=$ttl, capacity=$capacity)"
+
+    /**
+     * The time since this was made, on [timeSource], read so that it never answers less than it
+     * has answered before: a reading below the highest one so far answers that highest one. It is
+     * the only way the instance reads its time source, so every reading the instance acts on is
+     * at least every reading before it.
+     *
+     * On a source that is monotonic, as [TimeSource.Monotonic] is, each reading is at least the
+     * last, so the mark is that reading and holds nothing still. A source set back answers the
+     * mark until it passes the mark again. When that step is longer than [ttl], the wall clock
+     * runs ahead of the held reading by more than [ttl], and a new secret is drawn. Guarded by its
+     * own lock, which takes no other.
+     */
+    private class HighWaterMark(timeSource: TimeSource) {
+        private val origin = timeSource.markNow()
+        private val lock = reentrantLock()
+        private var mark = Duration.ZERO
+
+        fun now(): Duration = lock.withLock { maxOf(mark, origin.elapsedNow()).also { mark = it } }
+    }
 
     /**
      * One secret, the nonces spent under it, and what each clock read when it was drawn: the wall
