@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -23,6 +24,7 @@ import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -233,8 +235,12 @@ public class HeddleNode internal constructor(
      */
     private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
 
-    /** Whether the node's scope has completed, so [awaitReserve] answers `NodeClosed`. Under [lock]. */
-    private var closed = false
+    /**
+     * Whether this thread is inside one of the node's writes ([write]), which hold [lock] throughout.
+     * A waiter's try finds it set only when it runs on that writer's own stack, which a dispatcher that
+     * dispatches a `yield` never allows ([take]). Under [lock].
+     */
+    private var writing = false
 
     /** The node's scope's job, or `null` for a scope that has none and so can never be cancelled. */
     private val scopeJob: Job? = scope.coroutineContext[Job]
@@ -349,7 +355,7 @@ public class HeddleNode internal constructor(
      *
      * @sample us.tractat.kuilt.heddle.sampleReconcileOwn
      */
-    public fun reconcileOwn(child: GroupId): ReconcileOwnOutcome = lock.withLock {
+    public fun reconcileOwn(child: GroupId): ReconcileOwnOutcome = write {
         // Flush first: a buffered charge waiting for a live edge may still cross an edge of this
         // strand that is not yet marked, and the finals read below must include it.
         flushBufferedCharges()
@@ -415,7 +421,7 @@ public class HeddleNode internal constructor(
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
      */
     internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
-        lock.withLock {
+        write {
             ledgerQuilter.mutate { patch }
             // An Activate published here may be exactly the live inbound generation a buffered
             // charge was waiting for (§6.2 step 2.1), so retry them while the lock is already held.
@@ -443,7 +449,7 @@ public class HeddleNode internal constructor(
     internal fun asBarrierSink(): ControlBarrierSink = ControlBarrierSink { edge -> quiesceLocally(edge) }
 
     /** [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. */
-    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLock {
+    private fun quiesceLocally(edge: AttachmentId): SlotFinals = write {
         quiescedEdges += edge
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
@@ -528,7 +534,7 @@ public class HeddleNode internal constructor(
      * `warn`, naming its active edges and their weights, so a caller that discards the outcome
      * still sees it. It logs again only after some call there answers anything else.
      */
-    public fun schedule(parent: GroupId): ScheduleOutcome = lock.withLock {
+    public fun schedule(parent: GroupId): ScheduleOutcome = write {
         val outcome = allocator.schedule(parent, ledgerCell, earmarked = earmarks[parent] ?: 0L, demand = ::liveDemand)
             .toScheduleOutcome()
         if (outcome !is ScheduleOutcome.WeightBudget) {
@@ -1035,7 +1041,22 @@ public class HeddleNode internal constructor(
      * there, once.
      */
     private fun applyIfPresent(op: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-        lock.withLock { ledgerQuilter.mutateOrSkip(op) }
+        write { ledgerQuilter.mutateOrSkip(op) }
+
+    /**
+     * Run [block], one of the node's writes, under [lock] with [writing] set. A write to the ledger can
+     * resume the ledger's collectors inline, on this stack, so a waiter's try checks [writing] to
+     * refuse a dispatcher that would let it reserve here ([take]).
+     */
+    private inline fun <R> write(block: () -> R): R = lock.withLock {
+        val outer = writing
+        writing = true
+        try {
+            block()
+        } finally {
+            writing = outer
+        }
+    }
 
     /**
      * The replica roster for the §8.2 bound: every peer visible on the seam, plus self, plus
