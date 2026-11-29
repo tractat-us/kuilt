@@ -59,13 +59,14 @@ class KtorDeviceProofTest {
         testApplication {
             val server = Server.create()
             val device = server.deviceHoldingAPass()
+            val key = device.deviceKey().id
             val newcomers = mutableListOf<DidKey>()
             val source = KtorConnectionSource(
                 application,
                 HUB_PATH,
                 principalExtractor = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, server.wall),
             )
-            routing { deviceProofNonce(server.gate) }
+            application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val hub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L))
             val scope = CoroutineScope(currentCoroutineContext() + Job())
@@ -77,7 +78,7 @@ class KtorDeviceProofTest {
                 loom.weave(Rendezvous.Existing(advertisement(HUB_URL)))
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { CLIENT_ID in it } }
                 assertAll(
-                    { assertEquals(Principal(device.deviceKey().id.value), roster[CLIENT_ID], "the proven key is the link's principal") },
+                    { assertEquals(Principal(key.value), roster[CLIENT_ID], "the proven key is the link's principal") },
                     { assertEquals(emptyList<DidKey>(), newcomers, "a device with a valid pass is not asked about as a newcomer") },
                 )
             } finally {
@@ -95,13 +96,14 @@ class KtorDeviceProofTest {
         testApplication {
             val server = Server.create()
             val device = server.deviceHoldingAPass()
+            val key = device.deviceKey().id
             val presented = mutableListOf<String?>()
             val extractor = KtorDeviceProof.principal(server.gate, { false }, server.wall)
             val source = KtorConnectionSource(application, HUB_PATH) { call ->
                 presented += call.request.queryParameters[PROOF_QUERY_PARAM]
                 extractor(call)
             }
-            routing { deviceProofNonce(server.gate) }
+            application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val scope = CoroutineScope(currentCoroutineContext() + Job())
             val once = dialerFor(device, server, client).dialContext(HUB_URL)
@@ -113,7 +115,7 @@ class KtorDeviceProofTest {
                 assertAll(
                     { assertEquals(2, presented.size, "rig: both dials reached the extractor") },
                     { assertEquals(presented[0], presented[1], "rig: the second dial presented the first's proof") },
-                    { assertEquals(Principal(device.deviceKey().id.value), first, "the first dial is proven") },
+                    { assertEquals(Principal(key.value), first, "the first dial is proven") },
                     { assertNull(second, "the replayed dial gets no principal") },
                 )
             } finally {
@@ -130,7 +132,7 @@ class KtorDeviceProofTest {
     fun anHttpCallAnswersEachStatusInTheTable() =
         testApplication {
             val server = Server.create(capacity = 2)
-            val stranger = Server.create() // another server: its nonces are unknown here
+            val stranger = Server.create() // another server, whose nonces are unknown here
             routing {
                 deviceProofNonce(server.gate)
                 get(BOARD_PATH) {
@@ -144,6 +146,7 @@ class KtorDeviceProofTest {
             val device = DeviceKey.generate()
             val pass = server.passFor(device.id)
             val nonceResponse = client.get(KtorDeviceProof.NONCE_PATH)
+            val nonceBody = nonceResponse.bodyAsText()
             suspend fun proof(audience: String = AUDIENCE, resource: String = BOARD_PATH, nonce: ByteArray? = null) =
                 DeviceProof.sign(device, audience, resource, nonce ?: server.fetchNonce(client)).wire
             suspend fun get(proof: ByteArray?, pass: String? = null, rawProof: String? = null): Pair<HttpStatusCode, String> {
@@ -165,12 +168,12 @@ class KtorDeviceProofTest {
                 "the held proof, after the malformed pass" to get(held, pass = passWire),
                 "wrong audience" to get(proof(audience = "https://elsewhere.example")),
                 "wrong resource" to get(proof(resource = "/another")),
-                "another server's nonce" to get(proof(nonce = stranger.fetchNonce(client))),
+                "another server's nonce" to get(proof(nonce = stranger.gate.issueNonce())),
                 "bad signature" to get(proof().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }),
             )
             val replayed = proof()
             val replayRows = listOf(
-                "first presentation" to get(replayed),
+                "first presentation, with no pass" to get(replayed),
                 "replayed" to get(replayed),
             )
             val stale = proof() // fetched now, presented once a ttl has passed
@@ -189,7 +192,7 @@ class KtorDeviceProofTest {
                 HttpStatusCode.Unauthorized to "WrongAudience",
                 HttpStatusCode.Unauthorized to "UnknownNonce",
                 HttpStatusCode.Unauthorized to "BadSignature",
-                HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=Valid)",
+                HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=null)",
                 HttpStatusCode.Unauthorized to "Replayed",
                 HttpStatusCode.ServiceUnavailable to "Overloaded",
                 HttpStatusCode.Unauthorized to "ExpiredNonce",
@@ -201,7 +204,7 @@ class KtorDeviceProofTest {
                 {
                     assertEquals(
                         ProofNonces.NONCE_SIZE,
-                        WIRE_BASE64.decode(nonceResponse.bodyAsText()).size,
+                        WIRE_BASE64.decode(nonceBody).size,
                         "the nonce is served as base64url",
                     )
                 },
@@ -233,7 +236,7 @@ class KtorDeviceProofTest {
                 ADMIT_PATH,
                 principalExtractor = KtorDeviceProof.principal(server.gate, { asked += ADMIT_PATH to it; true }, server.wall),
             )
-            routing { deviceProofNonce(server.gate) }
+            application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val scope = CoroutineScope(currentCoroutineContext() + Job())
             val dialer = dialerFor(device, server, client)
