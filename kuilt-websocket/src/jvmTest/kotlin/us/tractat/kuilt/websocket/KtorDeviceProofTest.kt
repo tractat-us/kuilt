@@ -1,0 +1,334 @@
+package us.tractat.kuilt.websocket
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLParameter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.PrincipalAttested
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.DeviceProof
+import us.tractat.kuilt.identity.DeviceProofGate
+import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.ProofNonces
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
+import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
+import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.time.TestTimeSource
+
+/**
+ * The Ktor glue for a device proof (#3780), on `testApplication`: the nonce route,
+ * [deviceProof] on a plain request, and [KtorDeviceProof.principal] on a hub upgrade, each over a
+ * real [DeviceProofGate] and a real [DeviceProofDialer].
+ */
+class KtorDeviceProofTest {
+
+    @Test
+    fun aGoodUpgradePutsTheProvenKeyOnTheHubRoster() =
+        testApplication {
+            val server = Server.create()
+            val device = server.deviceHoldingAPass()
+            val newcomers = mutableListOf<DidKey>()
+            val source = KtorConnectionSource(
+                application,
+                HUB_PATH,
+                principalExtractor = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, server.wall),
+            )
+            routing { deviceProofNonce(server.gate) }
+            val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
+            val hub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L))
+            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            scope.launch { hub.addLink(source.accept()) }
+            val dialer = dialerFor(device, server, client)
+            val loom = spoke(dispatcher) { dialer.dialContext(HUB_URL) }
+
+            try {
+                loom.weave(Rendezvous.Existing(advertisement(HUB_URL)))
+                val roster = withTimeout(5_000) { hub.attestedPrincipals.first { CLIENT_ID in it } }
+                assertAll(
+                    { assertEquals(Principal(device.deviceKey().id.value), roster[CLIENT_ID], "the proven key is the link's principal") },
+                    { assertEquals(emptyList<DidKey>(), newcomers, "a device with a valid pass is not asked about as a newcomer") },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /**
+     * The weft answers one dial context, fetched once, so the second dial replays the first's query.
+     * The rig: both upgrades really carried a proof, the same one, and the first was proven — so the
+     * second's `null` is the replay refused, not a proof that never arrived.
+     */
+    @Test
+    fun theSameUrlDialledTwiceGetsNoPrincipalTheSecondTime() =
+        testApplication {
+            val server = Server.create()
+            val device = server.deviceHoldingAPass()
+            val presented = mutableListOf<String?>()
+            val extractor = KtorDeviceProof.principal(server.gate, { false }, server.wall)
+            val source = KtorConnectionSource(application, HUB_PATH) { call ->
+                presented += call.request.queryParameters[PROOF_QUERY_PARAM]
+                extractor(call)
+            }
+            routing { deviceProofNonce(server.gate) }
+            val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
+            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val once = dialerFor(device, server, client).dialContext(HUB_URL)
+            val loom = spoke(dispatcher) { once }
+
+            try {
+                val first = acceptOne(scope, source, loom, HUB_URL)
+                val second = acceptOne(scope, source, loom, HUB_URL)
+                assertAll(
+                    { assertEquals(2, presented.size, "rig: both dials reached the extractor") },
+                    { assertEquals(presented[0], presented[1], "rig: the second dial presented the first's proof") },
+                    { assertEquals(Principal(device.deviceKey().id.value), first, "the first dial is proven") },
+                    { assertNull(second, "the replayed dial gets no principal") },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /**
+     * Every row of the status table, on a plain `GET`. The route answers the refusal's
+     * [refusalStatus] with the verdict as its body, so each row asserts the verdict it reached as well
+     * as the status: a 401 row that reached the wrong 401 verdict fails.
+     */
+    @Test
+    fun anHttpCallAnswersEachStatusInTheTable() =
+        testApplication {
+            val server = Server.create(capacity = 2)
+            val stranger = Server.create() // another server: its nonces are unknown here
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    val verdict = call.deviceProof(server.gate, server.wall)
+                    when (val status = verdict?.refusalStatus) {
+                        null -> call.respondText(verdict?.toString() ?: "no proof", status = HttpStatusCode.OK)
+                        else -> call.respondText(verdict.toString(), status = status)
+                    }
+                }
+            }
+            val device = DeviceKey.generate()
+            val pass = server.passFor(device.id)
+            val nonceResponse = client.get(KtorDeviceProof.NONCE_PATH)
+            suspend fun proof(audience: String = AUDIENCE, resource: String = BOARD_PATH, nonce: ByteArray? = null) =
+                DeviceProof.sign(device, audience, resource, nonce ?: server.fetchNonce(client)).wire
+            suspend fun get(proof: ByteArray?, pass: String? = null, rawProof: String? = null): Pair<HttpStatusCode, String> {
+                val query = listOfNotNull(
+                    (rawProof ?: proof?.let(WIRE_BASE64::encode))?.let { "$PROOF_QUERY_PARAM=${it.encodeURLParameter()}" },
+                    pass?.let { "$PASS_QUERY_PARAM=${it.encodeURLParameter()}" },
+                ).joinToString("&")
+                val response = client.get("$BOARD_PATH?$query")
+                return response.status to response.bodyAsText()
+            }
+            val passWire = WIRE_BASE64.encode(pass.wire)
+
+            val held = proof() // presented with a malformed pass first, so its nonce must survive that
+            val rows = listOf(
+                "no proof" to get(null),
+                "undecodable proof" to get(null, rawProof = "AAAA"),
+                "proof not base64url" to get(null, rawProof = "*!*"),
+                "malformed pass" to get(held, pass = "AAAA"),
+                "the held proof, after the malformed pass" to get(held, pass = passWire),
+                "wrong audience" to get(proof(audience = "https://elsewhere.example")),
+                "wrong resource" to get(proof(resource = "/another")),
+                "another server's nonce" to get(proof(nonce = stranger.fetchNonce(client))),
+                "bad signature" to get(proof().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }),
+            )
+            val replayed = proof()
+            val replayRows = listOf(
+                "first presentation" to get(replayed),
+                "replayed" to get(replayed),
+            )
+            val stale = proof() // fetched now, presented once a ttl has passed
+            // capacity 2: `held` and `replayed` are spent and still live, so a third spend is refused.
+            val overloaded = "full spent set" to get(proof())
+            server.time += ProofNonces.DEFAULT_TTL
+            val expired = "expired nonce" to get(stale)
+
+            val expected = listOf(
+                HttpStatusCode.OK to "no proof",
+                HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=Valid)",
+                HttpStatusCode.Unauthorized to "WrongAudience",
+                HttpStatusCode.Unauthorized to "WrongAudience",
+                HttpStatusCode.Unauthorized to "UnknownNonce",
+                HttpStatusCode.Unauthorized to "BadSignature",
+                HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=Valid)",
+                HttpStatusCode.Unauthorized to "Replayed",
+                HttpStatusCode.ServiceUnavailable to "Overloaded",
+                HttpStatusCode.Unauthorized to "ExpiredNonce",
+            )
+            val actual = rows + replayRows + overloaded + expired
+            assertAll(
+                { assertEquals(HttpStatusCode.OK, nonceResponse.status, "the nonce route answers") },
+                { assertEquals("no-store", nonceResponse.headers[HttpHeaders.CacheControl], "a nonce is never cached") },
+                {
+                    assertEquals(
+                        ProofNonces.NONCE_SIZE,
+                        WIRE_BASE64.decode(nonceResponse.bodyAsText()).size,
+                        "the nonce is served as base64url",
+                    )
+                },
+                *actual.zip(expected).map { (row, want) ->
+                    { assertEquals(want, row.second, row.first) }
+                }.toTypedArray(),
+            )
+        }
+
+    /**
+     * A revoked device still proves its key, and is a newcomer. The control arm dials before the
+     * revocation and is proven without [KtorDeviceProof.principal]'s `newcomer` being asked; after
+     * it, the same device is asked about, and gets a principal only where the predicate admits it.
+     */
+    @Test
+    fun aRevokedKeysDialGetsNoPrincipalUnlessNewcomerAdmitsIt() =
+        testApplication {
+            val server = Server.create()
+            val device = server.deviceHoldingAPass()
+            val key = device.deviceKey().id
+            val asked = mutableListOf<Pair<String, DidKey>>()
+            val refusing = KtorConnectionSource(
+                application,
+                REFUSE_PATH,
+                principalExtractor = KtorDeviceProof.principal(server.gate, { asked += REFUSE_PATH to it; false }, server.wall),
+            )
+            val admitting = KtorConnectionSource(
+                application,
+                ADMIT_PATH,
+                principalExtractor = KtorDeviceProof.principal(server.gate, { asked += ADMIT_PATH to it; true }, server.wall),
+            )
+            routing { deviceProofNonce(server.gate) }
+            val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
+            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val dialer = dialerFor(device, server, client)
+            var target = ""
+            val loom = spoke(dispatcher) { dialer.dialContext(target) }
+            suspend fun dial(source: KtorConnectionSource, url: String): Principal? {
+                target = url
+                return acceptOne(scope, source, loom, url)
+            }
+
+            try {
+                val beforeRevocation = dial(refusing, REFUSE_URL)
+                val askedBefore = asked.toList()
+                server.revocations.revoke(key, notBefore = NOW + 1)
+                val refused = dial(refusing, REFUSE_URL)
+                val admitted = dial(admitting, ADMIT_URL)
+                assertAll(
+                    { assertEquals(Principal(key.value), beforeRevocation, "control: the unrevoked pass is proven") },
+                    { assertEquals(emptyList<Pair<String, DidKey>>(), askedBefore, "control: a valid pass is not a newcomer") },
+                    { assertNull(refused, "a revoked key the predicate refuses gets no principal") },
+                    { assertEquals(Principal(key.value), admitted, "a revoked key the predicate admits gets its principal") },
+                    { assertEquals(listOf(REFUSE_PATH to key, ADMIT_PATH to key), asked, "rig: each revoked dial asked about its key") },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /** A server's gate over its own key store, revocations and nonces, on a test time source and a wall clock moved with it. */
+    private class Server(
+        val store: InMemoryDeviceKeyStore,
+        val revocations: RevocationList,
+        val time: TestTimeSource,
+        val wall: Clock,
+        val gate: DeviceProofGate,
+    ) {
+        suspend fun passFor(device: DidKey): Grant =
+            Grant.issue(store.deviceKey(), device, GrantScope.AnyRoomOfIssuer, issuedAt = NOW, notAfter = Grant.NO_EXPIRY)
+
+        /** A device key store holding this server's pass. */
+        suspend fun deviceHoldingAPass(): InMemoryDeviceKeyStore =
+            InMemoryDeviceKeyStore().also { it.keepGrant(passFor(it.deviceKey().id)) }
+
+        suspend fun fetchNonce(client: HttpClient): ByteArray = WIRE_BASE64.decode(client.get(KtorDeviceProof.NONCE_PATH).bodyAsText())
+
+        companion object {
+            suspend fun create(capacity: Int = ProofNonces.DEFAULT_CAPACITY): Server {
+                val time = TestTimeSource()
+                val start = time.markNow()
+                val wall = object : Clock {
+                    override fun now(): Instant = Instant.fromEpochMilliseconds(NOW) + start.elapsedNow()
+                }
+                val store = InMemoryDeviceKeyStore()
+                val revocations = RevocationList.inMemory()
+                val nonces = ProofNonces.create(capacity = capacity, timeSource = time, clock = wall)
+                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, setOf(AUDIENCE), nonces, ROOM))
+            }
+        }
+    }
+
+    private suspend fun dialerFor(device: InMemoryDeviceKeyStore, server: Server, http: HttpClient) =
+        DeviceProofDialer(device, server.store.deviceKey().id, ROOM) { server.fetchNonce(http) }
+
+    private fun ApplicationTestBuilder.spoke(dispatcher: CoroutineDispatcher, weft: suspend () -> WebSocketDialContext) =
+        KtorMeshClientLoom(
+            httpClient = createClient { install(ClientWebSockets) },
+            dispatcher = dispatcher,
+            selfPeerId = CLIENT_ID,
+            random = Random(42L),
+            weft = weft,
+        )
+
+    /**
+     * Dials [url] in the background, where no hub answers its `MeshHello`, and answers the principal
+     * the accepted link carries: the extractor has run by the time [KtorConnectionSource.accept] returns.
+     */
+    private suspend fun acceptOne(scope: CoroutineScope, source: KtorConnectionSource, loom: KtorMeshClientLoom, url: String): Principal? {
+        scope.launch { loom.weave(Rendezvous.Existing(advertisement(url))) }
+        return (withTimeout(5_000) { source.accept() } as? PrincipalAttested)?.principal
+    }
+
+    private fun advertisement(url: String) = WebSocketAdvertisement(url = url, serverPeerId = HUB_ID, sessionName = "client")
+
+    private companion object {
+        const val NOW = 1_700_000_000_000L
+        const val ROOM = "board-1"
+        const val AUDIENCE = "http://localhost"
+        const val HUB_PATH = "/hub"
+        const val HUB_URL = "ws://localhost$HUB_PATH"
+        const val BOARD_PATH = "/board"
+        const val REFUSE_PATH = "/refuse"
+        const val REFUSE_URL = "ws://localhost$REFUSE_PATH"
+        const val ADMIT_PATH = "/admit"
+        const val ADMIT_URL = "ws://localhost$ADMIT_PATH"
+        val HUB_ID = PeerId("hub")
+        val CLIENT_ID = PeerId("client")
+    }
+}

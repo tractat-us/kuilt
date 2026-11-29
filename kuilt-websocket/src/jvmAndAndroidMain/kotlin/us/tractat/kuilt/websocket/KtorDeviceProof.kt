@@ -28,8 +28,6 @@ import kotlin.time.Clock
  * A server mounts the nonce route with [deviceProofNonce], checks a request with
  * [ApplicationCall.deviceProof], and attests a hub link with [principal], all over one
  * [DeviceProofGate]. One gate means the route serves the very nonces the check accepts.
- *
- * @sample us.tractat.kuilt.websocket.sampleKtorDeviceProof
  */
 public object KtorDeviceProof {
     /**
