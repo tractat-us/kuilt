@@ -618,6 +618,9 @@ public class Quilter<S : Quilted<S>>(
     /** Exposed internally so tests can observe which peers hold a whole-state send slot. */
     internal val fullStateSlotsForTest: Set<PeerId> get() = lock.withLock { fullStateSlots.keys.toSet() }
 
+    /** Asks for [peer] to be sent the whole state, as a digest mismatch or a request from it would. */
+    internal fun requestFullStateSendForTest(peer: PeerId): Unit = lock.withLock { requestFullStateSend(peer) }
+
     // ownJob, scope, and closed are inherited from ScopedCloseable.
 
     /**

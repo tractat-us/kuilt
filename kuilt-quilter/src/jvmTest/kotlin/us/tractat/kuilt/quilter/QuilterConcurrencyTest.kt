@@ -11,9 +11,12 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread concurrency stress harness — needs Dispatchers.Default/IO for genuine parallelism probes
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -37,6 +40,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fakeSeamPair
 import java.lang.management.ManagementFactory
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -618,6 +622,105 @@ class QuilterConcurrencyTest {
                 )
             },
             { assertEquals("refused", probe.outcome, "the writer should meet the closed replica") },
+        )
+    }
+
+    /**
+     * A whole-state send asked for just as the previous one finishes is never lost (#3700).
+     *
+     * The sender of a peer's send slot decides to stop and frees the slot. When those were two
+     * locked sections, a request landing between them found the slot still there, marked it dirty
+     * and returned, and the sender then freed the slot without reading the mark, so the send asked
+     * for was never made. Nothing runs between the two sections, so nothing can be hooked there and
+     * the race cannot be forced: this probes it with real threads. The slot's sender runs on its
+     * own thread, and the test thread asks again the moment the first send returns, after a spin
+     * that sweeps over 64 lengths so that, across rounds, the second request lands at every point of
+     * the sender's exit.
+     *
+     * Each round ends in one of three ways. The second request lands while the slot is busy and the
+     * same sender ships again; or after the slot is freed and a fresh sender ships it; or, the
+     * defect, in between, and nothing ships it. The rig asserts it reached both of the first two,
+     * since the window lies on the boundary between them.
+     */
+    @Test
+    fun aWholeStateAskedForAsTheLastSendFinishesIsStillSent() {
+        val rounds = 20_000
+        val spinWidths = 64
+        val target = PeerId("other")
+        val bound = 5.seconds
+        val sends = AtomicInteger()
+        val senders = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val firstSendReturning = java.util.concurrent.atomic.AtomicBoolean(false)
+        var sameSender = 0
+        var freshSender = 0
+        var lostAt = -1
+        var roundsRun = 0
+
+        val (fake, _) = fakeSeamPair(PeerId("self"), target)
+        val seam = object : Seam by fake {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                if (peer != target) return
+                currentCoroutineContext()[Job]?.let(senders::add)
+                sends.incrementAndGet()
+                if (armed.compareAndSet(true, false)) firstSendReturning.set(true)
+            }
+        }
+
+        fun awaitUntil(what: String, condition: () -> Boolean) {
+            val deadline = TimeSource.Monotonic.markNow() + bound
+            while (!condition()) {
+                check(deadline.hasNotPassedNow()) { "wedged waiting for $what" }
+                Thread.onSpinWait()
+            }
+        }
+
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { senderThread ->
+            val scope = CoroutineScope(senderThread + SupervisorJob())
+            try {
+                val rep = Quilter(
+                    replica = ReplicaId(seam.selfId.value),
+                    seam = seam,
+                    initial = PNCounter.ZERO,
+                    messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+                    scope = scope,
+                )
+                awaitUntil("first contact to finish") { rep.fullStateSlotsForTest.isEmpty() }
+
+                for (round in 0 until rounds) {
+                    sends.set(0)
+                    senders.clear()
+                    firstSendReturning.set(false)
+                    armed.set(true)
+                    rep.requestFullStateSendForTest(target)
+                    awaitUntil("round $round's first send") { firstSendReturning.get() }
+                    repeat(round % spinWidths) { Thread.onSpinWait() }
+                    rep.requestFullStateSendForTest(target)
+                    awaitUntil("round $round's slot to free") { rep.fullStateSlotsForTest.isEmpty() }
+                    roundsRun++
+                    when {
+                        sends.get() < 2 -> {
+                            lostAt = round
+                            break
+                        }
+                        senders.size == 1 -> sameSender++
+                        else -> freshSender++
+                    }
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        println(
+            "aWholeStateAskedForAsTheLastSendFinishesIsStillSent: rounds=$roundsRun sameSender=$sameSender " +
+                "freshSender=$freshSender lostAt=$lostAt",
+        )
+        assertEquals(-1, lostAt, "a whole state asked for as the last send finished was never sent, in round $lostAt")
+        assertAll(
+            { assertEquals(rounds, roundsRun, "every round should have run") },
+            { assertTrue(sameSender > 0, "rig: no second request landed while the first send was still busy") },
+            { assertTrue(freshSender > 0, "rig: no second request landed after the first send had freed its slot") },
         )
     }
 
