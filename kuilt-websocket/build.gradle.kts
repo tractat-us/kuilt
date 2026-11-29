@@ -162,6 +162,9 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(project(":kuilt-conformance"))
+            // `KeyedHostedOverlayTest` runs a keyed hub as a consumer composes one, through
+            // `hostedOverlay` (#3781). Test-only: `:kuilt-gossip` does not depend on this module.
+            implementation(project(":kuilt-gossip"))
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.serverTestHost)
