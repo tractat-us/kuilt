@@ -99,10 +99,13 @@ import kotlin.time.Instant
  *   reuse cannot touch it (#3057). A mint's key carries none, because its ledger id derives from the
  *   key and must be the same in two identical runs; so a reused value regenerates mint keys. A mint
  *   that draws one is refused with a [ControlConflict.Refused] naming the key, and logged as an
- *   error, when its key is already applied or is first applied by a different act. What reuse still
- *   costs: a mint *identical* to the earlier run's, issued at the same sequence number before this
- *   peer has replayed that run's entry, is resolved by that entry and mints once — too little supply,
- *   never too much. It is a required injected dependency precisely because the node cannot
+ *   error, when its key is already applied, or is first applied by a different act or by an entry
+ *   [raft] proves this run did not propose ([RaftNode.mayHaveProposed]). That last one catches a mint
+ *   *identical* to the earlier run's, issued at the same sequence number before replay, because a
+ *   new process draws a new `ClientIdentity.Auto` client id (#3731). What reuse still costs, under a
+ *   `ClientIdentity.Durable` id or a [raft] that keeps the default: that identical mint is answered
+ *   with the earlier run's outcome and mints once — too little supply, never too much. It is a
+ *   required injected dependency precisely because the node cannot
  *   self-generate restart-uniqueness without durable storage or true entropy — never pass a value
  *   derived from a test-seedable `Random`.
  * @param epoch the **numeric** sibling of [incarnation]: same required per-boot discipline, but it must

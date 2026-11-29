@@ -2967,10 +2967,15 @@ earlier run's entry, and a reused `incarnation` cannot make it vanish. A mint ke
 ledger, which must come out the same from two identical runs. So under a reused
 value a mint can draw an earlier run's key. When its key is already applied, or the
 entry that first applies it carries a different command, the mint is refused with a
-`ControlConflict.Refused` naming the key, and logged as an error. The one case
-neither sees is an *identical* mint, issued at the same sequence number before replay
-reaches the earlier entry: that entry resolves it, and it mints once. That errs
-toward too little supply, never too much.
+`ControlConflict.Refused` naming the key, and logged as an error. An *identical*
+mint, issued at the same sequence number before replay reaches the earlier entry, is
+refused the same way when Raft can prove that entry is not this run's
+(`RaftNode.mayHaveProposed`, #3731): a new process draws a new
+`ClientIdentity.Auto` client id, so the earlier entry carries an id this run never
+held. Under a `ClientIdentity.Durable` id the runs share one id, and a Raft node
+that keeps the default `mayHaveProposed` (a test fake, say) rules nothing out; either
+way that check cannot see the reuse, so the identical mint is resolved by the earlier entry and
+mints once. That errs toward too little supply, never too much.
 
 **The control log is read in full or not at all** (#1738). The log is the truth
 about supply, topology and the roster, so a peer that cannot read one of its entries

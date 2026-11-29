@@ -22,6 +22,7 @@ public final class us/tractat/kuilt/raft/test/FakeRaftNode : us/tractat/kuilt/ra
 	public final fun getSelfId-Kplb3d8 ()Ljava/lang/String;
 	public fun getSnapshots ()Lkotlinx/coroutines/flow/MutableStateFlow;
 	public fun getTrace ()Lkotlinx/coroutines/flow/Flow;
+	public fun mayHaveProposed (Lus/tractat/kuilt/raft/LogEntry;)Z
 	public fun propose ([BJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun propose ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun pushCommitted (Lus/tractat/kuilt/raft/LogEntry;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

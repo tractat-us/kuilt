@@ -383,10 +383,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  *
  * Reuse is caught where it can be seen, and refused with a [ControlConflict.Refused] naming the key,
  * logged as an error: a mint whose freshly drawn key is already in [applied], and a waiting mint
- * whose key is first applied by an entry carrying a different command. What it still costs is the
- * one case neither sees: a mint *identical* to the earlier run's, issued at the same sequence number
- * before replay reaches the earlier entry, is resolved by that entry and mints once. That errs toward
- * too little supply, never too much.
+ * whose key is first applied by an entry carrying a different command, or by one [raft] proves this
+ * run did not propose ([RaftNode.mayHaveProposed], #3731). The second catches an *identical* mint
+ * issued at the same sequence number before replay reaches the earlier entry, since a new process
+ * draws a new `ClientIdentity.Auto` client id. Under a durable client id, or a [RaftNode] that keeps
+ * the default, Raft cannot tell the runs apart, and that identical mint is resolved by the earlier
+ * entry and mints once. That errs toward too little supply, never too much.
  *
  * ## The write gate moves here, not in the caller
  *
@@ -683,17 +685,22 @@ internal class HeddleControlPlane(
 
     /**
      * Complete the call waiting on [envelope]'s key, if this instance has one, with [outcome]. The
-     * waiting call is resolved by the first entry under its key, and when that entry carries a
-     * different command it is an earlier run's, under a reused incarnation, so the call is told the
-     * key is held rather than handed someone else's outcome; [submit] refuses it at its own entry's
-     * index. Only a mint can get here that way. An identical mint is the one reuse this cannot see,
-     * and it mints once. Called under [lock].
+     * waiting call is resolved by the first entry under its key. When that entry carries a different
+     * command, or [fromThisRun] is `false` because Raft can prove it was proposed under a client id
+     * this instance never held, it is an earlier run's, under a reused incarnation. The call is then
+     * told the key is held rather than handed someone else's outcome, and [submit] refuses it at its
+     * own entry's index. Only a mint can get here that way, since every other key carries the nonce.
+     *
+     * [fromThisRun] is [RaftNode.mayHaveProposed], so it tells an identical mint apart only when a
+     * new run means a new client id: [ClientIdentity.Auto][us.tractat.kuilt.raft.ClientIdentity.Auto]
+     * on the engine. Under a durable id, or a [RaftNode] that keeps the default, it is always `true`,
+     * and an identical mint is resolved by the earlier run's entry and mints once (#3731). Called
+     * under [lock].
      */
-    private fun completePending(envelope: ControlEnvelope, outcome: ControlOutcome) {
+    private fun completePending(envelope: ControlEnvelope, outcome: ControlOutcome, fromThisRun: Boolean) {
         val waiting = pending[envelope.requestKey] ?: return
-        waiting.deferred.complete(
-            if (waiting.command == envelope.command) Resolution.Decided(outcome) else Resolution.KeyHeldBy(outcome.index),
-        )
+        val ours = fromThisRun && waiting.command == envelope.command
+        waiting.deferred.complete(if (ours) Resolution.Decided(outcome) else Resolution.KeyHeldBy(outcome.index))
     }
 
     /**
@@ -725,7 +732,7 @@ internal class HeddleControlPlane(
         lock.withLock {
             when (decoded) {
                 is ControlEntry.Unreadable -> latch(entry.index, decoded.version)
-                is ControlEntry.Act -> applyAct(decoded.envelope, entry.index)
+                is ControlEntry.Act -> applyAct(decoded.envelope, entry.index, raft.mayHaveProposed(entry))
             }
         }
         // Outside the lock, so a waiter's retry never runs inside an apply.
@@ -744,7 +751,7 @@ internal class HeddleControlPlane(
     }
 
     /** Apply one readable act. Called under [lock]. */
-    private fun applyAct(envelope: ControlEnvelope, index: Long) {
+    private fun applyAct(envelope: ControlEnvelope, index: Long, fromThisRun: Boolean) {
         // Advance the roster's applied index for every act — it is the prefix marker `enrolledAt`
         // answers against, so it must track the delivered log, not just the roster acts.
         //
@@ -759,7 +766,7 @@ internal class HeddleControlPlane(
         val prior = applied[envelope.requestKey]
         if (prior != null) {
             // A retry that still committed a second entry — never apply twice; hand back the first outcome.
-            completePending(envelope, prior)
+            completePending(envelope, prior, fromThisRun)
             return
         }
         val outcome = decideAndApply(envelope, index)
@@ -768,7 +775,7 @@ internal class HeddleControlPlane(
         if (ownGateActs.remove(envelope.requestKey) && outcome is ControlOutcome.Applied) {
             closedBecause.value = if (envelope.command is ControlCommand.Depart) GateClosed.Reason.Departed else null
         }
-        completePending(envelope, outcome)
+        completePending(envelope, outcome, fromThisRun)
     }
 
     /**
@@ -1128,7 +1135,11 @@ internal class HeddleControlPlane(
         /** The entry under its key was its own act, and decided [outcome]. */
         class Decided(val outcome: ControlOutcome) : Resolution
 
-        /** The entry at [heldAt] took its key with a different act: an earlier run's, under a reused incarnation. */
+        /**
+         * The entry at [heldAt] took its key and is not this run's: a different act, or the same act
+         * proposed by an earlier run under a reused incarnation (the Raft node ruled the entry out as
+         * its own).
+         */
         class KeyHeldBy(val heldAt: Long) : Resolution
     }
 

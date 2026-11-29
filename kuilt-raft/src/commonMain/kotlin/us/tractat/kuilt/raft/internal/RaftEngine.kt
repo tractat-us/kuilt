@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ByteArraySerializer
 import kotlinx.serialization.decodeFromByteArray
@@ -249,6 +250,14 @@ internal class RaftEngine(
         is ClientIdentity.Durable -> identity.clientId
         ClientIdentity.Auto -> ClientId.auto(transport.selfId, raftConfig.random)
     }
+
+    /**
+     * Every id this instance has stamped a proposal under: the one it started with, plus each auto
+     * re-mint. It only grows, and it gains a re-minted id before anything is stamped under it, so an
+     * entry this instance proposed is always found here when it commits, whichever id it was stamped
+     * under. A [MutableStateFlow] because [mayHaveProposed] reads it off the actor loop.
+     */
+    private val heldClientIds = MutableStateFlow(setOf(myClientId))
 
     /**
      * An immutable stand-in for [myClientId] whose **encoded width** this node can never exceed —
@@ -3522,6 +3531,7 @@ internal class RaftEngine(
         }
         val old = myClientId
         myClientId = ClientId.auto(transport.selfId, raftConfig.random)
+        heldClientIds.update { it + myClientId }
         serial = 0L
         collisions = CollisionDetector(myClientId, issuedThrough = 0L)
         logger.warn {
@@ -3690,6 +3700,11 @@ internal class RaftEngine(
 
     override suspend fun propose(command: ByteArray, requestId: Long): LogEntry =
         proposeWithRequestId(command, requestId)
+
+    override fun mayHaveProposed(entry: LogEntry): Boolean {
+        val key = entry.dedupKey ?: return true
+        return key.clientId in heldClientIds.value
+    }
 
     /**
      * Refuse [command] if it cannot fit the transport's published payload budget (#2069) — **before**

@@ -131,12 +131,13 @@ internal fun singleVoterNode(
     scope: CoroutineScope,
     storage: InMemoryRaftStorage = InMemoryRaftStorage(),
     identity: ClientIdentity = ClientIdentity.Auto,
+    config: RaftConfig = fastRaftConfig(),
 ): SingleVoterHarness {
     val self = NodeId("solo")
     val cluster = ClusterConfig(voters = setOf(self))
     val network = InMemoryRaftNetwork()
     val transport = network.transport(self)
-    val node = scope.raftNode(cluster, transport, storage, fastRaftConfig(), identity)
+    val node = scope.raftNode(cluster, transport, storage, config, identity)
     return SingleVoterHarness(node, storage)
 }
 
