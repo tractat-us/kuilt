@@ -28,6 +28,8 @@ import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DeviceProofGate
+import us.tractat.kuilt.identity.DeviceProofVerdict
+import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
@@ -45,6 +47,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /**
@@ -131,7 +134,7 @@ class KtorDeviceProofTest {
     @Test
     fun anHttpCallAnswersEachStatusInTheTable() =
         testApplication {
-            val server = Server.create(capacity = 2)
+            val server = Server.create(capacity = 3)
             val stranger = Server.create() // another server, whose nonces are unknown here
             routing {
                 deviceProofNonce(server.gate)
@@ -149,16 +152,22 @@ class KtorDeviceProofTest {
             val nonceBody = nonceResponse.bodyAsText()
             suspend fun proof(audience: String = AUDIENCE, resource: String = BOARD_PATH, nonce: ByteArray? = null) =
                 DeviceProof.sign(device, audience, resource, nonce ?: server.fetchNonce(client)).wire
-            suspend fun get(proof: ByteArray?, pass: String? = null, rawProof: String? = null): Pair<HttpStatusCode, String> {
+            suspend fun get(
+                proof: ByteArray?,
+                pass: String? = null,
+                rawProof: String? = null,
+                twice: Boolean = false,
+            ): Pair<HttpStatusCode, String> {
                 val query = listOfNotNull(
                     (rawProof ?: proof?.let(WIRE_BASE64::encode))?.let { "$PROOF_QUERY_PARAM=${it.encodeURLParameter()}" },
                     pass?.let { "$PASS_QUERY_PARAM=${it.encodeURLParameter()}" },
-                ).joinToString("&")
+                ).flatMap { if (twice) listOf(it, it) else listOf(it) }.joinToString("&")
                 val response = client.get("$BOARD_PATH?$query")
                 return response.status to response.bodyAsText()
             }
             val passWire = WIRE_BASE64.encode(pass.wire)
 
+            val held2 = proof() // presented with a doubled pass first, so its nonce must survive that
             val held = proof() // presented with a malformed pass first, so its nonce must survive that
             val rows = listOf(
                 "no proof" to get(null),
@@ -166,6 +175,9 @@ class KtorDeviceProofTest {
                 "proof not base64url" to get(null, rawProof = "*!*"),
                 "malformed pass" to get(held, pass = "AAAA"),
                 "the held proof, after the malformed pass" to get(held, pass = passWire),
+                "proof given twice" to get(proof(), twice = true),
+                "pass given twice" to get(held2, pass = passWire, twice = true),
+                "the held proof, after the doubled pass" to get(held2, pass = passWire),
                 "wrong audience" to get(proof(audience = "https://elsewhere.example")),
                 "wrong resource" to get(proof(resource = "/another")),
                 "another server's nonce" to get(proof(nonce = stranger.gate.issueNonce())),
@@ -177,7 +189,7 @@ class KtorDeviceProofTest {
                 "replayed" to get(replayed),
             )
             val stale = proof() // fetched now, presented once a ttl has passed
-            // capacity 2: `held` and `replayed` are spent and still live, so a third spend is refused.
+            // capacity 3: `held`, `held2` and `replayed` are spent and still live, so a third spend is refused.
             val overloaded = "full spent set" to get(proof())
             server.time += ProofNonces.DEFAULT_TTL
             val expired = "expired nonce" to get(stale)
@@ -185,6 +197,9 @@ class KtorDeviceProofTest {
             val expected = listOf(
                 HttpStatusCode.OK to "no proof",
                 HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.BadRequest to "Malformed",
+                HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=Valid)",
                 HttpStatusCode.BadRequest to "Malformed",
                 HttpStatusCode.BadRequest to "Malformed",
                 HttpStatusCode.OK to "Proven(key=${device.id.value}, pass=Valid)",
@@ -208,6 +223,7 @@ class KtorDeviceProofTest {
                         "the nonce is served as base64url",
                     )
                 },
+                { assertEquals(expected.size, actual.size, "every row of the table ran") },
                 *actual.zip(expected).map { (row, want) ->
                     { assertEquals(want, row.second, row.first) }
                 }.toTypedArray(),
@@ -215,12 +231,12 @@ class KtorDeviceProofTest {
         }
 
     /**
-     * A revoked device still proves its key, and is a newcomer. The control arm dials before the
+     * A revoked device, and one with no pass at all, still prove their key, and are newcomers. The control arm dials before the
      * revocation and is proven without [KtorDeviceProof.principal]'s `newcomer` being asked; after
      * it, the same device is asked about, and gets a principal only where the predicate admits it.
      */
     @Test
-    fun aRevokedKeysDialGetsNoPrincipalUnlessNewcomerAdmitsIt() =
+    fun aRevokedOrPasslessKeysDialGetsNoPrincipalUnlessNewcomerAdmitsIt() =
         testApplication {
             val server = Server.create()
             val device = server.deviceHoldingAPass()
@@ -239,7 +255,9 @@ class KtorDeviceProofTest {
             application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val scope = CoroutineScope(currentCoroutineContext() + Job())
-            val dialer = dialerFor(device, server, client)
+            val bare = InMemoryDeviceKeyStore() // holds no pass at all
+            val bareKey = bare.deviceKey().id
+            var dialer = dialerFor(device, server, client)
             var target = ""
             val loom = spoke(dispatcher) { dialer.dialContext(target) }
             suspend fun dial(source: KtorConnectionSource, url: String): Principal? {
@@ -253,16 +271,65 @@ class KtorDeviceProofTest {
                 server.revocations.revoke(key, notBefore = NOW + 1)
                 val refused = dial(refusing, REFUSE_URL)
                 val admitted = dial(admitting, ADMIT_URL)
+                dialer = dialerFor(bare, server, client)
+                val bareRefused = dial(refusing, REFUSE_URL)
+                val bareAdmitted = dial(admitting, ADMIT_URL)
                 assertAll(
                     { assertEquals(Principal(key.value), beforeRevocation, "control: the unrevoked pass is proven") },
                     { assertEquals(emptyList<Pair<String, DidKey>>(), askedBefore, "control: a valid pass is not a newcomer") },
                     { assertNull(refused, "a revoked key the predicate refuses gets no principal") },
                     { assertEquals(Principal(key.value), admitted, "a revoked key the predicate admits gets its principal") },
-                    { assertEquals(listOf(REFUSE_PATH to key, ADMIT_PATH to key), asked, "rig: each revoked dial asked about its key") },
+                    { assertNull(bareRefused, "a key with no pass the predicate refuses gets no principal") },
+                    { assertEquals(Principal(bareKey.value), bareAdmitted, "a key with no pass the predicate admits gets its principal") },
+                    {
+                        assertEquals(
+                            listOf(REFUSE_PATH to key, ADMIT_PATH to key, REFUSE_PATH to bareKey, ADMIT_PATH to bareKey),
+                            asked,
+                            "rig: each revoked or pass-less dial asked about its key",
+                        )
+                    },
                 )
             } finally {
                 scope.cancel()
             }
+        }
+
+    /**
+     * The injected clock is the one a pass is checked against: a pass with a finite `notAfter` is
+     * Valid at the server's wall, and Expired once the injected clock passes it. The gate's own
+     * nonces run on the same clock, so the second proof is fetched after the move.
+     */
+    @Test
+    fun aPassIsCheckedAgainstTheInjectedClock() =
+        testApplication {
+            val server = Server.create()
+            val device = DeviceKey.generate()
+            val expiring = Grant.issue(
+                server.store.deviceKey(), device.id, GrantScope.AnyRoomOfIssuer,
+                issuedAt = NOW, notAfter = NOW + 1_000,
+            )
+            val passWire = WIRE_BASE64.encode(expiring.wire)
+            var verdict: DeviceProofVerdict? = null
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    verdict = call.deviceProof(server.gate, server.wall)
+                    call.respondText("ok")
+                }
+            }
+            suspend fun present(): DeviceProofVerdict? {
+                val proof = DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)).wire
+                verdict = null
+                client.get("$BOARD_PATH?$PROOF_QUERY_PARAM=${WIRE_BASE64.encode(proof).encodeURLParameter()}&$PASS_QUERY_PARAM=${passWire.encodeURLParameter()}")
+                return verdict
+            }
+            val before = present()
+            server.time += 2.seconds
+            val after = present()
+            assertAll(
+                { assertEquals(DeviceProofVerdict.Proven(device.id, GrantVerdict.Valid), before, "valid at the server's wall") },
+                { assertEquals(DeviceProofVerdict.Proven(device.id, GrantVerdict.Expired), after, "expired once the injected clock passes notAfter") },
+            )
         }
 
     /** A server's gate over its own key store, revocations and nonces, on a test time source and a wall clock moved with it. */
