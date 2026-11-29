@@ -582,7 +582,9 @@ public class Quilter<S : Quilted<S>>(
      * Per-peer whole-state send slots (#3617). A peer with no entry is idle. An entry means one
      * sender coroutine is shipping that peer a whole state ([QuiltMessage.FullState] or
      * [QuiltMessage.StateReply]), and [FullStateSlot.dirty] means another was asked for meanwhile,
-     * so exactly one more send follows with the state as it is *then*. Every whole-state send goes
+     * so exactly one more send follows with the state as it is *then*. The sender frees its entry in
+     * the same locked section as its decision to stop, so a request never marks an entry that is
+     * about to be freed ([runFullStateSlot]). Every whole-state send goes
      * through [requestWholeStateSend], so a peer has at most one whole state in flight from this
      * replica and one owed, however many times it was asked. Under [lock].
      */
@@ -1110,6 +1112,13 @@ public class Quilter<S : Quilted<S>>(
      * The sender coroutine of one [FullStateSlot]. Encodes the *current* state under [lock], sends
      * it outside the lock, and goes round again only if the slot was marked dirty meanwhile. Exits,
      * and frees the slot, on any path, so a failed encode cannot wedge the peer.
+     *
+     * When it stops because nothing more was asked for, it frees the slot in the same locked section
+     * that read [FullStateSlot.dirty] (#3700). A request is therefore either seen by that read, and
+     * sent by this coroutine, or finds the peer idle and gets a fresh sender; there is no moment at
+     * which it can mark a slot that is about to be freed. The `finally` frees the slot only on the
+     * paths that leave without that decision, a failed encode and a cancellation, and frees nothing
+     * if the slot is no longer this one's.
      */
     private suspend fun runFullStateSlot(peer: PeerId, slot: FullStateSlot) {
         try {
@@ -1130,10 +1139,19 @@ public class Quilter<S : Quilted<S>>(
                 }
                 runCatchingCancellable { seam.sendTo(peer, bytes) }
                     .onFailure { logger.debug { "fullState to $peer failed: ${it.message}" } }
-                val again = lock.withLock { fullStateSlots[peer] === slot && slot.dirty }
-                if (!again) return
+                // The decision to stop and the freeing of the slot are one locked section (#3700).
+                // Split, a request landing between them would mark a slot about to vanish dirty,
+                // and the send it asked for would never be made.
+                lock.withLock {
+                    if (fullStateSlots[peer] !== slot) return
+                    if (!slot.dirty) {
+                        fullStateSlots.remove(peer)
+                        return
+                    }
+                }
             }
         } finally {
+            // For the paths that leave without deciding: a failed encode, a cancellation.
             lock.withLock { if (fullStateSlots[peer] === slot) fullStateSlots.remove(peer) }
         }
     }
