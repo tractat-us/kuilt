@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -490,8 +491,10 @@ class QuilterFullStateBoundTest {
             // The escaping encode failure is the thing under test, so it must reach a handler here
             // rather than the test's own scope, where it would fail the test for the wrong reason.
             val escaped = mutableListOf<Throwable>()
+            // A child of backgroundScope's job, so runTest still cancels it at the end of the body.
             val senderScope = CoroutineScope(
-                backgroundScope.coroutineContext + SupervisorJob() + CoroutineExceptionHandler { _, t -> escaped += t },
+                backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job) +
+                    CoroutineExceptionHandler { _, t -> escaped += t },
             )
             val quilter = Quilter(
                 replica = ReplicaId(fake.selfId.value),
