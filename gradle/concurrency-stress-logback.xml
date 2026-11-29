@@ -36,6 +36,9 @@
         </rollingPolicy>
         <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
             <maxFileSize>10MB</maxFileSize>
+            <!-- The size is otherwise checked once a minute, and a probe writes ~10 MB a second:
+                 measured, the default let one file reach 909 MB before its first roll. -->
+            <checkIncrement>200 milliseconds</checkIncrement>
         </triggeringPolicy>
         <encoder>
             <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger -- %msg%n</pattern>
