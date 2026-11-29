@@ -480,7 +480,7 @@ class QuilterFullStateBoundTest {
 
     /**
      * A whole-state encode that throws must not leave the peer holding a slot, or every later request
-     * only marks it dirty and the peer never gets a whole state again (#3832). The first encode
+     * only marks it dirty and the peer never gets a whole state again (#3832). One encode
      * fails; the slot is then free, and a second request is sent.
      */
     @Test
@@ -507,6 +507,14 @@ class QuilterFullStateBoundTest {
                 binaryFormat = encoder,
             )
             testScheduler.runCurrent()
+            // First contact has sent its whole state and freed the slot. Only now does an encode fail,
+            // so the failure is certainly the slot sender's.
+            val sentBeforeArming = wholeStatesTo(fake, peer).size
+            val slotsBeforeArming = quilter.fullStateSlotsForTest
+            encoder.armed = true
+
+            quilter.requestFullStateSendForTest(peer)
+            testScheduler.runCurrent()
             val failedEncodes = encoder.failures
             val slotsAfterFailure = quilter.fullStateSlotsForTest
             val sentAfterFailure = wholeStatesTo(fake, peer).size
@@ -515,17 +523,13 @@ class QuilterFullStateBoundTest {
             testScheduler.runCurrent()
 
             assertAll(
-                { assertEquals(1, failedEncodes, "rig: the first whole-state encode must have thrown") },
+                { assertEquals(1, sentBeforeArming, "rig: first contact must have sent a whole state") },
+                { assertEquals(emptySet(), slotsBeforeArming, "rig: and freed its slot before the failure is armed") },
+                { assertEquals(1, failedEncodes, "rig: the armed whole-state encode must have thrown") },
                 { assertEquals(1, escaped.size, "rig: the failure must have escaped the sender into the handler") },
-                { assertEquals(0, sentAfterFailure, "rig: nothing was sent by the failed encode") },
+                { assertEquals(1, sentAfterFailure, "rig: the failed encode sent nothing") },
                 { assertEquals(emptySet(), slotsAfterFailure, "a failed encode must free the slot") },
-                {
-                    assertEquals(
-                        listOf(setOf("x")),
-                        wholeStatesTo(fake, peer).map { it.elements },
-                        "the second request must find the slot free and be sent",
-                    )
-                },
+                { assertEquals(2, wholeStatesTo(fake, peer).size, "the second request must find the slot free and be sent") },
             )
         }
 }
@@ -577,15 +581,16 @@ private class HoldingSeam(
     }
 }
 
-/** Cbor, except that the first whole-state frame it is asked to encode throws. */
+/** Cbor, except that the first whole-state frame it is asked to encode once [armed] throws. */
 private class FailsOnceOnWholeState(private val delegate: BinaryFormat = Cbor) : BinaryFormat by delegate {
+    var armed = false
     var failures = 0
         private set
 
     override fun <T> encodeToByteArray(serializer: SerializationStrategy<T>, value: T): ByteArray {
-        if (failures == 0 && (value is QuiltMessage.FullState<*> || value is QuiltMessage.StateReply<*>)) {
+        if (armed && failures == 0 && (value is QuiltMessage.FullState<*> || value is QuiltMessage.StateReply<*>)) {
             failures++
-            error("rigged: the first whole-state encode fails")
+            error("rigged: the armed whole-state encode fails")
         }
         return delegate.encodeToByteArray(serializer, value)
     }
