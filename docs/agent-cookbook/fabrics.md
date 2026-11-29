@@ -392,6 +392,14 @@ Keyed ids are for hub links. A room's peer ids stay self-chosen. The principal m
 link proved when it was accepted, not one the link asserts: on a hub with no such proof, every
 principal is `null` and `keyed()` refuses every link.
 
+On a Ktor hub the whole path is three arguments: `KtorDeviceProof.principal(gate, newcomer)` as the
+`KtorConnectionSource`'s `principalExtractor`, `LinkAdmission.keyed()` as `hostedOverlay`'s
+`admission`, and on the device a `KtorMeshClientLoom` with `selfPeerId = KeyedPeerId(key, label).peerId`
+and `weft = { dialer.dialContext(url) }` over a `DeviceProofDialer`. `KeyedHostedOverlayTest` in
+`:kuilt-websocket` runs exactly that. It binds ids on a `Mesh` hub only: a `MuxServerLoom`'s rooms
+take no `LinkAdmission`, and their `RoomAuthorizer` never sees a principal, so keyed ids bind
+nothing there.
+
 ## Sending to yourself
 
 **Intent:** loop a frame back to your own peer — replay your own move locally, feed your own replicator, treat "everyone" uniformly by iterating `peers` and sending to each.
