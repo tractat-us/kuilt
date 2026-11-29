@@ -817,7 +817,9 @@ wasmJs builds the nonces on its test clocks as well.
 
 The client side, `DeviceProofDialer`, takes the device's `DeviceKeyStore` and the issuer whose pass
 to present. It never learns the issuer from the server, so a hostile server cannot fish for passes.
-An app knows the issuer from the pass it was given. `dialContext(url)` fetches a nonce, signs, and
+An app knows the issuer from the pass it was given. It also takes a required `roomId`, the room its
+gate names, so it presents the issuer's pass that covers that room (amended 2026-11-28, Decided 35,
+from #3816). `dialContext(url)` fetches a nonce, signs, and
 answers the `WebSocketDialContext` a `weft` returns. `KtorMeshClientLoom` gains the `weft` that
 `KtorClientLoom` already has.
 
