@@ -633,9 +633,9 @@ class QuilterConcurrencyTest {
      * and returned, and the sender then freed the slot without reading the mark, so the send asked
      * for was never made. Nothing runs between the two sections, so nothing can be hooked there and
      * the race cannot be forced: this probes it with real threads. The slot's sender runs on its
-     * own thread, and the test thread asks again the moment the first send returns, after a spin
-     * that sweeps over 64 lengths so that, across rounds, the second request lands at every point of
-     * the sender's exit.
+     * own thread, and the test thread asks again the moment the first send starts. The send spins
+     * before returning, for one of `spinWidths` lengths in turn, so that across rounds the sender's
+     * exit sweeps past the moment the second request lands.
      *
      * Each round ends in one of three ways. The second request lands while the slot is busy and the
      * same sender ships again; or after the slot is freed and a fresh sender ships it; or, the
@@ -645,13 +645,14 @@ class QuilterConcurrencyTest {
     @Test
     fun aWholeStateAskedForAsTheLastSendFinishesIsStillSent() {
         val rounds = 20_000
-        val spinWidths = 64
+        val spinWidths = 128
+        val spin = AtomicInteger()
         val target = PeerId("other")
         val bound = 5.seconds
         val sends = AtomicInteger()
         val senders = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
-        val firstSendReturning = java.util.concurrent.atomic.AtomicBoolean(false)
+        val firstSendStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         var sameSender = 0
         var freshSender = 0
         var lostAt = -1
@@ -663,7 +664,10 @@ class QuilterConcurrencyTest {
                 if (peer != target) return
                 currentCoroutineContext()[Job]?.let(senders::add)
                 sends.incrementAndGet()
-                if (armed.compareAndSet(true, false)) firstSendReturning.set(true)
+                if (armed.compareAndSet(true, false)) {
+                    firstSendStarted.set(true)
+                    repeat(spin.get()) { Thread.onSpinWait() }
+                }
             }
         }
 
@@ -690,11 +694,11 @@ class QuilterConcurrencyTest {
                 for (round in 0 until rounds) {
                     sends.set(0)
                     senders.clear()
-                    firstSendReturning.set(false)
+                    firstSendStarted.set(false)
+                    spin.set(round % spinWidths)
                     armed.set(true)
                     rep.requestFullStateSendForTest(target)
-                    awaitUntil("round $round's first send") { firstSendReturning.get() }
-                    repeat(round % spinWidths) { Thread.onSpinWait() }
+                    awaitUntil("round $round's first send") { firstSendStarted.get() }
                     rep.requestFullStateSendForTest(target)
                     awaitUntil("round $round's slot to free") { rep.fullStateSlotsForTest.isEmpty() }
                     roundsRun++
