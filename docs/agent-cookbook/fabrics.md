@@ -294,8 +294,53 @@ value baked into the URL. The audience is the origin of the URL you pass, `ws` a
 `https`, never anything the server sends. So a hostile server relaying a real one's nonce gets a
 proof made out to itself. The issuer is the app's to name, from the pass it was given, so a server
 cannot fish for another host's pass. Pass the URL the loom dials: a proof for another origin or path
-is refused, which fails closed. The server's half, checking the proof and spending its nonce once,
-is built on `DeviceProof` and `ProofNonces` in `:kuilt-identity`.
+is refused, which fails closed. The server's half is the next section.
+
+## Checking a device's key at the server
+
+**Intent:** your Ktor server must answer the dialer above: serve it nonces, check the proof on a
+plain request, and put the proven key on a hub link before the link joins the mesh. You are about
+to write a `GET` that hands out random tokens, read `kuilt-proof` out of the query by hand, check
+the proof in a route plugin before the upgrade, or ask an `AdmissionPolicy` about a hub newcomer.
+**Primitive:** `KtorDeviceProof` (`:kuilt-websocket`, JVM and Android), all over one
+`DeviceProofGate`: `Route.deviceProofNonce(gate)` serves nonces at `KtorDeviceProof.NONCE_PATH`,
+`ApplicationCall.deviceProof(gate)` answers the gate's verdict, and
+`KtorDeviceProof.principal(gate, newcomer)` is the `principalExtractor` a hub link is attested by.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorDeviceProofTest.kt#aGoodUpgradePutsTheProvenKeyOnTheHubRoster -->
+```kotlin
+val source = KtorConnectionSource(
+    application,
+    HUB_PATH,
+    principalExtractor = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, server.wall),
+)
+application.routing { deviceProofNonce(server.gate) }
+```
+
+A plain request asks for the verdict itself, and answers a refusal with its `refusalStatus`: 400
+for `Malformed`, 503 for `Overloaded`, 401 for the rest. A `null` verdict means the request carried
+no proof at all, so look for another credential.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorDeviceProofTest.kt#anHttpCallAnswersEachStatusInTheTable -->
+```kotlin
+get(BOARD_PATH) {
+    val verdict = call.deviceProof(server.gate, server.wall)
+    when (val status = verdict?.refusalStatus) {
+        null -> call.respondText(verdict?.toString() ?: "no proof", status = HttpStatusCode.OK)
+        else -> call.respondText(verdict.toString(), status = status)
+    }
+}
+```
+
+The extractor attests a key whose pass is `GrantVerdict.Valid`, a device the server knows. Every
+other proven key is a newcomer, a revoked one included, and `newcomer` decides it: admit or refuse,
+with no pass promised, since a hub link has no `Welcome` to carry one back. An app that lets in only
+devices it knows answers `{ false }`. Give the route and the check one gate, so the route cannot
+serve nonces the check never accepts. A pass that does not decode is refused as `Malformed`, never
+read as absent. The proof is checked for the path the request came in on, so mount the source at
+the path the device dials.
+The `clock` argument on `principal` and `deviceProof` is a test hook for driving a pass's expiry;
+production passes none and gets the system clock.
 
 ## A hub id only its own key can claim
 

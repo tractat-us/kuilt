@@ -101,6 +101,15 @@ public class DeviceProofGate(
         return DeviceProofVerdict.Proven(decoded.subject, pass?.let { trust().verify(it, decoded.subject, roomId, now) })
     }
 
+    /**
+     * A fresh nonce from this gate's own [nonces], the one a device signs its next proof over: what
+     * the server's nonce route serves. Issuing through the gate, rather than through a
+     * [ProofNonces] held beside it, means a route cannot serve nonces this gate never accepts.
+     *
+     * @throws IllegalStateException when this platform's cryptographic provider cannot run here.
+     */
+    public suspend fun issueNonce(): ByteArray = nonces.issue()
+
     /** The trust a room on [keyStore] would hold: its own key the one issuer, checked in its scheme. */
     private suspend fun trust(): GrantTrust = GrantTrust(keyStore.deviceKey().id, revocations, keyStore.keyScheme)
 

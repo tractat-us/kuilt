@@ -97,6 +97,7 @@ public final class us/tractat/kuilt/identity/DeviceProof$Companion {
 
 public final class us/tractat/kuilt/identity/DeviceProofGate {
 	public fun <init> (Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/RevocationList;Ljava/util/Set;Lus/tractat/kuilt/identity/ProofNonces;Ljava/lang/String;)V
+	public final fun issueNonce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify ([BLus/tractat/kuilt/identity/Grant;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

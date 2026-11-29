@@ -787,6 +787,7 @@ the spent set:
 | Check | Verdict | HTTP | Upgrade | Client |
 |---|---|---|---|---|
 | decodes, binding field empty | `Malformed` | 400 | no principal | a bug: no retry |
+| `kuilt-pass` does not decode as a grant, or `kuilt-proof` or `kuilt-pass` is given twice (amended 2026-11-28, Decided 35) | `Malformed` | 400 | no principal | a bug: no retry |
 | audience in the set, resource is this path | `WrongAudience` | 401 | no principal | configuration: no retry |
 | nonce's MAC is this verifier's | `UnknownNonce` | 401 | no principal | fetch a nonce, retry once |
 | nonce inside its window | `ExpiredNonce` | 401 | no principal | fetch a nonce, retry once |
@@ -794,6 +795,8 @@ the spent set:
 | spent-set insert | `Replayed`; `ExpiredNonce` when the nonce stopped being good since its check (`NonceSpend.Expired`); or `Overloaded` when full | 401, or 503 for `Overloaded` | no principal | fetch a nonce and retry, or back off |
 | `GrantTrust.verify(pass, subject, roomId, now)` | `Proven(key, pass)` with `pass` the `GrantVerdict`, or none | to the app | see § Hub links | — |
 
+- **A pass that does not decode is `Malformed`, not absent.** The Ktor glue refuses it, and a proof
+  or pass given twice, before the gate runs, so no nonce is spent (amended 2026-11-28, Decided 35).
 - **A replayed proof is refused.** Its nonce is already spent, whoever spends it second. A client
   that reconnects to the URL it used last replays itself, so a dialer fetches a fresh nonce for
   every dial. `KtorClientLoom`'s `weft` already runs per dial and suspends, so it can fetch and
@@ -811,13 +814,17 @@ The gate takes the server's `DeviceKeyStore`, never a bare host key (Decided 17)
 signatures in that store's `keyScheme`, so a test on wasmJs stays on virtual time. It also takes the
 `RevocationList` the server's rooms use, a required `roomId` naming the `Room` scope a pass must
 carry here (`AnyRoomOfIssuer` covers every gate), the audiences, and `nonces: ProofNonces`. That
-must be the instance the server's nonce route issues from, since no other can check its nonces. It
+must be the instance the server's nonce route issues from, since no other can check its nonces. The
+Ktor route issues through `DeviceProofGate.issueNonce()`, so the route and the check share the gate's
+own nonces by construction (amended 2026-11-28, Decided 35). It
 carries its own time source and wall clock, so the gate takes no clock of its own, and a test on
 wasmJs builds the nonces on its test clocks as well.
 
 The client side, `DeviceProofDialer`, takes the device's `DeviceKeyStore` and the issuer whose pass
 to present. It never learns the issuer from the server, so a hostile server cannot fish for passes.
-An app knows the issuer from the pass it was given. `dialContext(url)` fetches a nonce, signs, and
+An app knows the issuer from the pass it was given. It also takes a required `roomId`, the room its
+gate names, so it presents the issuer's pass that covers that room (amended 2026-11-28, Decided 35,
+from #3816). `dialContext(url)` fetches a nonce, signs, and
 answers the `WebSocketDialContext` a `weft` returns. `KtorMeshClientLoom` gains the `weft` that
 `KtorClientLoom` already has.
 

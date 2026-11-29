@@ -300,6 +300,7 @@ final class us.tractat.kuilt.identity/DeviceProofGate { // us.tractat.kuilt.iden
     constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/RevocationList, kotlin.collections/Set<kotlin/String>, us.tractat.kuilt.identity/ProofNonces, kotlin/String) // us.tractat.kuilt.identity/DeviceProofGate.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.RevocationList;kotlin.collections.Set<kotlin.String>;us.tractat.kuilt.identity.ProofNonces;kotlin.String){}[0]
 
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DeviceProofGate.toString|toString(){}[0]
+    final suspend fun issueNonce(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProofGate.issueNonce|issueNonce(){}[0]
     final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long){}[0]
 }
 
