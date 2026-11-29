@@ -29,7 +29,6 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
-import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
@@ -328,8 +327,8 @@ class KtorDeviceProofTest {
             server.time += 2.seconds
             val after = present()
             assertAll(
-                { assertEquals(DeviceProofVerdict.Proven(device.id, GrantVerdict.Valid), before, "valid at the server's wall") },
-                { assertEquals(DeviceProofVerdict.Proven(device.id, GrantVerdict.Expired), after, "expired once the injected clock passes notAfter") },
+                { assertEquals("Proven(key=${device.id.value}, pass=Valid)", before.toString(), "valid at the server's wall") },
+                { assertEquals("Proven(key=${device.id.value}, pass=Expired)", after.toString(), "expired once the injected clock passes notAfter") },
             )
         }
 
