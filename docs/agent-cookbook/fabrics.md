@@ -339,6 +339,8 @@ devices it knows answers `{ false }`. Give the route and the check one gate, so 
 serve nonces the check never accepts. A pass that does not decode is refused as `Malformed`, never
 read as absent. The proof is checked for the path the request came in on, so mount the source at
 the path the device dials.
+The `clock` argument on `principal` and `deviceProof` is a test hook for driving a pass's expiry;
+production passes none and gets the system clock.
 
 ## A hub id only its own key can claim
 
