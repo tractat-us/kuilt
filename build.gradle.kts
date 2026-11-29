@@ -8638,6 +8638,9 @@ val verifyTestResultParity by tasks.registering {
 
     val suiteName = Regex("""<testsuite\s+name="([^"]+)"""")
     // Bytes of each results XML scanned for its `<testsuite name=…>` header. It is the second line.
+    // Only these bytes are READ (#3686): a stress probe's captured output once made one results XML
+    // 1.3 GB, and reading the whole file to keep its first 2 KiB failed on the JVM's array-size
+    // limit. A file is never loaded whole, whatever its size.
     val suiteHeaderScan = 2048
     // Test tasks that run ONE suite by design and are not a target, so they are never compared: a
     // run built to hold one class would otherwise owe every commonTest class the targets ran.
@@ -8682,7 +8685,16 @@ val verifyTestResultParity by tasks.registering {
             // different packages of one module would merge; that makes this weaker, never louder.
             val ran = taskDirs.mapValues { (dir, files) ->
                 files.mapNotNull { file ->
-                    suiteName.find(file.readText(Charsets.UTF_8).take(suiteHeaderScan))?.groupValues?.get(1)
+                    val head = file.inputStream().use { it.readNBytes(suiteHeaderScan) }.toString(Charsets.UTF_8)
+                    val suite = suiteName.find(head)?.groupValues?.get(1)
+                    // Dropping a file whose header cannot be found would drop its class from this
+                    // target without a word, which is the silence this guard exists to catch.
+                    if (suite == null) {
+                        failures += "$modulePath: no <testsuite name=…> in the first $suiteHeaderScan " +
+                            "bytes of ${file.path} (${file.length()} bytes) — not a results file " +
+                            "this task can read"
+                    }
+                    suite
                 }.map { it.removePrefix("${dir.name}.").substringBefore('[').substringAfterLast('.') }.toSet()
             }
             val union = ran.values.flatten().toSet()
