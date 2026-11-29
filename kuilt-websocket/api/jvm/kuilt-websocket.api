@@ -45,6 +45,21 @@ public final class us/tractat/kuilt/websocket/KtorConnectionSource : us/tractat/
 	public fun accept (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/websocket/KtorDeviceProof {
+	public static final field INSTANCE Lus/tractat/kuilt/websocket/KtorDeviceProof;
+	public static final field NONCE_PATH Ljava/lang/String;
+	public final fun principal (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;)Lkotlin/jvm/functions/Function2;
+	public static synthetic fun principal$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function2;
+}
+
+public final class us/tractat/kuilt/websocket/KtorDeviceProofKt {
+	public static final fun deviceProof (Lio/ktor/server/application/ApplicationCall;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun deviceProof$default (Lio/ktor/server/application/ApplicationCall;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun deviceProofNonce (Lio/ktor/server/routing/Route;Lus/tractat/kuilt/identity/DeviceProofGate;Ljava/lang/String;)V
+	public static synthetic fun deviceProofNonce$default (Lio/ktor/server/routing/Route;Lus/tractat/kuilt/identity/DeviceProofGate;Ljava/lang/String;ILjava/lang/Object;)V
+	public static final fun getRefusalStatus (Lus/tractat/kuilt/identity/DeviceProofVerdict;)Lio/ktor/http/HttpStatusCode;
+}
+
 public final class us/tractat/kuilt/websocket/KtorMeshClientLoom : us/tractat/kuilt/core/Loom {
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
