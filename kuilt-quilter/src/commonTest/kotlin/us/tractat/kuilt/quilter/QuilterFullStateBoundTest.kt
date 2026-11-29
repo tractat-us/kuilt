@@ -3,12 +3,17 @@
 package us.tractat.kuilt.quilter
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.BinaryFormat
+import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
@@ -471,6 +476,55 @@ class QuilterFullStateBoundTest {
                 { assertEquals(emptySet(), quilter.fullStateSlotsForTest, "and its slot must be free") },
             )
         }
+
+    /**
+     * A whole-state encode that throws must not leave the peer holding a slot, or every later request
+     * only marks it dirty and the peer never gets a whole state again (#3832). The first encode
+     * fails; the slot is then free, and a second request is sent.
+     */
+    @Test
+    fun aFailedWholeStateEncodeFreesTheSlotSoTheNextRequestIsSent() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val fake = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
+            val encoder = FailsOnceOnWholeState()
+            // The escaping encode failure is the thing under test, so it must reach a handler here
+            // rather than the test's own scope, where it would fail the test for the wrong reason.
+            val escaped = mutableListOf<Throwable>()
+            val senderScope = CoroutineScope(
+                backgroundScope.coroutineContext + SupervisorJob() + CoroutineExceptionHandler { _, t -> escaped += t },
+            )
+            val quilter = Quilter(
+                replica = ReplicaId(fake.selfId.value),
+                seam = fake,
+                initial = GSet.of("x"),
+                messageSerializer = msgSer,
+                scope = senderScope,
+                config = config,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                binaryFormat = encoder,
+            )
+            testScheduler.runCurrent()
+            val failedEncodes = encoder.failures
+            val slotsAfterFailure = quilter.fullStateSlotsForTest
+            val sentAfterFailure = wholeStatesTo(fake, peer).size
+
+            quilter.requestFullStateSendForTest(peer)
+            testScheduler.runCurrent()
+
+            assertAll(
+                { assertEquals(1, failedEncodes, "rig: the first whole-state encode must have thrown") },
+                { assertEquals(1, escaped.size, "rig: the failure must have escaped the sender into the handler") },
+                { assertEquals(0, sentAfterFailure, "rig: nothing was sent by the failed encode") },
+                { assertEquals(emptySet(), slotsAfterFailure, "a failed encode must free the slot") },
+                {
+                    assertEquals(
+                        listOf(setOf("x")),
+                        wholeStatesTo(fake, peer).map { it.elements },
+                        "the second request must find the slot free and be sent",
+                    )
+                },
+            )
+        }
 }
 
 /**
@@ -517,5 +571,19 @@ private class HoldingSeam(
             }
         }
         delegate.sendTo(peer, payload)
+    }
+}
+
+/** Cbor, except that the first whole-state frame it is asked to encode throws. */
+private class FailsOnceOnWholeState(private val delegate: BinaryFormat = Cbor) : BinaryFormat by delegate {
+    var failures = 0
+        private set
+
+    override fun <T> encodeToByteArray(serializer: SerializationStrategy<T>, value: T): ByteArray {
+        if (failures == 0 && (value is QuiltMessage.FullState<*> || value is QuiltMessage.StateReply<*>)) {
+            failures++
+            error("rigged: the first whole-state encode fails")
+        }
+        return delegate.encodeToByteArray(serializer, value)
     }
 }
