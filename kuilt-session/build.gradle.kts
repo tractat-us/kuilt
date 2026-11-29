@@ -33,6 +33,15 @@ tasks.withType<Test>().configureEach {
         // is a restricted method: JDK 24+ prints a native-access warning on stderr for it (#2842).
         // Same argument, same scope.
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        // A probe drives thousands of iterations through INFO/DEBUG production logging, and captured
+        // stdout lands in the results XML: `ProvenRestoreConcurrencyTest` wrote 1.37 GB of it (#3686).
+        // The console gets WARN and above; the rest goes to the last ~40 MB of a rolling file outside
+        // `test-results/`. The config file's header says why, and where the log ends up.
+        val stressLogDir = layout.buildDirectory.dir("reports/tests/concurrency-stress-logs/$name").get().asFile
+        systemProperty("logback.configurationFile", rootProject.file("gradle/concurrency-stress-logback.xml").path)
+        systemProperty("kuilt.stress.logDir", stressLogDir.path)
+        // The rolling appender always appends, so a previous run's tail would otherwise lead this one's.
+        doFirst { stressLogDir.deleteRecursively() }
     }
 }
 

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logging for a `-Pconcurrency.stress.tests=true` run (#3686), selected by `logback.configurationFile`
+  in the stress branch of a module's `build.gradle.kts`. Never on the classpath, so the normal test run
+  keeps logback's default.
+
+  A probe loops thousands of iterations through production code that logs at INFO and DEBUG on every
+  admission, partition and resume. Captured as stdout, that went into the JUnit results XML:
+  `ProvenRestoreConcurrencyTest` wrote a 1.37 GB `TEST-*.xml` that no reader can load whole.
+
+  So the console, which is what Gradle captures, takes WARN and above only, and everything goes to a
+  size-capped rolling file instead: the last ~40 MB of the run, which is the end a failed iteration
+  sits at. It lives under `build/reports/tests/` because the `concurrency-probes` CI job uploads that
+  directory, so the log reaches the artifact with nothing else to wire. `kuilt.stress.logDir` is set
+  by the build to that module's directory.
+
+  A probe's own diagnostic is not here: `runConcurrencyStress` puts its hang report (verdict,
+  progress, observed state, coroutine and thread dumps) in the assertion message, which the XML keeps.
+-->
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>WARN</level>
+        </filter>
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger -- %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${kuilt.stress.logDir}/stress.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
+            <fileNamePattern>${kuilt.stress.logDir}/stress.%i.log</fileNamePattern>
+            <minIndex>1</minIndex>
+            <maxIndex>3</maxIndex>
+        </rollingPolicy>
+        <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
+            <maxFileSize>10MB</maxFileSize>
+        </triggeringPolicy>
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger -- %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="DEBUG">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+</configuration>
