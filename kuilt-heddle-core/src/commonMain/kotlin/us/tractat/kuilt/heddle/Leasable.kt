@@ -40,8 +40,13 @@ internal sealed interface Leasable {
     class ByTopology(val topology: Topology) : Leasable {
         private val lanes = HashSet<GroupId>()
 
-        /** The template of each declared group that has one, by its names below the root. */
-        private val templates = HashMap<List<String>, Topology.ChildTemplate>()
+        /**
+         * The template of each declared group that has one, by its id: what [attachedTemplateOf]
+         * reads an attached child's template from without parsing the declared part of its id.
+         * Built once from the topology, so it is never written after construction and needs no
+         * lock, and it holds one entry per declared group, however many children attach.
+         */
+        private val templates = HashMap<String, Topology.ChildTemplate>()
 
         /** The ceiling of each declared group and lane that has one. */
         private val ceilings = HashMap<GroupId, Long>()
@@ -50,28 +55,25 @@ internal sealed interface Leasable {
         private val hasTemplateCeilings: Boolean
 
         init {
-            fun walk(parent: String, names: List<String>, nodes: List<Topology.Node>) {
+            fun walk(parent: String, nodes: List<Topology.Node>) {
                 for (node in nodes) {
                     val id = declaredChildId(parent, node.name)
                     node.maxConcurrent?.let { ceilings[GroupId(id)] = it }
                     when (node) {
                         is Topology.Lane -> lanes += GroupId(id)
                         is Topology.Group -> {
-                            node.template?.let { templates[names + node.name] = it }
-                            walk(id, names + node.name, node.children)
+                            node.template?.let { templates[id] = it }
+                            walk(id, node.children)
                         }
                     }
                 }
             }
-            walk(escapeSegment(topology.root), emptyList(), topology.children)
+            walk(escapeSegment(topology.root), topology.children)
             hasTemplateCeilings = templates.values.any { top -> generateSequence(top) { it.template }.any { it.maxConcurrent != null } }
         }
 
         /** The template the attached child [group] is attached under, or `null` for any other group. */
-        private fun ownTemplate(group: GroupId): Topology.ChildTemplate? {
-            val parsed = pathOf(group)?.takeIf { it.root == topology.root } ?: return null
-            return parsed.path.ownTemplate { templates[it] }
-        }
+        private fun ownTemplate(group: GroupId): Topology.ChildTemplate? = attachedTemplateOf(group) { templates[it] }
 
         override fun declares(group: GroupId): Boolean =
             group in lanes || ownTemplate(group)?.let { it.template == null } == true
