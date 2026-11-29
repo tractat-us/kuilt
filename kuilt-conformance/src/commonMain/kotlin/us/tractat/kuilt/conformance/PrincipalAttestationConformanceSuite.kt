@@ -377,8 +377,10 @@ public abstract class PrincipalAttestationConformanceSuite {
      * holding *some* valid credential. Whether a seam should bind an id to an attestation was ruled
      * on in #3790 (2026-11-27): it does not. A hub trusts its authenticator's mapping of id to link,
      * as `RoomHubSeam` documents, so this property stays. `RoomAuthorizer` cannot express a binding
-     * at all, and `LinkAdmission` can express only a static one. The structural close is ids bound to
-     * a device key (#3781) and a principal stamped on each delivered frame (#3808).
+     * at all, and `LinkAdmission` can express only a static one. Ids bound to a device key (#3781)
+     * close it for a `Mesh` hub, whose `LinkAdmission.keyed()` refuses an id under another key; a
+     * `RoomHubSeam` has no such hook, so there it stays open, narrowed by a principal stamped on each
+     * delivered frame (#3808).
      *
      * **What it never mandated: unattested displacement.** It used to carry a note reading it as
      * *also* obliging a seam to let a link the host verified as **nothing** erase an attestation,

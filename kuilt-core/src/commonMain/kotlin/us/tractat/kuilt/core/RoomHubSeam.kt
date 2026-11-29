@@ -92,9 +92,12 @@ internal fun interface OutboundSender {
  * after Ada's next frame, every later check agrees with that capture, and the request a host's
  * policy sees carries Ada's proven key beside Mallory's principal.
  *
- * Two changes close it: peer ids bound to a device key (#3781), so a link can announce only an id its
- * key proves, and a hub that stamps each delivered frame with the principal of the link that
- * delivered it (#3808), so a reader gets a frame's own principal rather than a roster read.
+ * Peer ids bound to a device key (#3781) do not close it here. They are a `LinkAdmission`, which a
+ * `Mesh` hub runs on each link, so a `Mesh` hub can refuse a link announcing an id under another
+ * key. This seam has no admission hook that sees a link's principal: its [authorizer] sees a peer
+ * id and a channel name, never a principal. So on this seam the gap stays open under #3790. A hub
+ * that stamps each delivered frame with the principal of the link that delivered it (#3808)
+ * narrows it, since a reader then gets a frame's own principal rather than a roster read.
  *
  * ## Thread safety
  *

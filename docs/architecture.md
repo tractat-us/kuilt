@@ -220,14 +220,15 @@ authenticator's mapping of a peer id to a link.
   Mallory's principal beside Ada's Hello. If Mallory then sends again after Ada
   does, every later check agrees, and the policy sees Ada's proven key beside
   Mallory's principal.
-- **What will close it.** Peer ids bound to a device key (#3781), so a
-  connection can announce only an id its key proves. And a hub that stamps
-  each delivered frame with the principal of its link (#3808), so a reader
-  gets a frame's own principal rather than a roster read.
-
-Until then, a `Mesh` deployment whose ids name their principal can refuse a
-mismatch with a binding `LinkAdmission`. A `MuxServerLoom` has no such hook:
-its `RoomAuthorizer` never sees a principal.
+- **What closes it on a `Mesh` hub.** Peer ids bound to a device key
+  (`KeyedPeerId`, #3781), checked by `LinkAdmission.keyed()`, so a connection
+  can announce only an id its key proves. A `Mesh` runs that check on every
+  link before the duplicate-link tiebreak.
+- **What stays open on a `MuxServerLoom`.** Its `RoomHubSeam` has no such
+  hook: its `RoomAuthorizer` sees a peer id and a room name, never a
+  principal, so keyed ids cannot be enforced there (#3790). A hub that stamps
+  each delivered frame with the principal of its link (#3808) narrows it, so a
+  reader gets a frame's own principal rather than a roster read.
 
 ## The contract
 
