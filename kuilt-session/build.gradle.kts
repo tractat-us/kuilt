@@ -38,7 +38,10 @@ tasks.withType<Test>().configureEach {
         // The console gets WARN and above; the rest goes to the last ~40 MB of a rolling file outside
         // `test-results/`. The config file's header says why, and where the log ends up.
         val stressLogDir = layout.buildDirectory.dir("reports/tests/concurrency-stress-logs/$name").get().asFile
-        systemProperty("logback.configurationFile", rootProject.file("gradle/concurrency-stress-logback.xml").path)
+        val stressLogConfig = rootProject.file("gradle/concurrency-stress-logback.xml")
+        // An input, so an edit to it re-runs the probes instead of reading as UP-TO-DATE.
+        inputs.file(stressLogConfig).withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("logback.configurationFile", stressLogConfig.path)
         systemProperty("kuilt.stress.logDir", stressLogDir.path)
         // The rolling appender always appends, so a previous run's tail would otherwise lead this one's.
         doFirst { stressLogDir.deleteRecursively() }
