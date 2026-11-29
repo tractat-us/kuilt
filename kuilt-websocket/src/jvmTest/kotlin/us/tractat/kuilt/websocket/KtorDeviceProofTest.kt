@@ -156,12 +156,13 @@ class KtorDeviceProofTest {
                 proof: ByteArray?,
                 pass: String? = null,
                 rawProof: String? = null,
-                twice: Boolean = false,
+                doubled: String? = null,
             ): Pair<HttpStatusCode, String> {
                 val query = listOfNotNull(
-                    (rawProof ?: proof?.let(WIRE_BASE64::encode))?.let { "$PROOF_QUERY_PARAM=${it.encodeURLParameter()}" },
-                    pass?.let { "$PASS_QUERY_PARAM=${it.encodeURLParameter()}" },
-                ).flatMap { if (twice) listOf(it, it) else listOf(it) }.joinToString("&")
+                    (rawProof ?: proof?.let(WIRE_BASE64::encode))?.let { PROOF_QUERY_PARAM to it },
+                    pass?.let { PASS_QUERY_PARAM to it },
+                ).flatMap { (name, value) -> List(if (name == doubled) 2 else 1) { "$name=${value.encodeURLParameter()}" } }
+                    .joinToString("&")
                 val response = client.get("$BOARD_PATH?$query")
                 return response.status to response.bodyAsText()
             }
@@ -175,8 +176,8 @@ class KtorDeviceProofTest {
                 "proof not base64url" to get(null, rawProof = "*!*"),
                 "malformed pass" to get(held, pass = "AAAA"),
                 "the held proof, after the malformed pass" to get(held, pass = passWire),
-                "proof given twice" to get(proof(), twice = true),
-                "pass given twice" to get(held2, pass = passWire, twice = true),
+                "proof given twice" to get(proof(), doubled = PROOF_QUERY_PARAM),
+                "pass given twice" to get(held2, pass = passWire, doubled = PASS_QUERY_PARAM),
                 "the held proof, after the doubled pass" to get(held2, pass = passWire),
                 "wrong audience" to get(proof(audience = "https://elsewhere.example")),
                 "wrong resource" to get(proof(resource = "/another")),
