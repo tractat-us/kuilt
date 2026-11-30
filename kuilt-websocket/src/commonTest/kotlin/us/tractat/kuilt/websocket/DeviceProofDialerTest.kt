@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.websocket
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DeviceProof
@@ -14,6 +16,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -87,7 +90,8 @@ class DeviceProofDialerTest {
             "wss://boards.example/board/./x", // a `.` segment: resolved away
             "wss://boards.example/a/../board", // a `..` segment: resolved away
             "wss://boards.example/board/..", // a trailing `..` segment
-            "wss://boards.example/a/%2e%2e/board", // an encoded `..`: browsers resolve it too
+            "wss://boards.example/a/%2E%2E/board", // an encoded `..`: browsers resolve it too
+            "wss://boards.example/a/%2e%2e/board", // likewise, in lower case
             "wss://boards.example/board/%41", // an encoded unreserved character: decoded by a normaliser
             "wss://boards.example/board/caf%c3%a9", // lower-case hex: upper-cased by a normaliser
             "wss://boards.example/board/%G1", // not hex: some engines encode the `%`, some send it
@@ -95,21 +99,23 @@ class DeviceProofDialerTest {
             "wss://boards.example/board/%", // a trailing `%`
         )
 
+        // Each row catches whatever it throws, so one row's wrong exception type reds that row alone.
         val refusals = rewritten.map { url ->
             url to try {
                 dialer.dialContext(url)
                 null
-            } catch (refused: IllegalArgumentException) {
-                refused
+            } catch (thrown: Throwable) {
+                currentCoroutineContext().ensureActive()
+                thrown
             }
         }
 
         assertAll(
             { assertEquals(emptyList<String>(), asked, "no nonce is fetched for a refused dial") },
-            *refusals.map { (url, refused) ->
+            *refusals.map { (url, thrown) ->
                 {
-                    val message = assertNotNull(refused, "refused: $url").message.orEmpty()
-                    assertContains(message, "already percent-encoded", message = "the refusal says how to fix $url")
+                    val refused = assertIs<IllegalArgumentException>(thrown, "refused as an IllegalArgumentException: $url")
+                    assertContains(refused.message.orEmpty(), "already percent-encoded", message = "the refusal says how to fix $url")
                 }
             }.toTypedArray(),
         )
