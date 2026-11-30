@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.cluster
 
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -23,6 +25,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -36,6 +39,7 @@ import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -258,13 +262,23 @@ public class ServerCluster internal constructor(
  * @param voterIds Ordered list of voter [NodeId]s. Non-empty; odd count recommended.
  * @param raftConfig Raft timing and virtual-time flags. **Required** — no default.
  * @param storageFactory Per-voter [RaftStorage] factory. Defaults to [InMemoryRaftStorage].
+ * @param replicationClock The monotonic time the local overlay's directory replicator times peer
+ *   eviction and its stale-digest skip on. Never pass a wall clock here. Production leaves the
+ *   default, [MonotonicMillis.System]; a test on virtual time passes
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param replicationRandom The RNG that replicator draws its anti-entropy peer from. Production
+ *   leaves the default, [Random.Default]; a test passes a seeded instance.
  */
 public fun CoroutineScope.serverCluster(
     host: RoomHost,
     voterIds: List<NodeId>,
     raftConfig: RaftConfig,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
     storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
-): ServerCluster = localServerCluster(host, voterIds, raftConfig, storageFactory, LearnerRemoval.Never)
+): ServerCluster = localServerCluster(
+    host, voterIds, raftConfig, storageFactory, LearnerRemoval.Never, replicationClock, replicationRandom,
+)
 
 /**
  * Construct a [ServerCluster] that removes a learner from the config once it has been disconnected
@@ -282,15 +296,22 @@ public fun CoroutineScope.serverCluster(
  *
  * @param learnerGrace How long a learner may stay disconnected before it is removed. Non-negative;
  *   `Duration.ZERO` removes it as soon as its connection closes.
+ * @param replicationClock As for the overload without [learnerGrace]: the local overlay's monotonic
+ *   clock. Never pass a wall clock here.
+ * @param replicationRandom As for the overload without [learnerGrace]: the local overlay's RNG.
  */
 public fun CoroutineScope.serverCluster(
     host: RoomHost,
     voterIds: List<NodeId>,
     raftConfig: RaftConfig,
     learnerGrace: Duration,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
     storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
-): ServerCluster =
-    localServerCluster(host, voterIds, raftConfig, storageFactory, LearnerRemoval.AfterGrace(learnerGrace))
+): ServerCluster = localServerCluster(
+    host, voterIds, raftConfig, storageFactory, LearnerRemoval.AfterGrace(learnerGrace),
+    replicationClock, replicationRandom,
+)
 
 /** The overloads without a caller-supplied overlay, which build the local one. */
 private fun CoroutineScope.localServerCluster(
@@ -299,6 +320,8 @@ private fun CoroutineScope.localServerCluster(
     raftConfig: RaftConfig,
     storageFactory: (NodeId) -> RaftStorage,
     learnerRemoval: LearnerRemoval,
+    replicationClock: MonotonicMillis,
+    replicationRandom: Random,
 ): ServerCluster {
     require(voterIds.isNotEmpty()) { "voterIds must be non-empty" }
     val serverScope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
@@ -307,7 +330,7 @@ private fun CoroutineScope.localServerCluster(
     // placeholder seams: its Quilter has no peers to gossip to (it excludes `self` from
     // its target set), attach/lookup are purely local, and the constant `{ 0 }` clock is
     // fine because AttachmentDirectory.nextTimestamp is monotonic via max(now, last + 1).
-    val overlay = localOverlay(serverPeerId, serverScope)
+    val overlay = localOverlay(serverPeerId, serverScope, replicationClock, replicationRandom)
     return serverCluster(host, voterIds, raftConfig, overlay, serverScope, storageFactory, learnerRemoval)
 }
 
@@ -395,13 +418,20 @@ private fun serverCluster(
  * `route()` local-vs-remote decision always resolves local here). Parented to [scope] so
  * [ServerCluster.close] tears it down.
  */
-private fun localOverlay(self: PeerId, scope: CoroutineScope): OverlayServer =
+private fun localOverlay(
+    self: PeerId,
+    scope: CoroutineScope,
+    replicationClock: MonotonicMillis,
+    replicationRandom: Random,
+): OverlayServer =
     overlayServer(
         self = self,
         coreSeam = PeerlessSeam(self),
         directorySeam = PeerlessSeam(PeerId("${self.value}#overlay-dir")),
         scope = scope,
         clock = { 0 },
+        replicationClock = replicationClock,
+        replicationRandom = replicationRandom,
     )
 
 /**
