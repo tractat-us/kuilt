@@ -1077,7 +1077,7 @@ public class FairShareAllocator(
      * Either way the front is wide and exact (#3353): a child past its ceiling moves it exactly as
      * far as it should, and the pick that follows orders it exactly.
      */
-    private fun joinFront(edges: List<PolicyEdge>, joiners: Set<AttachmentId>): VirtualTime {
+    internal fun joinFront(edges: List<PolicyEdge>, joiners: Set<AttachmentId>): VirtualTime {
         val competing = edges.filter { it.record.id !in joiners && HeddlePolicy.isDemanding(it) }
         if (competing.isNotEmpty()) {
             return checkNotNull(HeddlePolicy.frontTime(competing)) { "a non-empty demanding set has a front" }
