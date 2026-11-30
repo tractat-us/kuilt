@@ -81,6 +81,8 @@ come out the same on every platform. Its fairness is measured over
 thousands of seeded steps, and each bar it must stay under is written into
 a test.
 
+[What Heddle promises](heddle-guarantees.md) states each promise, when it
+holds, and the test that pins it. Start there if you are reviewing Heddle.
 [How Heddle is verified](heddle-verification.md) lists those checks, each
 next to the test that makes it. [Where the ideas come from](heddle-lineage.md)
 names the research: weighted fair queueing, stride scheduling, EEVDF and the
