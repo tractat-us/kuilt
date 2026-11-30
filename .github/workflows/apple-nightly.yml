@@ -30,6 +30,10 @@ name: apple-nightly
 #   merge behind it. A scheduled run fills the cap on its own: the two `apple`
 #   targets, `apple-extras`, `abi` and `webkit` are five macOS jobs at 07:00.
 #
+#   One job here is not Apple: `android-keystore` runs :kuilt-identity's device suite on an
+#   Android emulator (#3842). It is here for the schedule and the alert below, not for a Mac: it
+#   runs on ubuntu-latest, takes none of the five macOS slots, and is free on this public repo.
+#
 #   The same reasoning makes this lane the home for the `:spike` compile (#1796):
 #   :spike is Apple-only and depends on the cinterop-bearing :kuilt-nw, so it needs
 #   a Mac host too. ci.yml gates it only when a PR edits spike/ sources; a kuilt
@@ -52,6 +56,12 @@ on:
         description: >-
           Run only the WebKit job (:kuilt-identity's wasmJs tests in Playwright WebKit, #3246),
           skipping the Apple K/N and ABI jobs.
+        type: boolean
+        default: false
+      android_keystore_only:
+        description: >-
+          Run only the Android emulator job (:kuilt-identity's device suite against a real
+          Keystore, #3842), skipping every macOS job.
         type: boolean
         default: false
 
@@ -93,7 +103,7 @@ jobs:
   # and an evicted cache is what made the slow branch runs slow (#3115).
   apple:
     # A dispatch with update_abi wants the dumps, not the tests, so this job sits it out.
-    if: ${{ !inputs.update_abi && !inputs.webkit_only }}
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
     name: apple (${{ matrix.target }})
     runs-on: macos-latest
     timeout-minutes: 90
@@ -269,7 +279,7 @@ jobs:
   # `apple` and shared its 60 minutes. Here they have their own, and a slow test task cannot
   # starve them. Same runner and the same resource caps as `apple`.
   apple-extras:
-    if: ${{ !inputs.update_abi && !inputs.webkit_only }}
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -454,7 +464,7 @@ jobs:
   # result as the `abi-dumps` artifact. To refresh: download that artifact over the repo root, read
   # the diff, and commit it with a sentence saying which change it records.
   abi:
-    if: ${{ !inputs.webkit_only }}
+    if: ${{ !inputs.webkit_only && !inputs.android_keystore_only }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -518,7 +528,7 @@ jobs:
   # Out of band like the rest of this file; the alert job below turns a red scheduled run into an
   # issue.
   webkit:
-    if: ${{ !inputs.update_abi }}
+    if: ${{ !inputs.update_abi && !inputs.android_keystore_only }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -584,6 +594,112 @@ jobs:
             kuilt-identity/build/reports/tests/
             kuilt-identity/build/test-results/
 
+  # ── android-keystore ─────────────────────────────────────────────────────
+  # :kuilt-identity's Android Keystore store against a REAL Keystore (#3842): the device classes
+  # under src/androidInstrumentedTest, AndroidKeystoreDeviceKeyStoreDeviceConformanceTest and the
+  # fault tests, on an emulator booted here. Every other run of the store goes through FakeKeystore,
+  # which reads AOSP but measures nothing; before this job the device run happened only by hand.
+  #
+  # The image is `google_apis`, not `google_apis_playstore`: a userdebug build, so `su` gives root
+  # and the rigs that corrupt a key or stop the Keystore daemon run instead of being skipped by
+  # assumption (DeviceShell.kt). API 34, the level the fault tests' measurements were taken on, and
+  # at or above API 33, below which the conformance suite assumes itself away.
+  #
+  # The receipt is the row count, not the green. connectedDebugAndroidTest fails itself unless each
+  # device's result file holds `expectedDeviceTestRows` rows (kuilt-identity/build.gradle.kts), and
+  # the assert step below fails when there is no result file at all, or when any row was skipped:
+  # on this image a skip means a rig lost its root, which is a regression in the run, not a pass.
+  #
+  # ubuntu-latest, not macOS: Linux runners expose KVM, and a standard runner is free on a public
+  # repo.
+  android-keystore:
+    if: ${{ !inputs.update_abi && !inputs.webkit_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25.0.5+100000002.0.LTS'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # Not the action's default `tools`, which Google removed from the SDK repository (ci.yml).
+          packages: platform-tools
+
+      # The emulator needs hardware acceleration, and the runner user cannot open /dev/kvm until
+      # this rule lets it.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Both APKs before the emulator boots, so the emulator does not sit idle through the compile.
+      # ci.yml's caps for this runner, less one gigabyte of Kotlin daemon to leave room for the
+      # emulator.
+      - name: Build the app and test APKs
+        run: >-
+          ./gradlew :kuilt-identity:assembleDebug :kuilt-identity:assembleDebugAndroidTest
+          --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
+
+      - name: :kuilt-identity device suite on an emulator (#3842)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: >-
+            ./gradlew :kuilt-identity:connectedDebugAndroidTest --max-workers=2
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+            -Dkotlin.daemon.jvmargs="-Xmx2g"
+
+      # For the case the task's own count cannot see: the task not running at all. And a skipped
+      # row, which the task counts and names but lets through, because on a retail phone the root
+      # rigs SHOULD skip. On this image they should not.
+      - name: Assert the device suite ran, nothing skipped (#3842)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          DIR=kuilt-identity/build/outputs/androidTest-results/connected/debug
+          FILES=$(find "$DIR" -name 'TEST-*.xml' 2>/dev/null || true)
+          if [ -z "$FILES" ]; then
+            echo "::error::$DIR has no result file — the device run did not happen."
+            exit 1
+          fi
+          ROWS=$(cat $FILES | grep -o '<testcase ' | wc -l | tr -d ' ')
+          SKIPPED=$(cat $FILES | grep -o '<skipped' | wc -l | tr -d ' ')
+          FAILED=$(cat $FILES | grep -o '<failure' | wc -l | tr -d ' ')
+          echo "Android Keystore device run: rows=$ROWS skipped=$SKIPPED failed=$FAILED" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ] || [ "$FAILED" -ne 0 ]; then
+            echo "::error::The device suite reported $ROWS rows, $SKIPPED skipped and $FAILED failed: it did not run whole against the Keystore."
+            exit 1
+          fi
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-android-keystore
+          path: |
+            kuilt-identity/build/reports/androidTests/
+            kuilt-identity/build/outputs/androidTest-results/
+
   # Backstop: this lane is out of band and gates nothing, so a red run is
   # silent (that's how #1299 stayed red for a week unnoticed). Mirror of
   # publish.yml's alert: open (or refresh) ONE tracking issue per breakage.
@@ -599,7 +715,7 @@ jobs:
   # `always()` so the implicit `success()` does not gate it. The cost: a human cancelling a scheduled
   # run also raises the issue, which is cheap to close and far rarer than a timeout.
   alert:
-    needs: [apple, apple-extras, abi, webkit]
+    needs: [apple, apple-extras, abi, webkit, android-keystore]
     if: >-
       ${{ always() && github.event_name == 'schedule'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
@@ -621,6 +737,7 @@ jobs:
           EXTRAS_RESULT: ${{ needs.apple-extras.result }}
           ABI_RESULT: ${{ needs.abi.result }}
           WEBKIT_RESULT: ${{ needs.webkit.result }}
+          ANDROID_KEYSTORE_RESULT: ${{ needs.android-keystore.result }}
         run: |
           set -eu
           TITLE="apple-nightly failing on main"
@@ -629,7 +746,7 @@ jobs:
 
           - Failing run: ${RUN_URL}
           - Commit: ${COMMIT_SHA}
-          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}
+          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}, android-keystore=${ANDROID_KEYSTORE_RESULT}
 
           A \`cancelled\` job on a scheduled run almost always hit its \`timeout-minutes\`, so its tests never finished: no verdict, not a pass.
 
@@ -639,12 +756,14 @@ jobs:
 
           A red \`abi\` job means the public ABI on macOS no longer matches the committed dumps (#2684). The run carries the regenerated dumps as the \`abi-dumps\` artifact: unpack it over the repo root, read the diff, and commit it if the change was meant.
 
-          A red \`webkit\` job means \`:kuilt-identity\`'s wasmJs tests failed in Playwright WebKit. The likeliest cause is that the module imports a compressed P-256 point again, which Safari and WebKit refuse while every per-PR target accepts it (#3246, #3232). Its reports are in the \`test-reports-webkit\` artifact."
+          A red \`webkit\` job means \`:kuilt-identity\`'s wasmJs tests failed in Playwright WebKit. The likeliest cause is that the module imports a compressed P-256 point again, which Safari and WebKit refuse while every per-PR target accepts it (#3246, #3232). Its reports are in the \`test-reports-webkit\` artifact.
+
+          A red \`android-keystore\` job means \`:kuilt-identity\`'s Android Keystore store failed its device suite against a real Keystore, on an API 34 \`google_apis\` emulator (#3842), the only run that does; or the suite skipped a row, which on that image means a rig lost its root. Its reports are in the \`test-reports-android-keystore\` artifact."
 
           # Best-effort label create (idempotent). Title-based search below doesn't
           # depend on it, so a failure here is tolerated.
           gh label create "$LABEL" --color B60205 \
-            --description "apple-nightly.yml is failing on main; Apple K/N, ABI or WebKit regressions invisible" 2>/dev/null || true
+            --description "apple-nightly.yml is failing on main; Apple K/N, ABI, WebKit or Android Keystore regressions invisible" 2>/dev/null || true
 
           # Find an existing OPEN issue by exact title (title-based idempotency —
           # no label dependency). Comment on it if present; otherwise open one.
