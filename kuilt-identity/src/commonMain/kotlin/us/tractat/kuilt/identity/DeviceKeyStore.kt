@@ -65,6 +65,35 @@ public interface DeviceKeyStore {
     public suspend fun keepFreshGrant(grant: Grant): Unit = keepGrant(grant)
 
     /**
+     * Erases this device's key and every grant it holds, so the device is a stranger again: the next
+     * [deviceKey] makes a new key, with a new [DidKey], and [grants] answers none. For a person who
+     * deletes their account, or an app that wants its device unrecognisable from here on.
+     *
+     * **Durable.** It returns only once the erase is committed, the same promise
+     * [us.tractat.kuilt.store.DurableStore.write] makes for a write: a crash after it returns does not
+     * bring the old key or a grant back. Every grant goes, from every issuer and for every scope, since
+     * each one names the old key and presenting it would tie the new key to the old one. A platform store
+     * also erases what it set aside, such as a refused key it kept for a person to put back by hand. A
+     * platform store erases the grants before the key, so a wipe cut short leaves the old key with fewer
+     * grants, never a new key beside a grant naming the old one.
+     *
+     * **Idempotent.** Forgetting a store that holds nothing, or forgetting twice, does nothing more and
+     * does not throw, so a wipe cut short by a kill can simply run again. A failure the medium reports
+     * throws, as every other member does, and the erase may then be partial: call it again.
+     *
+     * **Serialised with [deviceKey].** It takes the same lock a first [deviceKey] takes, so a key being
+     * made while this runs is either made before it, and erased, or after it, and new.
+     *
+     * What it cannot reach: a [DeviceKey] already handed out keeps signing as the old key, so end every
+     * room built on this store first. Another store open over the same medium (a second `platform`
+     * call, another process or another tab) keeps answering the key it already read until it is
+     * reopened.
+     *
+     * @sample us.tractat.kuilt.identity.sampleForgetDevice
+     */
+    public suspend fun forget()
+
+    /**
      * The scheme a room built on this store signs and checks every signature with: [KeyScheme.P256],
      * ECDSA through the platform's provider, unless the store was built for tests.
      *

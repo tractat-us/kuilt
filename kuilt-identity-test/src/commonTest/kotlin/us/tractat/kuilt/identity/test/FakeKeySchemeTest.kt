@@ -202,6 +202,35 @@ class FakeKeySchemeTest {
         )
     }
 
+    /**
+     * A forgotten fake store is a stranger: its next key is not its index's fixed key, nor the key it
+     * made after an earlier forget, and its grants are gone. The precondition — the fixed key was
+     * answered and a grant held — is asserted first.
+     */
+    @Test
+    fun aForgottenFakeStoreAnswersANewKeyAndNoGrants() = runTest {
+        val store = fakeKeyStore(4)
+        val fixed = store.deviceKey().id
+        store.keepGrant(Grant.issue(fakeDeviceKey(5), fixed, GrantScope.AnyRoomOfIssuer, 1_000, 2_000))
+        val heldBefore = store.grants().size
+
+        store.forget()
+        val afterOne = store.deviceKey().id
+        val grantsAfter = store.grants()
+        store.forget()
+        store.forget()
+        val afterTwo = store.deviceKey().id
+
+        assertAll(
+            { assertEquals(fakeDidKey(4), fixed, "precondition: the store answered its index's fixed key") },
+            { assertEquals(1, heldBefore, "precondition: a grant was held") },
+            { assertNotEquals(fixed, afterOne, "a forgotten store answers a new key") },
+            { assertEquals(emptyList(), grantsAfter, "and holds no grants") },
+            { assertNotEquals(afterOne, afterTwo, "forgetting again gives yet another key") },
+            { assertNotEquals(fixed, afterTwo, "never the fixed one") },
+        )
+    }
+
     @Test
     fun aSeededSchemeMakesTheSameKeysEveryRun() = runTest {
         assertEquals(FakeKeyScheme(Random(7)).generate().id, FakeKeyScheme(Random(7)).generate().id)

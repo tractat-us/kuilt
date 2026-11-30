@@ -106,6 +106,9 @@ public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuit
 	public fun <init> ()V
 	public final fun aClearedKeyStartsAsANewDevice ()V
 	public final fun aCorruptKeyIsReplacedNotFatal ()V
+	public final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent ()V
+	public final fun aForgottenStoreIsAStrangerAfterARestart ()V
+	public final fun aForgottenStoreIsAStrangerAtOnce ()V
 	public final fun aFreshPassReplacesOneDatedBeyondTheAllowance ()V
 	public final fun aKeyIsMadeOnceAndSignsUnderItsOwnName ()V
 	public final fun aKeyThatFailsItsSelfTestIsReplaced ()V
@@ -116,6 +119,7 @@ public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuit
 	public final fun concurrentFirstCallsAgreeOnOneKey ()V
 	public final fun corruptGrantsAreDroppedNotFatal ()V
 	public final fun distinctFixturesAreDistinctDevices ()V
+	public final fun forgettingTwiceIsHarmless ()V
 	public final fun grantsSurviveARestartOrAreForgotten ()V
 	public final fun keepsTheNewestGrantPerIssuerAndScope ()V
 	protected abstract fun newFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

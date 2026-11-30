@@ -134,6 +134,33 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
         return "kept as $aside"
     }
 
+    /**
+     * Deletes every refused key set aside and every temporary key file a crash left, then the key file,
+     * and flushes the directory, so the deletions are committed as a key write's rename is. A refused key
+     * is a key too, and would tie the device to its past if anyone put it back. The lock file stays: it
+     * holds nothing and is the lock the caller holds. Runs under the lock.
+     */
+    override fun erase() {
+        // A listing that failed must throw, not read as empty: that would leave a refused key behind.
+        val names = memScoped {
+            val error = alloc<ObjCObjectVar<NSError?>>()
+            NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = error.ptr)
+                ?: throw IllegalStateException(
+                    "kuilt-identity: could not list $directory to erase the device key (${error.value?.localizedDescription})",
+                )
+        }
+        names.filterIsInstance<String>().filter { it.startsWith("$KEY_FILE.") }.forEach { unlinkIfThere("$directory/$it") }
+        unlinkIfThere(keyFile)
+        flushDirectory()
+    }
+
+    private fun unlinkIfThere(path: String) {
+        if (unlink(path) != 0) {
+            val code = errno
+            if (code != ENOENT) throw posixFailed("unlink", path, code)
+        }
+    }
+
     /** Deletes what a crash between a temporary file's write and its rename left. Runs under the lock. */
     private fun removeLeftovers() {
         val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null).orEmpty()

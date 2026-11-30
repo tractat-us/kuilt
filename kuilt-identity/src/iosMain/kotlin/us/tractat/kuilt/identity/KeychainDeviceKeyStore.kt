@@ -31,6 +31,7 @@ import platform.Foundation.NSString
 import platform.Foundation.create
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
+import platform.Security.SecItemDelete
 import platform.Security.SecItemUpdate
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecItemNotFound
@@ -76,8 +77,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.KeychainDev
  * ## Damage is replaced; a Keychain that cannot answer is not
  *
  * An item that was read and is not a P-256 JWK, or fails its self-test, is overwritten with a new key,
- * with one warning in the log and no throw: the app carries on as a new device. Deleting the item is
- * the deliberate way to start again.
+ * with one warning in the log and no throw: the app carries on as a new device. [DeviceKeyStore.forget] is
+ * the deliberate way to start again: it erases the item and the grants.
  *
  * Anything else the Keychain answers throws [IllegalStateException] naming its `OSStatus`, and nothing
  * is written: `errSecInteractionNotAllowed` before the first unlock after a restart,
@@ -127,6 +128,7 @@ internal fun keychainDeviceKeyStore(
     return AppleDeviceKeyStore(
         medium = KeychainKeyMedium(service, keychain),
         grantStore = NSFileManagerDurableStore(grantsDirectory),
+        grantsDirectory = grantsDirectory,
         mediumId = "keychain:$service",
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
@@ -215,6 +217,18 @@ internal class KeychainKeyMedium(private val service: String, private val keycha
         return "overwritten"
     }
 
+    /**
+     * Deletes the item. The Keychain commits a delete before `SecItemDelete` returns, and a refused key is
+     * overwritten in place rather than kept aside, so the item is all there is. `errSecItemNotFound` is
+     * the erase already done; any other failure throws, and the item may still be there.
+     */
+    override fun erase() {
+        when (val status = keychain.delete(service, KEYCHAIN_ACCOUNT)) {
+            errSecSuccess, errSecItemNotFound -> Unit
+            else -> throw keychainFailed("could not delete the device key", status)
+        }
+    }
+
     private fun keychainFailed(what: String, status: Int) =
         IllegalStateException("kuilt-identity: the Keychain item for service \"$service\" $what (OSStatus $status)")
 }
@@ -234,6 +248,9 @@ internal interface KeychainBackend {
 
     /** `SecItemUpdate` of the existing item's data to [data], leaving its other attributes alone. */
     fun update(service: String, account: String, data: ByteArray): Int
+
+    /** `SecItemDelete` of the item. */
+    fun delete(service: String, account: String): Int
 }
 
 /** What `SecItemCopyMatching` answered: its status and, on success, the item's data. */
@@ -278,6 +295,15 @@ internal object SecItemKeychain : KeychainBackend {
             } finally {
                 CFRelease(change)
             }
+        } finally {
+            CFRelease(query)
+        }
+    }
+
+    override fun delete(service: String, account: String): Int {
+        val query = itemQuery(service, account)
+        return try {
+            SecItemDelete(query)
         } finally {
             CFRelease(query)
         }

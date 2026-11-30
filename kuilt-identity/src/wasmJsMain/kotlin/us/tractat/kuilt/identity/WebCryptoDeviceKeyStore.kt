@@ -104,6 +104,20 @@ internal class WebCryptoDeviceKeyStore(
 
     override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it) } }
 
+    /**
+     * Deletes, under the in-page mutex and the Web Lock, the grants record and then the key pair, each
+     * in its own IndexedDB transaction that has reached `complete` before the next starts, which is the
+     * commit [IndexedDbDurableStore.write] waits for too; then drops the key this store read. A record
+     * already gone is deleted again without complaint, so a second forget passes.
+     */
+    override suspend fun forget(): Unit = exclusively {
+        grantMedium.use { grants -> grants.delete(GRANTS) }
+        idbCall<Unit>("deleting the device key") { onSuccess, onError ->
+            idbPutValue(database, DEVICE_KEY, null, { onSuccess(Unit) }, onError)
+        }
+        key = null
+    }
+
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
     @IdentityInternalApi

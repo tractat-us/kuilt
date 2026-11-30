@@ -41,7 +41,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  * someone whose file was truncated or edited expects. The refused file is not overwritten: it is
  * moved aside to `device-key.jwk.refused-<n>`, so a key judged wrongly can still be put back by hand.
  * A grants record that cannot be decoded is dropped; a lost grant costs only an ordinary admission.
- * Deleting the key file is the deliberate way to start again as a new device.
+ * [forget] is the deliberate way to start again as a new device: it erases the key, the refused keys
+ * and the grants.
  *
  * Anything else that stops the key file being read — no permission, a symbolic-link loop, an I/O or
  * network file-system error — throws [java.io.IOException], and nothing is written. Only an absent
@@ -102,6 +103,22 @@ public class FileDeviceKeyStore internal constructor(
     override suspend fun deviceKey(): DeviceKey = key ?: exclusively { key ?: readOrMake().also { key = it } }
 
     override suspend fun grants(): List<Grant> = exclusively { readGrants() }
+
+    /**
+     * Deletes, under the lock, the grants record and the temporary copy a crash in its write can leave,
+     * then every refused key set aside and every temporary key file a crash left, then
+     * `device-key.jwk`, and forces the directory; then drops the key this store read. A refused key is a
+     * key too, and would tie the device to its past if anyone put it back. The lock file stays: it holds
+     * nothing and is the lock this call is holding.
+     */
+    override suspend fun forget(): Unit = exclusively {
+        grantStore.delete(GRANTS)
+        Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
+        Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
+        Files.deleteIfExists(keyFile)
+        if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }
+        key = null
+    }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
@@ -218,6 +235,12 @@ public class FileDeviceKeyStore internal constructor(
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
 
+        /**
+         * Where [FileChannelDurableStore] writes the grants record before renaming it into place: a crash
+         * between the two leaves grants here, so a forget deletes it too.
+         */
+        const val GRANTS_TEMP_FILE: String = "grants.tmp"
+
         private val ON_WINDOWS = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 
         /** One mutex per directory (by real path) for the life of the process; a handful of entries. */
@@ -239,7 +262,7 @@ public class FileDeviceKeyStore internal constructor(
  *   people sync between machines.
  * - **macOS:** under `~/Library/Application Support/<app>`, the folder the native macOS store uses.
  *   Time Machine backs it up and Migration Assistant copies it to a new Mac, which is then one device
- *   with the old one until one of them deletes its key file. Excluding it from Time Machine
+ *   with the old one until one of them forgets its key ([DeviceKeyStore.forget]). Excluding it from Time Machine
  *   (`tmutil addexclusion`) stops a migration from that backup carrying the key, but also loses the
  *   key when this same Mac is restored, and does not stop a direct Mac-to-Mac migration; which to
  *   prefer is the app's call.
