@@ -941,6 +941,8 @@ public final class us/tractat/kuilt/heddle/LocalHeddle {
 	public final fun shareLine (Ljava/util/Set;)Lus/tractat/kuilt/heddle/ShareLine;
 	public final fun shrink (Lus/tractat/kuilt/heddle/LeaseId;J)Lus/tractat/kuilt/heddle/LeaseOutcome;
 	public final fun snapshot ()Lus/tractat/kuilt/heddle/LocalHeddleState;
+	public final fun waitLine (Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitLine;
+	public static synthetic fun waitLine$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitLine;
 }
 
 public final class us/tractat/kuilt/heddle/LocalHeddle$Boot {
@@ -1025,6 +1027,8 @@ public final class us/tractat/kuilt/heddle/LocalHeddleView {
 	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Ljava/util/List;
 	public static synthetic fun previewPicks$default (Lus/tractat/kuilt/heddle/LocalHeddleView;Ljava/util/Map;Ljava/util/Set;JILjava/lang/Object;)Ljava/util/List;
 	public final fun shareLine (Ljava/util/Set;)Lus/tractat/kuilt/heddle/ShareLine;
+	public final fun waitLine (Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitLine;
+	public static synthetic fun waitLine$default (Lus/tractat/kuilt/heddle/LocalHeddleView;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitLine;
 }
 
 public final class us/tractat/kuilt/heddle/LocalPolicy {
@@ -2336,6 +2340,10 @@ public final class us/tractat/kuilt/heddle/WaitExplanation$WouldBePickedNext : u
 	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitLine {
+	public final fun explain-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/WaitExplanation;
 }
 
 public final class us/tractat/kuilt/heddle/Weight : java/lang/Comparable {

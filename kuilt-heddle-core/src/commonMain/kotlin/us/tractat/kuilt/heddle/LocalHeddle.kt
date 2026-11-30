@@ -847,8 +847,14 @@ public class LocalHeddle private constructor(
      * questions are answered there, so the engine and a view of its snapshot cannot disagree. It
      * hands over the live allocator, which the view only ever forks.
      */
-    private fun view(): LocalHeddleView =
-        LocalHeddleView(root, policy, epoch, ledger, allocator, capacity, leasable, openBeneath = openBeneath())
+    private fun view(): LocalHeddleView = viewOver(allocator)
+
+    /**
+     * This engine's state as a [LocalHeddleView] over [wakeMemory]: a fork, for a view that outlives
+     * the call, such as the one a [WaitLine] keeps. Everything else it reads is a value.
+     */
+    private fun viewOver(wakeMemory: FairShareAllocator): LocalHeddleView =
+        LocalHeddleView(root, policy, epoch, ledger, wakeMemory, capacity, leasable, openBeneath = openBeneath())
 
     /**
      * Charge work another scheduler already started at [leaf]: open a lease for it with no pick,
@@ -1189,6 +1195,23 @@ public class LocalHeddle private constructor(
         eligible: Set<GroupId>,
         reservation: Long = policy.defaultReservation,
     ): WaitExplanation = view().explain(leaf, waiting, eligible, reservation)
+
+    /**
+     * Why each leaf is waiting, for these sets and [reservation], read once from this engine's
+     * state and answered leaf by leaf, each answer exactly [explain]'s: see
+     * [LocalHeddleView.waitLine]. The line keeps what it read, so it does not follow the engine.
+     *
+     * @throws IllegalArgumentException as [explain] does.
+     * @sample us.tractat.kuilt.heddle.sampleWaitLine
+     */
+    public fun waitLine(
+        waiting: Set<GroupId>,
+        eligible: Set<GroupId>,
+        reservation: Long = policy.defaultReservation,
+    ): WaitLine =
+        // The line plays its pick when a row first needs it, which may be after this engine has
+        // moved on: so it reads a fork of the wake memory taken now, never the live one.
+        viewOver(allocator.fork()).waitLine(waiting, eligible, reservation)
 
     /**
      * [leaf]'s fair share of [totalSlots] slots right now, as an exact rational, while [waiting]

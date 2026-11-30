@@ -4,7 +4,8 @@ import us.tractat.kuilt.heddle.LocalHeddle.Companion.MAX_RESERVATION
 
 /**
  * The questions you can ask a [LocalHeddle] without changing it, asked of a saved state instead of
- * a running engine: who goes next ([previewPicks]), why a leaf is waiting ([explain]), what share
+ * a running engine: who goes next ([previewPicks]), why a leaf is waiting ([explain], or every
+ * leaf of a table at once, [waitLine]), what share
  * a leaf is owed ([entitlement]), and what share every group is owed ([shareLine]). An admin
  * screen that holds only the last stored snapshot gets
  * the same answers the engine that took it would give, with no engine to start and nothing to move.
@@ -167,61 +168,36 @@ public class LocalHeddleView internal constructor(
     ): WaitExplanation {
         LocalHeddle.requireReservation("reservation", reservation)
         require(waiting.containsAll(eligible)) { "eligible must be a subset of waiting" }
-        if (leaf !in waiting) return WaitExplanation.NotWaiting
-        if (leaf !in eligible) return WaitExplanation.NotEligible
-        if (!ledger.canEndAt(leaf, root, leasable)) return WaitExplanation.NoLiveLineage(leaf)
-        ledger.ceilingOver(leaf, openBeneath, leasable)?.let { return it }
-        val trial = scratch()
-        // The pick drops every other capped leaf from both sets. This one is not capped, by the
-        // check above against the same counts the trial starts from, so it is still eligible.
-        val (waitingNow, eligibleNow) = trial.belowCeilings(waiting, eligible)
-        check(leaf in eligibleNow) { "${leaf.value} is below every ceiling, yet the pick drops it" }
-        val base = when (val supply = trial.fundedBase(reservation)) {
-            is LocalHeddle.Supply.Funded -> supply.ledger
-            LocalHeddle.Supply.Short -> return WaitExplanation.SupplyExhausted
-            LocalHeddle.Supply.Exhausted -> return WaitExplanation.LifetimeExhausted(root)
-        }
-        val lineage = checkNotNull(base.lineageOf(leaf)) { "${leaf.value} can be reached but has no lineage" }
-        // A full edge on the leaf's own lineage: no acquire leases it again (#3475).
-        lineage.firstOrNull { !pickFits(base.effectiveIssuance(it), reservation) }?.let { full ->
-            return WaitExplanation.LifetimeExhausted(checkNotNull(base.record(full)) { "lineage edge ${full.value} has no record" }.parent)
-        }
-
-        val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
-        val descent = trial.descend(base, demands, eligibleNow, reservation)
-        // A pick that chose a full lane elsewhere: the acquire stalls there, whoever else is waiting.
-        if (descent is LocalHeddle.Descent.Exhausted) return WaitExplanation.LifetimeExhausted(descent.parent)
-        // An eligible leaf the pick can end at, with the root funded: the root's pick has a candidate
-        // in the leaf's own top edge, and every pick below goes toward an eligible leaf.
-        check(descent is LocalHeddle.Descent.Reached) { "no pick reached any leaf, though ${leaf.value} is eligible and reachable" }
-        if (descent.leaf == leaf) return WaitExplanation.WouldBePickedNext
-        // Every group above the leaf on its lineage has an active child, so the pick cannot have
-        // stopped there: it left the lineage at some level.
-        val level = checkNotNull(lineage.indices.firstOrNull { it >= descent.levels.size || descent.levels[it].edge != lineage[it] }) {
-            "the pick went past ${leaf.value}, an eligible leaf on its own path"
-        }
-        check(level < descent.levels.size) { "the pick stopped above ${leaf.value}, at a group with an active child" }
-        val at = descent.levels[level]
-        // The trial's wake memory has moved on below this level, but each level writes only its own
-        // children's entries, so what it holds for this level's children is what this level read.
-        val side = lineage[level]
-        val noChildren = { "${at.parent.value} has no active children, though a pick was made there" }
-        @Suppress("DEPRECATION")
-        return WaitExplanation.BehindAtLevel(
-            parent = at.parent,
-            nextChild = checkNotNull(base.record(at.edge)) { "picked edge ${at.edge.value} has no record" }.child,
-            leafSide = checkNotNull(trial.allocator.effectiveVirtualService(at.seated, at.parent, side)) {
-                "${side.value} is not an active child of ${at.parent.value}"
-            } to checkNotNull(trial.allocator.effectiveVirtualTime(at.seated, at.parent, side)),
-            front = checkNotNull(trial.allocator.virtualTime(at.seated, at.parent, demands.waiting), noChildren) to
-                trial.allocator.virtualTimeWide(at.seated, at.parent, demands.waiting),
-            // Over the children the pick saw as candidates: every one is seated by now, and each is
-            // granted the whole reservation, so the set the pick averaged is exactly the set
-            // `eligible` wants.
-            eligibleFront = checkNotNull(trial.allocator.virtualTime(at.seated, at.parent, demands.eligible), noChildren) to
-                trial.allocator.virtualTimeWide(at.seated, at.parent, demands.eligible),
-        )
+        // Answered within this call, so the sets need no copy: nothing can change them meanwhile.
+        return lineOver(waiting, eligible, reservation).explain(leaf)
     }
+
+    /**
+     * Why each leaf is waiting, for these sets and [reservation], read once and answered leaf by
+     * leaf: see [WaitLine.explain], whose answer for a leaf is exactly [explain]'s on the same
+     * arguments. Where a table asking [explain] once per row plays the next pick again for every
+     * row, a line plays it once, so a table over `n` waiting leaves costs one pick and then the
+     * depth of each row's lineage, not `n` picks.
+     *
+     * The line copies [waiting] and [eligible], so changing either afterwards changes no answer.
+     *
+     * @throws IllegalArgumentException as [explain] does: [reservation] out of range, or [eligible]
+     *   not a subset of [waiting].
+     * @sample us.tractat.kuilt.heddle.sampleWaitLine
+     */
+    public fun waitLine(
+        waiting: Set<GroupId>,
+        eligible: Set<GroupId>,
+        reservation: Long = policy.defaultReservation,
+    ): WaitLine {
+        LocalHeddle.requireReservation("reservation", reservation)
+        require(waiting.containsAll(eligible)) { "eligible must be a subset of waiting" }
+        return lineOver(waiting.toSet(), eligible.toSet(), reservation)
+    }
+
+    /** The one copy of the explanation logic, [explain] and [waitLine] alike: its pick runs on a [scratch] engine. */
+    private fun lineOver(waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long): WaitLine =
+        WaitLine(root, ledger, leasable, openBeneath, waiting, eligible, reservation, ::scratch)
 
     /**
      * [leaf]'s fair share of [totalSlots] slots right now, as an exact rational: its weight's share

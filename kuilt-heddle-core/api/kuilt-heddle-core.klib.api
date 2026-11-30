@@ -1679,6 +1679,7 @@ final class us.tractat.kuilt.heddle/LocalHeddle { // us.tractat.kuilt.heddle/Loc
     final fun shareLine(kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>): us.tractat.kuilt.heddle/ShareLine // us.tractat.kuilt.heddle/LocalHeddle.shareLine|shareLine(kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>){}[0]
     final fun shrink(us.tractat.kuilt.heddle/LeaseId, kotlin/Long): us.tractat.kuilt.heddle/LeaseOutcome // us.tractat.kuilt.heddle/LocalHeddle.shrink|shrink(us.tractat.kuilt.heddle.LeaseId;kotlin.Long){}[0]
     final fun snapshot(): us.tractat.kuilt.heddle/LocalHeddleState // us.tractat.kuilt.heddle/LocalHeddle.snapshot|snapshot(){}[0]
+    final fun waitLine(kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin/Long = ...): us.tractat.kuilt.heddle/WaitLine // us.tractat.kuilt.heddle/LocalHeddle.waitLine|waitLine(kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.Long){}[0]
 
     final class Boot { // us.tractat.kuilt.heddle/LocalHeddle.Boot|null[0]
         constructor <init>(us.tractat.kuilt.heddle/LocalHeddle, us.tractat.kuilt.heddle/ApplyResult) // us.tractat.kuilt.heddle/LocalHeddle.Boot.<init>|<init>(us.tractat.kuilt.heddle.LocalHeddle;us.tractat.kuilt.heddle.ApplyResult){}[0]
@@ -1789,6 +1790,7 @@ final class us.tractat.kuilt.heddle/LocalHeddleView { // us.tractat.kuilt.heddle
     final fun previewPicks(kotlin.collections/Map<us.tractat.kuilt.heddle/GroupId, kotlin.collections/List<kotlin/Long>>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin/Long = ...): kotlin.collections/List<us.tractat.kuilt.heddle/GroupId> // us.tractat.kuilt.heddle/LocalHeddleView.previewPicks|previewPicks(kotlin.collections.Map<us.tractat.kuilt.heddle.GroupId,kotlin.collections.List<kotlin.Long>>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.Long){}[0]
     final fun previewPicks(kotlin.collections/Map<us.tractat.kuilt.heddle/GroupId, kotlin/Int>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin.collections/List<kotlin/Long>): kotlin.collections/List<us.tractat.kuilt.heddle/GroupId> // us.tractat.kuilt.heddle/LocalHeddleView.previewPicks|previewPicks(kotlin.collections.Map<us.tractat.kuilt.heddle.GroupId,kotlin.Int>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.collections.List<kotlin.Long>){}[0]
     final fun shareLine(kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>): us.tractat.kuilt.heddle/ShareLine // us.tractat.kuilt.heddle/LocalHeddleView.shareLine|shareLine(kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>){}[0]
+    final fun waitLine(kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin/Long = ...): us.tractat.kuilt.heddle/WaitLine // us.tractat.kuilt.heddle/LocalHeddleView.waitLine|waitLine(kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.Long){}[0]
 }
 
 final class us.tractat.kuilt.heddle/LocalPolicy { // us.tractat.kuilt.heddle/LocalPolicy|null[0]
@@ -2381,6 +2383,10 @@ final class us.tractat.kuilt.heddle/VirtualTime : kotlin/Comparable<us.tractat.k
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/VirtualTime.hashCode|hashCode(){}[0]
     final fun toDouble(): kotlin/Double // us.tractat.kuilt.heddle/VirtualTime.toDouble|toDouble(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.heddle/VirtualTime.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.heddle/WaitLine { // us.tractat.kuilt.heddle/WaitLine|null[0]
+    final fun explain(us.tractat.kuilt.heddle/GroupId): us.tractat.kuilt.heddle/WaitExplanation // us.tractat.kuilt.heddle/WaitLine.explain|explain(us.tractat.kuilt.heddle.GroupId){}[0]
 }
 
 final class us.tractat.kuilt.heddle/Weight : kotlin/Comparable<us.tractat.kuilt.heddle/Weight> { // us.tractat.kuilt.heddle/Weight|null[0]
