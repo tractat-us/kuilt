@@ -26,9 +26,11 @@ import kotlin.test.assertTrue
  * its `replicationClock` and fell back to the machine's would still pass them. Here each server
  * gets its own counting clock and counting random, and the test asserts each one was read.
  *
- * The clock is read on the first write (the replicator's last-local-write time). The random is
- * drawn only on an anti-entropy round with a known peer, so each test first converges one attach,
- * then waits two [QuilterConfig.antiEntropyInterval]s of virtual time for those rounds to run.
+ * Only S2 writes. S2 reads its clock on that write, to stamp its last local write. S1 never
+ * writes: it reads its clock when a frame arrives from S2, to stamp when it last saw that peer, and
+ * on every anti-entropy tick, when it looks for stale peers. Both servers draw the random only on
+ * an anti-entropy round with a known peer. So each test converges one attach, then waits two
+ * [QuilterConfig.antiEntropyInterval]s of virtual time for those rounds to run.
  */
 class ReplicationClockForwardingTest {
     private val cfg = QuilterConfig(expectVirtualTime = true)

@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_BASE_CONFIG
 import us.tractat.kuilt.session.Room
@@ -25,6 +26,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The random is not asserted here, and cannot be: the replicator draws from it only to pick a
  * known peer, and a peerless seam has none.
+ *
+ * Every call here passes `storageFactory` as a trailing lambda. That only compiles while
+ * `storageFactory` stays the last parameter, so a new parameter added after it would break every
+ * caller who writes `serverCluster(host, voterIds, raftConfig) { storage }`; this file stops it.
  */
 class ServerClusterReplicationClockTest {
     private class CountingClock(private val scheduler: TestCoroutineScheduler) : MonotonicMillis {
@@ -53,7 +58,7 @@ class ServerClusterReplicationClockTest {
         val cluster = backgroundScope.serverCluster(
             host = IdleRoomHost, voterIds = voters, raftConfig = raftConfig,
             replicationClock = clock, replicationRandom = Random(2),
-        )
+        ) { InMemoryRaftStorage() }
 
         delay(twoTicks)
 
@@ -67,11 +72,20 @@ class ServerClusterReplicationClockTest {
         val cluster = backgroundScope.serverCluster(
             host = IdleRoomHost, voterIds = voters, raftConfig = raftConfig, learnerGrace = 30.seconds,
             replicationClock = clock, replicationRandom = Random(2),
-        )
+        ) { InMemoryRaftStorage() }
 
         delay(twoTicks)
 
         assertTrue(clock.reads > 0, "the local overlay's directory replicator never read the clock it was given")
         cluster.close()
+    }
+
+    /** The pre-0.7.9 call shapes, positional with a trailing `storageFactory`, still compile. */
+    @Test
+    fun theOlderTrailingLambdaCallShapesStillCompile() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val plain = backgroundScope.serverCluster(IdleRoomHost, voters, raftConfig) { InMemoryRaftStorage() }
+        val withGrace = backgroundScope.serverCluster(IdleRoomHost, voters, raftConfig, 30.seconds) { InMemoryRaftStorage() }
+        plain.close()
+        withGrace.close()
     }
 }

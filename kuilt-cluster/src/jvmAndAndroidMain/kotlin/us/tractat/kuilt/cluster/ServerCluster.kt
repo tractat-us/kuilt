@@ -273,9 +273,9 @@ public fun CoroutineScope.serverCluster(
     host: RoomHost,
     voterIds: List<NodeId>,
     raftConfig: RaftConfig,
-    storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
+    storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
 ): ServerCluster = localServerCluster(
     host, voterIds, raftConfig, storageFactory, LearnerRemoval.Never, replicationClock, replicationRandom,
 )
@@ -305,9 +305,9 @@ public fun CoroutineScope.serverCluster(
     voterIds: List<NodeId>,
     raftConfig: RaftConfig,
     learnerGrace: Duration,
-    storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
+    storageFactory: (NodeId) -> RaftStorage = { InMemoryRaftStorage() },
 ): ServerCluster = localServerCluster(
     host, voterIds, raftConfig, storageFactory, LearnerRemoval.AfterGrace(learnerGrace),
     replicationClock, replicationRandom,
