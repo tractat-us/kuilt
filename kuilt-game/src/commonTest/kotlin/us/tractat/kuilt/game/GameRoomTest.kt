@@ -166,9 +166,9 @@ class GameRoomTest {
         val alice = aliceDeferred.await()
         val bob = bobDeferred.await()
 
-        val hostChat = chatQuilter(host, backgroundScope, Random(51))
-        val aliceChat = chatQuilter(alice, backgroundScope, Random(52))
-        val bobChat = chatQuilter(bob, backgroundScope, Random(53))
+        val hostChat = chatQuilter(host, backgroundScope, Random(51), MonotonicMillis { testScheduler.currentTime })
+        val aliceChat = chatQuilter(alice, backgroundScope, Random(52), MonotonicMillis { testScheduler.currentTime })
+        val bobChat = chatQuilter(bob, backgroundScope, Random(53), MonotonicMillis { testScheduler.currentTime })
         advanceTimeBy(500)
         runCurrent()
 
@@ -203,6 +203,7 @@ class GameRoomTest {
         session: GameSession,
         scope: CoroutineScope,
         random: Random,
+        clock: MonotonicMillis,
     ): Quilter<Rga<String>> =
         Quilter(
             seam = session.appChannel("chat"),
@@ -210,6 +211,7 @@ class GameRoomTest {
             valueSerializer = Rga.wireSerializer(String.serializer()),
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
             random = random,
         )
 

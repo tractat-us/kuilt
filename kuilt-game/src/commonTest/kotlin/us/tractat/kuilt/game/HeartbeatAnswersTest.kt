@@ -85,6 +85,7 @@ class HeartbeatAnswersTest {
             valueSerializer = EphemeralMap.serializer(String.serializer()),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         runCurrent()
         return Rig(presence, answererRaw, pinger, pongs, forger)
