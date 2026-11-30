@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.cluster
 
 import kotlinx.atomicfu.locks.reentrantLock
@@ -6,7 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 
 /**
  * The room-channel name an admitted client's **app-unicast spoke** rides on — the
@@ -232,6 +236,14 @@ public class OverlayServer internal constructor(
  * @param directoryConfig directory replication tuning; pass
  *   `QuilterConfig(expectVirtualTime = true)` in tests that run under
  *   `UnconfinedTestDispatcher`.
+ * @param replicationClock the monotonic time the directory's
+ *   [us.tractat.kuilt.quilter.Quilter] times peer eviction and its stale-digest skip on —
+ *   forwarded to [attachmentDirectory]. Separate from [clock], which is wall time for tagging
+ *   writes: never pass a wall clock here. Production leaves the default,
+ *   [MonotonicMillis.System]; a test on virtual time passes
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param replicationRandom the RNG the directory's replicator draws its anti-entropy peer from —
+ *   forwarded to [attachmentDirectory]. Production leaves the default, [Random.Default].
  */
 public fun overlayServer(
     self: PeerId,
@@ -241,6 +253,8 @@ public fun overlayServer(
     clock: () -> Long,
     directoryReplica: ReplicaId = ReplicaId(directorySeam.selfId.value),
     directoryConfig: QuilterConfig = QuilterConfig(),
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
 ): OverlayServer {
     val directory = attachmentDirectory(
         self = self,
@@ -249,6 +263,8 @@ public fun overlayServer(
         clock = clock,
         replica = directoryReplica,
         config = directoryConfig,
+        replicationClock = replicationClock,
+        replicationRandom = replicationRandom,
     )
     val router = routedUnicastRouter(
         self = self,
