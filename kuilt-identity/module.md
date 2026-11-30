@@ -2,8 +2,8 @@
 
 **Let a room recognise a device when it comes back.**
 
-A phone drops off the Wi-Fi in the middle of a game and rejoins a minute later. Today the room sees
-a stranger. This module gives each device one key of its own, kept on that device, and a short
+A phone drops off the Wi-Fi in the middle of a game and rejoins a minute later. Without a key of
+its own, the room would see a stranger. This module gives each device one key of its own, kept on that device, and a short
 public name for it. When the device returns it proves it still holds the key, and the room can hand
 back its seat without asking anyone to do anything.
 

@@ -165,6 +165,7 @@ reconnect behavior), add `kuilt-session`.
 
 `SeamRoomFactory` wraps any `Loom` and produces `Room`s with an admit/identify handshake, a roster of admitted members, key-bound return, and partition detection:
 
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#roomTourSample -->
 ```kotlin
 // The store holds this device's key. Every room the factory makes shares it.
 val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore)
