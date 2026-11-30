@@ -84,6 +84,8 @@ private class RoomChannelTag(override val sessionName: String) : Tag {
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
  *   forwarded to [gameHost]. Separate from [random], which drives the relay overlay, so the two
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
+ *   Under a `TestDispatcher` the presence `Quilter` throws at construction unless a test injects
+ *   both this, seeded, and [presenceClock], on virtual time.
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
 public suspend fun CoroutineScope.gameHostedRoom(
@@ -138,6 +140,8 @@ public suspend fun CoroutineScope.gameHostedRoom(
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
  *   forwarded to [gameJoin]. Separate from [random], which drives the relay overlay, so the two
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
+ *   Under a `TestDispatcher` the presence `Quilter` throws at construction unless a test injects
+ *   both this, seeded, and [presenceClock], on virtual time.
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
 public suspend fun CoroutineScope.gameJoinRoom(

@@ -80,24 +80,22 @@ class TestDispatcherGuardTest {
     @Test
     fun realTimeCheck_isSilent_whenNoSourceIsReal() =
         runTest(UnconfinedTestDispatcher()) {
-            // strict = true: a false positive would throw here.
+            // The check always throws, so a false positive would throw here.
             checkNoRealTimeUnderTestDispatcher(
                 scope = backgroundScope,
                 typeName = "Widget",
                 realTimeSources = emptyList(),
-                strict = true,
             )
         }
 
     @Test
-    fun realTimeCheck_throws_whenStrictAndASourceIsReal() =
+    fun realTimeCheck_throws_whenASourceIsReal() =
         runTest(UnconfinedTestDispatcher()) {
             val ex = assertFailsWith<IllegalStateException> {
                 checkNoRealTimeUnderTestDispatcher(
                     scope = backgroundScope,
                     typeName = "Widget",
                     realTimeSources = listOf("clock is real."),
-                    strict = true,
                 )
             }
             assertTrue("clock is real." in ex.message.orEmpty(), "names the source: ${ex.message}")
@@ -106,12 +104,11 @@ class TestDispatcherGuardTest {
     @Test
     fun realTimeCheck_isSilent_whenScopeUsesNonTestDispatcher() {
         // Same structural argument as guard_doesNothing_whenScopeUsesNonTestDispatcher: nothing is
-        // launched in this scope. strict = true, so a false positive would throw.
+        // launched in this scope. The check always throws, so a false positive would throw.
         checkNoRealTimeUnderTestDispatcher(
             scope = CoroutineScope(Dispatchers.Unconfined),
             typeName = "Widget",
             realTimeSources = listOf("clock is real."),
-            strict = true,
         )
     }
 

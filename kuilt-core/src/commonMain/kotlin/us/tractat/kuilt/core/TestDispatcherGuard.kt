@@ -42,36 +42,39 @@ public fun checkNotUnderTestDispatcher(
 }
 
 /**
- * Emits a warning (or throws, when [strict] is `true`) if [scope] contains a
- * `kotlinx.coroutines.test.TestDispatcher` while the calling type still reads a real-time source:
- * a real clock, or an unseeded random that makes the run unrepeatable in the same way.
+ * Throws [IllegalStateException] if [scope] contains a `kotlinx.coroutines.test.TestDispatcher`
+ * while the calling type still reads a real-time source: a real clock, or an unseeded random that
+ * makes the run unrepeatable in the same way.
  *
  * [checkNotUnderTestDispatcher] asks whether a type should run under virtual time at all, and a
  * test answers it with `expectVirtualTime = true`. This asks the next question: given that it does,
  * is every source of time and chance it reads under the test's control? A type told to expect
- * virtual time that still reads real time is contradicting itself, so there is no opt-out here. The
- * fix is to inject the controlled source, and each entry of [realTimeSources] names one.
+ * virtual time that still reads real time is contradicting itself, so there is no opt-out here and
+ * no warn-only mode either: a warning scrolls past in a passing test, and the run it describes is
+ * still unrepeatable. The fix is to inject the controlled source, and each entry of
+ * [realTimeSources] names one.
  *
  * The dispatcher is detected the same way [checkNotUnderTestDispatcher] detects it. Whether a source
- * is real is the caller's to decide, since only the caller knows its own defaults.
+ * is real is the caller's to decide, since only the caller knows its own defaults. Outside a
+ * `TestDispatcher` it never fires, so production is unaffected.
  *
  * @param scope The scope to inspect.
  * @param typeName Short name of the calling type, used in the diagnostic message.
  * @param realTimeSources One sentence per real-time source the type still reads, each naming the
  *   source and what to inject instead. Empty means the type reads nothing but virtual time.
- * @param strict When `true`, throw [IllegalStateException] instead of printing.
+ * @throws IllegalStateException when [scope] is under a `TestDispatcher` and [realTimeSources] is
+ *   not empty, with a message naming every source.
  */
 public fun checkNoRealTimeUnderTestDispatcher(
     scope: CoroutineScope,
     typeName: String,
     realTimeSources: List<String>,
-    strict: Boolean,
 ) {
     val msg = realTimeUnderTestDispatcherDiagnostic(scope, typeName, realTimeSources) ?: return
-    if (strict) error(msg) else println("WARNING: $msg")
+    error(msg)
 }
 
-/** The diagnostic [checkNoRealTimeUnderTestDispatcher] emits, or `null` when it emits none. */
+/** The message [checkNoRealTimeUnderTestDispatcher] throws, or `null` when it does not throw. */
 internal fun realTimeUnderTestDispatcherDiagnostic(
     scope: CoroutineScope,
     typeName: String,

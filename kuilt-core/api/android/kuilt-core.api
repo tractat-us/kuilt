@@ -569,7 +569,7 @@ public final class us/tractat/kuilt/core/Tag$DefaultImpls {
 }
 
 public final class us/tractat/kuilt/core/TestDispatcherGuardKt {
-	public static final fun checkNoRealTimeUnderTestDispatcher (Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Ljava/util/List;Z)V
+	public static final fun checkNoRealTimeUnderTestDispatcher (Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Ljava/util/List;)V
 	public static final fun checkNotUnderTestDispatcher (Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Ljava/lang/String;ZZ)V
 }
 

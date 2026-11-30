@@ -53,6 +53,8 @@ import kotlin.random.Random
  *   everything else runs on the virtual clock.
  * @param random the RNG the [Quilter] draws its anti-entropy peer from. Production leaves the
  *   default, [Random.Default]; a test passes a seeded instance so the draw repeats.
+ *   Under a `TestDispatcher` the [Quilter] throws at construction unless a test injects
+ *   both this, seeded, and [clock], on virtual time.
  *
  * @return a fully wired [Quilter]`<S>` whose [Quilter.replica] is derived
  *   from [Room.selfId].

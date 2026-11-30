@@ -78,10 +78,11 @@ internal const val RECENT_ROOTS: Int = 16
  * @param strictTestGuard When `true`, throw [IllegalStateException] at construction
  *   time if the owning [kotlinx.coroutines.CoroutineScope] contains a
  *   `kotlinx.coroutines.test.TestDispatcher`. When `false` (the default), emit a
- *   warning to stdout instead. The same holds for the real-time check, which fires under a
- *   `TestDispatcher` when the clock or the random is still [Quilter]'s real-time default, whatever
- *   [expectVirtualTime] says. Set to `true` in tests that want to assert the guard
- *   fires. Leave `false` in production — the guard is informational there.
+ *   warning to stdout instead. Set to `true` in tests that want to assert the guard
+ *   fires. Leave `false` in production — the guard is informational there. It does not govern
+ *   the real-time check, which always throws: under a `TestDispatcher`, a [Quilter] whose clock or
+ *   random is still its real-time default fails at construction whatever this and
+ *   [expectVirtualTime] say.
  */
 public data class QuilterConfig(
     val evictionAfter: Duration = 5.minutes,
@@ -96,7 +97,8 @@ public data class QuilterConfig(
      * Default `false`: warn as usual. See [strictTestGuard].
      *
      * It does not silence the real-time check: a [Quilter] that expects virtual time but still
-     * reads [MonotonicMillis.System] or [kotlin.random.Random.Default] is warned about regardless.
+     * reads [MonotonicMillis.System] or [kotlin.random.Random.Default] throws at construction
+     * regardless.
      */
     val expectVirtualTime: Boolean = false,
     /**
@@ -300,20 +302,22 @@ internal fun realTimeSources(clock: MonotonicMillis, random: Random): List<Strin
  *   so infinite-running collectors are cancelled cleanly at test end without raising
  *   [kotlinx.coroutines.test.UncompletedCoroutinesError].
  * @param config replication behaviour tuning (eviction TTL, anti-entropy interval).
- * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Override in tests to
- *   inject a fake clock.
+ * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
+ *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default; see the
+ *   test-dispatcher guard below.
  *
  * **Test-dispatcher guard.** If the scope contains a `kotlinx.coroutines.test.TestDispatcher`,
  * a diagnostic is emitted because [runAntiEntropy] uses real-clock [kotlinx.coroutines.delay] —
  * under virtual time those delays never advance automatically, causing tests to deadlock silently.
  * Either use `UnconfinedTestDispatcher` (delays execute eagerly) or advance virtual time via
  * `testScheduler.advanceTimeBy(…)` if you must use `StandardTestDispatcher`.
- * [QuilterConfig.expectVirtualTime] silences that diagnostic. A second one it does not silence:
- * under a `TestDispatcher`, a [clock] still at [MonotonicMillis.System] reads real time, and a
- * [random] still at [Random.Default] draws differently on every run, while the test runs on virtual
- * time, so inject
- * `MonotonicMillis { testScheduler.currentTime }` and a seeded [Random]. Set
- * [QuilterConfig.strictTestGuard] to `true` to throw rather than warn, for either.
+ * [QuilterConfig.expectVirtualTime] silences that diagnostic, and [QuilterConfig.strictTestGuard]
+ * turns it into a throw. A second check neither of them touches, and which always throws: under a
+ * `TestDispatcher`, a [clock] still at [MonotonicMillis.System] reads real time, and a [random]
+ * still at [Random.Default] draws differently on every run, while the test runs on virtual time.
+ * Construction fails with [IllegalStateException] naming each one, so a test injects both:
+ * `clock = MonotonicMillis { testScheduler.currentTime }` and `random = Random(seed)`. Outside a
+ * `TestDispatcher` neither default is checked, so production keeps them.
  */
 public class Quilter<S : Quilted<S>>(
     public val replica: ReplicaId,
@@ -352,9 +356,10 @@ public class Quilter<S : Quilted<S>>(
      * (join-semilattice), so the order or frequency of reconcile rounds does not affect the
      * final converged value.
      *
-     * Defaults to [kotlin.random.Random.Default] in production. Inject a **seeded**
-     * [kotlin.random.Random] in tests so the peer-selection sequence is reproducible under
-     * virtual time.
+     * Defaults to [kotlin.random.Random.Default] in production. A test under a
+     * `kotlinx.coroutines.test.TestDispatcher` must inject a **seeded** [kotlin.random.Random]:
+     * construction throws while this is still the default, since the peer-selection sequence
+     * would differ on every run.
      */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
 ) : ScopedCloseable(scope) {
@@ -719,13 +724,12 @@ public class Quilter<S : Quilted<S>>(
             strict = config.strictTestGuard,
             expectVirtualTime = config.expectVirtualTime,
         )
-        // Not silenced by `expectVirtualTime`: asking for virtual time while reading real time is
-        // the contradiction this catches (#3623).
+        // Always throws, whatever `expectVirtualTime` and `strictTestGuard` say: asking for
+        // virtual time while reading real time is the contradiction this catches (#3623).
         checkNoRealTimeUnderTestDispatcher(
             scope = scope,
             typeName = "Quilter",
             realTimeSources = realTimeSources(clock, random),
-            strict = config.strictTestGuard,
         )
 
         val incomingJob = seam.incoming
@@ -2115,13 +2119,16 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
  * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
  * @param config replication behaviour tuning.
- * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Override in tests.
+ * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
+ *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test
+ *   passes `MonotonicMillis { testScheduler.currentTime }`.
  * @param binaryFormat binary codec for wire frames; defaults to [kotlinx.serialization.cbor.Cbor].
  * @param deltaTargets selects the delta-target set (peers GC'd against) from full membership;
  *   defaults to the identity (full membership). A sparse-mesh `GossipSeam` supplies the ~k
  *   active neighbours — the partial-mesh GC scaling unlock (#654).
  * @param random RNG for anti-entropy peer selection; defaults to [kotlin.random.Random.Default].
- *   Inject a seeded instance in tests for a reproducible reconcile-peer sequence.
+ *   Under a `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default,
+ *   so a test passes a seeded `Random(seed)`.
  *
  * @sample us.tractat.kuilt.quilter.sampleQuilterConvenience
  * @sample us.tractat.kuilt.quilter.sampleQuilterSparseDeltaTargets

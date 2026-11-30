@@ -69,8 +69,9 @@ class QuilterTestDispatcherGuardTest {
         }
 
     /**
-     * Default strictTestGuard=false must not throw — even under a TestDispatcher.
-     * Existing tests remain unaffected.
+     * Default strictTestGuard=false still only warns for the dispatcher guard — even under a
+     * TestDispatcher. The clock and random are injected, since the real-time check would throw on
+     * its own otherwise; it is the dispatcher guard alone this arm is about.
      */
     @Test
     fun seamReplicatorUnderTestDispatcher_doesNotThrow_whenStrictGuardDisabled() =
@@ -80,13 +81,49 @@ class QuilterTestDispatcherGuardTest {
             val config = QuilterConfig() // strictTestGuard defaults to false
 
             // Must not throw — just emits a warning log
-            Quilter(
+            val replicator = Quilter(
                 replica = ReplicaId(seam.selfId.value),
                 seam = seam,
                 initial = GCounter.ZERO,
                 messageSerializer = ser,
                 scope = backgroundScope,
                 config = config,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                random = Random(seed = 7),
+            )
+
+            assertNotNull(replicator)
+        }
+
+    /**
+     * What a consumer test hits when it builds a Quilter under `runTest` with every default: a throw
+     * at construction naming both sources and what to inject for each, though nothing in its config
+     * asked for strictness.
+     */
+    @Test
+    fun allDefaultsUnderTestDispatcher_throwsNamingBothFixes() =
+        runTest(UnconfinedTestDispatcher()) {
+            val seam = InMemoryLoom().host(Pattern("guard-all-defaults"))
+
+            val ex = assertFailsWith<IllegalStateException> {
+                Quilter(seam, GCounter.ZERO, GCounter.serializer(), backgroundScope)
+            }
+            val message = ex.message.orEmpty()
+            assertAll(
+                { assertTrue("Quilter" in message, "names the type: $message") },
+                {
+                    assertTrue(
+                        "MonotonicMillis { testScheduler.currentTime }" in message,
+                        "names the clock fix: $message",
+                    )
+                },
+                { assertTrue("Random(seed)" in message, "names the random fix: $message") },
+                {
+                    assertFalse(
+                        "real-clock delay()" in message,
+                        "the dispatcher guard only warns by default, so this is the real-time check: $message",
+                    )
+                },
             )
         }
 
@@ -122,67 +159,86 @@ class QuilterTestDispatcherGuardTest {
         }
 
     /**
-     * The contradiction #3623 is about: a Quilter that says it expects virtual time but still reads
-     * the real clock. `expectVirtualTime = true` must not silence it. Observed through
-     * `strictTestGuard = true`, which turns the same diagnostic into a throw.
+     * The contradiction #3623 is about: a Quilter under a TestDispatcher that still reads the real
+     * clock. It throws under every config the dispatcher guard lets through — `strictTestGuard`
+     * neither enables nor suppresses it, and `expectVirtualTime` does not silence it. The one
+     * config left out, strict without the opt-out, throws from the dispatcher guard first.
      */
     @Test
-    fun realClockIsReported_evenWhenExpectingVirtualTime() =
+    fun realClockThrows_whateverTheGuardConfig() =
         runTest(UnconfinedTestDispatcher()) {
-            val seam = InMemoryLoom().host(Pattern("guard-real-clock"))
-
-            val ex = assertFailsWith<IllegalStateException> {
-                Quilter(
-                    replica = ReplicaId(seam.selfId.value),
-                    seam = seam,
-                    initial = GCounter.ZERO,
-                    messageSerializer = ser,
-                    scope = backgroundScope,
-                    config = QuilterConfig(strictTestGuard = true, expectVirtualTime = true),
-                    clock = MonotonicMillis.System,
-                    random = Random(seed = 7),
-                )
-            }
-            val message = ex.message.orEmpty()
-            assertAll(
-                { assertTrue("Quilter" in message, "names the type: $message") },
-                {
-                    assertTrue(
-                        "MonotonicMillis { testScheduler.currentTime }" in message,
-                        "names the clock fix: $message",
+            val messages = realTimeConfigs.mapIndexed { i, config ->
+                val seam = InMemoryLoom().host(Pattern("guard-real-clock-$i"))
+                assertFailsWith<IllegalStateException>("must throw under $config") {
+                    Quilter(
+                        replica = ReplicaId(seam.selfId.value),
+                        seam = seam,
+                        initial = GCounter.ZERO,
+                        messageSerializer = ser,
+                        scope = backgroundScope,
+                        config = config,
+                        clock = MonotonicMillis.System,
+                        random = Random(seed = 7),
                     )
-                },
-                { assertFalse("Random.Default" in message, "the random is seeded, so not named: $message") },
+                }.message.orEmpty()
+            }
+            assertAll(
+                *realTimeConfigs.zip(messages).flatMap { (config, message) ->
+                    listOf<() -> Unit>(
+                        { assertTrue("Quilter" in message, "names the type under $config: $message") },
+                        {
+                            assertTrue(
+                                "MonotonicMillis { testScheduler.currentTime }" in message,
+                                "names the clock fix under $config: $message",
+                            )
+                        },
+                        {
+                            assertFalse(
+                                "Random.Default" in message,
+                                "the random is seeded, so not named under $config: $message",
+                            )
+                        },
+                    )
+                }.toTypedArray(),
             )
         }
 
-    /** The unseeded peer draw is reported on the same terms as the real clock. */
+    /** The unseeded peer draw throws on the same terms as the real clock. */
     @Test
-    fun defaultRandomIsReported_evenWhenExpectingVirtualTime() =
+    fun defaultRandomThrows_whateverTheGuardConfig() =
         runTest(UnconfinedTestDispatcher()) {
-            val seam = InMemoryLoom().host(Pattern("guard-default-random"))
-
-            val ex = assertFailsWith<IllegalStateException> {
-                Quilter(
-                    replica = ReplicaId(seam.selfId.value),
-                    seam = seam,
-                    initial = GCounter.ZERO,
-                    messageSerializer = ser,
-                    scope = backgroundScope,
-                    config = QuilterConfig(strictTestGuard = true, expectVirtualTime = true),
-                    clock = MonotonicMillis { testScheduler.currentTime },
-                    random = Random.Default,
-                )
+            val messages = realTimeConfigs.mapIndexed { i, config ->
+                val seam = InMemoryLoom().host(Pattern("guard-default-random-$i"))
+                assertFailsWith<IllegalStateException>("must throw under $config") {
+                    Quilter(
+                        replica = ReplicaId(seam.selfId.value),
+                        seam = seam,
+                        initial = GCounter.ZERO,
+                        messageSerializer = ser,
+                        scope = backgroundScope,
+                        config = config,
+                        clock = MonotonicMillis { testScheduler.currentTime },
+                        random = Random.Default,
+                    )
+                }.message.orEmpty()
             }
-            val message = ex.message.orEmpty()
             assertAll(
-                { assertTrue("Random(seed)" in message, "names the random fix: $message") },
-                { assertFalse("MonotonicMillis.System" in message, "the clock is virtual, so not named: $message") },
+                *realTimeConfigs.zip(messages).flatMap { (config, message) ->
+                    listOf<() -> Unit>(
+                        { assertTrue("Random(seed)" in message, "names the random fix under $config: $message") },
+                        {
+                            assertFalse(
+                                "MonotonicMillis.System" in message,
+                                "the clock is virtual, so not named under $config: $message",
+                            )
+                        },
+                    )
+                }.toTypedArray(),
             )
         }
 
     /**
-     * The negative half: with both injected, the strict guard has nothing to throw on. A check that
+     * The negative half: with both injected, the real-time check has nothing to throw on. A check that
      * fired on every Quilter under a TestDispatcher would pass the two tests above and fail here.
      */
     @Test
@@ -206,4 +262,17 @@ class QuilterTestDispatcherGuardTest {
             // The rig: the injected clock is the one the replicator actually reads.
             assertTrue(reads > 0, "the replicator never read the injected clock: reads=$reads")
         }
+
+    private companion object {
+        /**
+         * Every guard config under which the dispatcher guard does not throw, so a throw from the
+         * real-time arms can only be the real-time check's. The first is the default, which the
+         * old warn-only real-time check let through.
+         */
+        val realTimeConfigs = listOf(
+            QuilterConfig(),
+            QuilterConfig(expectVirtualTime = true),
+            QuilterConfig(strictTestGuard = true, expectVirtualTime = true),
+        )
+    }
 }
