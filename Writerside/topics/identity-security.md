@@ -62,9 +62,9 @@ The binding `LinkAdmission` for a hub is `LinkAdmission.keyed()`, described in
 | A captured proof cannot be replayed | `KeyAdmissionTest.proofReplayedUnderAnotherNonceIsDroppedNotRefused`, `.duplicateProofIsDroppedSilently` |
 | A proof made for another host, room or joiner is refused | `KeyAdmissionTest.proofForAnotherHostIsRejected`, `.proofForAnotherRoomIsRejected`, `.proofNamingAnotherJoinerIsRejected` |
 | A relay that cannot also take the host's id admits nobody | `KeyAdmissionTest.relayedChallengeAdmitsNobody` |
-| A pass from another host, for another room or another key, gets nobody in | `RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored`, `.grantForAnotherRoomIsIgnored`, `.grantForAnotherSubjectIsIgnored` |
+| A pass from another host, for another room or for another key is ignored, and the device goes to the policy | `RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored`, `.grantForAnotherRoomIsIgnored`, `.grantForAnotherSubjectIsIgnored` |
 | A **partitioned** member's id can be taken (the gap) | `RoomConformanceSuite.aDifferentKeyOnAPartitionedIdReleasesTheSeat`, `.aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn` |
-| On a keyed hub, another key cannot claim a device's id | `sampleKeyedPeerId`, run by `:kuilt-websocket`'s samples test; `KeyedHostedOverlayTest` end to end |
+| On a keyed hub, another key cannot claim a device's id | `KeyedPeerIdTest.keyedPeerIdSampleRuns` in `:kuilt-websocket`; `KeyedHostedOverlayTest` end to end |
 
 ### The gap is kept on purpose {id="gap"}
 
