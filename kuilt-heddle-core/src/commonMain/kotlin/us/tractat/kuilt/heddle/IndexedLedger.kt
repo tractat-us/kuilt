@@ -8,8 +8,8 @@ import us.tractat.kuilt.math.Int128
  * it was last seen asking makes it [CandidateEntry.clocked].
  *
  * The index is kept in step with the ledger by [IndexedLedger.advance] alone, so whatever this
- * answers must not change while an [IndexedLedger] built over it is read. The writers that change
- * these, the wake offsets and the observed demand, updating the index too is #3199's next slice.
+ * answers must not change while an [IndexedLedger] built over it is read. Nothing yet moves the
+ * index when a wake offset or an observed demand changes; that is #3199's third slice.
  */
 internal interface ChildView {
     fun demand(id: AttachmentId): Demand

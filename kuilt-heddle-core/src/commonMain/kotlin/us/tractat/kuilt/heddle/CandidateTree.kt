@@ -121,7 +121,7 @@ private val INT128_MIN: Int128 = Int128.fromTwosComplement(Long.MIN_VALUE, 0L)
  * stays within `1.44 · log₂(n + 2)`. Its shape depends on the history of updates; its contents,
  * sums and answers do not.
  *
- * Not yet read by the allocator: the identity-checked read that wires it in is #3199's next slice.
+ * Held by a [ParentIndex], one per weight class. The allocator reads neither yet.
  */
 internal class CandidateTree private constructor(private val root: Node?) {
 

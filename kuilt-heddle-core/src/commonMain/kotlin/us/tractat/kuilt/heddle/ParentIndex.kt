@@ -55,8 +55,8 @@ internal sealed interface IndexRead<out T> {
  * an older index is never changed. Exact: no read here rounds, and each forms the value the scan
  * forms, on the same numbers.
  *
- * Not yet read by the allocator: the carrier that keeps it in step with a ledger, and the step that
- * reads it, are #3199's next slices.
+ * Kept in step with a ledger by [IndexedLedger]. The allocator does not read it yet: the step still
+ * scans.
  */
 internal class ParentIndex private constructor(
     /** The classes, by weight, ascending; no class is empty. */
