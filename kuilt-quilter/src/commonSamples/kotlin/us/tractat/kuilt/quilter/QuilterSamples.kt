@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.serializer
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -357,7 +358,8 @@ internal fun sampleForwardDefaultClock() = runTest(
     }
 
     val loom = InMemoryLoom()
-    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    var reads = 0
+    val virtualTime = MonotonicMillis { reads++; testScheduler.currentTime }
     val alice = Scoreboard(loom.host(Pattern("scores")), backgroundScope, clock = virtualTime)
     val bob = Scoreboard(loom.join(InMemoryTag("bob")), backgroundScope, clock = virtualTime)
 
@@ -366,6 +368,7 @@ internal fun sampleForwardDefaultClock() = runTest(
     kotlinx.coroutines.delay(10)
 
     assertEquals(2L, bob.points.state.value.value)
+    assertTrue(reads > 0, "the wrapper never forwarded its clock: reads=$reads")
 }
 
 // ── Doc-alias samples (camelCase mirrors of backtick-named test fns) ──────────
