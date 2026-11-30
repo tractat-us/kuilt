@@ -3530,9 +3530,13 @@ restarts, as it does for an earmark today.
   A ceiling adds a waiting arm to its sealed result, and every `when` over that
   result is exhaustive with no `else`, so the compiler stops each caller until it
   decides what the arm means.
-- **Rows only their owner writes,** by the permit lattice's type: a private
-  constructor, and mutators that take the writer and touch only its row, as
-  `BoundedCounter`'s do.
+- **Rows only their owner writes,** by protocol, not by the type. `PermitPool`'s
+  mutators take the writer and touch only its row, as `BoundedCounter`'s do, but
+  `lend(from, …)` takes any `from`, and `piece` accepts any decoded row. So the
+  rows are single-writer because every peer calls them for itself only, under
+  the same no-Byzantine-peers scope as the ledger (§4.6). A forged row is not
+  refused: `lent` past what was granted reads a negative allowance, and a forged
+  `burned` a negative ceiling in force.
 - **The demand filter is one function** `schedule` reads, pinned by the fairness
   test below.
 
