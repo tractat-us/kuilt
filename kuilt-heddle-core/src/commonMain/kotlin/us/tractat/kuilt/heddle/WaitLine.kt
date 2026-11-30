@@ -14,6 +14,9 @@ package us.tractat.kuilt.heddle
  * checks, and at the level where it leaves the descent, its own position there. Each level's
  * fronts are read once, by the first row that leaves the descent at that level.
  *
+ * A step that throws throws for every row that reaches it, as it would for a separate `explain` per
+ * row: nothing a failed step left behind is read by the next row, which plays the step again.
+ *
  * Get one from [LocalHeddle.waitLine] or [LocalHeddleView.waitLine]. It is a value: it keeps
  * what it read when it was taken, so it answers the same however the engine moves on, and any
  * number of threads may read it at once.
@@ -29,15 +32,19 @@ public class WaitLine internal constructor(
     private val waiting: Set<GroupId>,
     private val eligible: Set<GroupId>,
     private val reservation: Long,
-    /** A throwaway engine over the state the line was taken from, with its own wake memory. */
+    /**
+     * A new throwaway engine over the state the line was taken from, with its own wake memory, on
+     * every call. The descent moves that memory, so a descent played again needs a new one.
+     */
     trial: () -> LocalHeddle,
 ) {
 
     /**
      * The pick's supply, played the first time a row reaches it. A lazy is the lock: the default
-     * mode is synchronized, so concurrent rows play it once and read the same value.
+     * mode is synchronized, so concurrent rows play it once and read the same value. A lazy whose
+     * initializer throws runs it again on the next read, which is why each run takes a new trial.
      */
-    private val supplied: Supplied by lazy { Supplied(trial(), waiting, eligible, reservation) }
+    private val supplied: Supplied by lazy { Supplied(trial, waiting, eligible, reservation) }
 
     /**
      * Why [leaf] is not, or is, what the next [LocalHeddle.acquire] on this line's arguments picks:
@@ -98,17 +105,19 @@ public class WaitLine internal constructor(
         )
     }
 
-    /** The pick's inputs on [trial]: the sets below every ceiling, and whether the root can fund [reservation]. */
-    private class Supplied(trial: LocalHeddle, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long) {
+    /** The pick's inputs, on a [trial] of their own: the sets below every ceiling, and whether the root can fund [reservation]. */
+    private class Supplied(trial: () -> LocalHeddle, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long) {
         val eligibleNow: Set<GroupId>
 
         /** [LocalHeddle.fundedBase], which reads the trial and writes nothing, so it is taken at once. */
         val supply: Supply
 
         init {
-            val (waitingNow, eligibleNow) = trial.belowCeilings(waiting, eligible)
+            // Neither read writes to the engine, so what they return holds for any trial over the same state.
+            val engine = trial()
+            val (waitingNow, eligibleNow) = engine.belowCeilings(waiting, eligible)
             this.eligibleNow = eligibleNow
-            supply = when (val funded = trial.fundedBase(reservation)) {
+            supply = when (val funded = engine.fundedBase(reservation)) {
                 is LocalHeddle.Supply.Funded -> Supply.Funded(trial, funded.ledger, waitingNow, eligibleNow, reservation)
                 LocalHeddle.Supply.Short -> Supply.Short
                 LocalHeddle.Supply.Exhausted -> Supply.Exhausted
@@ -124,7 +133,7 @@ public class WaitLine internal constructor(
 
         /** The root can fund the pick, on [base]. */
         class Funded(
-            private val trial: LocalHeddle,
+            private val trial: () -> LocalHeddle,
             val base: EntitlementLedger,
             private val waitingNow: Set<GroupId>,
             private val eligibleNow: Set<GroupId>,
@@ -132,26 +141,34 @@ public class WaitLine internal constructor(
         ) : Supply {
             /**
              * The descent, played the first time a row with room on its own lineage needs it, so in
-             * the order [LocalHeddleView.explain] plays it. It moves the trial's wake memory, and
-             * nothing writes to the trial after it.
+             * the order [LocalHeddleView.explain] plays it, on a trial nothing else has touched. A
+             * descent moves the trial's wake memory level by level, so one that throws part-way
+             * leaves the levels above it seated and clamped; the lazy then plays it again on the
+             * next read, and a new trial is what keeps that from reading the half-played one. After
+             * a descent that returns, nothing writes to its trial.
              */
             val picked: Picked by lazy {
-                val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
-                Picked(trial.allocator, demands, trial.descend(base, demands, eligibleNow, reservation))
+                val engine = trial()
+                val demands = engine.demands(base, waitingNow, eligibleNow, reservation)
+                Picked(engine.allocator, demands, engine.descend(base, demands, eligibleNow, reservation))
             }
         }
     }
 
     /** One played [descent], with what each of its levels reads for a row that leaves the descent there. */
     private class Picked(allocator: FairShareAllocator, demands: LocalHeddle.Demands, val descent: LocalHeddle.Descent) {
-        val levels: List<LevelReads> =
-            (descent as? LocalHeddle.Descent.Reached)?.levels?.map { LevelReads(allocator, it, demands) }.orEmpty()
+        /** One per level of a descent that reached a leaf; a descent that stopped short is answered before any row reads a level. */
+        val levels: List<LevelReads> = when (descent) {
+            is LocalHeddle.Descent.Reached -> descent.levels.map { LevelReads(allocator, it, demands) }
+            is LocalHeddle.Descent.Refused, is LocalHeddle.Descent.Exhausted -> emptyList()
+        }
     }
 
     /**
      * What a row that leaves the descent at [level] reads there, each read once by the first such
-     * row: its parent's children, and the two fronts. Each is its own lazy, so a read that throws
-     * throws for every row that reaches it and for no row that does not, as a separate call would.
+     * row: its parent's children, and the two fronts. Each is its own lazy over reads that write
+     * nothing, so a read that throws reads the same state again on the next row and throws again:
+     * it throws for every row that reaches it and for no row that does not, as a separate call would.
      */
     private class LevelReads(allocator: FairShareAllocator, level: LocalHeddle.Level, demands: LocalHeddle.Demands) {
         private val noChildren = { "${level.parent.value} has no active children, though a pick was made there" }
