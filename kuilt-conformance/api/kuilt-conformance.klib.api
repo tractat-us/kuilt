@@ -635,6 +635,15 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite { // 
     final fun aCorruptKeyIsReplacedNotFatal() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
 
     // Targets: [apple]
+    final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
+
+    // Targets: [apple]
+    final fun aForgottenStoreIsAStrangerAfterARestart() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAfterARestart|aForgottenStoreIsAStrangerAfterARestart(){}[0]
+
+    // Targets: [apple]
+    final fun aForgottenStoreIsAStrangerAtOnce() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAtOnce|aForgottenStoreIsAStrangerAtOnce(){}[0]
+
+    // Targets: [apple]
     final fun aFreshPassReplacesOneDatedBeyondTheAllowance() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOneDatedBeyondTheAllowance|aFreshPassReplacesOneDatedBeyondTheAllowance(){}[0]
 
     // Targets: [apple]
@@ -665,6 +674,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite { // 
     final fun distinctFixturesAreDistinctDevices() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.distinctFixturesAreDistinctDevices|distinctFixturesAreDistinctDevices(){}[0]
 
     // Targets: [apple]
+    final fun forgettingTwiceIsHarmless() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]
+
+    // Targets: [apple]
     final fun grantsSurviveARestartOrAreForgotten() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
 
     // Targets: [apple]
@@ -681,6 +693,15 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite { // 
 
     // Targets: [wasmJs]
     final fun aCorruptKeyIsReplacedNotFatal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgottenStoreIsAStrangerAfterARestart(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAfterARestart|aForgottenStoreIsAStrangerAfterARestart(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgottenStoreIsAStrangerAtOnce(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAtOnce|aForgottenStoreIsAStrangerAtOnce(){}[0]
 
     // Targets: [wasmJs]
     final fun aFreshPassReplacesOneDatedBeyondTheAllowance(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOneDatedBeyondTheAllowance|aFreshPassReplacesOneDatedBeyondTheAllowance(){}[0]
@@ -711,6 +732,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite { // 
 
     // Targets: [wasmJs]
     final fun distinctFixturesAreDistinctDevices(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.distinctFixturesAreDistinctDevices|distinctFixturesAreDistinctDevices(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgettingTwiceIsHarmless(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]
 
     // Targets: [wasmJs]
     final fun grantsSurviveARestartOrAreForgotten(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
