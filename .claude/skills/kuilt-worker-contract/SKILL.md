@@ -104,7 +104,9 @@ evidence.
   run `./gradlew jvmTest macosArm64Test rootGuards --no-watch-fs` across the whole project with
   the cache on (`rootGuards` is the root source-scan guards, which no test task reaches): the
   cache re-runs only what your change reaches, and the Apple tests are the one thing CI
-  cannot run before merge (AGENTS.md § *Build & test commands*).
+  cannot run before merge (AGENTS.md § *Build & test commands*). That gate never runs `:examples`,
+  a plain JVM module whose task is `test`: a consensus, session or cluster *behaviour* change adds
+  `:examples:test`.
 
 - **There is no linter (#2540).** `detekt` and `detektAll` are not tasks — a brief or a doc telling
   you to run either is stale. Static analysis here is the `check`-wired source-scan guards in the root
