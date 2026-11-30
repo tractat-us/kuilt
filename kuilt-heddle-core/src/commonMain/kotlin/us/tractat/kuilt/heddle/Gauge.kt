@@ -73,9 +73,10 @@ import us.tractat.kuilt.math.timesWide
  * monotonicity of the read but a sandwich over every reachable view: no view can read an edge
  * behind the service that view itself contains (the §10.5 no-lifetime-credit direction), and no
  * view can inflate it beyond the largest stale write's excess. Do not "fix" the
- * non-monotonicity. The one place the lower half gives is the position ceiling (#3313): an
- * effective position past it is narrowed to the ceiling, behind what it stands for, and every pick
- * that would order it is refused, so the shortfall is never spent.
+ * non-monotonicity. The one place the lower half gives is the position ceiling (#3313), and only
+ * in the deprecated `Rational` reads: a position past it reads as the ceiling, behind what it
+ * stands for. No pick reads it there. A pick orders the full 128-bit effective position, so a
+ * child past its ceiling is ordered exactly and nothing is refused ([positionCeiling]).
  *
  * ## Wire form
  *
