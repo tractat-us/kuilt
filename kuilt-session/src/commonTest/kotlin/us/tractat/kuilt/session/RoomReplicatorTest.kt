@@ -16,9 +16,11 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -46,6 +48,7 @@ class RoomReplicatorTest {
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
+            val virtualClock = MonotonicMillis { testScheduler.currentTime }
 
             // Host uses the RoomReplicator wrapper.
             val repWrapper = RoomReplicator(
@@ -55,6 +58,8 @@ class RoomReplicatorTest {
                 stateSerializer = GCounter.serializer(),
                 scope = backgroundScope,
                 config = config,
+                clock = virtualClock,
+                random = Random(1L),
             )
 
             // Joiner uses the hand-wired path that RoomReplicator replaces.
@@ -65,6 +70,8 @@ class RoomReplicatorTest {
                 messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
                 scope = backgroundScope,
                 config = config,
+                clock = virtualClock,
+                random = Random(2L),
             )
 
             repWrapper.apply(repWrapper.state.value.inc(repWrapper.replica, 3L))

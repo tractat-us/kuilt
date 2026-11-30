@@ -483,7 +483,9 @@ public abstract interface class us/tractat/kuilt/session/RoomHost : java/lang/Au
 
 public final class us/tractat/kuilt/session/RoomReplicatorKt {
 	public static final fun RoomReplicator (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;)Lus/tractat/kuilt/quilter/Quilter;
+	public static final fun RoomReplicator (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlin/random/Random;)Lus/tractat/kuilt/quilter/Quilter;
 	public static synthetic fun RoomReplicator$default (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
+	public static synthetic fun RoomReplicator$default (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlin/random/Random;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
 }
 
 public final class us/tractat/kuilt/session/SeamHostRoomFactory : us/tractat/kuilt/session/HostRoomFactory {
