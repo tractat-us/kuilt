@@ -140,9 +140,14 @@ evidence.
   until the same flag made it red.
 
 - **A `--tests` filter matching nothing passes silently.** Confirm your new tests actually *ran* by
-  counting them in `build/test-results/`.
+  counting them in `build/test-results/`. On `wasmJsBrowserTest`, a leading-wildcard class filter
+  (`--tests "*FooTest"`) matches **nothing**, while the same filter works on `jvmTest` and
+  `macosArm64Test` in the same invocation. Pass the fully-qualified class name
+  (`--tests "us.tractat.kuilt.<pkg>.FooTest"`) to the wasm task. Measured on #3823 (2026-11-28): the
+  wildcard run left only `binary/` under `build/test-results/wasmJsBrowserTest/`.
 
-- **Run each new test alone** (`--tests "*One*"`) as well as in its suite. A test that passes only
+- **Run each new test alone** (`--tests "*One*"` on JVM and Apple targets; the fully-qualified
+  class name on wasm, per the bullet above) as well as in its suite. A test that passes only
   beside its siblings is leaning on state one of them left behind, and the suite run cannot show it.
   Count it in `build/test-results/` here too — the alone run is where a mistyped filter bites.
 
