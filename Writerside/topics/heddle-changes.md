@@ -9,8 +9,8 @@ under two different parents at once, the tree would stop being a tree.
 
 So Heddle sorts its calls into two kinds. Spending never waits for anyone.
 Creating budget and reshaping the tree wait for the group to agree. This page
-is about the second kind: which front door gives you it, what it costs, and
-what to do when a change goes wrong.
+is about the second kind: which front door you need, what agreement costs,
+and what to do when a change goes wrong.
 
 ## Two front doors
 
@@ -85,7 +85,8 @@ peer, then answers a `ControlOutcome`:
 
 Every peer applies the same log in the same order, so every peer reaches the
 same verdict on the same entry. A split network's smaller half cannot reach
-agreement at all, so it can create no budget. Its `mint` simply waits.
+agreement at all, so it can create no budget. Its `mint` waits, until the
+split heals or a `timeout` you passed runs out.
 
 ## The write gate: enroll before you spend
 
@@ -126,13 +127,13 @@ the budget twice. Never send `enroll` or `depart` again just to fix the gate.
 ## Restarting a peer: incarnation and epoch
 
 `heddleGoverned` asks for two values that must be new on every start of the
-process. `epoch` is a counter you save and raise each boot, kept below
+process, and `heddleStatic` asks for the first. `epoch` is a counter you save and raise each boot, kept below
 2³¹. It keeps a restarted peer's demand ahead of the one it replaced.
 `incarnation` is a string, such as a boot id or a fresh random id, and it
 names this run's changes so a retry is never counted twice.
 
-Getting `incarnation` wrong costs less than it used to, and it is worth
-knowing exactly how much:
+Getting `incarnation` wrong has a cost with a known limit, and it is worth
+knowing exactly what it is:
 
 - **Every change but a mint also carries a value fresh to this run**, so a
   reused incarnation cannot touch it.
@@ -183,8 +184,8 @@ On a governed node, `reconcile(child)` moves it onto the team's live edge:
    every peer, as the entry is applied. The peer that asked sends no numbers,
    so one with an out-of-date view cannot move a wrong amount.
 
-Expect to call it twice: the first call usually answers `Refused`, naming the
-peers it is waiting for. A peer that is down holds it up, on purpose. That
+Expect to call it twice: the first call usually answers a `Refused` conflict,
+naming the peers it is waiting for. A peer that is down holds it up, on purpose. That
 peer may hold a reservation nobody else has seen, and its promise is the one
 the move cannot do without. A move across two parents is refused, since
 nothing balances across two parents.
@@ -222,8 +223,8 @@ they arrive moves too little, and a late write stays stranded on the old edge.
 ## Retiring an edge nothing has used
 
 On a static node, a prepared edge that nothing has crossed retires at once,
-with no closing step. A governed node refuses that: its `retire` takes only a
-closing edge, in log order. Close it first.
+with no closing step. A governed node refuses that: its `retire` takes only an
+edge that is closing in log order.
 
 ## What is not built
 
