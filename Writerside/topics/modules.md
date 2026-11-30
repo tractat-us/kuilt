@@ -24,11 +24,12 @@ module.
 | `kuilt-raft` | Raft consensus — leader election, log replication, snapshots, dynamic membership, linearizable reads, leadership transfer |
 | `kuilt-cluster` | Server-cluster overlay: `ServerCluster` (voter mesh + relay accept loop) + `ClusterClient` (propose + observe) |
 | `kuilt-liveness` | Peer-liveness detection: `HeartbeatPartitionDetector` emits `PartitionEvent` (Unresponsive/Recovered/Lost) |
+| `kuilt-identity` | Recognise a device when it comes back: one key per device, its public name, signed passes back into a room, and a one-time proof of the key for a server — see [Recognising Devices](identity.md) |
 | `kuilt-session` | Membership-aware `Room`: admit/identify handshake, roster, key-bound return |
 | `kuilt-heddle` | Fair shares of one pooled resource, with nobody in charge: each group gets the slice it was promised, an idle group lends its share to a busy one, and it keeps working through a network split — see [Fair Share](heddle.md) and [Scheduling](scheduling.md) |
 | `kuilt-heddle-core` | The same fair share in one program, with no network (`LocalHeddle`): lease a slot, charge its real cost, preview and explain the next picks, and survive a restart — see [Scheduling](scheduling.md) |
 | `kuilt-heddle-coroutines` | Wait your turn for a slot (`FairSharePool.withSlot`): a caller waits until its group's fair share comes round, then runs, and is charged the time the job took, even if it failed. A caller that gives up just as its turn comes never leaves a slot lost |
-| `kuilt-websocket` | Ktor WebSocket fabric (`KtorClientLoom` + `KtorServerLoom`) |
+| `kuilt-websocket` | Ktor WebSocket fabric (`KtorClientLoom` + `KtorServerLoom`), and the Ktor glue that proves a device's key on a dial — see [Proving a device to a server](identity-server-proof.md) |
 | `kuilt-tcp` | Plain TCP sockets as a fabric (`tcpLoomHost`/`tcpLoomJoin`, JVM/Android) — the worked example in the [fabric kit](fabric-kit.md) |
 | `kuilt-mdns` | Bonjour/mDNS local-network discovery feeding a WebSocket connection |
 | `kuilt-nw` | Nearby iPhones and Macs find each other and connect directly, with no server and no shared Wi-Fi — the Apple fabric to reach for. The short code everyone shares ahead of time is the secret that encrypts the session, and one opened without it is refused — see [Nearby Apple devices](nw.md) |

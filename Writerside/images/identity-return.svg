@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" role="img" aria-labelledby="title desc">
+  <title id="title">A phone leaves and comes back to its own seat</title>
+  <desc id="desc">First visit: the phone makes a key that never leaves it, and the host signs it a pass. Away: the phone keeps its key and its pass. Back: the phone shows the pass and signs the host's fresh challenge; the host checks both and hands back the seat.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 8 4 0 8" fill="#8ec5ff"/>
+    </marker>
+  </defs>
+  <rect width="800" height="300" rx="16" fill="#111827"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle">
+    <text x="140" y="38" font-size="20" fill="#f1f5f9">1. First visit</text>
+    <text x="400" y="38" font-size="20" fill="#f1f5f9">2. Away</text>
+    <text x="660" y="38" font-size="20" fill="#f1f5f9">3. Back</text>
+  </g>
+  <g fill="#1e293b" stroke="#475569">
+    <rect x="28" y="58" width="224" height="214" rx="10"/>
+    <rect x="288" y="58" width="224" height="214" rx="10"/>
+    <rect x="548" y="58" width="224" height="214" rx="10"/>
+  </g>
+  <g fill="none" stroke="#8ec5ff" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M252 165 H283"/>
+    <path d="M512 165 H543"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#f1f5f9">
+    <text x="140" y="92" font-size="17">The phone makes a key</text>
+    <text x="140" y="114" font-size="15" fill="#cbd5e1">kept on the phone, never sent</text>
+    <text x="140" y="164" font-size="17">The host lets it in</text>
+    <text x="140" y="186" font-size="15" fill="#cbd5e1">and signs it a pass:</text>
+    <text x="140" y="214" font-size="15" fill="#fde68a">“this key may come</text>
+    <text x="140" y="234" font-size="15" fill="#fde68a">back until 3 pm”</text>
+
+    <text x="400" y="92" font-size="17">The Wi-Fi drops</text>
+    <text x="400" y="114" font-size="15" fill="#cbd5e1">or the app is closed</text>
+    <text x="400" y="164" font-size="17">The phone still holds</text>
+    <text x="400" y="186" font-size="15" fill="#cbd5e1">its key and its pass</text>
+    <text x="400" y="228" font-size="15" fill="#cbd5e1">The host keeps its seat</text>
+    <text x="400" y="248" font-size="15" fill="#cbd5e1">for a while</text>
+
+    <text x="660" y="92" font-size="17">The phone shows its pass</text>
+    <text x="660" y="114" font-size="15" fill="#cbd5e1">and signs a fresh challenge</text>
+    <text x="660" y="164" font-size="17">The host checks</text>
+    <text x="660" y="186" font-size="15" fill="#cbd5e1">my pass? this key? this room?</text>
+    <text x="660" y="206" font-size="15" fill="#cbd5e1">not revoked? not run out?</text>
+    <text x="660" y="244" font-size="17" fill="#86efac">Back in, no questions</text>
+  </g>
+</svg>

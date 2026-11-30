@@ -103,6 +103,15 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Composing a Seam](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/composing-a-seam.md)
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/partial-mesh.md)
 
+## Guide: Recognising Devices
+
+- [Recognising a device that comes back](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity.md)
+- [Letting devices back in](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-rooms.md)
+- [Keeping the device key](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-key-stores.md)
+- [Proving a device to a server](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-server-proof.md)
+- [Signing your own messages](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-app-signatures.md)
+- [What identity protects](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-security.md)
+
 ## Guide: Consensus
 
 - [Consensus](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/raft.md)
