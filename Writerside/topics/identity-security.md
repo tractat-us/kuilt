@@ -50,6 +50,13 @@ numbers; nothing else is changed.
 >   member's peer id [on the mesh] sends frames under that member's `Member.key`. Deployments on
 >   `HostedOverlay` should use a binding `LinkAdmission` [until mesh links are bound to keys].
 
+To read the quote: *Decided N* is a numbered ruling in the design record.
+*Rule 3* is the seat-table rule from Decided 18, that a new key may take the id
+of a member who is partitioned. The two remedies not chosen are option B,
+refusing a different key, retryably, while the member's seat is held, and
+option C, letting the id's previous key win it back. Option B was declined
+because a device whose key store was cleared would then wait out the hold.
+
 The binding `LinkAdmission` for a hub is `LinkAdmission.keyed()`, described in
 [Proving a device to a server](identity-server-proof.md#keyed-ids).
 
@@ -126,12 +133,12 @@ through its nonce, so ECDSA signature malleability buys an attacker nothing.
 
 | Claim | Pinned by |
 |---|---|
-| Each layout is exactly its documented bytes | `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `.layoutIsTheDocumentedBytes`; `LayoutTest.encodesTheDocumentedBytes` |
+| Each layout is exactly its documented bytes | `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `.layoutIsTheDocumentedBytes`; `GrantTest.layoutIsTheDocumentedBytesForARoomScope`, `.layoutIsTheDocumentedBytesForAnyRoomOfIssuer`; `LayoutTest.encodesTheDocumentedBytes` |
 | No statement decodes as another | `ChallengeTest` and `AdmissionProofTest`: `.decodeRejectsTheOtherStatementsTag`; `DeviceProofTest.noOtherStatementDecodesAsADeviceProofNorItAsThem` |
 | A tag outside `kuilt/` is refused by the layout | `LayoutTest.encodeAndDecodeRefuseATagOutsideKuilts` |
 | An app cannot be made to sign a kuilt statement | `AppSignatureTest.aPeerCannotObtainASignedKuiltStatementThroughSignApp`, `DeviceProofTest.aPeerCannotObtainADeviceProofThroughSignApp` |
-| A reserved field that is not empty does not decode | `AdmissionProofTest` and `DeviceProofTest`: `.nonEmptyChannelBindingDoesNotDecode` |
-| Malformed input is refused without a throw | `.decodeRefusesMalformedFieldsWithoutThrowing` in each statement's test |
+| A reserved field that is not empty does not decode | `AdmissionProofTest` and `DeviceProofTest`: `.nonEmptyChannelBindingDoesNotDecode`; `GrantTest.nonEmptyParentDoesNotDecode` |
+| Malformed input is refused without a throw | `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `.decodeRefusesMalformedFieldsWithoutThrowing`; `GrantTest.decodeRefusesWhatIsNotAGrant` |
 
 ## The cryptography {id="primitives"}
 
