@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.test.fakeDidKey
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -36,6 +37,7 @@ import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
 import us.tractat.kuilt.session.test.FakeRoom
 import us.tractat.kuilt.test.FakeSeam
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -171,6 +173,8 @@ internal fun serverClusterSimTest(
             scope = backgroundScope,
             clock = { 0L },
             directoryConfig = QuilterConfig(expectVirtualTime = true),
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
+            replicationRandom = Random(1),
         ),
         serverScope = backgroundScope,
         learnerRemoval = learnerRemoval,

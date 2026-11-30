@@ -16,8 +16,10 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -180,8 +182,8 @@ class RoutedUnicastRouterTest {
         val cfg = QuilterConfig(expectVirtualTime = true)
         // `self` is each server's routing identity (its core-seam selfId) — the value the
         // router later addresses over the core — independent of the directory channel's ids.
-        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Dir, scope = backgroundScope, clock = clock, config = cfg)
-        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Dir, scope = backgroundScope, clock = clock, config = cfg)
+        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Dir, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(1))
+        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Dir, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(2))
 
         dir2.attach(bob)
         testScheduler.advanceUntilIdle()

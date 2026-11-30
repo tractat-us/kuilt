@@ -8,8 +8,10 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -50,8 +52,8 @@ class ServerClusterDirectoryConvergenceTest {
 
             val clock = increasingClock()
             val cfg = QuilterConfig(expectVirtualTime = true)
-            val overlay1 = overlayServer(self = s1, coreSeam = s1Core, directorySeam = s1Dir, scope = backgroundScope, clock = clock, directoryConfig = cfg)
-            val overlay2 = overlayServer(self = s2, coreSeam = s2Core, directorySeam = s2Dir, scope = backgroundScope, clock = clock, directoryConfig = cfg)
+            val overlay1 = overlayServer(self = s1, coreSeam = s1Core, directorySeam = s1Dir, scope = backgroundScope, clock = clock, directoryConfig = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(1))
+            val overlay2 = overlayServer(self = s2, coreSeam = s2Core, directorySeam = s2Dir, scope = backgroundScope, clock = clock, directoryConfig = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(2))
 
             // Admitted on S2 (its two-peer client link is irrelevant to the directory here).
             val bLoom = InMemoryLoom()
