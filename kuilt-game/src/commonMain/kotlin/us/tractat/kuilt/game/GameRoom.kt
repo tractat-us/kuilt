@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CoroutineScope
@@ -6,6 +8,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -74,6 +77,13 @@ private class RoomChannelTag(override val sessionName: String) : Tag {
  * @param placement How this session obtains its consensus node — must seat
  *   [AuthoritySeating.SessionPeers] (see [gameHost]). For the server-core placement use
  *   [gameNodeRoom] with [ConsensusPlacement.serverCore].
+ * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
+ *   its stale-digest skip on — forwarded to [gameHost]. Separate from [clock], which is wall time:
+ *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]; a test
+ *   on virtual time passes `MonotonicMillis { testScheduler.currentTime }`.
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
+ *   forwarded to [gameHost]. Separate from [random], which drives the relay overlay, so the two
+ *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
 public suspend fun CoroutineScope.gameHostedRoom(
@@ -88,6 +98,8 @@ public suspend fun CoroutineScope.gameHostedRoom(
     clock: () -> Instant,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
     return gameHost(
         seam = rooms.host(Pattern(gameId)),
@@ -99,6 +111,8 @@ public suspend fun CoroutineScope.gameHostedRoom(
         clock = clock,
         identity = identity,
         placement = placement,
+        presenceClock = presenceClock,
+        presenceRandom = presenceRandom,
         overlay = { starOverlay(it, random, clock) },
     )
 }
@@ -117,6 +131,13 @@ public suspend fun CoroutineScope.gameHostedRoom(
  *
  * @param placement Must seat [AuthoritySeating.SessionPeers] (see [gameJoin]). To ride a
  *   server-core game as a learner use [gameNodeRoom] with [ConsensusPlacement.serverCore].
+ * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
+ *   its stale-digest skip on — forwarded to [gameJoin]. Separate from [clock], which is wall time:
+ *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]; a test
+ *   on virtual time passes `MonotonicMillis { testScheduler.currentTime }`.
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
+ *   forwarded to [gameJoin]. Separate from [random], which drives the relay overlay, so the two
+ *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
 public suspend fun CoroutineScope.gameJoinRoom(
@@ -129,6 +150,8 @@ public suspend fun CoroutineScope.gameJoinRoom(
     clock: () -> Instant,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
     return gameJoin(
         seam = rooms.join(RoomChannelTag(gameId)),
@@ -137,6 +160,8 @@ public suspend fun CoroutineScope.gameJoinRoom(
         joinAdmissionTimeout = joinAdmissionTimeout,
         identity = identity,
         placement = placement,
+        presenceClock = presenceClock,
+        presenceRandom = presenceRandom,
         overlay = { starOverlay(it, random, clock) },
     )
 }

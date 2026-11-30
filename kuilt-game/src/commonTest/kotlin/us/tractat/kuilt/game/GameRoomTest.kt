@@ -18,6 +18,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.Committed
@@ -144,27 +145,30 @@ class GameRoomTest {
             backgroundScope.gameHostedRoom(
                 fabric.serverLoom, "casual", peerCount = 3,
                 raftConfig = fastRaftConfig(seed = 1L), random = Random(41), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val aliceDeferred = async {
             backgroundScope.gameJoinRoom(
                 aliceLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 2L), random = Random(42), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val bobDeferred = async {
             backgroundScope.gameJoinRoom(
                 bobLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 3L), random = Random(43), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val host = hostDeferred.await()
         val alice = aliceDeferred.await()
         val bob = bobDeferred.await()
 
-        val hostChat = chatQuilter(host, backgroundScope, Random(51))
-        val aliceChat = chatQuilter(alice, backgroundScope, Random(52))
-        val bobChat = chatQuilter(bob, backgroundScope, Random(53))
+        val hostChat = chatQuilter(host, backgroundScope, Random(51), MonotonicMillis { testScheduler.currentTime })
+        val aliceChat = chatQuilter(alice, backgroundScope, Random(52), MonotonicMillis { testScheduler.currentTime })
+        val bobChat = chatQuilter(bob, backgroundScope, Random(53), MonotonicMillis { testScheduler.currentTime })
         advanceTimeBy(500)
         runCurrent()
 
@@ -199,6 +203,7 @@ class GameRoomTest {
         session: GameSession,
         scope: CoroutineScope,
         random: Random,
+        clock: MonotonicMillis,
     ): Quilter<Rga<String>> =
         Quilter(
             seam = session.appChannel("chat"),
@@ -206,6 +211,7 @@ class GameRoomTest {
             valueSerializer = Rga.wireSerializer(String.serializer()),
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
             random = random,
         )
 
