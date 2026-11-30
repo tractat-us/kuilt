@@ -480,22 +480,22 @@ the dial to the same instance.
   Android stores against a fake Keystore, and the browser store in headless
   Chrome.
 - **The Apple nightly, daily.** The common tests on the iOS simulator and
-  macOS. It also runs two more:
+  macOS. It also runs three more:
   - **Real Keychain.** `RealKeychainDeviceKeyStoreConformanceTest`, the whole
     key store suite against the iOS simulator's real Keychain, with a step that
     fails if it reported no results.
   - **WebKit.** The browser tests in WebKit, the engine that refuses
     compressed keys.
-- **Real Android Keystore, by hand only.**
-  `AndroidKeystoreDeviceKeyStoreDeviceConformanceTest` and the fault tests,
-  against a device's or an emulator's own Keystore, with a check on the
-  number of tests run. No CI job runs it:
+  - **Real Android Keystore.**
+    `AndroidKeystoreDeviceKeyStoreDeviceConformanceTest` and the fault
+    tests, against the Keystore of an Android 14 emulator. The job fails if
+    the run reported the wrong number of tests, or skipped any.
 
-  ```bash
-  ./gradlew :kuilt-identity:connectedDebugAndroidTest
-  ```
+To run the Android device suite on a device or emulator of your own:
 
-  with a device attached.
+```bash
+./gradlew :kuilt-identity:connectedDebugAndroidTest
+```
 
 Two tests of the Android device suite need root, so they run on an emulator's
 `google_apis` image and are skipped on a retail phone.
