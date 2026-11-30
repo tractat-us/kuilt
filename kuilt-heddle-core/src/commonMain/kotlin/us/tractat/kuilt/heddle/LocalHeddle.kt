@@ -370,10 +370,12 @@ public sealed interface LeaseOutcome {
  * A node of the topology may carry a ceiling, [Topology.Node.maxConcurrent]: the most leases open
  * beneath it at once. A lease counts at every group its path passes through, a draining one
  * included. Before a pick builds its demand views, every leaf beneath a group at its ceiling is
- * dropped from both sets, so the pick goes to a sibling, and the capped group counts as idle at its
- * parent: it banks no credit while it waits, and once a lease beneath it closes it comes back as
- * far ahead or behind its siblings as it was when it reached the ceiling (#3376). A
- * ceiling of `0` pauses everything beneath it. When every eligible leaf is capped, [acquire]
+ * dropped from the eligible set, so the pick goes to a sibling, and kept in the waiting set, so the
+ * capped group stays demanding at its parent (#3835). It falls behind while it is picked for
+ * nothing, so once a lease beneath it closes the freed slot comes back to it, and a group whose own
+ * ceiling binds holds that ceiling for as long as it has work. It is kept no further behind its
+ * siblings than its work in flight and one reservation, so however the ceiling stops binding there
+ * is no burst to pay out (design §10.6). A ceiling of `0` pauses everything beneath it. When every eligible leaf is capped, [acquire]
  * returns [AcquireOutcome.NothingEligible]. [previewPicks] filters the same way, counting the
  * leases already open and the ones a preview opens; [explain] tells a capped leaf
  * [WaitExplanation.AtCeiling], naming the capped group nearest the root; and [entitlement] owes a
@@ -754,7 +756,7 @@ public class LocalHeddle private constructor(
         requireReservation("reservation", reservation)
         require(waiting.containsAll(eligible)) { "eligible must be a subset of waiting" }
         if (eligible.isEmpty()) return@atomically AcquireOutcome.NothingEligible
-        val (waitingNow, eligibleNow) = belowCeilings(waiting, eligible)
+        val eligibleNow = belowCeilings(eligible)
         if (eligibleNow.isEmpty()) return@atomically AcquireOutcome.NothingEligible
         // Topped up on the working value only: a descent that then fails discards the mint with it.
         val base = when (val supply = fundedBase(reservation)) {
@@ -762,7 +764,7 @@ public class LocalHeddle private constructor(
             Supply.Short -> return@atomically AcquireOutcome.SupplyExhausted
             Supply.Exhausted -> return@atomically AcquireOutcome.LifetimeExhausted(root)
         }
-        when (val descent = descend(base, demands(base, waitingNow, eligibleNow, reservation), eligibleNow, reservation)) {
+        when (val descent = descend(base, demands(base, waiting, eligibleNow, reservation), eligibleNow, reservation)) {
             is Descent.Refused -> AcquireOutcome.NoLiveLineage(descent.at)
             is Descent.Exhausted -> AcquireOutcome.LifetimeExhausted(descent.parent)
             is Descent.Reached -> {
@@ -784,7 +786,7 @@ public class LocalHeddle private constructor(
         val levels = ArrayList<Level>()
         var group = root
         while (group !in eligible || !local.isLeasable(group)) {
-            val pick = when (val step = allocator.pickChildStep(group, local, demands.waiting, demands.eligible)) {
+            val pick = when (val step = allocator.pickChildStep(group, local, demands.waiting, demands.eligible, demands.held)) {
                 is FairShareAllocator.ChildStep.Picked -> step.pick
                 FairShareAllocator.ChildStep.NoPick -> return Descent.Refused(group)
                 // The seat and wake step there would pass the position limit (design §7.1).
@@ -829,18 +831,22 @@ public class LocalHeddle private constructor(
         openElsewhere.plusCounts(ledger.openBeneath(open.values.asSequence().map { it.path }, leasable))
 
     /**
-     * [waiting] and [eligible] without every leaf beneath a group at its ceiling: what a pick
-     * builds its demand views over, so a capped group is wanted by nobody and counts as idle at its
-     * parent. A name no pick can end at stays, so it is still reported as it is with no ceiling.
-     * The sets themselves when the topology sets no ceiling. The one filter [acquire], the
-     * observing [admit] and a [LocalHeddleView]'s questions share.
+     * [eligible] without every leaf beneath a group at its ceiling, counted over this engine's open
+     * leases ([openBeneath]): what a pick may end at. A name no pick can end at stays, so it is
+     * still reported as it is with no ceiling. [eligible] itself when the topology sets no ceiling.
+     * The one filter [acquire] and a [LocalHeddleView]'s questions share.
+     *
+     * Only the eligible set is filtered, never the waiting set (#3835). A group at its ceiling is
+     * picked for nothing until a lease beneath it closes, but it still wants its slots, so it stays
+     * demanding at its parent, as a leaf that is waiting but not eligible does. Counted idle there
+     * instead, it was seen leaving while its own leases ran and came back by its parent's clock,
+     * which had run at its siblings' rate while its own work was already charged: a reservation
+     * ahead, so the slot its own lease freed went to a sibling, and a lane owed 1.5 slots of 2
+     * under a ceiling of 1 got 0.46 of the service rather than 0.5. What it lags by while it holds
+     * its ceiling is bounded at every step ([Demands.held], design §10.6).
      */
-    internal fun belowCeilings(waiting: Set<GroupId>, eligible: Set<GroupId>): Pair<Set<GroupId>, Set<GroupId>> {
-        if (!leasable.hasCeilings) return waiting to eligible
-        val counts = openBeneath()
-        val waitingNow = ledger.belowCeilings(waiting, counts, root, leasable)
-        return waitingNow to eligible.filterTo(HashSet()) { it in waitingNow }
-    }
+    internal fun belowCeilings(eligible: Set<GroupId>): Set<GroupId> =
+        if (!leasable.hasCeilings) eligible else ledger.belowCeilings(eligible, openBeneath(), root, leasable)
 
     /**
      * This engine's state as a [LocalHeddleView], for the length of one call: the read-only
@@ -870,7 +876,7 @@ public class LocalHeddle private constructor(
      *
      * Nor is it refused at a concurrency ceiling (see "Ceilings"), so with ceilings set the
      * equivalence covers only a [leaf] with no group at its ceiling on its lineage. It observes
-     * [waiting] as that acquire does, every leaf beneath a group at its ceiling counted idle, so
+     * [waiting] as that acquire does, every leaf beneath a group at its ceiling still waiting, so
      * beside a capped sibling the two still agree. For a capped [leaf] they part: the acquire picks
      * nothing and returns [AcquireOutcome.NothingEligible], while this charges the work and observes
      * [leaf] as waiting, since it is running.
@@ -903,7 +909,7 @@ public class LocalHeddle private constructor(
         val seen = observedWaiting(base, waiting, running = leaf, reservation)
         if (!base.canEndAt(leaf)) {
             // The refused acquire's pick observes at the root before it finds nothing to pick.
-            allocator.settle(root, base, seen)
+            allocator.settle(root, base, seen.waiting, seen.held)
             return@atomically AcquireOutcome.NoLiveLineage(leaf)
         }
         val path = checkNotNull(base.lineageOf(leaf)) { "${leaf.value} can be reached but has no lineage" }
@@ -998,6 +1004,8 @@ public class LocalHeddle private constructor(
         val path = current.path
         val reserved = current.lease.reserved
         val overrun = maxOf(0L, actualCost - reserved)
+        // Read while the lease still counts against its ceilings.
+        val held = heldOn(current, lastWaiting = waiting + current.lease.leaf)
         // Where an overrun is delegated: the whole path while every edge is ACTIVE and has room for
         // it in whole, else the part above the first edge that is not or has not (#3475). Empty when
         // the root's own child edge is that edge.
@@ -1026,24 +1034,46 @@ public class LocalHeddle private constructor(
         val atLeafCharged = if (toLeaf) actualCost else reserved
         local = spendOrFail(local, path, atLeafCharged)
         if (!toLeaf && recorded.isNotEmpty()) local = spendOrFail(local, recorded, overrun)
-        local = releaseUp(local, path, checkedSub(atLeafHeld, atLeafCharged))
+        val refund = checkedSub(atLeafHeld, atLeafCharged)
+        local = releaseUp(local, path, refund)
         ledger = local
         forcedMints += minted
         open.remove(lease)
+        if (refund > 0L) boundAfterRefund(held, reserved)
         LeaseOutcome.Done(charged = actualCost - unrecorded, overrun = overrun, unrecorded = unrecorded)
     }
 
     /**
-     * [waiting] as the demand a charging call observes in [base]: every leaf beneath a group at its
-     * concurrency ceiling counted idle, as the acquire's pick counts it, and [running], the leaf whose
-     * running work the call charges, counted waiting whatever its ceiling. Every charge is some
-     * running work's own, an overrunning [complete]'s included: counted idle, a leaf charged for its
-     * last job would be seen leaving before its own charge landed, and the sibling that idled
+     * [waiting] as the demand a charging call observes in [base], as the acquire's pick counts it,
+     * every leaf beneath a group at its concurrency ceiling included (#3835), and [running], the leaf
+     * whose running work the call charges, counted waiting whatever [waiting] says. Every charge is
+     * some running work's own, an overrunning [complete]'s included: counted idle, a leaf charged for
+     * its last job would be seen leaving before its own charge landed, and the sibling that idled
      * through it would bank the charge.
      */
-    private fun observedWaiting(base: EntitlementLedger, waiting: Set<GroupId>, running: GroupId, amount: Long): (AttachmentId) -> Demand {
-        val observed = belowCeilings(waiting, emptySet()).first + running
-        return demands(base, observed, setOf(running), amount).waiting
+    private fun observedWaiting(base: EntitlementLedger, waiting: Set<GroupId>, running: GroupId, amount: Long): Demands {
+        val observed = waiting + running
+        // The running leaf is never held: this charge is its work, and it lands as the step ends.
+        return demands(base, observed, setOf(running), uncapped = belowCeilings(observed) + running, amount)
+    }
+
+    /**
+     * The edges of [lease]'s path held at their parents while it is still open, as a pick with
+     * [lastWaiting] waiting would hold them ([Demands.held]): what [complete] and [cancel] bound
+     * again once its refund lands. Empty when the topology sets no ceiling.
+     */
+    private fun heldOn(lease: OpenLease, lastWaiting: Set<GroupId>): List<AttachmentId> {
+        if (!leasable.hasCeilings) return emptyList()
+        val groups = ledger.reachable(lastWaiting) - ledger.reachable(belowCeilings(lastWaiting))
+        return lease.path.filter { edge -> ledger.record(edge)?.child in groups }
+    }
+
+    /**
+     * Bound [held] again once a closing lease's refund has landed (#3835): [FairShareAllocator.boundAfterRefund],
+     * with the lease's [reservation] as the one grant.
+     */
+    private fun boundAfterRefund(held: List<AttachmentId>, reservation: Long) {
+        if (held.isNotEmpty()) allocator.boundAfterRefund(ledger, held, reservation)
     }
 
     /**
@@ -1060,18 +1090,18 @@ public class LocalHeddle private constructor(
         start: EntitlementLedger,
         path: List<AttachmentId>,
         amount: Long,
-        seen: (AttachmentId) -> Demand,
+        seen: Demands,
     ): Delegated {
         var local = start
         for ((index, edge) in path.withIndex()) {
             val parent = checkNotNull(local.record(edge)) { "charged path edge ${edge.value} has no record" }.parent
-            local = allocator.settle(parent, local, seen)
+            local = allocator.settle(parent, local, seen.waiting, seen.held)
             if (local.gauge(edge) == null) {
-                val seated = allocator.seatUnseated(parent, local, seen)
+                val seated = allocator.seatUnseated(parent, local, seen.waiting)
                 if (seated.gauge(edge) == null) return Delegated(local, index)
                 local = seated
             }
-            local = checkNotNull(seatThenDelegate(local, listOf(edge), amount, seen)) {
+            local = checkNotNull(seatThenDelegate(local, listOf(edge), amount, seen.waiting)) {
                 "the delegation of $amount down ${edge.value}, a live lineage, was refused"
             }
         }
@@ -1096,8 +1126,10 @@ public class LocalHeddle private constructor(
      */
     public fun cancel(lease: LeaseId): LeaseOutcome = atomically {
         val current = open[lease] ?: return@atomically missing(lease)
+        val held = heldOn(current, lastWaiting = setOf(current.lease.leaf))
         ledger = releaseUp(ledger, current.path, current.lease.reserved)
         open.remove(lease)
+        if (current.lease.reserved > 0L) boundAfterRefund(held, current.lease.reserved)
         LeaseOutcome.Done(charged = 0L, overrun = 0L, unrecorded = 0L)
     }
 
@@ -2023,19 +2055,35 @@ public class LocalHeddle private constructor(
     /** An open lease and the path it was delegated down, which every later charge follows. */
     private data class OpenLease(val lease: Lease, val path: List<AttachmentId>)
 
-    /** The two demand views one pick reads, [waiting] and [eligible]. */
-    internal class Demands(val waiting: (AttachmentId) -> Demand, val eligible: (AttachmentId) -> Demand)
+    /**
+     * The demand views one pick reads, [waiting] and [eligible], and the child edges it [held]:
+     * waiting, with every waiting leaf beneath them beneath a group at its concurrency ceiling, so
+     * the allocator bounds how far they trail their siblings (#3835).
+     */
+    internal class Demands(
+        val waiting: (AttachmentId) -> Demand,
+        val eligible: (AttachmentId) -> Demand,
+        val held: (AttachmentId) -> Boolean,
+    )
 
     /**
      * The demand views a pick of [reservation] reads on [base], each lifted by the very predicate
      * the descent stops on ([reachable]). A subtree with no leasable leaf reached through ACTIVE
      * edges is never wanted, so no pick can lead into it.
      */
-    internal fun demands(base: EntitlementLedger, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long): Demands {
+    internal fun demands(base: EntitlementLedger, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long): Demands =
+        demands(base, waiting, eligible, uncapped = belowCeilings(waiting), reservation)
+
+    /**
+     * [demands], with the leaves of [waiting] that are below every ceiling given as [uncapped]. A
+     * group is held when a leaf of [waiting] lies beneath it and no leaf of [uncapped] does.
+     */
+    private fun demands(base: EntitlementLedger, waiting: Set<GroupId>, eligible: Set<GroupId>, uncapped: Set<GroupId>, reservation: Long): Demands {
         val waitingGroups = base.reachable(waiting)
         // eligible ⊆ waiting, so equal sizes mean equal sets, and the lift is shared.
         val eligibleGroups = if (eligible.size == waiting.size) waitingGroups else base.reachable(eligible)
-        return Demands(demandOver(base, waitingGroups, reservation), demandOver(base, eligibleGroups, reservation))
+        val held = if (!leasable.hasCeilings) NOT_HELD else heldOver(base, waitingGroups - base.reachable(uncapped))
+        return Demands(demandOver(base, waitingGroups, reservation), demandOver(base, eligibleGroups, reservation), held)
     }
 
     /**
@@ -2369,6 +2417,10 @@ public class LocalHeddle private constructor(
          */
         private fun demandOver(ledger: EntitlementLedger, groups: Set<GroupId>, grant: Long): (AttachmentId) -> Demand =
             { edge -> if (ledger.record(edge)?.child in groups) wanted(ledger.outstanding(edge), grant) else Demand.NONE }
+
+        /** Whether an edge leads to one of [groups], the groups a pick keeps within a bound of their siblings. */
+        private fun heldOver(ledger: EntitlementLedger, groups: Set<GroupId>): (AttachmentId) -> Boolean =
+            if (groups.isEmpty()) NOT_HELD else { edge -> ledger.record(edge)?.child in groups }
 
         /**
          * The demand a wanted edge advertises: at most [grant] in one go, toward a target

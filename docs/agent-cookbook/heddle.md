@@ -1233,8 +1233,10 @@ loop beside the engine: a gate there could do none of the reporting below.
 
 A lease counts at every group its path passes through, a draining one included. A pick skips
 every leaf beneath a node whose open leases have reached its ceiling, so the slot goes to a
-sibling, and the capped node counts as idle at its parent: it banks no credit, and comes back as
-far ahead of its siblings as it was when it reached the ceiling. `explain` tells such a leaf
+sibling, but the capped node stays demanding at its parent, so the slot its own lease frees comes
+back to it and it holds its ceiling for as long as it has work. It is kept within its work in flight
+and one reservation of its siblings, so however the ceiling stops binding there is no burst to pay
+out. `explain` tells such a leaf
 `AtCeiling(group, limit)`, naming the capped node nearest the root, before any supply check;
 `entitlement` owes it nothing; `previewPicks` counts the leases it opens against the ceiling;
 and `acquire` returns `NothingEligible` when every eligible leaf is capped. `admit`, `extend`

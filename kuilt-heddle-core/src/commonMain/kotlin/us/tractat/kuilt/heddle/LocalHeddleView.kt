@@ -210,7 +210,9 @@ public class LocalHeddleView internal constructor(
      * closing edge, at a group with an active child or at one that is not leasable, competes for
      * nothing and is owed nothing, and it takes nothing from its siblings' shares. So does work
      * beneath a group at its concurrency ceiling ([WaitExplanation.AtCeiling]), which no pick goes to
-     * until a lease beneath that group closes. `0` when [leaf] is not in [waiting], is not a leaf a
+     * until a lease beneath that group closes. There this parts from the pick, which keeps such a
+     * group demanding at its parent so that it holds its ceiling (#3835): neither is the
+     * water-filled share, which would owe the group its ceiling. `0` when [leaf] is not in [waiting], is not a leaf a
      * pick could end at, or is beneath a group at its ceiling.
      *
      * A share, not a promise: the slots a leaf gets over a run track it only while the waiting set
@@ -223,7 +225,7 @@ public class LocalHeddleView internal constructor(
     public fun entitlement(leaf: GroupId, waiting: Set<GroupId>, totalSlots: Long): Rational {
         require(totalSlots >= 0L) { "totalSlots must be non-negative, was $totalSlots" }
         val base = ledger
-        // The waiting set the pick builds its demand over: a capped leaf is wanted by nobody.
+        // A capped leaf is owed nothing here, though the pick still counts it waiting (#3835).
         val wanted = base.belowCeilings(waiting, openBeneath, root, leasable)
         if (leaf !in wanted || !base.canEndAt(leaf, root, leasable)) return Rational.ZERO
         val competing = base.reachable(wanted, root, leasable)

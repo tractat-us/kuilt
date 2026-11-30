@@ -47,7 +47,7 @@ class ShareLineHadTest {
                     continue
                 }
                 val step = h.allocator.fork()
-                val seated = step.settle(parent, ledger, view)
+                val seated = step.settle(parent, ledger, view, NOT_HELD)
                 val offsets = step.memory.wakeOffsets
                 for (summary in seated.activeChildren(parent)) {
                     val edge = summary.attachment

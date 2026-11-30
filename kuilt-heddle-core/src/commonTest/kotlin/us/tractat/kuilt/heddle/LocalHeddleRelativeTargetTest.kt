@@ -254,7 +254,7 @@ class LocalHeddleRelativeTargetTest {
             val d = view(edge)
             if (d == Demand.NONE) d else Demand(UNBOUNDED_TARGET, d.maximumUsefulGrant)
         }
-        return LocalHeddle.Demands(constant(demands.waiting), constant(demands.eligible))
+        return LocalHeddle.Demands(constant(demands.waiting), constant(demands.eligible), demands.held)
     }
 
     /** `root → a` holding [outstanding], asking for the target [LocalHeddle.wanted] lifts it to. */

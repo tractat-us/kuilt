@@ -88,8 +88,8 @@ public data class Topology(public val root: String, public val children: List<No
         /**
          * The most leases that may be open beneath this child at once, or `null` for no ceiling.
          * `0` pauses it: nothing beneath it is picked. Never negative. A [LocalHeddle] running this
-         * topology picks nothing beneath a child whose open leases have reached it, and counts the
-         * child idle at its parent until they drop below; it refuses no charge for work already
+         * topology picks nothing beneath a child whose open leases have reached it, and keeps the
+         * child demanding at its parent, so it holds its ceiling while it has work; it refuses no charge for work already
          * running there. [LocalHeddle.explain] tells a leaf waiting on it
          * [WaitExplanation.AtCeiling].
          *

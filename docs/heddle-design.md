@@ -3062,7 +3062,12 @@ Carried over from the source intact; each is a named property test (§13).
    waker that holds grants keeps up to that waker's outstanding of lag, since
    a first sighting cannot tell a sibling that idled from one that competed
    (§7.2, *two histories*). Default sleeper credit is zero, and applies only to
-   a clamped waker (§7.2, #3376, #3472).
+   a clamped waker (§7.2, #3376, #3472), and to a child held at a
+   concurrency ceiling (§11.2, #3835): such a child stays demanding and falls
+   behind while it is picked for nothing, so at every step it is kept no
+   further behind its siblings' front than its outstanding, one grant and the
+   sleeper credit. However the ceiling stops binding, it has no more than that
+   to pay out.
 7. **Partition safety.** No peer ever spends beyond `holdings(P, self)`;
    post-heal convergence restores a single agreed ledger.
 8. **Projection homomorphism.**
@@ -3240,17 +3245,66 @@ opens, so a preview counts its own picks. A view of a snapshot counts the
 snapshot's leases: it carries the count, never the leases.
 
 **Enforcement.** Before a pick builds its demand views, every leaf under a node
-at its ceiling is dropped from `waiting` and from `eligible`.
+at its ceiling is dropped from `eligible`, and kept in `waiting` (#3835).
 
 - `admit`, `extend`, `complete`, and an `apply` that moves leases are never
   refused.
 - Lowering a ceiling preempts nothing. Running leases finish, and picks resume
   once the count is under the ceiling.
 
-**Fairness.** A node at its ceiling, or paused, counts as idle at its parent.
-When it can take work again it comes back by its parent's clock
-(`settleJoiners`), as far ahead or behind as it was when it reached the ceiling,
-with no banked credit (§10 invariant 6).
+**Fairness.** A node at its ceiling, or paused, still counts as demanding at
+its parent, as a leaf that is waiting but not eligible does, so a group whose
+own ceiling binds holds that ceiling for as long as it has work waiting: the
+max-min share with rate caps. While it is capped it is picked for nothing and
+falls behind its siblings, which is what hands it back the slot its own lease
+frees.
+
+- **Why not idle (#3835).** Counted idle at its parent, as built first, a
+  capped node was seen leaving while its leases still ran. It came back by its
+  parent's clock, which had run at its siblings' rate over their weight while
+  its own work was already charged at grant, so it returned about one
+  reservation ahead and its freed slot went to a sibling. A lane of weight 3
+  under a ceiling of 1, beside a lane of weight 1 on 2 slots, got 0.46 of the
+  service against the 0.5 it holds now; a top-level group capped at 1 of 4
+  slots got 0.18 against 0.25. `LocalHeddleCeilingHoldTest` pins both, and the
+  case where every child of a group is at its own ceiling, which fell short
+  one level up (0.30 against a third).
+- **The bound (§10 invariant 6).** Unbounded, that lag is paid out in a burst
+  as soon as the ceiling stops binding, and many things stop it: a ceiling
+  raised or removed, a pool that shrinks below it, a heavier sibling joining.
+  So the pick names each child it holds, one with every waiting leaf beneath
+  it beneath a ceiling (`LocalHeddle.Demands.held`), and the seat and wake step
+  at every parent, on every pick and every charge, keeps each such child no
+  further behind its siblings than a bound (`FairShareAllocator.boundHeld`).
+  The front is `joinFront`'s over the children not held: their mean, or with
+  none of them asking, the furthest ahead of all, the idle ones included. The
+  bound is EEVDF's on `vlag`, about one request: the child's outstanding, its
+  work in flight under the ceiling, one grant, and the sleeper credit. The
+  child is moved forward to there, never back, by its wake offset. The leaf
+  a charge is for is never held, since the charge is its own work. A lease
+  that closes with a refund, a `complete` under its reservation or a
+  `cancel`, lowers the position after that step, and may leave the group
+  below its ceiling and held no longer, so its held edges are bounded once
+  more as the refund lands, with its reservation as the grant
+  (`FairShareAllocator.boundAfterRefund`). Without that, a lane reserving 50
+  for jobs of 3 banked 47 a job, and once the pool shrank `b` waited 155
+  ticks, against 50 with no ceiling at all.
+  `LocalHeddleCeilingLagBoundTest` pins five ways a ceiling stops binding:
+  without the bound the capped lane took every slot for hundreds of ticks in
+  each; with it, each lands on its weighted share.
+- **What it does not reach.** The slack is sized by what a lease reserves,
+  not by what its job will cost, which nothing knows until it completes, so a
+  mis-sized reservation shows at both ends. Under-reserved, a job's overrun
+  lands past what the bound allowed for: the top-level group reaches 0.25 with
+  a reservation of 2 for its 3- and 5-tick jobs, and 0.238 at 1. Over-reserved,
+  each refund past the bound is forgiven: the pair reserving 50 for jobs of 3
+  gets 0.71 of the one slot left after the pool shrinks, against its weighted
+  0.75, where the same pair with no ceiling gets 0.77. Sizing the slack by the
+  cost leases were actually charged would close both, and needs a per-edge
+  memory of it that the snapshot would have to carry. And a capped lane under
+  an uncapped parent: the parent's total is right, and its uncapped sibling
+  takes the gap, since reaching the lane's fluid share would need credit to
+  cross levels.
 
 **Reporting.**
 
@@ -3270,7 +3324,9 @@ with no banked credit (§10 invariant 6).
   `NO_LIVE_LINEAGE` from `explain` and `acquire` alike, capped or not. The filter
   keeps such a name, and the demand lift drops it as it does with no ceiling.
 - `entitlement` treats a leaf beneath a node at its ceiling as not competing: it
-  is owed nothing, and its siblings share its slots.
+  is owed nothing, and its siblings share its slots. That is a report, and it
+  parts from the pick, which keeps the node demanding (#3835): neither is the
+  water-filled share, which would owe the node its ceiling.
 - When every eligible leaf is capped, `acquire` returns the existing
   `NothingEligible`, whose KDoc says so. There is no new `AcquireOutcome` arm.
 - Pinned: across random histories under random ceilings, `explain` answers
@@ -3395,15 +3451,16 @@ answers `AtCeiling` while any waiter beneath `X` waits on `X`, which carries
 #3805's "never jumps a queue" from the leaf up to the capped node. The wake order
 then decides nothing, so the waiter map's hash order does not matter.
 
-**Fairness.** `LocalHeddle`'s rule, applied per peer. `schedule` filters its
-demand: an edge at or beneath a capped node where this peer holds no free permit
-does not count as demanding on this peer. So the capped subtree is idle at its
-parent, its siblings get this peer's entitlement, and it comes back by its
-parent's clock with no banked credit (invariant 6). The shared
-`FairShareAllocator` needs no change, since its demand is a function the node
-passes in. Without the filter, `schedule` would keep delegating into a subtree
-that cannot spend, charging it committed service for grants it cannot use and
-starving its siblings. Two peers may see one child differently, one with a
+**Fairness.** `LocalHeddle`'s rule, applied per peer (§11.2, #3835). An edge at
+or beneath a capped node where this peer holds no free permit is not a candidate
+for this peer's grants, so its siblings get this peer's entitlement, but it
+stays demanding at its parent, held within its bound of its siblings
+(invariant 6), so it is not seen leaving while its work runs. `schedule` reads
+one demand view where a pick reads two, so it takes the held view
+`pickChildStep` takes, which it passes as `NOT_HELD` today. Without the
+candidate filter, `schedule` would keep delegating into a subtree that cannot
+spend, charging it committed service for grants it cannot use and starving its
+siblings. Two peers may see one child differently, one with a
 permit and one without, which is the divergent but convergent scheduling §8.1
 already allows. Entitlement already delegated into a capped leaf stays
 outstanding and is charged, as the restart rule charges it (#3721).
@@ -3534,8 +3591,19 @@ version 2. `GovernedHeddleNode.awaitReserve` (#3807) is independent of all five.
 - Counting reserved cost instead of leases (#3324).
 - Keeping the ceiling in the ledger: it is engine configuration, so changing it
   emits no topology step (#3324).
-- Letting a capped node bank credit while it is skipped: it counts as idle and
-  wakes at the front (#3324).
+- Letting a capped node bank credit it can spend in a burst: it falls behind
+  by no more than its outstanding, one grant and the sleeper credit (#3324,
+  #3835). Counting it idle while it is skipped, #3324's remedy, is reopened and
+  rejected by #3835: it was seen leaving while its leases ran, and the clock it
+  returned by charged its service twice.
+- Holding a capped node exactly level with its siblings at every pick, with no
+  slack: a job charged as it completes puts it back ahead of its siblings' jobs
+  in flight, and a top-level group capped at 1 of 4 slots got 0.19–0.21 of a
+  fair 0.25 (#3835).
+- Bounding the lag only when `apply` raises or removes a ceiling: a pool
+  shrinking below the ceiling, or a heavier sibling joining, stops it binding
+  just as well, and the lane then took every slot for hundreds of ticks
+  (#3835).
 - Refusing `admit`, `extend`, `complete` or a lease-moving `apply` at a ceiling,
   or preempting when one is lowered (#3324).
 - A new `AcquireOutcome` arm for "everything is capped": `NothingEligible`

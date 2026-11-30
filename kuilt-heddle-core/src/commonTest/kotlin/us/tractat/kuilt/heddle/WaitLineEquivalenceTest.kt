@@ -315,8 +315,10 @@ class WaitLineEquivalenceTest {
     }
 
     /**
-     * `LocalHeddleView.explain` as it stood before [WaitLine] (#3836), verbatim but for where it reads
-     * its state, a snapshot's parts as [LocalHeddleSnapshot.view] builds them, and the arm it names.
+     * `LocalHeddleView.explain` as it stood before [WaitLine] (#3836), with one fresh trial per row,
+     * but for where it reads its state, a snapshot's parts as [LocalHeddleSnapshot.view] builds them,
+     * the arm it names, and #3835's ceiling filter, which drops a capped leaf from the eligible set
+     * only and keeps it waiting.
      */
     private fun reference(
         snapshot: LocalHeddleSnapshot,
@@ -343,7 +345,7 @@ class WaitLineEquivalenceTest {
             Capacity.sized(snapshot.totalSlots, policy),
             openBeneath,
         )
-        val (waitingNow, eligibleNow) = trial.belowCeilings(waiting, eligible)
+        val eligibleNow = trial.belowCeilings(eligible)
         check(leaf in eligibleNow) { "${leaf.value} is below every ceiling, yet the pick drops it" }
         val base = when (val supply = trial.fundedBase(reservation)) {
             is LocalHeddle.Supply.Funded -> supply.ledger
@@ -355,7 +357,7 @@ class WaitLineEquivalenceTest {
             return WaitExplanation.LifetimeExhausted(checkNotNull(base.record(full)) { "lineage edge ${full.value} has no record" }.parent) to "ownLineageFull"
         }
 
-        val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
+        val demands = trial.demands(base, waiting, eligibleNow, reservation)
         val descent = trial.descend(base, demands, eligibleNow, reservation)
         if (descent is LocalHeddle.Descent.Exhausted) return WaitExplanation.LifetimeExhausted(descent.parent) to "descentExhausted"
         check(descent is LocalHeddle.Descent.Reached) { "no pick reached any leaf, though ${leaf.value} is eligible and reachable" }

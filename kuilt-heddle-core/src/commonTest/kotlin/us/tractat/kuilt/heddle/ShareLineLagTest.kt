@@ -174,7 +174,7 @@ class ShareLineLagTest {
             assertEquals(before, h.allocator.memory)
             val competing = ledger.reachable(waiting, h.root, Leasable.ByTopology(h.persist().lastApplied))
             val fork = h.allocator.fork()
-            for (parent in parentsOf(ledger, competing)) fork.settle(parent, ledger, LocalHeddle.waitingOver(ledger, competing))
+            for (parent in parentsOf(ledger, competing)) fork.settle(parent, ledger, LocalHeddle.waitingOver(ledger, competing), NOT_HELD)
             if (fork.memory != before) stepsThatMove++
         }
         assertTrue(stepsThatMove > SEEDS, "lines whose steps move the memory they run on: $stepsThatMove")
@@ -227,8 +227,8 @@ class ShareLineLagTest {
             val parents = parentsOf(ledger, competing)
             for (parent in parents) {
                 val placed = positionsOf(h.allocator.place(parent, ledger, view))
-                val afterOthers = h.allocator.fork().also { f -> parents.filter { it != parent }.shuffled(rng).forEach { f.settle(it, ledger, view) } }
-                val settled = afterOthers.settle(parent, ledger, view)
+                val afterOthers = h.allocator.fork().also { f -> parents.filter { it != parent }.shuffled(rng).forEach { f.settle(it, ledger, view, NOT_HELD) } }
+                val settled = afterOthers.settle(parent, ledger, view, NOT_HELD)
                 assertEquals(positionsOf(settled, parent, afterOthers), placed, parent.value)
                 compared++
                 if (placed != positionsOf(ledger, parent, h.allocator)) movedByItsStep++
