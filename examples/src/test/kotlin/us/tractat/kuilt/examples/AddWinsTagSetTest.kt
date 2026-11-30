@@ -14,9 +14,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ORSet
 import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -70,12 +72,15 @@ class AddWinsTagSetTest {
             val seamAlice = loom.host(Pattern("or-tags"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceTags = Quilter(
                 seam = seamAlice,
                 initial = ORSet.empty<String>(),
                 valueSerializer = ORSet.serializer(String.serializer()),
                 scope = backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobTags = Quilter(
                 seam = seamBob,
@@ -83,6 +88,8 @@ class AddWinsTagSetTest {
                 valueSerializer = ORSet.serializer(String.serializer()),
                 scope = backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
@@ -116,12 +123,15 @@ class AddWinsTagSetTest {
             val seamAlice = loom.host(Pattern("or-tags-add-wins"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceTags = Quilter(
                 seam = seamAlice,
                 initial = ORSet.empty<String>(),
                 valueSerializer = ORSet.serializer(String.serializer()),
                 scope = backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobTags = Quilter(
                 seam = seamBob,
@@ -129,6 +139,8 @@ class AddWinsTagSetTest {
                 valueSerializer = ORSet.serializer(String.serializer()),
                 scope = backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher

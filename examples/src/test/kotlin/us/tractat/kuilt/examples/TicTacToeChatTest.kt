@@ -26,6 +26,7 @@ import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.game.TurnEvent
 import us.tractat.kuilt.game.TurnSequencer
 import us.tractat.kuilt.game.gameNode
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -128,6 +129,7 @@ class TicTacToeChatTest {
             val bobGame = TurnSequencer(bobSession.node, serializer<Move>())
 
             // Chat rides appChannel("chat") on the same fabric — no second connection needed.
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceChat = Quilter(
                 replica = ReplicaId(seamAlice.selfId.value),
                 seam = aliceSession.appChannel("chat"),
@@ -135,6 +137,8 @@ class TicTacToeChatTest {
                 messageSerializer = chatMsgSer,
                 scope = backgroundScope,
                 config = chatCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobChat = Quilter(
                 replica = ReplicaId(seamBob.selfId.value),
@@ -143,6 +147,8 @@ class TicTacToeChatTest {
                 messageSerializer = chatMsgSer,
                 scope = backgroundScope,
                 config = chatCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             // Scripted moves: X wins by filling the top row.

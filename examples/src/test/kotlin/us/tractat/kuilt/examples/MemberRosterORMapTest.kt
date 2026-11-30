@@ -16,9 +16,11 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,8 +63,9 @@ class MemberRosterORMapTest {
             val seamAlice = loom.host(Pattern("member-roster"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
-            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -91,8 +94,9 @@ class MemberRosterORMapTest {
             val seamAlice = loom.host(Pattern("shared-counter"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
-            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -114,8 +118,9 @@ class MemberRosterORMapTest {
             val seamAlice = loom.host(Pattern("add-wins-roster"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
-            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceRoster = Quilter(seamAlice, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobRoster = Quilter(seamBob, ORMap.empty(), mapSerializer, backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
