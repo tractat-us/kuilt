@@ -83,6 +83,7 @@ class IndexedLedgerPropertyTest {
             val at = "$context, parent ${g.value}"
             val kept = checkNotNull(carrier.indexAt(g, carrier.ledger)) { "$at: no index" }
             val fresh = checkNotNull(rebuilt.indexAt(g, rebuilt.ledger)) { "$at: no rebuilt index" }
+            assertEquals(emptyList(), kept.checkInvariants(), "$at: index invariants")
             assertEquals(fresh.children(), kept.children(), "$at: children")
             assertEquals(fresh.classes.map { it.weight }, kept.classes.map { it.weight }, "$at: classes")
             for ((k, f) in kept.classes.zip(fresh.classes)) {

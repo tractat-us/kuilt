@@ -79,6 +79,27 @@ internal class ParentIndex private constructor(
         return ParentIndex(without.with(child), byId.put(child.id, child))
     }
 
+    /**
+     * Walks the whole index and lists what is wrong: classes out of weight order or empty, a class
+     * tree's own [CandidateTree.checkInvariants], the id map's [IdMap.checkInvariants], and a child
+     * the id map holds that its class does not, or the other way round. Empty for a sound index. A
+     * check for tests.
+     */
+    fun checkInvariants(): List<String> = buildList {
+        classes.zipWithNext { a, b -> if (a.weight >= b.weight) add("class ${a.weight} is not before ${b.weight}") }
+        for (c in classes) {
+            if (c.tree.size == 0) add("class ${c.weight} is empty")
+            c.tree.checkInvariants().forEach { add("class ${c.weight}: $it") }
+        }
+        addAll(byId.checkInvariants())
+        val held = classes.sumOf { it.tree.size }
+        if (held != byId.size) add("the classes hold $held children and the id map ${byId.size}")
+        for (child in byId.values()) {
+            val tree = classes.firstOrNull { it.weight == child.weight }?.tree
+            if (tree?.get(child.entry.key) != child.entry) add("${child.id.value} is in the id map and not in class ${child.weight}")
+        }
+    }
+
     /** This index without the child [id]. Throws when it is not there. */
     fun remove(id: AttachmentId): ParentIndex {
         val old = requireNotNull(byId[id]) { "no child ${id.value} in the index" }
@@ -257,6 +278,13 @@ internal class IdMap<V : Any> private constructor(private val root: Node<V>?) {
     /** Every value, in id order. */
     fun values(): List<V> = buildList(size) { walk(root, this) }
 
+    /**
+     * Walks every node and lists what is wrong: ids out of strict order, a node whose children differ
+     * in height by more than 1, a stored height or size a recomputation disagrees with. Empty for a
+     * sound map. A check for tests, as [CandidateTree.checkInvariants] is.
+     */
+    fun checkInvariants(): List<String> = buildList { checkNode(root, null, null, this) }
+
     private class Node<V : Any>(val id: AttachmentId, val value: V, val left: Node<V>?, val right: Node<V>?) {
         val height: Int = 1 + maxOf(left?.height ?: 0, right?.height ?: 0)
         val size: Int = 1 + (left?.size ?: 0) + (right?.size ?: 0)
@@ -264,6 +292,21 @@ internal class IdMap<V : Any> private constructor(private val root: Node<V>?) {
 
     companion object {
         fun <V : Any> empty(): IdMap<V> = IdMap(null)
+
+        private fun <V : Any> checkNode(node: Node<V>?, above: AttachmentId?, below: AttachmentId?, wrong: MutableList<String>) {
+            if (node == null) return
+            val id = node.id
+            if (above != null && above >= id) wrong += "${id.value} is not after ${above.value}"
+            if (below != null && id >= below) wrong += "${id.value} is not before ${below.value}"
+            checkNode(node.left, above, id, wrong)
+            checkNode(node.right, id, below, wrong)
+            val lh = heightOf(node.left)
+            val rh = heightOf(node.right)
+            if (lh - rh !in -1..1) wrong += "at ${id.value} the children's heights are $lh and $rh"
+            if (node.height != 1 + maxOf(lh, rh)) wrong += "at ${id.value} the stored height is ${node.height}"
+            val size = 1 + (node.left?.size ?: 0) + (node.right?.size ?: 0)
+            if (node.size != size) wrong += "at ${id.value} the stored size is ${node.size}, not $size"
+        }
 
         private fun <V : Any> walk(node: Node<V>?, into: MutableList<V>) {
             if (node == null) return

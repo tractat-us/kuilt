@@ -227,6 +227,8 @@ class ParentIndexPropertyTest {
     /** The rebuild check: the kept index against one built from nothing, class by class. */
     private fun assertRebuilds(model: List<Child>, index: ParentIndex, quantum: Long, context: String) {
         val rebuilt = ParentIndex.of(model.map { it.indexed(quantum) })
+        assertEquals(emptyList(), index.checkInvariants(), "$context: index invariants")
+        assertEquals(emptyList(), rebuilt.checkInvariants(), "$context: rebuilt index invariants")
         assertEquals(rebuilt.classes.map { it.weight }, index.classes.map { it.weight }, "$context: classes")
         assertEquals(model.size, index.size, "$context: size")
         for ((kept, fresh) in index.classes.zip(rebuilt.classes)) {
