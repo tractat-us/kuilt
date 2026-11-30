@@ -88,6 +88,8 @@ public interface DeviceKeyStore {
      * room built on this store first. Another store open over the same medium (a second `platform`
      * call, another process or another tab) keeps answering the key it already read until it is
      * reopened.
+     *
+     * @sample us.tractat.kuilt.identity.sampleForgetDevice
      */
     public suspend fun forget()
 

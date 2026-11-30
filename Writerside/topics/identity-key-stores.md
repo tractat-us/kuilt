@@ -95,7 +95,7 @@ Choose a folder that stays on this machine:
 
 **The Mac trade.** Time Machine backs up Application Support, and Migration
 Assistant copies it to a new Mac. The two Macs are then one device, until one
-of them deletes `device-key.jwk`. Excluding the folder from Time Machine stops
+of them calls `forget()` on its store. Excluding the folder from Time Machine stops
 a migration from that backup carrying the key. It also loses the key when this
 same Mac is restored, and it does not stop a direct Mac-to-Mac migration.
 kuilt's Mac store does not exclude the folder. An app that would rather a

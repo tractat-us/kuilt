@@ -255,6 +255,44 @@ class FileDeviceKeyStoreTest {
         sampleDeviceKeyStoreRemembers { DeviceKeyStore.platform("my-app", dir) }
     }
 
+    /** Runs the forget sample over the real desktop store, so a restart really reads the directory. */
+    @Test
+    fun forgetDeviceSampleRuns() = runTest {
+        val dir = createTempDirectory("kuilt-device-key")
+        sampleForgetDevice { DeviceKeyStore.platform("my-app", dir) }
+    }
+
+    /**
+     * A forget leaves only the lock file: no key, no refused key set aside, no temporary key or grants
+     * file a crash left. Each of those holds the old key or a grant naming it. The leftovers are planted
+     * by hand and the precondition asserts they were there.
+     */
+    @Test
+    fun forgetLeavesOnlyTheLockFile() = runTest {
+        val directory = createTempDirectory("kuilt-device-key")
+        val store = FileDeviceKeyStore(directory)
+        val me = store.deviceKey().id
+        val host = DeviceKey.generate()
+        store.keepGrant(Grant.issue(host, me, GrantScope.AnyRoomOfIssuer, issuedAt = 1_000, notAfter = 2_000))
+        val planted = listOf("device-key.jwk.refused-1", "device-key.jwk.1234.tmp", FileDeviceKeyStore.GRANTS_TEMP_FILE)
+        planted.forEach { directory.resolve(it).writeBytes(byteArrayOf(1, 2, 3)) }
+        val before = Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() }.toSet()
+
+        store.forget()
+        val after = Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() }.toSet()
+
+        assertAll(
+            {
+                assertEquals(
+                    setOf("device-key.jwk", "device-key.lock", "grants") + planted,
+                    before,
+                    "precondition: the key, the grants and every leftover were there",
+                )
+            },
+            { assertEquals(setOf(FileDeviceKeyStore.LOCK_FILE), after, "only the lock file is left") },
+        )
+    }
+
     private fun permissionsOf(file: Path): String = PosixFilePermissions.toString(Files.getPosixFilePermissions(file))
 
     private fun privatePartOf(jwk: String): String =

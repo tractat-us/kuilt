@@ -156,6 +156,25 @@ internal suspend fun sampleDeviceKeyStoreRemembers(openAtLaunch: suspend () -> D
 }
 
 /** @suppress — sample only */
+internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeyStore) {
+    val store = openAtLaunch()
+    val before = store.deviceKey()
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    store.keepGrant(Grant.issue(host, before.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = now + 3_600_000))
+
+    // The person deletes their account. End every room built on this store first, then forget.
+    store.forget()
+    store.forget() // safe to run again: a wipe cut short by a kill simply runs it once more
+
+    // From here on this device is a stranger: a new key, and no pass from any host, now and after a restart.
+    check(store.deviceKey().id != before.id)
+    val nextLaunch = openAtLaunch()
+    check(nextLaunch.deviceKey().id != before.id)
+    check(nextLaunch.grants().isEmpty())
+}
+
+/** @suppress — sample only */
 internal suspend fun sampleDeviceProof() {
     // The device, about to dial wss://boards.example/board. It fetched a fresh nonce from the server first.
     val device = DeviceKey.generate()
