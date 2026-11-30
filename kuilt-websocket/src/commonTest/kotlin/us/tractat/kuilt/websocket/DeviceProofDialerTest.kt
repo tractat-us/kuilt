@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.websocket
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DeviceProof
@@ -12,7 +14,9 @@ import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -67,6 +71,75 @@ class DeviceProofDialerTest {
                 )
             }.toTypedArray(),
         )
+    }
+
+    /**
+     * A path the client engine would rewrite before sending is refused before any nonce is fetched
+     * (#3827): the proof would name one resource and the request another, a permanent WrongAudience.
+     * Each row is one way an engine or normaliser rewrites a path.
+     */
+    @Test
+    fun aPathTheEngineWouldRewriteIsRefusedBeforeAnyNonceIsFetched(): TestResult = runTest {
+        val asked = mutableListOf<String>()
+        val dialer = DeviceProofDialer(fakeKeyStore(DEVICE), host.id, ROOM) { url -> asked += url; byteArrayOf(1) }
+        val rewritten = listOf(
+            "wss://boards.example/board/café", // non-ASCII: encoded to %C3%A9
+            "wss://boards.example/board/a b", // a space: encoded to %20
+            "wss://boards.example/board/a\"b", // a character outside pchar: encoded
+            "wss://boards.example/board/a|b", // likewise
+            "wss://boards.example/board/./x", // a `.` segment: resolved away
+            "wss://boards.example/a/../board", // a `..` segment: resolved away
+            "wss://boards.example/board/..", // a trailing `..` segment
+            "wss://boards.example/a/%2E%2E/board", // an encoded `..`: browsers resolve it too
+            "wss://boards.example/a/%2e%2e/board", // likewise, in lower case
+            "wss://boards.example/board/%41", // an encoded unreserved character: decoded by a normaliser
+            "wss://boards.example/board/caf%c3%a9", // lower-case hex: upper-cased by a normaliser
+            "wss://boards.example/board/%G1", // not hex: some engines encode the `%`, some send it
+            "wss://boards.example/board/%4", // a truncated escape
+            "wss://boards.example/board/%", // a trailing `%`
+        )
+
+        // Each row catches whatever it throws, so one row's wrong exception type reds that row alone.
+        val refusals = rewritten.map { url ->
+            url to try {
+                dialer.dialContext(url)
+                null
+            } catch (thrown: Throwable) {
+                currentCoroutineContext().ensureActive()
+                thrown
+            }
+        }
+
+        assertAll(
+            { assertEquals(emptyList<String>(), asked, "no nonce is fetched for a refused dial") },
+            *refusals.map { (url, thrown) ->
+                {
+                    val refused = assertIs<IllegalArgumentException>(thrown, "refused as an IllegalArgumentException: $url")
+                    assertContains(refused.message.orEmpty(), "already percent-encoded", message = "the refusal says how to fix $url")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * The control for the refusals above: a path already in the form every engine sends unchanged is
+     * signed exactly as written, reserved characters and upper-case escapes included.
+     */
+    @Test
+    fun aPathAlreadyEncodedIsSignedAsWritten(): TestResult = runTest {
+        val dialer = DeviceProofDialer(fakeKeyStore(DEVICE), host.id, ROOM, someNonce)
+        val paths = listOf(
+            "/board/caf%C3%A9",
+            "/board/a%20b",
+            "/a%2Fb/%25",
+            "/a;b=c,d/@x:y!\$&'()*+",
+            "/-._~/a..b/.well-known/...",
+            "/a//b/",
+        )
+
+        val resources = paths.map { path -> proofIn(dialer.dialContext("wss://boards.example$path?q=é")).resource }
+
+        assertEquals(paths, resources)
     }
 
     @Test

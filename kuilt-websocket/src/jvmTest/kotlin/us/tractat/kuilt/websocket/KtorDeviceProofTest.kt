@@ -7,6 +7,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
+import io.ktor.server.request.path
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -332,6 +333,38 @@ class KtorDeviceProofTest {
             )
         }
 
+    /**
+     * A non-ASCII room path, dialled already percent-encoded, is proven (#3827): the resource the
+     * [DeviceProofDialer] signs is the path the server reads off the request, byte for byte. The rig:
+     * the server really saw the encoded path, not a decoded one that happens to match a decoded proof.
+     */
+    @Test
+    fun anAlreadyEncodedPathIsProvenAtTheServer() =
+        testApplication {
+            val server = Server.create()
+            val device = server.deviceHoldingAPass()
+            val key = device.deviceKey().id
+            var seenPath: String? = null
+            var verdict: DeviceProofVerdict? = null
+            routing {
+                deviceProofNonce(server.gate)
+                get("/board/{name}") {
+                    seenPath = call.request.path()
+                    verdict = call.deviceProof(server.gate, server.wall)
+                    call.respondText("ok")
+                }
+            }
+            val context = dialerFor(device, server, client).dialContext("$AUDIENCE$ENCODED_PATH")
+            val query = context.queryParams.entries.joinToString("&") { (name, value) -> "$name=${value.encodeURLParameter()}" }
+
+            client.get("$ENCODED_PATH?$query")
+
+            assertAll(
+                { assertEquals(ENCODED_PATH, seenPath, "rig: the server read the path still encoded") },
+                { assertEquals("Proven(key=${key.value}, pass=Valid)", verdict.toString(), "the encoded path is proven") },
+            )
+        }
+
     /** A server's gate over its own key store, revocations and nonces, on a test time source and a wall clock moved with it. */
     private class Server(
         val store: InMemoryDeviceKeyStore,
@@ -394,6 +427,7 @@ class KtorDeviceProofTest {
         const val HUB_PATH = "/hub"
         const val HUB_URL = "ws://localhost$HUB_PATH"
         const val BOARD_PATH = "/board"
+        const val ENCODED_PATH = "/board/caf%C3%A9"
         const val REFUSE_PATH = "/refuse"
         const val REFUSE_URL = "ws://localhost$REFUSE_PATH"
         const val ADMIT_PATH = "/admit"

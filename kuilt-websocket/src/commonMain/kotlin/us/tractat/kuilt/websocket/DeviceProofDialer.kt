@@ -1,5 +1,6 @@
 package us.tractat.kuilt.websocket
 
+import io.ktor.http.URLDecodeException
 import io.ktor.http.Url
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceProof
@@ -56,8 +57,15 @@ public class DeviceProofDialer(
      * call alone, and `kuilt-pass`, [issuer]'s pass covering [roomId], when the device holds one.
      * Both are base64url without padding.
      *
+     * The proof names [url]'s path exactly as written, and the server checks it against the path the
+     * request arrives on, so pass the path already percent-encoded: `/board/caf%C3%A9`, not
+     * `/board/café`. A path a client engine would re-encode or normalise before sending is refused
+     * here, before any nonce is fetched, rather than signed and then refused by the server for good.
+     *
      * @throws IllegalArgumentException when [url] is not an absolute `ws`, `wss`, `http` or `https`
-     *   URL, or the server's nonce is empty.
+     *   URL, its path is not already percent-encoded (a character outside RFC 3986 `pchar`, an escape
+     *   that is malformed, lower-case or of an unreserved character, or a `.` or `..` segment), or the
+     *   server's nonce is empty. Nothing is fetched for a refused [url].
      */
     public suspend fun dialContext(url: String): WebSocketDialContext {
         val target = DialTarget.of(url)
@@ -98,11 +106,27 @@ private fun Grant.covers(roomId: String): Boolean = when (val scope = scope) {
  * (`ws` as `http`, `wss` as `https`, the port only when it is not the scheme's default, the host in
  * lower case), and the [resource], its path as written, with no query. An empty path is `/`, the path
  * the request carries.
+ *
+ * The server checks the resource against the path the request arrives on, byte for byte, so the path
+ * must be one no client engine or normaliser rewrites before sending (#3827). A browser's `WebSocket`
+ * and OkHttp percent-encode a space or a non-ASCII character and resolve a `.` or `..` segment, and
+ * an RFC 3986 normaliser upper-cases an escape's hex and decodes an escaped unreserved character. A
+ * proof signed over the path as written would then name a resource the request never reaches: a
+ * permanent `WrongAudience`. So [of] accepts only a path already in the one form all of them send
+ * unchanged, and refuses every other:
+ *
+ * - every character is an RFC 3986 `pchar` or the `/` between segments: an unreserved or sub-delim
+ *   character, `:`, `@`, or a percent escape;
+ * - every escape is `%` and two upper-case hex digits, and encodes a character that must be escaped,
+ *   so `%41` for `A` and `%2E` for `.` are refused (a browser resolves `%2E%2E` as `..`);
+ * - no segment is `.` or `..`.
  */
 internal class DialTarget private constructor(val audience: String, val resource: String) {
     companion object {
         private val ORIGIN_SCHEMES = mapOf("ws" to "http", "wss" to "https", "http" to "http", "https" to "https")
         private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
+        private const val SUB_DELIMS_AND_PCHAR_EXTRAS = "!\$&'()*+,;=:@"
+        private const val UPPER_HEX = "0123456789ABCDEF"
 
         fun of(url: String): DialTarget {
             // Ktor reads a URL with no scheme as relative to http://localhost, which would sign a
@@ -111,12 +135,49 @@ internal class DialTarget private constructor(val audience: String, val resource
             val scheme = requireNotNull(ORIGIN_SCHEMES[written]) {
                 "a device proof is made for an absolute ws, wss, http or https URL, got $url"
             }
-            val parsed = Url(url)
+            val parsed = try {
+                Url(url)
+            } catch (malformed: URLDecodeException) {
+                // Ktor decodes the path, user info and fragment as it parses, so a malformed escape in any
+                // of them throws here, before rewriteOf sees the path.
+                throw IllegalArgumentException(refusal("a malformed escape (${malformed.message})", url), malformed)
+            }
             val host = parsed.host.lowercase()
             require(host.isNotEmpty()) { "a device proof's URL names no host: $url" }
             val authority = if (':' in host) "[$host]" else host
             val port = if (parsed.port == DEFAULT_PORTS.getValue(scheme)) "" else ":${parsed.port}"
-            return DialTarget(audience = "$scheme://$authority$port", resource = parsed.encodedPath.ifEmpty { "/" })
+            val path = parsed.encodedPath.ifEmpty { "/" }
+            rewriteOf(path)?.let { reason -> throw IllegalArgumentException(refusal(reason, url)) }
+            return DialTarget(audience = "$scheme://$authority$port", resource = path)
         }
+
+        private fun refusal(reason: String, url: String): String =
+            "a device proof's URL must name its path already percent-encoded, as the request sends it: $reason, in $url"
+
+        /** Why an engine or normaliser would send [path] other than as written, or `null` when none would. */
+        private fun rewriteOf(path: String): String? {
+            var i = 0
+            while (i < path.length) {
+                val c = path[i]
+                when {
+                    c == '%' -> {
+                        val escape = path.substring(i, minOf(i + 3, path.length))
+                        if (escape.length < 3 || escape[1] !in UPPER_HEX || escape[2] !in UPPER_HEX) {
+                            return "`$escape` is not `%` and two upper-case hex digits"
+                        }
+                        val decoded = escape.substring(1).toInt(16).toChar()
+                        if (decoded.isUnreserved()) return "`$escape` escapes `$decoded`, which is sent bare"
+                        i += 3
+                    }
+                    c == '/' || c.isUnreserved() || c in SUB_DELIMS_AND_PCHAR_EXTRAS -> i++
+                    else -> return "`$c` must be percent-encoded"
+                }
+            }
+            return path.split('/').firstOrNull { it == "." || it == ".." }
+                ?.let { "a `$it` segment is resolved away" }
+        }
+
+        private fun Char.isUnreserved(): Boolean =
+            this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this in "-._~"
     }
 }
