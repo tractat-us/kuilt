@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.serializer
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -332,6 +333,42 @@ internal fun sampleQuilterSparseDeltaTargets() = runTest(
     // B converges via the normal delta path (it is in activeNeighbours).
     assertEquals(5L, repA.state.value.value)
     assertEquals(repA.state.value.value, repB.state.value.value)
+}
+
+/**
+ * A type wrapping a [Quilter] takes a clock, defaults it to [MonotonicMillis.System], and passes it
+ * on. Production gets kuilt's own clock object; a test under virtual time injects
+ * `MonotonicMillis { testScheduler.currentTime }`.
+ */
+@Suppress("unused")
+internal fun sampleForwardDefaultClock() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    class Scoreboard(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+    ) {
+        val points = Quilter(
+            seam, GCounter.ZERO, GCounter.serializer(), scope,
+            config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
+        )
+    }
+
+    val loom = InMemoryLoom()
+    var reads = 0
+    val virtualTime = MonotonicMillis { reads++; testScheduler.currentTime }
+    val alice = Scoreboard(loom.host(Pattern("scores")), backgroundScope, clock = virtualTime)
+    val bob = Scoreboard(loom.join(InMemoryTag("bob")), backgroundScope, clock = virtualTime)
+
+    kotlinx.coroutines.delay(1)
+    alice.points.mutate { it.inc(alice.points.replica, 2L) }
+    kotlinx.coroutines.delay(10)
+
+    assertEquals(2L, bob.points.state.value.value)
+    assertTrue(reads > 0, "the wrapper never forwarded its clock: reads=$reads")
 }
 
 // ── Doc-alias samples (camelCase mirrors of backtick-named test fns) ──────────
