@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.websocket
 
+import io.ktor.http.URLParserException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.TestResult
@@ -16,6 +17,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -116,6 +118,51 @@ class DeviceProofDialerTest {
                 {
                     val refused = assertIs<IllegalArgumentException>(thrown, "refused as an IllegalArgumentException: $url")
                     assertContains(refused.message.orEmpty(), "already percent-encoded", message = "the refusal says how to fix $url")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A URL the dial could not send its proof on, or that Ktor cannot read, is refused as an
+     * [IllegalArgumentException] before any nonce is fetched (#3855). A fragment is the first case:
+     * the dial appends the proof's query after the URL, so after a `#` it lands in the fragment,
+     * which a client never sends. Each row names the words its refusal must carry.
+     */
+    @Test
+    fun aUrlTheDialCannotSendAsWrittenIsRefusedBeforeAnyNonceIsFetched(): TestResult = runTest {
+        val asked = mutableListOf<String>()
+        val dialer = DeviceProofDialer(fakeKeyStore(DEVICE), host.id, ROOM) { url -> asked += url; byteArrayOf(1) }
+        val unsendable = listOf(
+            "wss://boards.example/board#x" to "fragment", // the proof would travel in the fragment
+            "wss://boards.example/board#" to "fragment", // an empty fragment: Ktor reads it as none
+            "wss://boards.example:abc/board" to "cannot be parsed", // a port that is no number
+            "wss://boards.example/board?q=100%" to "URL", // a malformed escape in the query, not the path
+        )
+
+        val refusals = unsendable.map { (url, _) ->
+            url to try {
+                dialer.dialContext(url)
+                null
+            } catch (thrown: Throwable) {
+                currentCoroutineContext().ensureActive()
+                thrown
+            }
+        }
+
+        assertAll(
+            { assertEquals(emptyList<String>(), asked, "no nonce is fetched for a refused dial") },
+            {
+                val badPort = refusals.toMap().getValue("wss://boards.example:abc/board")
+                assertIs<URLParserException>(badPort?.cause, "the refusal keeps Ktor's parse failure as its cause")
+            },
+            *unsendable.zip(refusals).map { (row, refusal) ->
+                {
+                    val (url, says) = row
+                    val refused = assertIs<IllegalArgumentException>(refusal.second, "refused as an IllegalArgumentException: $url")
+                    val message = refused.message.orEmpty()
+                    assertContains(message, says, message = "the refusal of $url says why")
+                    assertFalse("path" in message, "the refusal of $url blames the URL, not its path: $message")
                 }
             }.toTypedArray(),
         )
