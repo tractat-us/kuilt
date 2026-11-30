@@ -83,6 +83,12 @@ class ReturningAdmissionTest {
     private val carolKey: DeviceKey = fakeDeviceKey(2)
     private val eveKey: DeviceKey = fakeDeviceKey(3)
 
+    /** A key Bob's device held before its store replaced it with [bobKey]. */
+    private val bobsOldKey: DeviceKey = fakeDeviceKey(8)
+
+    /** The key every host in these tests signs with, [HOST_DEVICE]'s. */
+    private val thisHostsKey: DeviceKey = fakeDeviceKey(HOST_DEVICE)
+
     /** A policy that counts the requests it is asked about and admits each on [terms]. */
     private class Counted(private val terms: (AdmissionRequest) -> GrantTerms = { GrantTerms(1.hours) }) {
         val asked = mutableListOf<AdmissionRequest>()
@@ -284,6 +290,95 @@ class ReturningAdmissionTest {
         )
         secondBob.leave()
         host.leave()
+    }
+
+    /**
+     * A device whose key was replaced, or forgotten, may still hold a pass naming the key it had
+     * before (#3872). Presented beside a proof from the new key, that pass would tell the host the two
+     * keys are one device, so the joiner presents only the passes naming the key its proof is signed by.
+     *
+     * Bob holds two passes from this host, both good in this room: one for this room naming his old
+     * key, one for every room naming his current key. A store keeps one pass per issuer and scope, so
+     * two passes covering one room need two scopes. His Proof presents the current key's alone.
+     */
+    @Test
+    fun aDevicePresentsOnlyThePassNamingItsCurrentKey() = runTest {
+        val presented = firstProofFromAStoreHolding(
+            oldKeysScope = GrantScope.Room(KEY_SEAT_ROOM.value),
+            currentKeysScope = GrantScope.AnyRoomOfIssuer,
+        )
+        val held = presented.held
+
+        assertAll(
+            { assertEquals(2, held.size, "rig: Bob holds both passes: $held") },
+            { assertTrue(held.all { it.issuer == thisHostsKey.id }, "rig: both are this host's") },
+            { assertTrue(held.all { it.coversRoom(KEY_SEAT_ROOM.value) }, "rig: both are good in this room") },
+            { assertEquals(bobKey.id, presented.current, "rig: Bob's current key is device 1's") },
+            {
+                assertEquals(
+                    listOf(bobsOldKey.id, bobKey.id),
+                    held.map { it.subject },
+                    "rig: one pass names Bob's old key, the other his current key",
+                )
+            },
+            {
+                assertEquals(
+                    listOf(bobKey.id),
+                    presented.proof.grants.map { assertNotNull(Grant.decode(it)).subject },
+                    "Bob presents only the pass naming the key his proof is signed by",
+                )
+            },
+        )
+    }
+
+    /**
+     * The same with only the old key's pass held: Bob presents nothing, and is vetted as the newcomer
+     * his new key makes him, rather than tying the new key to the old.
+     */
+    @Test
+    fun aDeviceHoldingOnlyItsOldKeysPassPresentsNone() = runTest {
+        val presented = firstProofFromAStoreHolding(oldKeysScope = GrantScope.Room(KEY_SEAT_ROOM.value), currentKeysScope = null)
+        val held = presented.held
+
+        assertAll(
+            { assertEquals(1, held.size, "rig: Bob holds one pass: $held") },
+            { assertEquals(thisHostsKey.id, held.single().issuer, "rig: it is this host's") },
+            { assertTrue(held.single().coversRoom(KEY_SEAT_ROOM.value), "rig: it is good in this room") },
+            { assertEquals(bobsOldKey.id, held.single().subject, "rig: it names Bob's old key") },
+            { assertEquals(bobKey.id, presented.current, "rig: Bob's current key is another") },
+            { assertTrue(presented.proof.grants.isEmpty(), "Bob presents no pass naming a key he no longer signs with") },
+        )
+    }
+
+    /** Bob's first Proof, what his store [held] just before he joined, and his [current] key then. */
+    private class PresentedProof(val proof: AdmitMessage.Proof, val held: List<Grant>, val current: DidKey)
+
+    /**
+     * Bob joins this host from a store holding a pass from it naming [bobsOldKey] for [oldKeysScope],
+     * and, when [currentKeysScope] is not null, one naming his current key for that scope.
+     */
+    private suspend fun TestScope.firstProofFromAStoreHolding(oldKeysScope: GrantScope, currentKeysScope: GrantScope?): PresentedProof {
+        val board = Switchboard(setOf(KEY_SEAT_HOST, bob))
+        val host = boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host)
+        val bobStore = fakeKeyStore(1)
+        val current = bobStore.deviceKey().id
+        val now = testScheduler.currentTime
+        val term = now + 1.hours.inWholeMilliseconds
+        bobStore.keepGrant(Grant.issue(thisHostsKey, bobsOldKey.id, oldKeysScope, issuedAt = now, notAfter = term))
+        if (currentKeysScope != null) bobStore.keepGrant(Grant.issue(thisHostsKey, current, currentKeysScope, issuedAt = now, notAfter = term))
+        val held = bobStore.grants()
+
+        val joined = boardRoom(board, bob, bobStore, SessionRole.Joiner)
+        testScheduler.runCurrent()
+        val proof = board.sent(from = bob, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().first()
+        joined.leave()
+        host.leave()
+        return PresentedProof(proof, held, current)
+    }
+
+    private fun Grant.coversRoom(roomId: String): Boolean = when (val scope = scope) {
+        is GrantScope.Room -> scope.roomId == roomId
+        GrantScope.AnyRoomOfIssuer -> true
     }
 
     /**
