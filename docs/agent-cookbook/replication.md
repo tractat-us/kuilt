@@ -261,6 +261,24 @@ Use plain `mutate { … }` when the transform always writes.
 
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
 
+**Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
+**Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }`, since the default reads real time.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleForwardDefaultClock -->
+```kotlin
+    class Scoreboard(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+    ) {
+        val points = Quilter(
+            seam, GCounter.ZERO, GCounter.serializer(), scope,
+            config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
+        )
+    }
+```
+
 **Intent:** two guests in the same room never see each other's updates — a `Quilter` between two joiners never converges, one peer's messages reach the host and stop, or a co-member is in the roster but every send to it fails. Typically on Multipeer, a WebSocket hub, or any "everybody connects to the host" wiring. Not on Nearby, whose host admits one guest and stops advertising, so a second guest never gets into the room.
 **Primitive:** `Room.channel(id)` — and then nothing. The room relays through the host for you (#1994); don't build a forwarding protocol, and don't reach past the room to the raw fabric `Seam`.
 

@@ -12,6 +12,10 @@ open annotation class us.tractat.kuilt.quilter/QuilterInternalApi : kotlin/Annot
 
 abstract fun interface us.tractat.kuilt.quilter/MonotonicMillis { // us.tractat.kuilt.quilter/MonotonicMillis|null[0]
     abstract fun now(): kotlin/Long // us.tractat.kuilt.quilter/MonotonicMillis.now|now(){}[0]
+
+    final object System : us.tractat.kuilt.quilter/MonotonicMillis { // us.tractat.kuilt.quilter/MonotonicMillis.System|null[0]
+        final fun now(): kotlin/Long // us.tractat.kuilt.quilter/MonotonicMillis.System.now|now(){}[0]
+    }
 }
 
 abstract fun interface us.tractat.kuilt.quilter/WindowPolicy { // us.tractat.kuilt.quilter/WindowPolicy|null[0]

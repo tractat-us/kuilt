@@ -98,6 +98,11 @@ public abstract interface class us/tractat/kuilt/quilter/MonotonicMillis {
 	public abstract fun now ()J
 }
 
+public final class us/tractat/kuilt/quilter/MonotonicMillis$System : us/tractat/kuilt/quilter/MonotonicMillis {
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/MonotonicMillis$System;
+	public fun now ()J
+}
+
 public final class us/tractat/kuilt/quilter/MovableTreeGcCoordinator : us/tractat/kuilt/core/ScopedCloseable {
 	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineScope;)V
 }
