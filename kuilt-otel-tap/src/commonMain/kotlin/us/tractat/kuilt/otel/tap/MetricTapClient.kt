@@ -16,7 +16,9 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.DDSketch
 import us.tractat.kuilt.otel.MetricCatalog
 import us.tractat.kuilt.otel.MetricKey
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.random.Random
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.tap.MetricTapClient")
 
@@ -58,12 +60,21 @@ public data class MetricSnapshot(
  * @param admission how this client is admitted by the host. The default [LogTapAdmission.Open]
  *   matches an ungated host; pass [LogTapAdmission.Present] with the shown code when the host
  *   was installed with [LogTapAdmission.Verify].
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  */
 public class MetricTapClient(
     seam: Seam,
     parentScope: CoroutineScope,
     private val config: MetricTapConfig = MetricTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) : ScopedCloseable(parentScope) {
 
     // When admission is not Open, wrap the joined seam in the pulling-side token gate,
@@ -78,6 +89,8 @@ public class MetricTapClient(
         scope = scope,
         config = config.quilterConfig,
         binaryFormat = TapCbor,
+        clock = clock,
+        random = random,
     )
 
     /**

@@ -32,7 +32,9 @@ kotlin {
             // Rga<LogRecord>, so both the contract and the otel buffer are api deps.
             api(project(":kuilt-core"))
             api(project(":kuilt-otel"))
-            implementation(project(":kuilt-quilter"))
+            // QuilterConfig (on LogTapConfig/MetricTapConfig) and MonotonicMillis (the hosts' and
+            // clients' `clock`) are on the public surface, so kuilt-quilter is an api dep.
+            api(project(":kuilt-quilter"))
             // StampedLogRecord exposes RgaId on the public surface (pullStamped), so
             // kuilt-crdt is an api dep, not implementation-only.
             api(project(":kuilt-crdt"))

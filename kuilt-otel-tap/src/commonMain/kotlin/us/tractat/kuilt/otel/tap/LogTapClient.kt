@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -13,7 +13,9 @@ import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.otel.LogRecord
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.random.Random
 
 /**
  * The test/harness side of a log tap: join a device and read its logs out.
@@ -25,12 +27,22 @@ import us.tractat.kuilt.quilter.Quilter
  * sequence matches the device's, with no repeats — even across a reconnect.
  *
  * Close the client to release its replicator.
+ *
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  */
 public class LogTapClient(
     seam: Seam,
     parentScope: CoroutineScope,
     private val config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) : ScopedCloseable(parentScope) {
 
     // When admission is not Open, wrap the joined seam in the pulling-side token gate,
@@ -45,6 +57,8 @@ public class LogTapClient(
         scope = scope,
         config = config.quilterConfig,
         binaryFormat = TapCbor,
+        clock = clock,
+        random = random,
     )
 
     /**
