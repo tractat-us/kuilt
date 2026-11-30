@@ -28,6 +28,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -86,12 +87,14 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             raftConfig = RaftConfig(expectVirtualTime = true),
             // clock is required (no wall-clock default); production callers pass the system clock.
             clock = { Clock.System.now() },
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
     val joinDeferred = async {
         backgroundScope.gameJoin(
             joinSeam,
             raftConfig = RaftConfig(expectVirtualTime = true),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
 
@@ -410,12 +413,14 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
         backgroundScope.gameHostedRoom(
             fabric.serverLoom, "casual", peerCount = 2,
             raftConfig = config(1), random = Random(11), clock = clock,
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
     val casualAlice = async {
         backgroundScope.gameJoinRoom(
             fabric.clientLoom(PeerId("alice"), Random(21)), "casual",
             raftConfig = config(2), random = Random(12), clock = clock,
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
 

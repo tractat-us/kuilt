@@ -21,6 +21,7 @@ import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -227,7 +228,7 @@ class HostedHubReplicationTest {
                 random = Random(910L + i),
                 clock = { Instant.fromEpochMilliseconds(0) },
             ).also { it.start(scope) }
-            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i))
+            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime })
             return chatQuilter(reconSession, scope, chatConfig, Random(920L + i))
         }
     }
@@ -263,10 +264,11 @@ class HostedHubReplicationTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val joinDeferreds = star.clients.mapIndexed { i, client ->
-            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong())) }
+            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         }
         advanceTimeBy(2000)
         runCurrent()

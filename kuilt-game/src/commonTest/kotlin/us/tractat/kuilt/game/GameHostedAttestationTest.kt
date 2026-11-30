@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.gossip.GossipSeam
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
@@ -57,6 +58,7 @@ class GameHostedAttestationTest {
                     raftConfig = fastRaftConfig(seed = 1L),
                     clock = clock,
                     admission = binding,
+                    presenceClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
             runCurrent()
@@ -127,7 +129,7 @@ class GameHostedAttestationTest {
                 random = Random(seedBase + 1),
                 clock = clock,
             ).also { it.start(backgroundScope) }
-            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2))
+            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
         source.offer(hubEnd.withPrincipal(Principal("user-$id")))
         return join

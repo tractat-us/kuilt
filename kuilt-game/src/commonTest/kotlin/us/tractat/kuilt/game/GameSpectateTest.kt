@@ -17,6 +17,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -60,11 +61,12 @@ class GameSpectateTest {
                 maxSpectators = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
 
         val host = hostDeferred.await()
@@ -107,11 +109,12 @@ class GameSpectateTest {
                 maxSpectators = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
         val host = hostDeferred.await()
         j1Deferred.await()
@@ -126,7 +129,7 @@ class GameSpectateTest {
         )
 
         val j2Seam = loom.join(InMemoryTag("late-voter"))
-        val j2 = backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 4L))
+        val j2 = backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         val j2Id = NodeId(j2Seam.selfId.value)
         host.node.membership.first { j2Id in it.voters }
 
@@ -170,12 +173,13 @@ class GameSpectateTest {
                 maxSpectators = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
-        val j2Deferred = async { backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 4L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+        val j2Deferred = async { backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
         val host = hostDeferred.await()
         j1Deferred.await()
@@ -215,11 +219,12 @@ class GameSpectateTest {
                 maxSpectators = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(spectateSeam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
 
         hostDeferred.await()
@@ -229,7 +234,7 @@ class GameSpectateTest {
         // A fourth peer tries to join as a voter — roster is full (2 voters filled), must throw.
         val lateVoterSeam = loom.join(InMemoryTag("seat-3"))
         assertFailsWith<RosterFullException> {
-            backgroundScope.gameJoin(lateVoterSeam, raftConfig = fastRaftConfig(seed = 4L))
+            backgroundScope.gameJoin(lateVoterSeam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
     }
 
@@ -252,6 +257,7 @@ class GameSpectateTest {
                 peerCount = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         hostDeferred.await()
@@ -261,6 +267,7 @@ class GameSpectateTest {
                 spectateSeam,
                 raftConfig = fastRaftConfig(seed = 2L),
                 spectateAdmissionTimeout = 200.milliseconds,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
     }
@@ -285,11 +292,12 @@ class GameSpectateTest {
                 maxSpectators = 1,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         val s1Deferred = async {
-            backgroundScope.gameSpectate(s1Seam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(s1Seam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
 
         hostDeferred.await()
@@ -303,6 +311,7 @@ class GameSpectateTest {
                     s2Seam,
                     raftConfig = fastRaftConfig(seed = 4L),
                     spectateAdmissionTimeout = 200.milliseconds,
+                    presenceClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
         }
@@ -323,6 +332,7 @@ class GameSpectateTest {
                 spectateSeam,
                 raftConfig = fastRaftConfig(seed = 1L),
                 spectateAdmissionTimeout = 20.milliseconds,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
     }

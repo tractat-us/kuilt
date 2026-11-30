@@ -98,8 +98,8 @@ public suspend fun CoroutineScope.gameHostedRoom(
     clock: () -> Instant,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
     return gameHost(
         seam = rooms.host(Pattern(gameId)),
@@ -150,8 +150,8 @@ public suspend fun CoroutineScope.gameJoinRoom(
     clock: () -> Instant,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
     return gameJoin(
         seam = rooms.join(RoomChannelTag(gameId)),

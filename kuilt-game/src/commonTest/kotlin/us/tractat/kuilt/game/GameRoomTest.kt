@@ -18,6 +18,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.Committed
@@ -144,18 +145,21 @@ class GameRoomTest {
             backgroundScope.gameHostedRoom(
                 fabric.serverLoom, "casual", peerCount = 3,
                 raftConfig = fastRaftConfig(seed = 1L), random = Random(41), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val aliceDeferred = async {
             backgroundScope.gameJoinRoom(
                 aliceLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 2L), random = Random(42), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val bobDeferred = async {
             backgroundScope.gameJoinRoom(
                 bobLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 3L), random = Random(43), clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         val host = hostDeferred.await()

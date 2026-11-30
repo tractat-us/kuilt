@@ -86,8 +86,8 @@ public suspend fun CoroutineScope.gameHosted(
     identity: ClientIdentity = ClientIdentity.Auto,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
     val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) {
         "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

@@ -486,8 +486,8 @@ public suspend fun CoroutineScope.gameHost(
     hostDeclarationTimeout: Duration = DEFAULT_HOST_DECLARATION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     require(peerCount >= 1) { "peerCount must be >= 1" }
@@ -605,8 +605,8 @@ public suspend fun CoroutineScope.gameJoin(
     joinAdmissionTimeout: Duration = DEFAULT_JOIN_ADMISSION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
@@ -698,8 +698,8 @@ public suspend fun CoroutineScope.gameSpectate(
     spectateAdmissionTimeout: Duration = DEFAULT_SPECTATE_ADMISSION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
-    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")

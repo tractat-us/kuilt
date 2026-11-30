@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import java.util.concurrent.CyclicBarrier
@@ -49,7 +50,7 @@ class GamePresenceDeclareConcurrencyTest {
     @Test
     fun concurrentDeclarationsEachAdvanceTheClock() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val seam = InMemoryLoom().host(Pattern("presence-declare-race"))
-        val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true)
+        val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
 
         val startLine = CyclicBarrier(DECLARE_THREADS)
         (0 until DECLARE_THREADS).map { t ->
@@ -96,7 +97,7 @@ class GamePresenceDeclareConcurrencyTest {
 
         repeat(SIGNAL_RACE_ROUNDS) { round ->
             val seam = InMemoryLoom().host(Pattern("presence-signal-race-$round"))
-            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true)
+            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
             presence.declareHost()
 
             val startLine = CyclicBarrier(SIGNAL_RACERS * 2)
@@ -147,7 +148,7 @@ class GamePresenceDeclareConcurrencyTest {
 
         repeat(SIGNAL_RACE_ROUNDS) { round ->
             val seam = InMemoryLoom().host(Pattern("presence-reopen-race-$round"))
-            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true)
+            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
             presence.declareHost()
             presence.declareAdmissionClosed(voters)
 

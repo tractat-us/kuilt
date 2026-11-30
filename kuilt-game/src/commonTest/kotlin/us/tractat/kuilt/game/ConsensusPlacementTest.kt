@@ -14,6 +14,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -69,6 +70,7 @@ class ConsensusPlacementTest {
             raftConfig = fastRaftConfig(seed = 1L),
             clock = inertTestClock,
             placement = ConsensusPlacement.preBuilt(fake),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         assertSame<RaftNode>(fake, session.node)
@@ -219,13 +221,14 @@ class ConsensusPlacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
                 placement = placement,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement)
+            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement)
+            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
     }
 

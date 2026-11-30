@@ -98,8 +98,8 @@ public class GamePresence(
     seam: Seam,
     private val presenceScope: CoroutineScope,
     expectVirtualTime: Boolean = false,
-    @IntroducedAt("0.7.8") clock: MonotonicMillis = MonotonicMillis.System,
-    @IntroducedAt("0.7.8") random: Random = Random.Default,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) {
     private val quilter: Quilter<EphemeralMap<String>> = Quilter(
         seam = seam,

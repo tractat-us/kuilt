@@ -27,6 +27,7 @@ import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -76,7 +77,7 @@ class HeartbeatAnswersTest {
         val pongs = atomic(0)
         backgroundScope.launch { pinger.incoming.collect { pongs.incrementAndGet() } }
         val mux = MuxSeam(answererRaw, backgroundScope)
-        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true)
+        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
         backgroundScope.answerHeartbeatPings(mux.channel(HEARTBEAT_TAG), presence)
         val forger = Quilter(
             seam = MuxSeam(forgerRaw, backgroundScope).channel(PRESENCE_TAG),
@@ -188,10 +189,10 @@ class HeartbeatAnswersTest {
         }
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val hostD = async {
-            backgroundScope.gameHost(hostRaw, peerCount = 3, raftConfig = fastRaftConfig(1L), livenessConfig = liveness, clock = clock)
+            backgroundScope.gameHost(hostRaw, peerCount = 3, raftConfig = fastRaftConfig(1L), livenessConfig = liveness, clock = clock, presenceClock = MonotonicMillis { testScheduler.currentTime })
         }
         val joins = listOf<Pair<Seam, Long>>(aRaw to 2L, wedged to 3L).map { (s, seed) ->
-            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed)) }
+            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
         }
         val host = hostD.await()
         val (_, b) = joins.awaitAll()

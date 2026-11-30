@@ -10,6 +10,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.FaultProfile
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.core.InMemoryLoom
@@ -35,8 +36,8 @@ class GamePresenceTest {
         val loom = InMemoryLoom()
         val (s1, s2) = seats(loom, 2)
 
-        val p1 = GamePresence(s1, backgroundScope)
-        val p2 = GamePresence(s2, backgroundScope)
+        val p1 = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime })
+        val p2 = GamePresence(s2, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime })
 
         p1.declareHost()
 
@@ -62,8 +63,8 @@ class GamePresenceTest {
         // supervisorScope prevents a failing async child from cancelling the test scope
         // before assertFailsWith can catch the DuplicateHostException.
         supervisorScope {
-            val h1 = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
-            val h2 = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
+            val h1 = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            val h2 = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
 
             val ex = assertFailsWith<DuplicateHostException> { h2.await() }
             assertTrue(ex.message!!.contains("host"), "message should mention 'host': ${ex.message}")
@@ -92,8 +93,8 @@ class GamePresenceTest {
         val cfg = fastRaftConfig(seed = 1L)
 
         supervisorScope {
-            val h1 = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
-            val h2 = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
+            val h1 = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            val h2 = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
 
             assertFailsWith<DuplicateHostException> { h2.await() }
             h1.cancel()
@@ -117,8 +118,8 @@ class GamePresenceTest {
         val cfg = fastRaftConfig(seed = 1L)
 
         supervisorScope {
-            val winner = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
-            val loser = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock) }
+            val winner = async { backgroundScope.gameHost(s1, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            val loser = async { backgroundScope.gameHost(s2, peerCount = 2, raftConfig = cfg, clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }) }
 
             // Higher-NodeId host loses arbitration and fails fast.
             assertFailsWith<DuplicateHostException> { loser.await() }
@@ -138,7 +139,7 @@ class GamePresenceTest {
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val s1 = seats(loom, 1).single()
-            val presence = GamePresence(s1, backgroundScope)
+            val presence = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime })
 
             val voters = setOf(NodeId("peer,with,commas"), NodeId("ends:sc"), NodeId("plain"))
             presence.declareAdmissionClosed(voters)
@@ -157,7 +158,7 @@ class GamePresenceTest {
     @Test
     fun admissionOpenKeepsSpectatorsClosedMark() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val loom = InMemoryLoom()
-        val presence = GamePresence(seats(loom, 1).single(), backgroundScope)
+        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime })
 
         presence.declareHost()
         presence.declareSpectatorsClosed()
@@ -184,7 +185,7 @@ class GamePresenceTest {
     @Test
     fun spectatorsClosedMarkSurvivesReopenAndReclose() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val loom = InMemoryLoom()
-        val presence = GamePresence(seats(loom, 1).single(), backgroundScope)
+        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime })
         val first = setOf(NodeId("a"), NodeId("b"))
         val refreshed = setOf(NodeId("a"), NodeId("c"))
 
