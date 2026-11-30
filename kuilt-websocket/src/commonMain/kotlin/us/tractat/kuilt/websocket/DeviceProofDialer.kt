@@ -1,6 +1,7 @@
 package us.tractat.kuilt.websocket
 
 import io.ktor.http.URLDecodeException
+import io.ktor.http.URLParserException
 import io.ktor.http.Url
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceProof
@@ -62,10 +63,15 @@ public class DeviceProofDialer(
      * `/board/café`. A path a client engine would re-encode or normalise before sending is refused
      * here, before any nonce is fetched, rather than signed and then refused by the server for good.
      *
+     * [url] must carry no fragment, not even an empty `#`: the dial appends the proof's query after
+     * the URL, so after a `#` the proof would ride in the fragment, which a client never sends.
+     *
      * @throws IllegalArgumentException when [url] is not an absolute `ws`, `wss`, `http` or `https`
-     *   URL, its path is not already percent-encoded (a character outside RFC 3986 `pchar`, an escape
-     *   that is malformed, lower-case or of an unreserved character, or a `.` or `..` segment), or the
-     *   server's nonce is empty. Nothing is fetched for a refused [url].
+     *   URL, Ktor cannot parse it (a port that is no number, for one), it has a fragment, it holds a
+     *   malformed escape anywhere, query included, its path is not already percent-encoded (a
+     *   character outside RFC 3986 `pchar`, an escape that is lower-case or of an unreserved
+     *   character, or a `.` or `..` segment), or the server's nonce is empty. Nothing is fetched for a
+     *   refused [url].
      */
     public suspend fun dialContext(url: String): WebSocketDialContext {
         val target = DialTarget.of(url)
@@ -105,7 +111,8 @@ private fun Grant.covers(roomId: String): Boolean = when (val scope = scope) {
  * What a proof for a dial to one URL names: the [audience], its origin as `scheme://host[:port]`
  * (`ws` as `http`, `wss` as `https`, the port only when it is not the scheme's default, the host in
  * lower case), and the [resource], its path as written, with no query. An empty path is `/`, the path
- * the request carries.
+ * the request carries. A URL with a fragment has no target: the dial appends its query after the URL,
+ * which puts the proof in the fragment, and a client never sends one (#3855).
  *
  * The server checks the resource against the path the request arrives on, byte for byte, so the path
  * must be one no client engine or normaliser rewrites before sending (#3827). A browser's `WebSocket`
@@ -135,12 +142,26 @@ internal class DialTarget private constructor(val audience: String, val resource
             val scheme = requireNotNull(ORIGIN_SCHEMES[written]) {
                 "a device proof is made for an absolute ws, wss, http or https URL, got $url"
             }
+            // Ktor's own reading: everything after the first `#`, an empty fragment included, which
+            // Url's fields cannot tell from no fragment at all.
+            require('#' !in url) {
+                "a device proof's URL must have no fragment: the proof is sent in the query appended after the URL, " +
+                    "and a client never sends the fragment, got $url"
+            }
+            // Both catches name a Ktor type, neither a supertype of CancellationException, around a call
+            // that cannot suspend, so neither can swallow a cancellation.
             val parsed = try {
                 Url(url)
+            } catch (unparseable: URLParserException) {
+                throw IllegalArgumentException("a device proof's URL cannot be parsed: $url", unparseable)
             } catch (malformed: URLDecodeException) {
-                // Ktor decodes the path, user info and fragment as it parses, so a malformed escape in any
-                // of them throws here, before rewriteOf sees the path.
-                throw IllegalArgumentException(refusal("a malformed escape (${malformed.message})", url), malformed)
+                // Ktor decodes the path, query and user info as it parses, so a malformed escape in any of
+                // them throws here, before rewriteOf sees the path.
+                throw IllegalArgumentException(
+                    "a device proof's URL must be already percent-encoded, as the request sends it: " +
+                        "a malformed escape (${malformed.message}), in $url",
+                    malformed,
+                )
             }
             val host = parsed.host.lowercase()
             require(host.isNotEmpty()) { "a device proof's URL names no host: $url" }
