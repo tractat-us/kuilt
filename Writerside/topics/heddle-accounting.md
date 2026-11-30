@@ -68,6 +68,33 @@ randomness, no floating point. Their pictures can differ while updates travel.
 not completion times. An idle child does not compete or bank credit for
 all the work done while it slept.
 
+A `schedule` call says what it did, so an idle tree never looks like a stuck
+one:
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleScheduleOutcomes -->
+
+```kotlin
+internal fun HeddleNode.sampleScheduleOutcomes(root: GroupId): String =
+    when (val outcome = schedule(root)) {
+        // Granted this many rounds. A call that granted and then met a refusal answers this; the next call answers the refusal.
+        is ScheduleOutcome.Delegated -> "delegated ${outcome.grants}"
+        // Nothing to move toward any advertised demand: an idle tree, or no holdings at the root.
+        ScheduleOutcome.NothingToDelegate -> "idle"
+        // The pick chose an edge near the end of its Long lifetime counter. Leave the work queued: nothing clears it.
+        is ScheduleOutcome.LifetimeExhausted -> "exhausted at ${outcome.parent.value}"
+        // The active children's weights put a pick's sums out of Long, as gossip can merge. Close one of them.
+        is ScheduleOutcome.WeightBudget -> "stuck at ${outcome.parent.value}: close a child, its weights cannot be summed"
+        // Only a governed node has a write gate; a static node never answers this.
+        is GateClosed -> "gate closed: ${outcome.reason}"
+    }
+```
+
+A refusal writes nothing. `WeightBudget` can reach a static node when two
+peers each activate a sibling that fits on its own, and gossip merges a set
+that does not; it clears when one of those children closes.
+`LifetimeExhausted` comes only once one edge has issued close to 9 × 10¹⁸
+units, the end of its 64-bit counter less a safety margin.
+
 ## When the network splits
 
 Peers can spend their existing holdings locally. Shares may be temporarily

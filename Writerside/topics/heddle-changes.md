@@ -108,7 +108,9 @@ left in the log, or one another peer made on this peer's behalf, proves
 nothing about what this run has applied. The gate follows log order, so an
 older enroll can never reopen a later departure.
 
-Any peer may enroll any peer, since that only makes the list longer. Only a
+`enrolledReplicas()` reads the agreed list back; two peers that have applied
+the same log give the same answer. Any peer may enroll any peer, since that
+only makes the list longer. Only a
 peer may depart itself, because a departure is a promise never to write
 again, and only the promiser can make it. Departing gives nothing back: the
 peer's holdings stay where they are. Stop its local work first, or a
