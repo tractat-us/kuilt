@@ -126,8 +126,17 @@ class WaitLineEquivalenceTest {
         handedWaiting.clear()
         handedEligible.clear()
         val expected = rows.associateWith { row -> answer { reference(snapshot, row, waiting, eligible, reservation) } }
-        // The engine moves on before its line is read: the line must not follow it.
+        // The engine moves on before its line is read, wake memory and books alike: the line must
+        // not follow it. One leaf at a time runs while every row is seen waiting, so the rest go
+        // idle and wake, and the wake memory moves under every parent the runs pass through.
+        val movedOn = h.snapshot().allocatorMemory
         h.acquire(waiting, eligible, startedAt = 0L, reservation = reservation)
+        repeat(3) {
+            val one = setOf(rows[rng.nextInt(rows.size)])
+            val out = h.acquire(one, one, startedAt = 0L)
+            if (out is AcquireOutcome.Acquired) h.complete(out.lease.id, actualCost = 1L + rng.nextInt(3), waiting = rows.toSet())
+        }
+        if (h.snapshot().allocatorMemory != movedOn) counts.saw("wakeMemoryMoved")
         counts.lines++
         for (row in rows.shuffled(rng)) {
             val (want, arm) = expected.getValue(row)
@@ -324,7 +333,7 @@ class WaitLineEquivalenceTest {
 
         val ARMS = listOf(
             "notWaiting", "notEligible", "noLiveLineage", "atCeiling", "supplyShort", "rootExhausted",
-            "ownLineageFull", "descentExhausted", "picked", "behindAtRoot", "behindBelowRoot", "throws",
+            "ownLineageFull", "descentExhausted", "picked", "behindAtRoot", "behindBelowRoot", "throws", "wakeMemoryMoved",
         )
     }
 }
