@@ -36,7 +36,7 @@ The top-level `Quilter(seam, initial, valueSerializer, scope, …)` function der
 the message serializer automatically:
 
 ```kotlin
-val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), backgroundScope)
+val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), scope)
 tally.mutate { it.increment(tally.replica, 3L) }
 ```
 
