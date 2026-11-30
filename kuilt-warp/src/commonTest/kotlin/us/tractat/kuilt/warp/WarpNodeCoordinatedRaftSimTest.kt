@@ -32,6 +32,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftRole
@@ -121,6 +122,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = fakeRaft,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             nodeA.enqueue(taskId, CoordinationKind.Coordinated)
@@ -177,6 +179,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 registry = OpRegistry().also { it.register(OpId("free"), Op { args -> args }) },
                 // raftNode intentionally omitted — must fail loud at enqueue
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             assertFailsWith<IllegalStateException>("enqueue(Coordinated) without raftNode must throw") {
@@ -234,6 +237,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 
@@ -325,6 +329,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 

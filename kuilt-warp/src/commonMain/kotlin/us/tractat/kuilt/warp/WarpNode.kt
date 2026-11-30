@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
 
 package us.tractat.kuilt.warp
 
@@ -46,6 +46,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.Quilter
@@ -151,9 +152,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.WarpNode")
  *   on membership change. Use [Seam.rosterSnapshot] for eventual consistency or
  *   [RaftNode.rosterSnapshot] for strong consistency backed by Raft membership.
  * @param scope Coroutine scope for background collection jobs. Required — no default.
- * @param quilterConfig [QuilterConfig] for both internal [Quilter]s. Defaults to the
- *   [QuilterConfig] production defaults. Pass a short-cadence config in tests that need
- *   fast anti-entropy.
+ * @param quilterConfig [QuilterConfig] for every internal [Quilter]: four, or five with a
+ *   [lazyFetch]. Defaults to the [QuilterConfig] production defaults. Pass a short-cadence
+ *   config in tests that need fast anti-entropy.
  * @param clock Provides the current [Instant] for per-peer [HeartbeatPartitionDetector]s.
  *   Required — never [kotlin.time.Clock.System] by default. Production callers use
  *   `{ Clock.System.now() }`; tests inject a fixed or virtual clock so liveness timeouts
@@ -222,6 +223,16 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.WarpNode")
  *   steering placement (H8, design §14.6). Re-advertise via [advertiseCapabilities] periodically
  *   to keep a slot live. A pure TTL tuning knob; the empty default view leaves placement over the
  *   whole roster (today's behaviour) until the first advertisement.
+ * @param quilterClock The monotonic time every internal [Quilter] — the queue, results, intent and
+ *   coordinated-queue replicators, and the [BobbinExchange] manifest when [lazyFetch] is present —
+ *   times peer eviction, the dominated-digest backstop and its stale-digest skip on. Separate from
+ *   [clock], which is wall time for heartbeat liveness and the capability board: **never pass a wall
+ *   clock here**. Production leaves the default, [MonotonicMillis.System]; a test on virtual time
+ *   passes `MonotonicMillis { testScheduler.currentTime }`, or those decisions are made on wall time
+ *   while everything else runs on the virtual clock. One clock feeds all five replicators: a
+ *   [MonotonicMillis] is a read, so sharing it across their separately locked sections is safe.
+ *   Each replicator keeps its own seeded peer-selection [kotlin.random.Random], derived from
+ *   [selfId], because a seeded `Random` is not thread-safe and the five draw under different locks.
  */
 public class WarpNode(
     public val selfId: PeerId,
@@ -253,6 +264,7 @@ public class WarpNode(
      * entropy; never derive it from a test-seedable `Random`. Must be in `[0, 2^31)`.
      */
     epoch: Long,
+    @IntroducedAt("0.7.9") quilterClock: MonotonicMillis = MonotonicMillis.System,
 ) {
     private val replica = ReplicaId(selfId.value)
 
@@ -314,6 +326,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
+        clock = quilterClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong()),
     )
 
@@ -327,6 +340,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
+        clock = quilterClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0x5555L),
     )
 
@@ -342,6 +356,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
+        clock = quilterClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0xAAAAL),
     )
 
@@ -361,6 +376,7 @@ public class WarpNode(
         messageSerializer = QuiltMessage.serializer(ORSet.serializer(serializer<TaskId>())),
         scope = scope,
         config = quilterConfig,
+        clock = quilterClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0xCCCCL),
     )
 
@@ -374,7 +390,7 @@ public class WarpNode(
      * event loop.
      */
     private val bobbinExchange: BobbinExchange? =
-        lazyFetch?.let { BobbinExchange(mux.channel(CHANNEL_BOBBIN), it.creel, scope, quilterConfig) }
+        lazyFetch?.let { BobbinExchange(mux.channel(CHANNEL_BOBBIN), it.creel, scope, quilterConfig, quilterClock) }
 
     // ── capability board: an EphemeralMap of per-peer CapSets, broadcast best-effort and aged
     //    out by local receive time — the H8 location-eligibility soft state (design §14.6). It

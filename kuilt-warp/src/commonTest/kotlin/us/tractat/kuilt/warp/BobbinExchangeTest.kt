@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -62,8 +63,8 @@ class BobbinExchangeTest {
             val creelA = Creel()
             val creelB = Creel()
 
-            val exchangeA = BobbinExchange(seamA, creelA, backgroundScope, BOBBIN_QUILTER_CONFIG)
-            val exchangeB = BobbinExchange(seamB, creelB, backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchangeA = BobbinExchange(seamA, creelA, backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
+            val exchangeB = BobbinExchange(seamB, creelB, backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val original = byteArrayOf(10, 20, 30, 40, 50)
             val hash = exchangeA.put(original)
@@ -94,7 +95,7 @@ class BobbinExchangeTest {
             val loom = InMemoryLoom()
             val seam = loom.host(Pattern("bobbin-cache-hit"))
             val creel = Creel()
-            val exchange = BobbinExchange(seam, creel, backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchange = BobbinExchange(seam, creel, backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val bytes = byteArrayOf(1, 2, 3)
             val hash = exchange.put(bytes)
@@ -115,7 +116,7 @@ class BobbinExchangeTest {
             val loom = InMemoryLoom()
             val seam = loom.host(Pattern("bobbin-manifest-local"))
             val creel = Creel()
-            val exchange = BobbinExchange(seam, creel, backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchange = BobbinExchange(seam, creel, backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val h1 = exchange.put(byteArrayOf(1))
             val h2 = exchange.put(byteArrayOf(2))
@@ -138,7 +139,7 @@ class BobbinExchangeTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val seam = loom.host(Pattern("variant-meta-local"))
-            val exchange = BobbinExchange(seam, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchange = BobbinExchange(seam, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val rawHash = exchange.put(byteArrayOf(1, 2, 3))
             val variantHash = exchange.putVariant(
@@ -193,8 +194,8 @@ class BobbinExchangeTest {
             val loom = InMemoryLoom()
             val seamA = loom.host(Pattern("bobbin-late-holder"))
             val seamB = loom.join(InMemoryTag("b"))
-            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
-            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
+            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val bytes = byteArrayOf(10, 20, 30, 40, 50)
             // Compute the hash without injecting bytes into either exchange yet.
@@ -235,8 +236,8 @@ class BobbinExchangeTest {
             val loom = InMemoryLoom()
             val seamA = loom.host(Pattern("bobbin-cancel-orphan"))
             val seamB = loom.join(InMemoryTag("b"))
-            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
-            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
+            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val bytes = byteArrayOf(1, 2, 3)
             val hash = Creel().put(bytes)
@@ -282,8 +283,8 @@ class BobbinExchangeTest {
             val loom = InMemoryLoom()
             val seamA = loom.host(Pattern("bobbin-multi-waiter-cancel"))
             val seamB = loom.join(InMemoryTag("b"))
-            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
-            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG)
+            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
+            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, BOBBIN_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val bytes = byteArrayOf(7, 8, 9, 10)
             val hash = Creel().put(bytes)

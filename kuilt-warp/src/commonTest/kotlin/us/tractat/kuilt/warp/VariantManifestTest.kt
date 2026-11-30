@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -39,8 +40,8 @@ class VariantManifestTest {
             val loom = InMemoryLoom()
             val seamA = loom.host(Pattern("variant-gossip"))
             val seamB = loom.join(InMemoryTag("b"))
-            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, VM_QUILTER_CONFIG)
-            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, VM_QUILTER_CONFIG)
+            val exchangeA = BobbinExchange(seamA, Creel(), backgroundScope, VM_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
+            val exchangeB = BobbinExchange(seamB, Creel(), backgroundScope, VM_QUILTER_CONFIG, MonotonicMillis { testScheduler.currentTime })
 
             val source = exchangeA.put(MINIMAL_WASM)
             val compiled = fakeCompile(MINIMAL_WASM, Target.Jvm)

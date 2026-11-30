@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -95,8 +96,8 @@ class WarpNodePinnedExecutionTest {
         val executedBy = mutableMapOf<TaskId, PeerId>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
 
         drainPinned() // let the two-peer mesh form
 
@@ -138,9 +139,9 @@ class WarpNodePinnedExecutionTest {
         val executedBy = mutableMapOf<TaskId, PeerId>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
-        val nodeC = WarpNode(seamC.selfId, seamC, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeC = WarpNode(seamC.selfId, seamC, roster, backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
 
         drainPinned()
 
@@ -186,8 +187,8 @@ class WarpNodePinnedExecutionTest {
         val executedBy = mutableMapOf<TaskId, PeerId>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
 
         drainPinned()
 
@@ -218,8 +219,8 @@ class WarpNodePinnedExecutionTest {
         val executedBy = mutableMapOf<TaskId, PeerId>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, PINNED_QUILTER_CONFIG, pinnedClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
 
         drainPinned()
 
@@ -272,6 +273,7 @@ class WarpNodePinnedExecutionTest {
                 AdmissionTicket.NOOP
             },
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val taskId = TaskId("envelope-carrier")
