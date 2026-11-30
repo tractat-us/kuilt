@@ -11,7 +11,8 @@
  *   Quilter anti-entropy loops and heartbeat detectors cancel cleanly at teardown without
  *   an [kotlinx.coroutines.test.UncompletedCoroutinesError].
  * - A **virtual clock** derived from the test scheduler, so ring-change stamps, claim
- *   settle windows, and heartbeat liveness all share one timeline with `delay(...)`.
+ *   settle windows, heartbeat liveness and every internal Quilter's eviction and stale-digest
+ *   timing all share one timeline with `delay(...)`.
  * - **Deterministic per-node seeding**: [InMemoryLoom] assigns stable `peer-1..peer-n`
  *   ids in join order, and [WarpNode] derives each internal Quilter's jitter RNG from its
  *   own [PeerId] — so every node's randomness is distinct and reproducible across runs.
@@ -91,6 +92,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.warp.ClaimStrategy
 import us.tractat.kuilt.warp.Op
@@ -166,6 +168,14 @@ public class MultiNodeWarpSim internal constructor(
     public val virtualClock: () -> Instant =
         { Instant.fromEpochMilliseconds(scheduler.currentTime) }
 
+    /**
+     * The monotonic counterpart of [virtualClock]: the test scheduler's current time, for
+     * [WarpNode]'s `quilterClock`. Every default node's internal Quilters read it, so their peer
+     * eviction and stale-digest timing run on the test's virtual timeline rather than wall time.
+     * Pass it to any extra [WarpNode] a custom [nodeFactory] builds.
+     */
+    public val virtualQuilterClock: MonotonicMillis = MonotonicMillis { scheduler.currentTime }
+
     init {
         peerIds.forEach { id ->
             val child = CoroutineScope(nodeScope.coroutineContext + Job(nodeScope.coroutineContext[Job]))
@@ -182,6 +192,7 @@ public class MultiNodeWarpSim internal constructor(
                 strategy = strategy,
                 registry = registryFactory(this, id),
                 epoch = 0L,
+                quilterClock = virtualQuilterClock,
             )
         }
     }
@@ -400,8 +411,9 @@ public class MultiNodeWarpSim internal constructor(
  *   [MultiNodeWarpSim.trackedEchoRegistry] — a pass-through echo op that records into the
  *   sim's execution log. Ignored for nodes built by a custom [nodeFactory].
  * @param nodeFactory Override to wire a custom [WarpNode] (e.g. a `lazyFetch`-capable node).
- *   Parameters: `(sim, id, seam, childScope)`. Use `sim.virtualClock`, `sim.quilterConfig`,
- *   and `seam.rosterSnapshot()` to stay on the harness's virtual timeline.
+ *   Parameters: `(sim, id, seam, childScope)`. Use `sim.virtualClock`,
+ *   `sim.virtualQuilterClock`, `sim.quilterConfig`, and `seam.rosterSnapshot()` to stay on the
+ *   harness's virtual timeline.
  */
 public suspend fun multiNodeWarpSim(
     n: Int,
