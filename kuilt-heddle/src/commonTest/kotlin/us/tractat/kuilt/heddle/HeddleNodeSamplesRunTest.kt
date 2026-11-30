@@ -19,6 +19,11 @@ import kotlin.test.Test
  * quoted sample that nothing runs can assert something false and still compile, so this hands each
  * one a single-peer seam (and, for the governed one, a Raft node that is already leader) and lets
  * its own `check` calls run. The nodes live on `backgroundScope`, which the test cancels at its end.
+ *
+ * The static sample's checks are what its KDoc promises: the round delegates, the reserve lands,
+ * and two completions at seven take seven off the leaf's holdings once and release the earmark.
+ * Without them this test proved only that the sample does not throw, and a sample whose reserve
+ * came back `NoHoldings` skipped its completions and still passed.
  */
 class HeddleNodeSamplesRunTest {
 

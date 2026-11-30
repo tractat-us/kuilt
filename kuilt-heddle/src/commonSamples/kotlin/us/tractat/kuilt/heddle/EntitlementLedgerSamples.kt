@@ -33,14 +33,16 @@ internal fun CoroutineScope.sampleHeddleNode(seam: Seam) {
 
     // The leaf wants work; one scheduling round delegates entitlement down toward it.
     node.advertise(e.id, Demand(targetOutstanding = 100L, maximumUsefulGrant = 100L))
-    node.schedule(root)
+    check(node.schedule(root) is ScheduleOutcome.Delegated)
 
     // Leaf work reserves a slice, runs, then completes — completing twice charges once.
     val outcome = node.reserve(leaf, maximumCost = 10L)
-    if (outcome is ReserveOutcome.Reserved) {
-        node.complete(outcome.id, actualCost = 7L)
-        node.complete(outcome.id, actualCost = 7L) // idempotent no-op
-    }
+    check(outcome is ReserveOutcome.Reserved)
+    val held = node.ledger.value.holdings(leaf, self)
+    node.complete(outcome.id, actualCost = 7L)
+    node.complete(outcome.id, actualCost = 7L) // idempotent no-op
+    check(node.ledger.value.holdings(leaf, self) == held - 7L) // charged seven, once
+    check(node.earmarked(leaf) == 0L) // and the earmark of ten is released
 }
 
 /**
