@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Instant
 
@@ -12,9 +14,13 @@ import kotlin.time.Instant
  * allocation round, then reserve and complete leaf work. Every peer that calls
  * [heddleStatic] with the same root, mint, and topology begins from an identical ledger
  * and stays in step over the fabric.
+ *
+ * [replicationClock] and [random] are what the ledger's replicator times and draws its anti-entropy
+ * peer from: an app passes `MonotonicMillis.System` and `Random.Default` (or leaves both out), and a
+ * test on virtual time passes `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`.
  */
 @Suppress("unused")
-internal fun CoroutineScope.sampleHeddleNode(seam: Seam) {
+internal fun CoroutineScope.sampleHeddleNode(seam: Seam, replicationClock: MonotonicMillis, random: Random) {
     val root = GroupId("root")
     val leaf = GroupId("leaf")
     val self = ReplicaId(seam.selfId.value)
@@ -27,8 +33,9 @@ internal fun CoroutineScope.sampleHeddleNode(seam: Seam) {
         mint = mapOf(self to 100L),        // this peer starts holding 100 units at the root
         topology = listOf(e),              // root → leaf, prepared and active at bootstrap
         clock = { Instant.fromEpochMilliseconds(0L) },
-        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L),
+        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L, random = random),
         epoch = 1L,                        // a persisted monotonic boot counter — bumped every restart
+        replicationClock = replicationClock, // monotonic, never the wall clock above
     )
 
     // The leaf wants work; one scheduling round delegates entitlement down toward it.
@@ -50,10 +57,16 @@ internal fun CoroutineScope.sampleHeddleNode(seam: Seam) {
  * are created at runtime through the consensus log, so a split-brain can never both mint and two
  * overlapping reshapes serialize (the loser surfaces as a [ControlConflict]). The spend path
  * (`schedule`/`reserve`/`complete`) never touches the log. Here `raft` is any [RaftNode] over the
- * cluster; in tests it comes from `MultiNodeRaftSim`.
+ * cluster; in tests it comes from `MultiNodeRaftSim`. [replicationClock] and [random] are passed as
+ * in [sampleHeddleNode].
  */
 @Suppress("unused")
-internal suspend fun CoroutineScope.sampleHeddleGoverned(seam: Seam, raft: us.tractat.kuilt.raft.RaftNode) {
+internal suspend fun CoroutineScope.sampleHeddleGoverned(
+    seam: Seam,
+    raft: us.tractat.kuilt.raft.RaftNode,
+    replicationClock: MonotonicMillis,
+    random: Random,
+) {
     val root = GroupId("root")
     val leaf = GroupId("leaf")
     val self = ReplicaId(seam.selfId.value)
@@ -65,9 +78,10 @@ internal suspend fun CoroutineScope.sampleHeddleGoverned(seam: Seam, raft: us.tr
         raft = raft,
         root = root,
         clock = { Instant.fromEpochMilliseconds(0L) },
-        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L),
+        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L, random = random),
         incarnation = "boot-2026-07-24T00:00:00Z", // fresh per process incarnation — a boot id / epoch / UUID
         epoch = 1L,                                // numeric per-boot counter — bumped every restart
+        replicationClock = replicationClock,       // monotonic, never the wall clock above
     )
 
     // Before enrolling, the write gate is closed and both spend verbs say so rather than looking idle.

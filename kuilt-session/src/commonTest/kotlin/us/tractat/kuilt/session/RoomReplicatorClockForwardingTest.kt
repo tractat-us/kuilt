@@ -85,6 +85,7 @@ private suspend fun TestScope.loneQuilterReads(): Int {
         scope = backgroundScope,
         config = CLOCK_QUILTER_CONFIG,
         clock = clock,
+        random = Random(1L),
     )
     val reads = readsOverRounds(clock)
     assertTrue(

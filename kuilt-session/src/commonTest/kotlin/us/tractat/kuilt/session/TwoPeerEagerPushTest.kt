@@ -17,6 +17,7 @@ import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -24,6 +25,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -66,13 +68,15 @@ class TwoPeerEagerPushTest {
     private val eagerBudget = 1.seconds
     private val round = 50.milliseconds
 
-    private fun replicator(room: Room, scope: CoroutineScope): Quilter<GSet<String>> = Quilter(
+    private fun replicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("two-peer-set"),
         initial = GSet.empty(),
         messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = clock,
+        random = random,
     )
 
     @Test
@@ -84,8 +88,9 @@ class TwoPeerEagerPushTest {
             val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("agree"))
             testScheduler.runCurrent()
 
-            val onHost = replicator(hostRoom, backgroundScope)
-            val onJoiner = replicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val onHost = replicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val onJoiner = replicator(joinerRoom, backgroundScope, virtualTime, Random(2))
             // NOTHING pumped here — see the class KDoc. This is the window under test.
             onHost.apply(onHost.state.value.add("from-host"))
             onJoiner.apply(onJoiner.state.value.add("from-joiner"))

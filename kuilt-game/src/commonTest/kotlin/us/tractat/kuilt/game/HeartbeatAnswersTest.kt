@@ -34,6 +34,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -77,7 +78,7 @@ class HeartbeatAnswersTest {
         val pongs = atomic(0)
         backgroundScope.launch { pinger.incoming.collect { pongs.incrementAndGet() } }
         val mux = MuxSeam(answererRaw, backgroundScope)
-        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
+        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
         backgroundScope.answerHeartbeatPings(mux.channel(HEARTBEAT_TAG), presence)
         val forger = Quilter(
             seam = MuxSeam(forgerRaw, backgroundScope).channel(PRESENCE_TAG),
@@ -86,6 +87,7 @@ class HeartbeatAnswersTest {
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
         runCurrent()
         return Rig(presence, answererRaw, pinger, pongs, forger)
@@ -190,10 +192,10 @@ class HeartbeatAnswersTest {
         }
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val hostD = async {
-            backgroundScope.gameHost(hostRaw, peerCount = 3, raftConfig = fastRaftConfig(1L), livenessConfig = liveness, clock = clock, presenceClock = MonotonicMillis { testScheduler.currentTime })
+            backgroundScope.gameHost(hostRaw, peerCount = 3, raftConfig = fastRaftConfig(1L), livenessConfig = liveness, clock = clock, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L))
         }
         val joins = listOf<Pair<Seam, Long>>(aRaw to 2L, wedged to 3L).map { (s, seed) ->
-            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seed)) }
         }
         val host = hostD.await()
         val (_, b) = joins.awaitAll()

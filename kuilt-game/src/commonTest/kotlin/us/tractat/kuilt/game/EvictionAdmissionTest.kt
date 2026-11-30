@@ -22,6 +22,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -57,7 +58,7 @@ class EvictionAdmissionTest {
 
             val zRaw = r.loom.join(InMemoryTag("zara"))
             val zara = NodeId(zRaw.selfId.value)
-            within("Zara is seated") { backgroundScope.gameJoin(zRaw, raftConfig = fastRaftConfig(seed = 8L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            within("Zara is seated") { backgroundScope.gameJoin(zRaw, raftConfig = fastRaftConfig(seed = 8L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(8L)) }
             val after = settledMembership(r.host.node)
 
             assertAll(
@@ -85,7 +86,7 @@ class EvictionAdmissionTest {
         val zRaw = r.loom.join(InMemoryTag("zara"))
         // The bound sits inside, so a join left waiting fails as a named step, not a swallowed timeout.
         assertFailsWith<RosterFullException>("a full roster turns the latecomer away") {
-            within("Zara is answered") { backgroundScope.gameJoin(zRaw, raftConfig = fastRaftConfig(seed = 8L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            within("Zara is answered") { backgroundScope.gameJoin(zRaw, raftConfig = fastRaftConfig(seed = 8L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(8L)) }
         }
         val after = settledMembership(r.host.node)
         assertAll(
@@ -121,13 +122,14 @@ class EvictionAdmissionTest {
                 livenessConfig = liveness,
                 clock = clock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         val xScope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
-        within("Xavier is admitted") { xScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+        within("Xavier is admitted") { xScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val otherJoins = (2 until seatedBeforeLoss).map { i ->
             val raw = loom.join(InMemoryTag("early-$i"))
-            async { backgroundScope.gameJoin(raw, raftConfig = fastRaftConfig(seed = 1L + i), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            async { backgroundScope.gameJoin(raw, raftConfig = fastRaftConfig(seed = 1L + i), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L + i)) }
         }
         val host = within("the host returns") { hostDeferred.await() }
         otherJoins.forEach { within("an early voter is admitted") { it.await() } }
@@ -152,7 +154,7 @@ class EvictionAdmissionTest {
 
         val yRaw = loom.join(InMemoryTag("yasmin"))
         val yasmin = NodeId(yRaw.selfId.value)
-        within("Yasmin is seated") { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 7L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+        within("Yasmin is seated") { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 7L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(7L)) }
         val afterReplacement = settledMembership(host.node)
         assertTrue(yasmin in afterReplacement.voters, "rig: Yasmin takes Xavier's seat: $afterReplacement")
         assertTrue(xavier !in afterReplacement.voters, "rig: Xavier stays out: $afterReplacement")

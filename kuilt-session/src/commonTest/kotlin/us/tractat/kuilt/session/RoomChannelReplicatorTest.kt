@@ -24,9 +24,11 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -66,7 +68,7 @@ class RoomChannelReplicatorTest {
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
     private val messageSer = QuiltMessage.serializer(GCounter.serializer())
 
-    private fun gcounterReplicator(room: Room, scope: CoroutineScope): Quilter<GCounter> =
+    private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("crdt-test"),
@@ -74,6 +76,8 @@ class RoomChannelReplicatorTest {
             messageSerializer = messageSer,
             scope = scope,
             config = replicatorConfig,
+            clock = clock,
+            random = random,
         )
 
     private fun collectIncoming(seam: Seam, scope: CoroutineScope): Pair<MutableList<Swatch>, Job> {
@@ -110,8 +114,9 @@ class RoomChannelReplicatorTest {
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val repHost = gcounterReplicator(hostRoom, backgroundScope)
-            val repJoiner = gcounterReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner = gcounterReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
             repHost.apply(repHost.state.value.inc(repHost.replica, 3L))
             repJoiner.apply(repJoiner.state.value.inc(repJoiner.replica, 5L))
@@ -154,7 +159,8 @@ class RoomChannelReplicatorTest {
 
             // After running the replicator and applying a mutation, the unadmitted peer
             // still must not appear — replicator uses channel.peers to target sends.
-            val rep = gcounterReplicator(hostRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val rep = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
             rep.apply(rep.state.value.inc(rep.replica, 7L))
             testScheduler.advanceUntilIdle()
 
@@ -190,7 +196,8 @@ class RoomChannelReplicatorTest {
             // Start collecting all frames arriving on the unadmitted seam's transport channel.
             val (rawFrames, collectJob) = collectIncoming(unadmitted, backgroundScope)
 
-            val rep = gcounterReplicator(hostRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val rep = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
             rep.apply(rep.state.value.inc(rep.replica, 7L))
             testScheduler.advanceUntilIdle()
             collectJob.cancel()

@@ -106,6 +106,7 @@ class HostLivenessTest {
                 random = Random(2L),
                 clock = clock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         val joins = listOf("client-0", "client-1").mapIndexed { i, id ->
@@ -117,6 +118,7 @@ class HostLivenessTest {
                     raftConfig = fastRaftConfig(seed = 20L + i),
                     overlay = { starOverlay(it, Random(30L + i), clock) },
                     presenceClock = MonotonicMillis { testScheduler.currentTime },
+                    presenceRandom = Random(20L + i),
                 )
             }
             source.offer(hubEnd)
@@ -190,10 +192,11 @@ class HostLivenessTest {
                 livenessConfig = liveness,
                 clock = schedulerClock(),
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val stayingDeferred = async { backgroundScope.gameJoin(stayingRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
-        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+        val stayingDeferred = async { backgroundScope.gameJoin(stayingRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
+        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
         val host = hostDeferred.await().node
         stayingDeferred.await()
         val leaving = leavingDeferred.await()
@@ -224,7 +227,7 @@ class HostLivenessTest {
         silent.partition(Direction.Outbound)
         val eviction = watchVoters(game.host, forTime = liveness.lossWindow() * 2, step = 2.milliseconds)
         val replacementSeam = loom.join(InMemoryTag("replacement"))
-        val replacement = async { backgroundScope.gameJoin(replacementSeam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+        val replacement = async { backgroundScope.gameJoin(replacementSeam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L)) }
         replacement.await()
         val replacementId = NodeId(replacementSeam.selfId.value)
         val watched = watchVoters(game.host, forTime = liveness.lossWindow() * 2, step = 2.milliseconds)
@@ -264,10 +267,11 @@ class HostLivenessTest {
                 livenessConfig = liveness,
                 clock = schedulerClock(),
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         val joinDeferreds = joiners.mapIndexed { i, link ->
-            async { backgroundScope.gameJoin(link, raftConfig = raftConfig(i + 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }) }
+            async { backgroundScope.gameJoin(link, raftConfig = raftConfig(i + 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2L)) }
         }
         val host = hostDeferred.await()
         joinDeferreds.awaitAll()
