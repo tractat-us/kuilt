@@ -4,7 +4,8 @@ import us.tractat.kuilt.heddle.LocalHeddle.Companion.MAX_RESERVATION
 
 /**
  * The questions you can ask a [LocalHeddle] without changing it, asked of a saved state instead of
- * a running engine: who goes next ([previewPicks]), why a leaf is waiting ([explain]), what share
+ * a running engine: who goes next ([previewPicks]), why a leaf is waiting ([explain], or every
+ * leaf of a table at once, [waitLine]), what share
  * a leaf is owed ([entitlement]), and what share every group is owed ([shareLine]). An admin
  * screen that holds only the last stored snapshot gets
  * the same answers the engine that took it would give, with no engine to start and nothing to move.

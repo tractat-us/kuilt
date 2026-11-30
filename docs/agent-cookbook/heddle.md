@@ -1315,6 +1315,42 @@ not the rationals, which move every pick. `entitlement` is the leaf's fair share
 as an exact fraction, over the same competing set: work no pick can reach is owed nothing. For a
 group's share, read a `ShareLine`; see [Each group's share on the page](#each-groups-share-on-the-page).
 
+### A reason beside every waiting row
+
+A status page that shows why each queued group is waiting should not call `explain` once per row.
+Each call plays the whole next pick again, so a table of `n` waiting rows costs `n` picks, each
+over all `n`, and the page slows with the square of its rows. Take one wait line per table and
+look each row up.
+
+**Primitive:** `LocalHeddle.waitLine(waiting, eligible)` or `LocalHeddleView.waitLine(…)` →
+`WaitLine`, then `explain(leaf)` → `WaitExplanation` (`:kuilt-heddle-core`).
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/WaitLineSamples.kt#sampleWaitLine -->
+```kotlin
+    // Everyone is queued, but this slot cannot run the nightly build.
+    val queued = users.toSet() + nightly
+    val runnable = users.toSet()
+    val line = heddle.waitLine(waiting = queued, eligible = runnable)
+    val table = queued.associateWith { line.explain(it) }
+
+    check(table.getValue(nightly) == WaitExplanation.NotEligible)
+    // One user goes next; the others are behind at the users group, which the pick goes into.
+    val next = users.single { table.getValue(it) == WaitExplanation.WouldBePickedNext }
+    check(users.filter { it != next }.all { (table.getValue(it) as WaitExplanation.BehindAtLevel).parent == tree.groupId("users") })
+    // Each row is the answer a single explain gives.
+    check(queued.all { table.getValue(it) == heddle.explain(it, queued, runnable) })
+    check((heddle.acquire(queued, runnable, startedAt = 0L) as AcquireOutcome.Acquired).lease.leaf == next)
+```
+
+- **Each row is exactly `explain`'s answer** on the same sets and reservation; `explain` is now a
+  one-row line. The line plays the pick once, the first time a row needs it, and each row then
+  costs the depth of its own lineage.
+- **A line keeps what it read**, the sets included, so it answers the same however the engine
+  moves on. Take a new one for each table.
+- **A row that throws throws alone.** A `BehindAtLevel` whose front does not fit a `Long` fraction
+  throws `ArithmeticException` for the rows that reach that level, and the rest of the table
+  still reads.
+
 `previewPicks` comes in two shapes. Give it a count per leaf and one reservation per slot, or
 give it each leaf's queue of job estimates, head first, and each pick does what your loop would:
 `acquire` at the slot's reservation, then `extend` to the winner's head when that is larger, or
