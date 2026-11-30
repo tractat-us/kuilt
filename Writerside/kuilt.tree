@@ -99,9 +99,13 @@
         <toc-element topic="heddle-local.md">
             <toc-element topic="heddle-local-preview.md"/>
             <toc-element topic="heddle-local-explain.md"/>
+            <toc-element topic="heddle-local-shares.md"/>
+            <toc-element topic="heddle-local-editor.md"/>
             <toc-element topic="heddle-local-turns.md"/>
         </toc-element>
-        <toc-element topic="heddle-embedding.md"/>
+        <toc-element topic="heddle-embedding.md">
+            <toc-element topic="heddle-local-pool.md"/>
+        </toc-element>
         <toc-element topic="heddle.md">
             <toc-element topic="heddle-accounting.md"/>
         </toc-element>
