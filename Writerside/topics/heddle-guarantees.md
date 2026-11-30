@@ -106,8 +106,8 @@ one quantum.
 |---|---|---|
 | The three numbers stay ordered. | On both sides of a split, and after the heal. | `HeddleAcceptanceTest.twoSchedulersAcrossAPartitionConvergeAndConserve`, `HeddleNodeTest.boundMetricsConsistentUnderAsymmetricDemand` |
 | The gap seen is computed exactly. | Checked against a second implementation in arbitrary-precision arithmetic. | `BoundMetricsOracleTest.observedDeviationMatchesExactArithmetic` (**JVM**) |
-| With one scheduler and a settled view, the cluster picks exactly as the single-program engine. | Call for call. | `HeddleAcceptanceTest.oneGovernedSchedulerPicksAsLocalHeddleCallForCall` |
-| A long-running parent keeps granting. Picks compare the full 128-bit position. | Weights as far apart as 60 to 1, and past the old ceiling. | `HeddleAcceptanceTest.aParentWeightedSixtyThirtyTenOneRunsPastTheOldCeiling`, `HeddleNodeTest.aLongMixedWeightRunKeepsGrantingPastThePositionCeiling` |
+| With one scheduler and a settled view, the cluster picks exactly as the single-program engine. | Call for call. Both sides share one pick rule, so this pins the node's wiring; the rule itself is pinned [in one program](heddle-verification.md). | `HeddleAcceptanceTest.oneGovernedSchedulerPicksAsLocalHeddleCallForCall` |
+| A long-running parent keeps granting. Picks compare the full 128-bit position. | Weights as far apart as 60 to 1, and past the old ceiling. | `HeddleAcceptanceTest.aParentWeightedSixtyThirtyTenOneRunsPastTheOldCeiling`, `HeddleNodeTest.aLongMixedWeightRunKeepsGrantingPastThePositionCeiling`; pick order past the old ceiling, `LocalHeddleLongRunTest.aBusyParentPassesItsCeilingAndKeepsPickingFairly` |
 
 ## Waiting for budget {id="waiting"}
 
