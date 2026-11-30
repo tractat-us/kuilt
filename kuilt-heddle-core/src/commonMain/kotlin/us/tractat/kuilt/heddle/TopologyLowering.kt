@@ -204,6 +204,57 @@ internal fun GroupPath.ownTemplate(templateOfDeclared: (List<String>) -> Topolog
 internal fun Topology.ownTemplate(path: GroupPath): Topology.ChildTemplate? = path.ownTemplate { templateAt(it) }
 
 /**
+ * `pathOf(group)?.path?.ownTemplate(...)` for a caller that keeps its templates by the declared
+ * group's id rather than by its names, read off the id's text without parsing the declared part.
+ * [templateOfDeclaredId] is handed only the declared prefix, everything before the first attached
+ * segment, and answers `null` for any string that is not the id of a declared group with a
+ * template. Never throws.
+ *
+ * Why the declared prefix needs no parse: no escaped segment holds a `/` or the attached marker,
+ * so the first `/!` in an id is where its attached suffix starts, and a prefix the caller's index
+ * holds is, by being held, exactly the id a topology prints for one of its groups, root and all.
+ * Only the attached segments are left to check, each a marker and then a non-empty name in the
+ * spelling [escapeSegment] prints, as [pathOf] checks them. The hot path is every waiting name of
+ * every pick, so it is the one place the grammar is read twice (#3836).
+ */
+internal fun attachedTemplateOf(group: GroupId, templateOfDeclaredId: (String) -> Topology.ChildTemplate?): Topology.ChildTemplate? {
+    val id = group.value
+    val split = id.indexOf("/$ATTACHED_MARKER")
+    if (split < 0) return null
+    var template = templateOfDeclaredId(id.substring(0, split)) ?: return null
+    // The index of the marker opening the segment being checked; the first one is attached directly
+    // under the declared group, and each one after it under the one before (a [GroupPath.Nested]).
+    var marker = split + 1
+    while (true) {
+        val end = id.indexOf('/', marker).let { if (it < 0) id.length else it }
+        if (!isEscapedName(id, marker + 1, end)) return null
+        if (end == id.length) return template
+        marker = end + 1
+        if (marker >= id.length || id[marker] != ATTACHED_MARKER) return null
+        template = template.template ?: return null
+    }
+}
+
+/**
+ * Whether `text[from, to)` is a non-empty name exactly as [escapeSegment] prints it: what
+ * [unescapeSegment] accepts, without allocating for a name that needs no escape.
+ */
+private fun isEscapedName(text: String, from: Int, to: Int): Boolean {
+    if (from >= to) return false
+    var escaped = false
+    for (i in from until to) {
+        val c = text[i]
+        when {
+            isUnreserved(c) -> Unit
+            c == '%' -> escaped = true
+            else -> return false
+        }
+    }
+    // A segment of unreserved characters alone is its own escape; only a `%` needs the full check.
+    return !escaped || unescapeSegment(text.substring(from, to)) != null
+}
+
+/**
  * The declared node at the non-empty [path], read from the root down.
  *
  * @throws IllegalArgumentException at the first step that names no declared child.
