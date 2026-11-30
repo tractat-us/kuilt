@@ -1,6 +1,7 @@
 @file:OptIn(
     kotlinx.serialization.ExperimentalSerializationApi::class,
     kotlin.ExperimentalStdlibApi::class,
+    ExperimentalVersionOverloading::class,
 )
 
 package us.tractat.kuilt.game
@@ -21,9 +22,11 @@ import us.tractat.kuilt.crdt.EphemeralEntry
 import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
+import kotlin.random.Random
 
 /** Marker value stored under a replica's slot to declare "I am the host". */
 private const val HOST_DECLARED = "host"
@@ -84,11 +87,19 @@ private val VOTER_LIST_SERIALIZER = ListSerializer(String.serializer())
  *   cleanly at test end.
  * @param expectVirtualTime suppress the [Quilter] TestDispatcher guard warning; set
  *   `true` in tests that run under [kotlinx.coroutines.test.UnconfinedTestDispatcher].
+ * @param clock the monotonic time the presence [Quilter] times peer eviction and its
+ *   stale-digest skip on. Production leaves the default, [MonotonicMillis.System]. A test on
+ *   virtual time passes `MonotonicMillis { testScheduler.currentTime }`, or those decisions are
+ *   made on wall time while everything else runs on the virtual clock.
+ * @param random the RNG the presence [Quilter] draws its anti-entropy peer from. Production
+ *   leaves the default, [Random.Default]; a test passes a seeded instance so the draw repeats.
  */
 public class GamePresence(
     seam: Seam,
     private val presenceScope: CoroutineScope,
     expectVirtualTime: Boolean = false,
+    @IntroducedAt("0.7.8") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.8") random: Random = Random.Default,
 ) {
     private val quilter: Quilter<EphemeralMap<String>> = Quilter(
         seam = seam,
@@ -96,6 +107,8 @@ public class GamePresence(
         valueSerializer = EphemeralMap.serializer(String.serializer()),
         scope = presenceScope,
         config = QuilterConfig(expectVirtualTime = expectVirtualTime),
+        clock = clock,
+        random = random,
     )
 
     /** The [ReplicaId] assigned to this peer by the underlying [Quilter]. */

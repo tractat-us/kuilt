@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CoroutineScope
@@ -7,6 +9,7 @@ import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.gossip.hostedMesh
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.RaftConfig
@@ -62,6 +65,13 @@ import kotlin.time.Instant
  * @param placement How this session obtains its consensus node — forwarded to [gameHost]. The
  *   default [ConsensusPlacement.SessionOwned] is today's behaviour; must seat
  *   [AuthoritySeating.SessionPeers] (see [gameHost]).
+ * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
+ *   its stale-digest skip on — forwarded to [gameHost]. Separate from [clock], which is wall time:
+ *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]; a test
+ *   on virtual time passes `MonotonicMillis { testScheduler.currentTime }`.
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
+ *   forwarded to [gameHost]. Separate from [random], which drives the relay overlay, so the two
+ *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
  */
 public suspend fun CoroutineScope.gameHosted(
     selfId: PeerId,
@@ -76,6 +86,8 @@ public suspend fun CoroutineScope.gameHosted(
     identity: ClientIdentity = ClientIdentity.Auto,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.8") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.8") presenceRandom: Random = Random.Default,
 ): GameSession {
     val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) {
         "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
@@ -90,6 +102,8 @@ public suspend fun CoroutineScope.gameHosted(
         clock = clock,
         identity = identity,
         placement = placement,
+        presenceClock = presenceClock,
+        presenceRandom = presenceRandom,
         overlay = { starOverlay(it, random, clock) },
     )
 }
