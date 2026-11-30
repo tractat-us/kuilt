@@ -41,6 +41,28 @@ class ParentIndexPropertyTest {
         )
     }
 
+    /**
+     * Two class heads whose deadlines tie exactly break by id, as the scan's do: `z` at weight 1 and
+     * `a` at weight 2 both reach virtual time `G` with a grant of 1, so `a` wins on its id. No random
+     * history builds an exact tie across classes, so this case is what pins the tie-break.
+     */
+    @Test
+    fun aDeadlineTieAcrossClassesBreaksById() {
+        val children = listOf(
+            child("z", Weight.ONE, Int128.ZERO),
+            child("a", Weight.of(2L), Int128.of(TICKS_PER_UNIT)),
+            child("m", Weight.ONE, Int128.of(100L * TICKS_PER_UNIT)),
+        )
+        val edges = children.map { it.edge(1L) }
+        val index = ParentIndex.of(children.map { it.indexed(1L) })
+        val mean = (index.mean() as IndexRead.Exact).value
+        val scan = HeddlePolicy.pick(edges, PolicyConfig(quantum = Long.MAX_VALUE), Long.MAX_VALUE)?.attachment
+        assertAll(
+            { assertEquals(AttachmentId("a"), scan, "the rig: the scan breaks the tie by id") },
+            { assertEquals(scan, (index.pick(checkNotNull(mean), 1L) as IndexRead.Exact).value) },
+        )
+    }
+
     @Test
     fun aHeadPickedWithoutItsEligibilityCheckReds() {
         val red = assertFailsWith<AssertionError> { runHistories(HeadWithoutEligibility) }
@@ -142,6 +164,9 @@ class ParentIndexPropertyTest {
 
         fun indexed(quantum: Long): IndexedChild = IndexedChild.of(edge(quantum), clocked)
     }
+
+    private fun child(id: String, weight: Weight, ticks: Int128): Child =
+        Child(AttachmentId(id), weight, seated = true, ticks = ticks, offset = Int128.ZERO, returned = 0L, demanding = true, clocked = true)
 
     private fun runHistories(reads: Reads): Tally {
         val tally = Tally()
