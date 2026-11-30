@@ -14,6 +14,9 @@ import kotlin.time.Duration.Companion.seconds
  * gated with the other real-threaded probes. The safety half runs in the default build, in
  * `AwaitReserveTimeoutStressTest`, and the hand-back window is pinned on one thread by
  * `HeddleNodeAwaitReserveTest`.
+ *
+ * Every round prints its tally, on green as well as red, so every run's results XML carries the
+ * distribution of [StressTally.reservedAfterWaiting] and [StressTally.handedBack] (#3830).
  */
 class AwaitReserveTimeoutWindowsConcurrencyTest {
 
@@ -25,7 +28,9 @@ class AwaitReserveTimeoutWindowsConcurrencyTest {
 
     private fun windows(shape: WaitShape) {
         Executors.newFixedThreadPool(THREADS).asCoroutineDispatcher().use { pool ->
-            val tallies = (1..SEEDS).map { seed -> runBlocking { withTimeout(CAP) { awaitReserveStress(pool, shape, CALLERS, seed) } } }
+            val tallies = (1..SEEDS).map { seed ->
+                runBlocking { withTimeout(CAP) { awaitReserveStress(pool, shape, CALLERS, seed) } }.also { printTally(seed, it) }
+            }
             assertStressLeftNothing(tallies)
             assertStressWindowsOpened(tallies)
         }

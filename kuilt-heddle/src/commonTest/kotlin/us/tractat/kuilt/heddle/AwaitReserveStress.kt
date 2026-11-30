@@ -242,13 +242,66 @@ internal fun assertStressLeftNothing(tallies: List<StressTally>) {
  * out in it and some were cancelled from outside, and for the sample at least one reservation was
  * handed back. Summed across [tallies], since one run can miss a window, and still a measurement of
  * thread timing rather than a property, so it is asserted only behind `-Pconcurrency.stress.tests`.
+ *
+ * The first assertion is the rig's own witness and the last is the subject (#3830). A grant after a
+ * wait is what the hand-back acts on, so a red on the first says the rig never reached the window,
+ * and a red on the last alone says it reached the window and nothing was handed back. Neither count
+ * includes the other: a handed-back reservation never reached its caller, so it is not in
+ * [StressTally.reservedAfterWaiting].
  */
 internal fun assertStressWindowsOpened(tallies: List<StressTally>) {
     val shape = tallies.map { it.shape }.distinct().single()
+    val servedAfterWaiting = tallies.sumOf { it.reservedAfterWaiting }
     assertAll(
-        { assertTrue(tallies.sumOf { it.reservedAfterWaiting } > 0, "some callers were served after waiting: $tallies") },
+        { assertTrue(servedAfterWaiting >= WINDOW_REACHED_FLOOR, windowNotReached(tallies, servedAfterWaiting)) },
         { assertTrue(tallies.sumOf { it.timedOutAfterWaiting } > 0, "some callers timed out after waiting: $tallies") },
         { assertTrue(tallies.sumOf { it.cancelledFromOutside } > 0, "some callers were cancelled mid-wait: $tallies") },
-        { if (shape == WaitShape.SAFE_WRAPPER) assertTrue(tallies.sumOf { it.handedBack } > 0L, "the sample's hand-back ran: $tallies") },
+        {
+            if (shape == WaitShape.SAFE_WRAPPER) {
+                assertTrue(
+                    tallies.sumOf { it.handedBack } > 0L,
+                    "the hand-back ran: none in ${tallies.size} rounds, against $servedAfterWaiting callers served after waiting: $tallies",
+                )
+            }
+        },
     )
 }
+
+/**
+ * The naive shape's positive control saw a leak in one of [tallies]. That alone is the verdict; the
+ * first assertion only says why a red is red (#3830). With no leak and no caller served after a
+ * wait, the rig never reached the window a leak needs, and both assertions fail. With callers served
+ * after a wait and still no leak, only the second fails. A leak passes both whatever the first count
+ * is, since a leaked reservation never reached its caller and so is not in
+ * [StressTally.reservedAfterWaiting].
+ */
+internal fun assertControlLeaked(tallies: List<StressTally>) {
+    check(tallies.all { it.shape == WaitShape.NAIVE_WRAPPER }) { "the control runs the naive shape only: $tallies" }
+    val leaked = tallies.any { it.earmarked > 0L }
+    val servedAfterWaiting = tallies.sumOf { it.reservedAfterWaiting }
+    assertAll(
+        { assertTrue(leaked || servedAfterWaiting >= WINDOW_REACHED_FLOOR, windowNotReached(tallies, servedAfterWaiting)) },
+        {
+            assertTrue(
+                leaked,
+                "a leak was seen: a bare withTimeoutOrNull never leaked in ${tallies.size} rounds, " +
+                    "against $servedAfterWaiting callers served after waiting: $tallies",
+            )
+        },
+    )
+}
+
+private fun windowNotReached(tallies: List<StressTally>, servedAfterWaiting: Int): String =
+    "the rig reached the window: $servedAfterWaiting callers served after waiting in ${tallies.size} rounds, " +
+        "under $WINDOW_REACHED_FLOOR: $tallies"
+
+/**
+ * Prints one round's tally as one line, on green as well as red, so it lands in the results XML's
+ * `<system-out>` and every probe run carries the distribution (#3830).
+ */
+internal fun printTally(round: Int, tally: StressTally) {
+    println("stress-tally round=$round $tally")
+}
+
+/** How many grants after a wait, summed over a run's rounds, count as the rig reaching the window. */
+private const val WINDOW_REACHED_FLOOR = 1
