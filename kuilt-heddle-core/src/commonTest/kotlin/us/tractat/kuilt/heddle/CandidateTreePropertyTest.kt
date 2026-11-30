@@ -98,7 +98,7 @@ class CandidateTreePropertyTest {
     }
 
     private fun assertMatches(model: List<CandidateEntry>, tree: CandidateTree, context: String) {
-        tree.checkInvariants()
+        assertEquals(emptyList(), tree.checkInvariants(), "$context: invariants")
         val candidates = model.filter { it.candidate }
         assertEquals(model, tree.entries(), "$context: entries")
         assertEquals(referenceSums(model), tree.sums, "$context: sums")
