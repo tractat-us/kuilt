@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +66,7 @@ class QuilterEvictionTest {
         scope = scope,
         config = config,
         clock = clock,
+        random = Random(1),
     )
 
     /**

@@ -13,6 +13,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -55,6 +56,8 @@ private fun gcounterReplicator(
     messageSerializer = gcounterSer(),
     scope = scope,
     config = config,
+    clock = virtualClock(scope),
+    random = Random(1),
 )
 
 class QuilterTest {
@@ -102,6 +105,8 @@ class QuilterTest {
             messageSerializer = msgSer,
             scope = backgroundScope,
             config = REPLICATOR_TEST_CONFIG,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
 
         val repA = orSetRep(seamA)

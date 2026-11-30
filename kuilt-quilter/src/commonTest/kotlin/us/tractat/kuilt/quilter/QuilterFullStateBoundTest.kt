@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,7 @@ class QuilterFullStateBoundTest {
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
         deltaTargets = deltaTargets,
+        random = Random(1),
     )
 
     /** [from]'s first-contact announcement: a digest that matches, as on a fresh link. */
@@ -505,6 +507,7 @@ class QuilterFullStateBoundTest {
                 config = config,
                 clock = MonotonicMillis { testScheduler.currentTime },
                 binaryFormat = encoder,
+                random = Random(2),
             )
             testScheduler.runCurrent()
             // First contact has sent its whole state and freed the slot. Only now does an encode fail,

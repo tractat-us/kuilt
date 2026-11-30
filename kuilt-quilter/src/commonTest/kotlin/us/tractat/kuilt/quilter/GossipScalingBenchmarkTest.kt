@@ -111,6 +111,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
         scope = backgroundScope,
         config = config,
         random = Random(1),
+        clock = MonotonicMillis { testScheduler.currentTime },
     )
 
     receiverSeams.forEach { seam ->
@@ -121,6 +122,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
             messageSerializer = SCALING_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
     }
 
@@ -198,6 +201,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         config = config,
         deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it in targetIds } },
         random = Random(42),
+        clock = MonotonicMillis { testScheduler.currentTime },
     )
 
     targetSeams.forEach { seam ->
@@ -208,6 +212,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
             messageSerializer = SCALING_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
     }
 
@@ -218,6 +224,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         messageSerializer = SCALING_MSG_SER,
         scope = backgroundScope,
         config = config,
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(3),
     )
 
     testScheduler.runCurrent() // settle join handshakes (immediate under Unconfined)

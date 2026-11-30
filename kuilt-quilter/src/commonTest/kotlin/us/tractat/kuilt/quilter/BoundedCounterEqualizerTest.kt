@@ -54,6 +54,8 @@ private fun wireWithEqualizer(
         messageSerializer = bcSerEq,
         scope = scope,
         config = EQUALIZER_TEST_CFG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
     BoundedCounterTransferCoordinator(
         coordSeam = mux.channel(0x01),
@@ -439,6 +441,8 @@ class BoundedCounterEqualizerTest {
                 messageSerializer = bcSerEq,
                 scope = backgroundScope,
                 config = EQUALIZER_TEST_CFG,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                random = Random(2),
             )
             val coordinator = BoundedCounterTransferCoordinator(
                 coordSeam = mux.channel(0x01),

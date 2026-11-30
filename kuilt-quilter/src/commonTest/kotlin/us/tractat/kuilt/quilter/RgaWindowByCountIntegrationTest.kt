@@ -18,6 +18,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -54,6 +55,8 @@ class RgaWindowByCountIntegrationTest {
             messageSerializer = WIN_MSG_SER,
             scope = scope,
             config = WIN_CFG,
+            clock = virtualClock(scope),
+            random = Random(1),
         )
         RgaGcCoordinator(
             state = replicator.state,
