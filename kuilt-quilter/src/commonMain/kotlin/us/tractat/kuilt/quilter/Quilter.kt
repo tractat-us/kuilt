@@ -309,8 +309,9 @@ internal fun realTimeSources(clock: MonotonicMillis, random: Random): List<Strin
  * Either use `UnconfinedTestDispatcher` (delays execute eagerly) or advance virtual time via
  * `testScheduler.advanceTimeBy(…)` if you must use `StandardTestDispatcher`.
  * [QuilterConfig.expectVirtualTime] silences that diagnostic. A second one it does not silence:
- * under a `TestDispatcher`, a [clock] still at [MonotonicMillis.System] or a [random] still at
- * [Random.Default] reads real time while the test runs on virtual time, so inject
+ * under a `TestDispatcher`, a [clock] still at [MonotonicMillis.System] reads real time, and a
+ * [random] still at [Random.Default] draws differently on every run, while the test runs on virtual
+ * time, so inject
  * `MonotonicMillis { testScheduler.currentTime }` and a seeded [Random]. Set
  * [QuilterConfig.strictTestGuard] to `true` to throw rather than warn, for either.
  */

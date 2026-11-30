@@ -34,6 +34,9 @@ class QuilterTestDispatcherGuardTest {
             val seam = loom.host(Pattern("guard-strict"))
             val config = QuilterConfig(strictTestGuard = true)
 
+            // The clock and random are injected so only the dispatcher guard can throw here: the
+            // real-time check's message also names TestDispatcher and Quilter, and would otherwise
+            // keep this test green with the dispatcher guard deleted.
             val ex = assertFailsWith<IllegalStateException> {
                 Quilter(
                     replica = ReplicaId(seam.selfId.value),
@@ -42,16 +45,26 @@ class QuilterTestDispatcherGuardTest {
                     messageSerializer = ser,
                     scope = backgroundScope,
                     config = config,
+                    clock = MonotonicMillis { testScheduler.currentTime },
+                    random = Random(seed = 7),
                 )
             }
 
-            assertTrue(
-                "TestDispatcher" in ex.message!! || "virtual time" in ex.message!!,
-                "Expected diagnostic to mention TestDispatcher or virtual time, got: ${ex.message}",
-            )
-            assertTrue(
-                "Quilter" in ex.message!!,
-                "Expected diagnostic to mention Quilter, got: ${ex.message}",
+            val message = ex.message.orEmpty()
+            assertAll(
+                {
+                    assertTrue(
+                        "TestDispatcher" in message || "virtual time" in message,
+                        "Expected diagnostic to mention TestDispatcher or virtual time, got: $message",
+                    )
+                },
+                { assertTrue("Quilter" in message, "Expected diagnostic to mention Quilter, got: $message") },
+                {
+                    assertTrue(
+                        "real-clock delay()" in message,
+                        "Expected the dispatcher guard's own diagnostic, got: $message",
+                    )
+                },
             )
         }
 

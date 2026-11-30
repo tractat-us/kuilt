@@ -43,13 +43,14 @@ public fun checkNotUnderTestDispatcher(
 
 /**
  * Emits a warning (or throws, when [strict] is `true`) if [scope] contains a
- * `kotlinx.coroutines.test.TestDispatcher` while the calling type still reads a real-time source.
+ * `kotlinx.coroutines.test.TestDispatcher` while the calling type still reads a real-time source:
+ * a real clock, or an unseeded random that makes the run unrepeatable in the same way.
  *
  * [checkNotUnderTestDispatcher] asks whether a type should run under virtual time at all, and a
  * test answers it with `expectVirtualTime = true`. This asks the next question: given that it does,
- * is every time source it reads on the test's clock? A type told to expect virtual time that still
- * reads real time is contradicting itself, so there is no opt-out here. The fix is to inject the
- * virtual source, and each entry of [realTimeSources] names one.
+ * is every source of time and chance it reads under the test's control? A type told to expect
+ * virtual time that still reads real time is contradicting itself, so there is no opt-out here. The
+ * fix is to inject the controlled source, and each entry of [realTimeSources] names one.
  *
  * The dispatcher is detected the same way [checkNotUnderTestDispatcher] detects it. Whether a source
  * is real is the caller's to decide, since only the caller knows its own defaults.
@@ -78,9 +79,9 @@ internal fun realTimeUnderTestDispatcherDiagnostic(
 ): String? {
     if (realTimeSources.isEmpty()) return null
     val className = testDispatcherName(scope) ?: return null
-    return "$typeName constructed under a TestDispatcher ($className) still reads real time, so its " +
-        "timing changes from run to run while the rest of the test runs on virtual time, and " +
-        "`expectVirtualTime` does not excuse it. " +
+    return "$typeName constructed under a TestDispatcher ($className) still reads real time or an " +
+        "unseeded random, so its behaviour changes from run to run while the rest of the test runs " +
+        "on virtual time, and `expectVirtualTime` does not excuse it. " +
         realTimeSources.joinToString(" ") +
         " If a wrapper built this $typeName, inject them through the wrapper."
 }
