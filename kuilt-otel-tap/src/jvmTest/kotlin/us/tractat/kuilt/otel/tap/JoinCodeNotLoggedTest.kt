@@ -28,6 +28,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
 
 /**
  * Secret hygiene: the join code is the only secret, and it must never be written to any
@@ -67,9 +69,11 @@ class JoinCodeNotLoggedTest {
             val admitHost = installLogTap(
                 admitLoom, exporterWith(2), backgroundScope, config,
                 admission = LogTapAdmission.Verify(token, clock, Random(2)),
+                clock = virtualClock, random = Random(1),
             )
             val good = LogTapClient(
                 admitLoom.join(InMemoryTag("good")), backgroundScope, config, LogTapAdmission.Present(token.code),
+                clock = virtualClock, random = Random(2),
             )
             assertEquals(listOf("log 1", "log 2"), good.pull().map { it.body }, "valid code pulls the buffer")
             good.close()
@@ -80,9 +84,11 @@ class JoinCodeNotLoggedTest {
             val rejectHost = installLogTap(
                 rejectLoom, exporterWith(2), backgroundScope, config,
                 admission = LogTapAdmission.Verify(token, clock, Random(3)),
+                clock = virtualClock, random = Random(3),
             )
             val bad = LogTapClient(
                 rejectLoom.join(InMemoryTag("bad")), backgroundScope, config, LogTapAdmission.Present("WRONGGGG"),
+                clock = virtualClock, random = Random(4),
             )
             assertFailsWith<TimeoutCancellationException> { bad.pull() }
             bad.close()
@@ -98,3 +104,6 @@ class JoinCodeNotLoggedTest {
         assertTrue(leaked.isEmpty(), "join code must never be logged; leaked in: ${leaked.map { it.formattedMessage }}")
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }

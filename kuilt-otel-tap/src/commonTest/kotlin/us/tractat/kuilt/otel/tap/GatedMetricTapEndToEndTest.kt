@@ -22,6 +22,8 @@ import kotlin.test.assertFailsWith
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
 
 /**
  * The gated metric tap end-to-end over an in-memory [InMemoryLoom] pair — the metric-path
@@ -52,8 +54,8 @@ class GatedMetricTapEndToEndTest {
     fun validCodePullsTheBuffer() = runTest(UnconfinedTestDispatcher()) {
         val token = LogTapJoinToken.issue(Random(1), clock, ttl = 5.minutes)
         val loom = InMemoryLoom()
-        host = installMetricTap(loom, exporterWith(7), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)))
-        val c = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Present(token.code))
+        host = installMetricTap(loom, exporterWith(7), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)), clock = virtualClock, random = Random(1))
+        val c = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Present(token.code), clock = virtualClock, random = Random(2))
             .also { client = it }
 
         val snap = c.pull()
@@ -65,8 +67,8 @@ class GatedMetricTapEndToEndTest {
     fun wrongCodeNeverConvergesThePull() = runTest(UnconfinedTestDispatcher()) {
         val token = LogTapJoinToken.issue(Random(1), clock, ttl = 5.minutes)
         val loom = InMemoryLoom()
-        host = installMetricTap(loom, exporterWith(7), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)))
-        val c = MetricTapClient(loom.join(InMemoryTag("attacker")), backgroundScope, config, LogTapAdmission.Present("WRONGGGG"))
+        host = installMetricTap(loom, exporterWith(7), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)), clock = virtualClock, random = Random(1))
+        val c = MetricTapClient(loom.join(InMemoryTag("attacker")), backgroundScope, config, LogTapAdmission.Present("WRONGGGG"), clock = virtualClock, random = Random(2))
             .also { client = it }
 
         // The host never admits the attacker, so it never sends its buffer; pull() times out.
@@ -77,10 +79,13 @@ class GatedMetricTapEndToEndTest {
     fun openAdmissionMatchesUngatedBehaviour() = runTest(UnconfinedTestDispatcher()) {
         val loom = InMemoryLoom()
         // Explicit Open on both ends == the shipped default path.
-        host = installMetricTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Open)
-        val c = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Open)
+        host = installMetricTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Open, clock = virtualClock, random = Random(1))
+        val c = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Open, clock = virtualClock, random = Random(2))
             .also { client = it }
 
         assertEquals(3L, c.pull().sums.getValue(MetricKey("frames", MetricKind.SUM)))
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }

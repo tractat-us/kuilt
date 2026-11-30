@@ -22,6 +22,8 @@ import kotlin.test.assertFailsWith
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
 
 /**
  * The gated tap end-to-end over an in-memory [InMemoryLoom] pair: a puller presenting the
@@ -51,8 +53,8 @@ class GatedTapEndToEndTest {
     fun validCodePullsTheBuffer() = runTest(UnconfinedTestDispatcher()) {
         val token = LogTapJoinToken.issue(Random(1), clock, ttl = 5.minutes)
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)))
-        val c = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Present(token.code))
+        host = installLogTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)), clock = virtualClock, random = Random(1))
+        val c = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Present(token.code), clock = virtualClock, random = Random(2))
             .also { client = it }
 
         val pulled = c.pull()
@@ -64,8 +66,8 @@ class GatedTapEndToEndTest {
     fun wrongCodeNeverConvergesThePull() = runTest(UnconfinedTestDispatcher()) {
         val token = LogTapJoinToken.issue(Random(1), clock, ttl = 5.minutes)
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)))
-        val c = LogTapClient(loom.join(InMemoryTag("attacker")), backgroundScope, config, LogTapAdmission.Present("WRONGGGG"))
+        host = installLogTap(loom, exporterWith(3), backgroundScope, config, LogTapAdmission.Verify(token, clock, Random(7)), clock = virtualClock, random = Random(1))
+        val c = LogTapClient(loom.join(InMemoryTag("attacker")), backgroundScope, config, LogTapAdmission.Present("WRONGGGG"), clock = virtualClock, random = Random(2))
             .also { client = it }
 
         // The host never admits the attacker, so it never sends its buffer; pull() times out.
@@ -81,12 +83,13 @@ class GatedTapEndToEndTest {
         val loom = InMemoryLoom()
         val pattern = us.tractat.kuilt.core.Pattern("inverted")
         // Laptop hosts the rendezvous AND is the puller.
-        val laptop = LogTapClient(loom.host(pattern), backgroundScope, config, LogTapAdmission.Present(token.code))
+        val laptop = LogTapClient(loom.host(pattern), backgroundScope, config, LogTapAdmission.Present(token.code), clock = virtualClock, random = Random(1))
             .also { client = it }
         // Device joins and offers its buffer.
         host = installLogTapJoining(
             loom, exporterWith(4), backgroundScope, InMemoryTag("inverted"), config,
             LogTapAdmission.Verify(token, clock, Random(9)),
+            clock = virtualClock, random = Random(2),
         )
 
         assertEquals(listOf("log 1", "log 2", "log 3", "log 4"), laptop.pull().map { it.body })
@@ -96,10 +99,13 @@ class GatedTapEndToEndTest {
     fun openAdmissionMatchesUngatedBehaviour() = runTest(UnconfinedTestDispatcher()) {
         val loom = InMemoryLoom()
         // Explicit Open on both ends == the shipped default path.
-        host = installLogTap(loom, exporterWith(2), backgroundScope, config, LogTapAdmission.Open)
-        val c = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Open)
+        host = installLogTap(loom, exporterWith(2), backgroundScope, config, LogTapAdmission.Open, clock = virtualClock, random = Random(1))
+        val c = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, LogTapAdmission.Open, clock = virtualClock, random = Random(2))
             .also { client = it }
 
         assertEquals(listOf("log 1", "log 2"), c.pull().map { it.body })
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }
