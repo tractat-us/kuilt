@@ -1151,6 +1151,39 @@ public final class us/tractat/kuilt/heddle/PathKey$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/heddle/PermitPool : us/tractat/kuilt/crdt/Quilted {
+	public static final field Companion Lus/tractat/kuilt/heddle/PermitPool$Companion;
+	public final fun allowance-81S8jZI (Ljava/lang/String;)J
+	public final fun burn-zS3D_YY (Ljava/lang/String;JJ)Lus/tractat/kuilt/crdt/Quilted;
+	public fun causalDots ()Ljava/util/Set;
+	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInForce ()J
+	public final fun hasFree-8mRuq1Y (Ljava/lang/String;J)Z
+	public fun hashCode ()I
+	public final fun lend-hyoliqQ (Ljava/lang/String;Ljava/lang/String;JJ)Lus/tractat/kuilt/crdt/Quilted;
+	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
+	public fun piece (Lus/tractat/kuilt/heddle/PermitPool;)Lus/tractat/kuilt/heddle/PermitPool;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/PermitPool$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/PermitPool$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/PermitPool;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PermitPool$Companion {
+	public final fun getEMPTY ()Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun granted (Ljava/util/Map;)Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/heddle/PolicyConfig {
 	public fun <init> (JJJ)V
 	public synthetic fun <init> (JJJILkotlin/jvm/internal/DefaultConstructorMarker;)V

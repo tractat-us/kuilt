@@ -1,8 +1,9 @@
 package us.tractat.kuilt.heddle
 
 /**
- * Marks the protocol the entitlement ledger shares with heddle's own control plane, and nothing
- * else. **It carries no stability promise for consumers.**
+ * Marks the protocol the entitlement ledger shares with heddle's own control plane, and the permit
+ * lattice ([PermitPool]) heddle's node reads, and nothing else. **It carries no stability promise
+ * for consumers.**
  *
  * The ledger and the policy ship in `:kuilt-heddle-core` so they can be used without a network.
  * The control plane that drives the relocation fence lives in `:kuilt-heddle`, and it has to read

@@ -3210,7 +3210,8 @@ busy, on purpose, and only where someone set it. Without one in heddle, the
 caller has to enforce it outside, beside the fairness it interacts with. This
 section records how a ceiling is declared, enforced and reported in the
 single-process engine, `LocalHeddle` (`kuilt-heddle-core/module.md`), and the
-design for one across peers, on `HeddleNode`, which is not built.
+design for one across peers, on `HeddleNode`, of which only the permit lattice
+is built.
 
 #### Before it: the caller owned concurrency
 
@@ -3363,8 +3364,10 @@ and never decides whether the caller runs anything.
 #### Future: a ceiling across peers, on `HeddleNode` (#3813)
 
 Pulled forward as a design by @keddie, 2026-11-28 (#3559's amended ruling), so
-that `awaitReserve` (#3805) lands on a foundation a ceiling fits. Nothing here is
-built, and the Open questions below need rulings.
+that `awaitReserve` (#3805) lands on a foundation a ceiling fits, and ruled
+2026-11-28. Of the order of work below, only the first slice is built: the permit
+lattice, `PermitPool` in `:kuilt-heddle-core`, behind `@HeddleInternalApi` since
+only `HeddleNode` reads it.
 
 **In plain terms.** Four machines share a build farm, and the operator says
 "never more than three release builds at once, across all of them". Nobody is in
@@ -3542,9 +3545,13 @@ restarts, as it does for an earmark today.
   A ceiling adds a waiting arm to its sealed result, and every `when` over that
   result is exhaustive with no `else`, so the compiler stops each caller until it
   decides what the arm means.
-- **Rows only their owner writes,** by the permit lattice's type: a private
-  constructor, and mutators that take the writer and touch only its row, as
-  `BoundedCounter`'s do.
+- **Rows only their owner writes,** by protocol, not by the type. `PermitPool`'s
+  mutators take the writer and touch only its row, as `BoundedCounter`'s do, but
+  `lend(from, …)` takes any `from`, and `piece` accepts any decoded row. So the
+  rows are single-writer because every peer calls them for itself only, under
+  the same no-Byzantine-peers scope as the ledger (§4.6). A forged row is not
+  refused: `lent` past what was granted reads a negative allowance, and a forged
+  `burned` a negative ceiling in force.
 - **The demand filter is one function** `schedule` reads, pinned by the fairness
   test below.
 
