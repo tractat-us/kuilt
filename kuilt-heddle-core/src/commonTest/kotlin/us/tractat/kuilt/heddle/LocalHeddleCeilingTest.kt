@@ -13,9 +13,10 @@ import kotlin.test.fail
 
 /**
  * A ceiling is enforced (#3324, design §11.2): a pick drops every leaf beneath a node whose open
- * leases have reached its `maxConcurrent` from both the waiting and the eligible set, so the node
- * counts as idle at its parent and wakes clamped. `admit`, `extend` and `complete` are never refused.
- * And it is reported: `explain` names the ceiling a leaf waits on, and `entitlement` owes it nothing.
+ * leases have reached its `maxConcurrent` from the eligible set, and keeps it waiting, so the node
+ * stays demanding at its parent while its leases run (#3835). `admit`, `extend` and `complete` are
+ * never refused. And it is reported: `explain` names the ceiling a leaf waits on, and `entitlement`
+ * owes it nothing. `LocalHeddleCeilingHoldTest` pins what it is served.
  */
 class LocalHeddleCeilingTest {
 
@@ -64,13 +65,17 @@ class LocalHeddleCeilingTest {
     }
 
     /**
-     * `a` (cap 2) fills its ceiling, then sits out 20 picks that `b` and `c` share. While capped it
-     * is idle at the root, so it banks no credit: once a completion frees it, it takes no burst of
-     * picks to catch up. It comes back by its parent's clock, still the 2 picks ahead it was when it
-     * reached its ceiling (#3376), so `b` and `c` take two each before it rotates in with them.
+     * `a` (cap 2) fills its ceiling, then sits out 20 picks that `b` and `c` share, one job of one
+     * tick at a time, while its two leases run all 20. It is demanding at the root throughout, and
+     * charged for what it ran: once a completion frees it, its 20-tick job puts it far past `b` and
+     * `c`'s 10 each, so it takes no burst of picks and they take the next six between them.
+     *
+     * Before #3835 the rig charged `a`'s job 1 for its 20 ticks, which a capped group counted idle
+     * could afford, since the stretch was never its parent's to see. Demanding there, it would
+     * rightly be owed the 18 it never paid for.
      */
     @Test
-    fun aGroupAtItsCeilingWakesClampedWithNoBurst() {
+    fun aGroupAtItsCeilingIsChargedForWhatItRanAndTakesNoBurst() {
         val t = Topology("root", listOf(Lane("a", maxConcurrent = 2L), Lane("b"), Lane("c")))
         val (la, lb, lc) = listOf("a", "b", "c").map { t.groupId(it) }
         val all = setOf(la, lb, lc)
@@ -81,7 +86,7 @@ class LocalHeddleCeilingTest {
             check(h.complete(lease.id, 1L, waiting = emptySet()) is LeaseOutcome.Done)
             lease.leaf
         }
-        check(h.complete(held[0].id, 1L, waiting = emptySet()) is LeaseOutcome.Done)
+        check(h.complete(held[0].id, 20L, waiting = all) is LeaseOutcome.Done)
         val afterWake = List(6) {
             val lease = assertIs<AcquireOutcome.Acquired>(h.acquire(all, all, startedAt = 0L)).lease
             check(h.complete(lease.id, 1L, waiting = emptySet()) is LeaseOutcome.Done)
@@ -89,8 +94,8 @@ class LocalHeddleCeilingTest {
         }
         assertAll(
             { assertTrue(whileCapped.none { it == la } && whileCapped.count { it == lb } == 10, "the rig: b and c share the capped stretch: $whileCapped") },
-            { assertEquals(1, afterWake.count { it == la }, "a takes no burst after waking: $afterWake") },
-            { assertEquals(4, afterWake.indexOf(la), "a is still 2 ahead, so b and c catch up first: $afterWake") },
+            { assertEquals(0, afterWake.count { it == la }, "a takes no burst after waking: $afterWake") },
+            { assertEquals(3, afterWake.count { it == lb }, "b and c share the six: $afterWake") },
         )
     }
 

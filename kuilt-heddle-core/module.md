@@ -59,7 +59,8 @@ The rest of the surface, by what you would ask it:
 - **No more than N of these at once.** A `maxConcurrent` on a group, a lane or a
   group's template is a ceiling: the most leases open beneath it at once, `0` to
   pause it. A pick skips a leaf beneath a node at its ceiling for a sibling,
-  `explain` tells that leaf `WaitExplanation.AtCeiling(group, limit)`, and
+  though the node keeps its place, so the slot its own lease frees comes back to
+  it, `explain` tells that leaf `WaitExplanation.AtCeiling(group, limit)`, and
   `entitlement` owes it nothing until a lease beneath the node closes. Work
   already running is never refused or preempted.
 - **Other endings.** `extend` reserves more for a job still running, `cancel`

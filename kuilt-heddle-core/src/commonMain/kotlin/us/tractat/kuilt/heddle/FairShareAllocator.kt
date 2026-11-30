@@ -30,6 +30,9 @@ public interface LedgerCell {
     public fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean
 }
 
+/** No child edge is held at a ceiling: what every caller outside a ceiling-aware engine passes. */
+internal val NOT_HELD: (AttachmentId) -> Boolean = { false }
+
 /**
  * One peer's fair-share scheduler: it hands this peer's holdings at a parent down to the children
  * that want them, one quantum at a time, in the order [HeddlePolicy] picks (design §7.3).
@@ -400,7 +403,8 @@ public class FairShareAllocator(
         if (!fork.childWeightsFit(s, parent)) return FirstRound.OverBudget
         val cell = ValueCell(s)
         // A step past the position limit refuses the whole call, as a full lifetime counter does (design §7.1).
-        val landing = fork.settleJoiners(parent, cell, demand) as? Landing.Kept ?: return FirstRound.LifetimeExhausted
+        // No engine on this path declares a ceiling, so no child is held ([boundHeld]).
+        val landing = fork.settleJoiners(parent, cell, demand, held = NOT_HELD) as? Landing.Kept ?: return FirstRound.LifetimeExhausted
         // The pick reads the edges the step left, not a second build of them (#3199).
         val picked = fork.pickOne(cell.current, parent, earmarked) { landing.edges }
         // After the pick, on this peer's view, before anything is written (#3475).
@@ -472,7 +476,7 @@ public class FairShareAllocator(
         ledger: EntitlementLedger,
         waiting: (AttachmentId) -> Demand,
         eligible: (AttachmentId) -> Demand,
-    ): ChildPick? = (pickChildStep(parent, ledger, waiting, eligible) as? ChildStep.Picked)?.pick
+    ): ChildPick? = (pickChildStep(parent, ledger, waiting, eligible, held = NOT_HELD) as? ChildStep.Picked)?.pick
 
     /**
      * [pickChild], with the third answer it folds into `null`: the seat and wake step at [parent]
@@ -484,9 +488,10 @@ public class FairShareAllocator(
         ledger: EntitlementLedger,
         waiting: (AttachmentId) -> Demand,
         eligible: (AttachmentId) -> Demand,
+        held: (AttachmentId) -> Boolean,
     ): ChildStep {
         val cell = ValueCell(ledger)
-        val landing = settleJoiners(parent, cell, waiting) as? Landing.Kept ?: return ChildStep.PastLimit
+        val landing = settleJoiners(parent, cell, waiting, held) as? Landing.Kept ?: return ChildStep.PastLimit
         val seated = cell.current
         // The edges the step left, read with [eligible]'s demand: the one build of this level (#3199).
         val grant = pickOne(seated, parent, earmarked = 0L) { landing.edges.map { it.withDemand(eligible(it.record.id)) } }
@@ -518,9 +523,10 @@ public class FairShareAllocator(
         parent: GroupId,
         ledger: EntitlementLedger,
         waiting: (AttachmentId) -> Demand,
+        held: (AttachmentId) -> Boolean,
     ): EntitlementLedger {
         val cell = ValueCell(ledger)
-        settleJoiners(parent, cell, waiting)
+        settleJoiners(parent, cell, waiting, held)
         return cell.current
     }
 
@@ -547,7 +553,8 @@ public class FairShareAllocator(
         if (!childWeightsFit(ledger, parent)) return Placement.Refused
         val step = scopedTo(parent, ledger.activeChildren(parent).map { it.attachment })
         val cell = ValueCell(ledger)
-        val edges = (step.settleJoiners(parent, cell, waiting) as? Landing.Kept ?: return Placement.Refused).edges
+        // A line counts a group at its ceiling as not competing at all, so none is held here.
+        val edges = (step.settleJoiners(parent, cell, waiting, held = NOT_HELD) as? Landing.Kept ?: return Placement.Refused).edges
         return Placement.Placed(
             positions = edges.associate { it.record.id to HeddlePolicy.effectiveTicksWide(it) },
             forgiven = edges.associate { it.record.id to forgivenTicks(it) },
@@ -820,11 +827,12 @@ public class FairShareAllocator(
         parent: GroupId,
         ledger: LedgerCell,
         demand: (AttachmentId) -> Demand,
+        held: (AttachmentId) -> Boolean,
     ): Landing {
         val trial = trial()
         val cell = ValueCell(ledger.current)
         val edges = try {
-            trial.landJoiners(parent, cell, demand)?.takeIf { trial.stepFits(parent, it) }
+            trial.landJoiners(parent, cell, demand, held)?.takeIf { trial.stepFits(parent, it) }
         } catch (_: ArithmeticException) {
             // A value the step formed left 128 bits: past the limit, refused rather than thrown.
             null
@@ -912,6 +920,7 @@ public class FairShareAllocator(
         parent: GroupId,
         ledger: LedgerCell,
         demand: (AttachmentId) -> Demand,
+        held: (AttachmentId) -> Boolean,
     ): List<PolicyEdge>? {
         val edges = policyEdges(ledger.current, parent, demand)
         forgetDepartedChildren(edges, ledger.current, parent)
@@ -941,11 +950,105 @@ public class FairShareAllocator(
             moveReturners(edges, shifts)
         }
         for (edge in edges) observe(parent, edge.record.id, HeddlePolicy.isDemanding(edge))
-        if (joiners.isEmpty()) return edges
+        if (joiners.isEmpty()) return boundHeld(edges, held)
         val seated = ledger.current
-        return edges.map { edge ->
-            val id = edge.record.id
-            if (id !in joiners) edge else edge.copy(gauge = seated.gauge(id), offsetTicks = wakeOffsets[id] ?: Int128.ZERO)
+        return boundHeld(
+            edges.map { edge ->
+                val id = edge.record.id
+                if (id !in joiners) edge else edge.copy(gauge = seated.gauge(id), offsetTicks = wakeOffsets[id] ?: Int128.ZERO)
+            },
+            held,
+        )
+    }
+
+    /**
+     * Bound how far each **held** child of [edges] trails its siblings (design §10.6, #3835), and
+     * answer [edges] as that leaves them, or `null` when a front formed for it would pass the
+     * position limit.
+     *
+     * A held child is one [held] names: demanding, with every leaf beneath it that waits beneath a
+     * group at its concurrency ceiling. It stays demanding at this parent, so it is never seen
+     * leaving while its leases run, and it falls behind its siblings for as long as the ceiling
+     * binds: that is what hands it back the slot its own lease frees. Unbounded, the gap is paid
+     * out in a burst whenever the ceiling stops binding, however it stops: a ceiling raised, a pool
+     * that shrinks below it, a heavier sibling arriving. So at every step it is kept no further
+     * behind [joinFront]'s front over the children that are not held than its [lagBound]: moved
+     * forward to there, never back, by its wake offset alone.
+     *
+     * The bound is EEVDF's on `vlag`: a task keeps at most about one request of lag. Here that is
+     * one grant ([Demand.maximumUsefulGrant], the reservation a pick asks for), the sleeper credit,
+     * and the child's own outstanding, its work in flight under the ceiling, whose cost lands when
+     * the work completes; without that slack a capped job charged as it completes put the child
+     * back ahead of its siblings' jobs still in flight, and its freed slot went to them.
+     *
+     * When every demanding child is held, the front is [joinFront]'s unified rule: the furthest
+     * ahead of all of them, the idle children included, so a sibling that is idle now, and will come
+     * back by the clock keeping its distance, still bounds it. An unseated child is left to its
+     * seat, which already puts it at the front.
+     *
+     * An offset this writes is on a child observed asking, so its next stop stamps a departure and
+     * its next wake is a return by the clock, which only adds to the offset: the invariant
+     * [clampWakers] writes rather than joins under still holds.
+     */
+    private fun boundHeld(edges: List<PolicyEdge>, held: (AttachmentId) -> Boolean): List<PolicyEdge>? {
+        val holding = edges.filter { it.gauge != null && HeddlePolicy.isDemanding(it) && held(it.record.id) }
+        if (holding.isEmpty()) return edges
+        val front = joinFront(edges, holding.mapTo(HashSet()) { it.record.id })
+        val lifted = HashMap<AttachmentId, Int128>()
+        for (edge in holding) {
+            val frontTicks = when (val ticks = front.ticksForWide(edge.record.weight)) {
+                is Ticks.Fits -> ticks.value
+                Ticks.PastLimit -> return null
+            }
+            val lift = HeddlePolicy.clampTicks(frontTicks = frontTicks, rawTicks = HeddlePolicy.effectiveTicksWide(edge), sleeperCredit = lagBound(edge))
+            if (lift == Int128.ZERO) continue
+            val offset = edge.offsetTicks + lift
+            writeWakeOffset(edge.record.id, offset)
+            lifted[edge.record.id] = offset
+        }
+        return if (lifted.isEmpty()) edges else edges.map { edge -> lifted[edge.record.id]?.let { edge.copy(offsetTicks = it) } ?: edge }
+    }
+
+    /**
+     * How far, in service units, a held child may trail the front ([boundHeld]): its outstanding,
+     * one grant and the sleeper credit, saturating at `Long.MAX_VALUE`, which only bounds less.
+     */
+    private fun lagBound(edge: PolicyEdge): Long = lagBound(edge, edge.demand.maximumUsefulGrant)
+
+    /** [lagBound] with [grant] as the one grant. */
+    private fun lagBound(edge: PolicyEdge, grant: Long): Long {
+        val inFlight = maxOf(edge.summary.outstanding, 0L)
+        return inFlight.plusOrNull(grant)?.plusOrNull(policy.sleeperCredit) ?: Long.MAX_VALUE
+    }
+
+    /**
+     * [boundHeld] for each of [edges] once more, after a lease beneath them closed with a refund
+     * (design §10.6, #3835): each was held at its parent while the lease ran, and the refund of the
+     * lease's unused reservation, [grant], has just lowered its position. Closed, the lease may leave
+     * it below its ceiling and so held no longer, so no later step bounds it, and the refund is lag
+     * it would keep: a lane reserving 50 for jobs of 3 banked 47 a job and, once its ceiling stopped
+     * binding, held `b` off three times as long as with no ceiling at all.
+     *
+     * The front is [joinFront]'s, read with this allocator's last view of who was asking: nothing is
+     * observed, since a refund charges nothing. The bound is [lagBound]'s with [grant] as the one
+     * grant. Each edge only moves forward, by its wake offset, and one whose front is past the
+     * position limit on its grid, or that has no seat, is left alone.
+     */
+    internal fun boundAfterRefund(ledger: EntitlementLedger, edges: List<AttachmentId>, grant: Long) {
+        for (id in edges) {
+            val parent = ledger.record(id)?.parent ?: continue
+            val children = policyEdges(ledger, parent) { Demand.NONE }.map { child ->
+                if (demandingObserved[child.record.id] != true) {
+                    child
+                } else {
+                    child.copy(demand = Demand(targetOutstanding = maxOf(child.summary.outstanding, 0L).plusOrNull(1L) ?: Long.MAX_VALUE, maximumUsefulGrant = grant))
+                }
+            }
+            val edge = children.firstOrNull { it.record.id == id && it.gauge != null } ?: continue
+            val front = joinFront(children, setOf(id))
+            val frontTicks = (front.ticksForWide(edge.record.weight) as? Ticks.Fits)?.value ?: continue
+            val lift = HeddlePolicy.clampTicks(frontTicks = frontTicks, rawTicks = HeddlePolicy.effectiveTicksWide(edge), sleeperCredit = lagBound(edge, grant))
+            if (lift != Int128.ZERO) writeWakeOffset(id, edge.offsetTicks + lift)
         }
     }
 

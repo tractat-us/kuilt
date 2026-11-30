@@ -88,10 +88,9 @@ internal fun sampleConcurrencyCeiling() {
     check((heddle.acquire(queued, queued, startedAt = 1L) as AcquireOutcome.Acquired).lease.leaf == builds)
 
     heddle.complete(deploy.id, actualCost = 1L, waiting = queued)
-    // Deploys compete again, a third of a build ahead, as they were when they reached the ceiling.
-    val back = heddle.explain(deploys, waiting = queued, eligible = queued)
-    check(back is WaitExplanation.BehindAtLevel && back.leafSideVirtualService == Rational.of(4L, 3L) && back.front == Rational.of(5L, 4L))
-    check(heddle.explain(builds, waiting = queued, eligible = queued) == WaitExplanation.WouldBePickedNext)
+    // Deploys kept their place while they waited at the ceiling, so the agent the deploy freed is theirs.
+    check(heddle.explain(deploys, waiting = queued, eligible = queued) == WaitExplanation.WouldBePickedNext)
+    check(heddle.explain(builds, waiting = queued, eligible = queued) is WaitExplanation.BehindAtLevel)
 }
 
 /**

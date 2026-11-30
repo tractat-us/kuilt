@@ -60,8 +60,9 @@ public class WaitLine internal constructor(
         if (!ledger.canEndAt(leaf, root, leasable)) return WaitExplanation.NoLiveLineage(leaf)
         ledger.ceilingOver(leaf, openBeneath, leasable)?.let { return it }
         val supplied = supplied
-        // The pick drops every other capped leaf from both sets. This one is not capped, by the
-        // check above against the same counts the trial starts from, so it is still eligible.
+        // The pick drops every other capped leaf from the eligible set only, and keeps it waiting
+        // (#3835). This one is not capped, by the check above against the same counts the trial
+        // starts from, so it is still eligible.
         check(leaf in supplied.eligibleNow) { "${leaf.value} is below every ceiling, yet the pick drops it" }
         val funded = when (val supply = supplied.supply) {
             is Supply.Funded -> supply
@@ -105,7 +106,7 @@ public class WaitLine internal constructor(
         )
     }
 
-    /** The pick's inputs, on a [trial] of their own: the sets below every ceiling, and whether the root can fund [reservation]. */
+    /** The pick's inputs, on a [trial] of their own: the eligible set below every ceiling, and whether the root can fund [reservation]. */
     private class Supplied(trial: () -> LocalHeddle, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long) {
         val eligibleNow: Set<GroupId>
 
@@ -115,10 +116,11 @@ public class WaitLine internal constructor(
         init {
             // Neither read writes to the engine, so what they return holds for any trial over the same state.
             val engine = trial()
-            val (waitingNow, eligibleNow) = engine.belowCeilings(waiting, eligible)
+            val eligibleNow = engine.belowCeilings(eligible)
             this.eligibleNow = eligibleNow
+            // The raw waiting set: a capped group stays demanding at its parent (#3835).
             supply = when (val funded = engine.fundedBase(reservation)) {
-                is LocalHeddle.Supply.Funded -> Supply.Funded(trial, funded.ledger, waitingNow, eligibleNow, reservation)
+                is LocalHeddle.Supply.Funded -> Supply.Funded(trial, funded.ledger, waiting, eligibleNow, reservation)
                 LocalHeddle.Supply.Short -> Supply.Short
                 LocalHeddle.Supply.Exhausted -> Supply.Exhausted
             }
@@ -135,7 +137,7 @@ public class WaitLine internal constructor(
         class Funded(
             private val trial: () -> LocalHeddle,
             val base: EntitlementLedger,
-            private val waitingNow: Set<GroupId>,
+            private val waiting: Set<GroupId>,
             private val eligibleNow: Set<GroupId>,
             private val reservation: Long,
         ) : Supply {
@@ -149,7 +151,7 @@ public class WaitLine internal constructor(
              */
             val picked: Picked by lazy {
                 val engine = trial()
-                val demands = engine.demands(base, waitingNow, eligibleNow, reservation)
+                val demands = engine.demands(base, waiting, eligibleNow, reservation)
                 Picked(engine.allocator, demands, engine.descend(base, demands, eligibleNow, reservation))
             }
         }

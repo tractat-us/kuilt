@@ -158,9 +158,10 @@ internal fun EntitlementLedger.ceilingOver(leaf: GroupId, open: Map<GroupId, Int
 
 /**
  * [leaves] without every leaf a pick could end at whose lineage meets a group at its ceiling
- * ([ceilingOver]). What a pick filters its waiting and eligible sets through before it builds its
- * demand views: a capped subtree is wanted by nobody, so it counts as idle at its parent and wakes
- * clamped.
+ * ([ceilingOver]). What a pick filters its eligible set through before it builds its demand views,
+ * and never its waiting set: a capped subtree can be picked for nothing, but it still wants its
+ * slots, so it stays demanding at its parent (#3835). A [LocalHeddleView]'s `entitlement` and
+ * `shareLine` filter their waiting set through it too, so they owe a capped subtree nothing.
  *
  * A name no pick can end at ([canEndAt] from [root]) is kept, capped or not, so the pick and
  * `explain` report it as they would with no ceiling, as `NoLiveLineage`; the demand lift drops it

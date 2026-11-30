@@ -264,18 +264,20 @@ check(heddle.entitlement(builds, waiting = queued, totalSlots = 4L) == Rational.
 check((heddle.acquire(queued, queued, startedAt = 1L) as AcquireOutcome.Acquired).lease.leaf == builds)
 
 heddle.complete(deploy.id, actualCost = 1L, waiting = queued)
-// Deploys compete again, a third of a build ahead, as they were when they reached the ceiling.
-val back = heddle.explain(deploys, waiting = queued, eligible = queued)
-check(back is WaitExplanation.BehindAtLevel && back.leafSideVirtualService == Rational.of(4L, 3L) && back.front == Rational.of(5L, 4L))
-check(heddle.explain(builds, waiting = queued, eligible = queued) == WaitExplanation.WouldBePickedNext)
+// Deploys kept their place while they waited at the ceiling, so the agent the deploy freed is theirs.
+check(heddle.explain(deploys, waiting = queued, eligible = queued) == WaitExplanation.WouldBePickedNext)
+check(heddle.explain(builds, waiting = queued, eligible = queued) is WaitExplanation.BehindAtLevel)
 ```
 
 While one deploy runs, the next agent goes to builds, though deploys weigh three
 times as much. `explain` answers `AtCeiling` and names the lane and its limit.
-A capped lane is owed nothing while it waits, so builds are owed all four
-agents. When the deploy finishes, deploys compete again like a team back from a
-quiet spell: not owed the turns they sat out, and still a third of a build ahead,
-as they were when they reached the ceiling. So builds take the next agent.
+`entitlement` counts a capped lane out, so builds are owed all four agents.
+But deploys are not quiet: they still have work waiting, so they keep their
+place in line. When the deploy finishes, the agent it freed goes to the next
+deploy, and deploys run one at a time for as long as they have work. If the
+ceiling stops holding them back, because it is raised or the pool shrinks,
+deploys come back close to level with builds, with no backlog of turns to catch
+up on.
 
 A ceiling of `0` pauses a lane. On a group it counts every build beneath it, and
 in a group's template it caps each attached child on its own. When several are full on the
