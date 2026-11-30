@@ -379,7 +379,10 @@ check(heddle.complete(running.lease.id, actualCost = 3L, waiting = setOf(web)) =
 `apply` takes the whole new tree, works out what changed, and makes every change
 in one step, so no pick ever sees a tree halfway through. `generation` counts
 your reloads, and the engine uses it to name the parts a reload adds. Reusing a
-number is safe, because the engine moves it past any it already holds.
+number is safe, because the engine moves it past any it already holds. When a
+person makes the edit from a settings page, the checked form
+`apply(new, generation, startedFrom)` saves only if nobody else saved first;
+[Letting an admin reshape the tree](heddle-local-editor.md) walks that loop.
 
 A build that was running when its team's weight changed carries on. It keeps
 its lease, and `complete` charges it once, as usual. From your side, nothing
