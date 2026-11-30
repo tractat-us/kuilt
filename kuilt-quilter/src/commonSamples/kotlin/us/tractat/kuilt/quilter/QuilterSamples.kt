@@ -334,6 +334,40 @@ internal fun sampleQuilterSparseDeltaTargets() = runTest(
     assertEquals(repA.state.value.value, repB.state.value.value)
 }
 
+/**
+ * A type wrapping a [Quilter] takes a clock, defaults it to [MonotonicMillis.System], and passes it
+ * on. Production gets kuilt's own clock object; a test under virtual time injects
+ * `MonotonicMillis { testScheduler.currentTime }`.
+ */
+@Suppress("unused")
+internal fun sampleForwardDefaultClock() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    class Scoreboard(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+    ) {
+        val points = Quilter(
+            seam, GCounter.ZERO, GCounter.serializer(), scope,
+            config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
+        )
+    }
+
+    val loom = InMemoryLoom()
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    val alice = Scoreboard(loom.host(Pattern("scores")), backgroundScope, clock = virtualTime)
+    val bob = Scoreboard(loom.join(InMemoryTag("bob")), backgroundScope, clock = virtualTime)
+
+    kotlinx.coroutines.delay(1)
+    alice.points.mutate { it.inc(alice.points.replica, 2L) }
+    kotlinx.coroutines.delay(10)
+
+    assertEquals(2L, bob.points.state.value.value)
+}
+
 // ── Doc-alias samples (camelCase mirrors of backtick-named test fns) ──────────
 
 /**

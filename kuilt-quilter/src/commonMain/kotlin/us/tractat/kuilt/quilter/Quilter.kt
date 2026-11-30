@@ -166,20 +166,31 @@ public data class QuilterConfig(
 }
 
 /**
- * A provider of monotonic time in milliseconds. The default reads from
- * `kotlin.time.TimeSource.Monotonic`; tests pass a controlled counter.
+ * A provider of monotonic time in milliseconds. [Quilter]'s default is [System]; tests pass a
+ * controlled counter.
  */
 public fun interface MonotonicMillis {
     public fun now(): Long
-}
 
-/**
- * Production-default [MonotonicMillis] using the platform's monotonic clock.
- * Returns elapsed milliseconds from an arbitrary fixed origin.
- */
-private object SystemMonotonicMillis : MonotonicMillis {
-    private val origin = kotlin.time.TimeSource.Monotonic.markNow()
-    override fun now(): Long = origin.elapsedNow().inWholeMilliseconds
+    /**
+     * The clock [Quilter] uses when none is given: the platform's monotonic source
+     * (`kotlin.time.TimeSource.Monotonic`), as milliseconds elapsed from an arbitrary fixed origin.
+     *
+     * A type that wraps a [Quilter] and takes a clock of its own should default that clock to this
+     * object and pass it on, rather than build another from `TimeSource.Monotonic`. It is the very
+     * object [Quilter]'s own defaults name, so a check that recognises the default clock by
+     * identity sees through the wrapper too.
+     *
+     * It reads real time, so under a `kotlinx.coroutines.test.TestDispatcher` it disagrees with
+     * everything else in the test, which runs on virtual time. A test injects
+     * `MonotonicMillis { testScheduler.currentTime }` instead.
+     *
+     * @sample us.tractat.kuilt.quilter.sampleForwardDefaultClock
+     */
+    public object System : MonotonicMillis {
+        private val origin = kotlin.time.TimeSource.Monotonic.markNow()
+        override fun now(): Long = origin.elapsedNow().inWholeMilliseconds
+    }
 }
 
 /**
@@ -261,7 +272,8 @@ private object SystemMonotonicMillis : MonotonicMillis {
  *   so infinite-running collectors are cancelled cleanly at test end without raising
  *   [kotlinx.coroutines.test.UncompletedCoroutinesError].
  * @param config replication behaviour tuning (eviction TTL, anti-entropy interval).
- * @param clock monotonic time source; override in tests to inject a fake clock.
+ * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Override in tests to
+ *   inject a fake clock.
  *
  * **Test-dispatcher guard.** If the scope contains a `kotlinx.coroutines.test.TestDispatcher`,
  * a diagnostic is emitted because [runAntiEntropy] uses real-clock [kotlinx.coroutines.delay] —
@@ -277,7 +289,7 @@ public class Quilter<S : Quilted<S>>(
     private val messageSerializer: KSerializer<QuiltMessage<S>>,
     scope: CoroutineScope,
     private val config: QuilterConfig = QuilterConfig(),
-    private val clock: MonotonicMillis = SystemMonotonicMillis,
+    private val clock: MonotonicMillis = MonotonicMillis.System,
     /**
      * Binary format used to encode and decode [QuiltMessage] frames.
      * Defaults to plain [Cbor]. Override in tests or for CRDTs whose serializer
@@ -2062,7 +2074,7 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
  * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
  * @param config replication behaviour tuning.
- * @param clock monotonic time source; override in tests.
+ * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Override in tests.
  * @param binaryFormat binary codec for wire frames; defaults to [kotlinx.serialization.cbor.Cbor].
  * @param deltaTargets selects the delta-target set (peers GC'd against) from full membership;
  *   defaults to the identity (full membership). A sparse-mesh `GossipSeam` supplies the ~k
@@ -2081,7 +2093,7 @@ public fun <S : Quilted<S>> Quilter(
     scope: CoroutineScope,
     replica: ReplicaId = ReplicaId(seam.selfId.value),
     config: QuilterConfig = QuilterConfig(),
-    clock: MonotonicMillis = SystemMonotonicMillis,
+    clock: MonotonicMillis = MonotonicMillis.System,
     binaryFormat: BinaryFormat = Cbor,
     deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     random: Random = Random.Default,

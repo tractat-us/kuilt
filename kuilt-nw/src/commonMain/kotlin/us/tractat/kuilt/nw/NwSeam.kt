@@ -50,7 +50,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.NwSeam")
 
 /**
  * Monotonic milliseconds from an arbitrary fixed origin — the production default for [NwSeam]'s
- * `nowMillis`. Mirrors `:kuilt-quilter`'s `SystemMonotonicMillis`: time is a dependency, so the seam
+ * `nowMillis`. Mirrors `:kuilt-quilter`'s `MonotonicMillis.System`: time is a dependency, so the seam
  * takes a provider and a test passes a controlled counter rather than racing a wall clock.
  */
 private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.markNow().let { origin ->
