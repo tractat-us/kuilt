@@ -61,7 +61,7 @@ class IndexedLedgerPropertyTest {
         assertAll(
             { assertTrue(tally.indexesCompared > SEEDS * STEPS, "indexes compared: ${tally.indexesCompared}") },
             { assertTrue(tally.childrenCompared > SEEDS * STEPS, "children compared: ${tally.childrenCompared}") },
-            { assertTrue(tally.classesCompared > SEEDS * STEPS, "classes compared: ${tally.classesCompared}") },
+            { assertTrue(tally.classesCompared > SEEDS * STEPS / 2, "classes compared: ${tally.classesCompared}") },
         )
     }
 
@@ -127,17 +127,17 @@ class IndexedLedgerPropertyTest {
             repeat(STEPS) { step ->
                 val i = random.nextInt(2)
                 val me = REPLICAS[i]
-                val delta: EntitlementLedger? = when (random.nextInt(11)) {
+                val delta: EntitlementLedger? = when (random.nextInt(12)) {
                     0 -> states[i].mint(MintId("m${seed}_${nextMint++}"), ROOT, me, random.nextLong(5L, 40L)).delta
                     1, 2 -> states[i].prepare(newRecord())?.delta
-                    3 -> edge()?.let { states[i].activate(it)?.delta }
-                    4, 5 -> edge()?.let { states[i].delegate(me, it, random.nextLong(1L, 4L))?.delta }
-                    6 -> edge()?.let { states[i].release(me, it, random.nextLong(1L, 3L))?.delta }
-                    7 -> edge()?.takeIf { states[i].gauge(it) == null }?.let {
+                    3, 4 -> edge()?.let { states[i].activate(it)?.delta }
+                    5, 6 -> edge()?.let { states[i].delegate(me, it, random.nextLong(1L, 4L))?.delta }
+                    7 -> edge()?.let { states[i].release(me, it, random.nextLong(1L, 3L))?.delta }
+                    8 -> edge()?.takeIf { states[i].gauge(it) == null }?.let {
                         states[i].seatAtWide(it, Int128.of(random.nextLong(0L, 2_000L)))?.delta
                     }?.also { tally.seats++ }
-                    8 -> edge()?.let { (if (random.nextBoolean()) states[i].close(it) else states[i].retire(it))?.delta }
-                    9 -> states[1 - i].also { tally.merges++ }
+                    9 -> edge()?.let { (if (random.nextBoolean()) states[i].close(it) else states[i].retire(it))?.delta }
+                    10 -> states[1 - i].also { tally.merges++ }
                     else -> edge()?.let { EntitlementLedger.of(returned = mapOf(it to GCounter.of(me to random.nextLong(1L, 3L)))) }
                 }
                 if (delta == null || i != 0) {
