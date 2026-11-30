@@ -2211,7 +2211,14 @@ a request length of a group's own.
 
 Ruled by @keddie, 2026-11-25 (#3199): the constant factors first, then this
 design pass, which must say how the index keeps the mean the seat, the clamp and
-the pick all read. Nothing here is built.
+the pick all read.
+
+**What is built, and what is not yet.** The tree, `CandidateTree`, landed
+in #3824. The per-parent index over it, `ParentIndex`, and the carrier that keeps
+it in step with a ledger, `IndexedLedger`, landed in #3199's second slice, each
+checked against the scan it replaces. Nothing reads them yet: the allocator still
+scans. The wake offsets and the observed demand updating the index, and
+`LocalHeddle` reading it, are the third slice.
 
 **In plain terms.** Each time a slot frees, the scheduler looks at every child
 of a busy group to choose who goes next. It adds up where they all stand, takes
@@ -2290,7 +2297,8 @@ the parent's active children:
   subtree: the number of candidates (seated and demanding), the sum of their
   effective positions as an `Int128`, the number of children the clock counts
   (last seen asking, and seated), and the load, every child's `|position|`, as
-  an exact wide sum.
+  a sum that saturates past `2¹²⁷ − 1`. Below that it is exact, which covers
+  every load the position limit, `2¹²⁵`, compares.
 - For the parent: each class's counts in those sets, the children whose service
   changed since the parent's clock last ran, and the lifted waiting set the index
   last observed.
@@ -2366,7 +2374,10 @@ is a stale one. Two rules turn a stale index into a slow pick, never a wrong one
   cannot be told of a change that did not happen, or miss one that did, provided
   a delta names every edge it writes. A property test pins that proviso: for
   random deltas, every edge whose summary, record, gauge, base issuance or
-  lifecycle differs once the delta is pieced in is one the delta names.
+  lifecycle differs once the delta is pieced in is one the delta names. The
+  names are `namedEdges`, not `allEdges`: a seat's patch is a gauge and nothing
+  else, and `allEdges` leaves gauges out, so an advance over it would miss every
+  seat. The test's positive control is that very miss.
 - The wake offsets and the observed demand already change through one writer
   each, `writeWakeOffset` and the step's observation loop, and those writers
   update the index too.
@@ -2386,8 +2397,8 @@ module: a weight-balanced or AVL tree with path copying.
 
 **What it costs.**
 
-- **Memory:** one node per active child, an estimated 150 bytes on the JVM, about
-  0.75 MB for a lane of 5,000. Each changed child copies `log₂ n` nodes, about
+- **Memory:** one node per active child, about 230 bytes retained on the JVM
+  with its entry (measured in #3824's review), about 1.15 MB for a lane of 5,000. Each changed child copies `log₂ n` nodes, about
   2 KB at 5,000, garbage once the call returns.
 - **Snapshot and restore:** nothing changes. The index is derived: it is not in
   `AllocatorMemory`, not in snapshot format 1, not on the wire. A restored engine
@@ -2451,12 +2462,16 @@ what makes that safe, and the twin test is what checks it.
   come in one class and in several. Seeded draws walk sorted collections only.
   It runs on JVM, `macosArm64` and wasmJs, since the coverage is the union.
 - **A rebuild check.** After every call the test builds each touched parent's
-  index from nothing and compares every node's sums with the kept ones, so a drift
-  the picks happen not to show still reds.
+  index from nothing and compares the two, so a drift the picks happen not to
+  show still reds. Not node by node: a rebuilt tree has a different shape. Each
+  kept tree passes `checkInvariants`, which walks every node for key order,
+  balance and its stored height and sums, and then each class's root sums and
+  heads must equal the rebuilt ones.
 - **Positive controls,** committed, each of which reds the twin: an advance that
   skips one edge its delta names; `writeWakeOffset` not updating the index; a
   class head taken without its eligibility check; deadlines compared across
-  classes by position alone. The fallback count is asserted zero on the driven
+  classes by position alone; class sums added with a bare `Int128` `+` rather
+  than through `PositionSums.plus`, which saturates. The fallback count is asserted zero on the driven
   histories, so a path that stops advancing the index reds rather than only
   slowing down.
 

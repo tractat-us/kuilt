@@ -771,15 +771,7 @@ public class FairShareAllocator(
         demand: (AttachmentId) -> Demand,
     ): List<PolicyEdge> {
         return s.activeChildren(parent).mapNotNull { summary ->
-            val record = s.record(summary.attachment) ?: return@mapNotNull null
-            PolicyEdge(
-                record = record,
-                summary = summary,
-                demand = demand(summary.attachment),
-                gauge = s.gauge(summary.attachment),
-                baseIssued = s.baseIssuance(summary.attachment),
-                offsetTicks = wakeOffsets[summary.attachment] ?: Int128.ZERO,
-            )
+            policyEdgeOf(s, summary, demand(summary.attachment), wakeOffsets[summary.attachment] ?: Int128.ZERO)
         }
     }
 
@@ -1077,7 +1069,7 @@ public class FairShareAllocator(
      * Either way the front is wide and exact (#3353): a child past its ceiling moves it exactly as
      * far as it should, and the pick that follows orders it exactly.
      */
-    private fun joinFront(edges: List<PolicyEdge>, joiners: Set<AttachmentId>): VirtualTime {
+    internal fun joinFront(edges: List<PolicyEdge>, joiners: Set<AttachmentId>): VirtualTime {
         val competing = edges.filter { it.record.id !in joiners && HeddlePolicy.isDemanding(it) }
         if (competing.isNotEmpty()) {
             return checkNotNull(HeddlePolicy.frontTime(competing)) { "a non-empty demanding set has a front" }
@@ -1689,4 +1681,22 @@ internal fun effectiveVirtualServiceOf(edge: PolicyEdge): Rational = readVirtual
 
 /** [effectiveVirtualServiceOf] as a [VirtualTime], exact and never held. */
 internal fun effectiveVirtualTimeOf(edge: PolicyEdge): VirtualTime = VirtualTime.of(HeddlePolicy.effectiveTicksWide(edge), edge.record.weight)
+
+/**
+ * The policy's view of one active child, [summary]'s edge in [s], with [demand] and [offsetTicks]:
+ * the one place a [PolicyEdge] is built from a ledger, shared by the allocator's scan and the
+ * [IndexedLedger] that keeps an index of the same children. `null` when the edge's record has
+ * diverged, which the policy refuses rather than schedules against.
+ */
+internal fun policyEdgeOf(s: EntitlementLedger, summary: EdgeSummary, demand: Demand, offsetTicks: Int128): PolicyEdge? {
+    val record = s.record(summary.attachment) ?: return null
+    return PolicyEdge(
+        record = record,
+        summary = summary,
+        demand = demand,
+        gauge = s.gauge(summary.attachment),
+        baseIssued = s.baseIssuance(summary.attachment),
+        offsetTicks = offsetTicks,
+    )
+}
 

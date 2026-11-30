@@ -93,11 +93,12 @@ class CandidateTreePropertyTest {
             assertEquals(beforeEntries, before.entries(), "$context: an older version changed")
             if (tree.sums.positions == PositionSums.Beyond) beyond++
         }
-        assertEquals(model, CandidateTree.of(model.asReversed()).entries(), "seed $seed: of() disagrees")
+        assertMatches(model, CandidateTree.of(model.asReversed()), "seed $seed: of()")
         return beyond
     }
 
     private fun assertMatches(model: List<CandidateEntry>, tree: CandidateTree, context: String) {
+        assertEquals(emptyList(), tree.checkInvariants(), "$context: invariants")
         val candidates = model.filter { it.candidate }
         assertEquals(model, tree.entries(), "$context: entries")
         assertEquals(referenceSums(model), tree.sums, "$context: sums")

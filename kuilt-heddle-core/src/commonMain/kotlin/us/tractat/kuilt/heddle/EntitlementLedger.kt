@@ -2555,6 +2555,15 @@ public class EntitlementLedger private constructor(
         records.keys + lifecycle.keys + allEdgeCounters().flatMapTo(HashSet()) { it.keys }
 
     /**
+     * Every edge this ledger, read as a delta, writes: [allEdges] and the edges it carries a [Gauge]
+     * for. Piecing it into any ledger leaves every other edge's record, lifecycle, [EdgeSummary],
+     * gauge and base issuance as they were, which is what lets a cache keyed on those revisit only
+     * these (heddle-design §7.3, *Kept in step by identity*). [allEdges] alone misses a seat, whose
+     * patch is a gauge and nothing else.
+     */
+    internal fun namedEdges(): Set<AttachmentId> = allEdges() + gauges.keys
+
+    /**
      * The **live inbound** edges of [child] — every non-divergent edge whose record targets [child]
      * and whose lifecycle is [Lifecycle.ACTIVE] or [Lifecycle.CLOSING] (a still-draining closing edge
      * counts; it can carry entitlement). Sorted by id so every peer folds the same order.

@@ -121,7 +121,7 @@ private val INT128_MIN: Int128 = Int128.fromTwosComplement(Long.MIN_VALUE, 0L)
  * stays within `1.44 · log₂(n + 2)`. Its shape depends on the history of updates; its contents,
  * sums and answers do not.
  *
- * Not yet read by the allocator: the identity-checked read that wires it in is #3199's next slice.
+ * Held by a [ParentIndex], one per weight class. The allocator reads neither yet.
  */
 internal class CandidateTree private constructor(private val root: Node?) {
 
@@ -192,6 +192,14 @@ internal class CandidateTree private constructor(private val root: Node?) {
     /** Every child, in key order. */
     fun entries(): List<CandidateEntry> = buildList(size) { walk(root, this) }
 
+    /**
+     * Walks every node and lists what is wrong: keys out of strict order, a node whose children differ
+     * in height by more than 1, a stored height or stored sums that a recomputation from the children
+     * disagrees with. Empty for a sound tree. A check for tests: a rebuilt tree has a different shape,
+     * so two trees are compared by this plus their root's sums, never node by node.
+     */
+    fun checkInvariants(): List<String> = buildList { checkNode(root, null, null, this) }
+
     private class Node(val entry: CandidateEntry, val left: Node?, val right: Node?) {
         val height: Int = 1 + maxOf(heightOf(left), heightOf(right))
         val sums: SubtreeSums = sumsOf(left) + SubtreeSums.of(entry) + sumsOf(right)
@@ -221,6 +229,21 @@ internal class CandidateTree private constructor(private val root: Node?) {
         private fun heightOf(node: Node?): Int = node?.height ?: 0
 
         private fun sumsOf(node: Node?): SubtreeSums = node?.sums ?: SubtreeSums.EMPTY
+
+        private fun checkNode(node: Node?, above: CandidateKey?, below: CandidateKey?, wrong: MutableList<String>) {
+            if (node == null) return
+            val key = node.entry.key
+            if (above != null && above >= key) wrong += "$key is not after $above"
+            if (below != null && key >= below) wrong += "$key is not before $below"
+            checkNode(node.left, above, key, wrong)
+            checkNode(node.right, key, below, wrong)
+            val lh = heightOf(node.left)
+            val rh = heightOf(node.right)
+            if (lh - rh !in -1..1) wrong += "at $key the children's heights are $lh and $rh"
+            if (node.height != 1 + maxOf(lh, rh)) wrong += "at $key the stored height is ${node.height}"
+            val sums = sumsOf(node.left) + SubtreeSums.of(node.entry) + sumsOf(node.right)
+            if (node.sums != sums) wrong += "at $key the stored sums are ${node.sums}, not $sums"
+        }
 
         private fun walk(node: Node?, into: MutableList<CandidateEntry>) {
             if (node == null) return
