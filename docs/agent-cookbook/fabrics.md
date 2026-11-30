@@ -296,7 +296,9 @@ proof made out to itself. The issuer is the app's to name, from the pass it was 
 cannot fish for another host's pass. Pass the URL the loom dials: a proof for another origin or path
 is refused, which fails closed. Pass its path already percent-encoded, `/board/caf%C3%A9` and never
 `/board/café`: the proof names the path as written and the server checks the path as sent, so
-`dialContext` refuses a path an engine would re-encode or normalise. The server's half is the next section.
+`dialContext` refuses a path an engine would re-encode or normalise. It refuses a URL with a fragment
+too, even an empty `#`: the proof rides in a query appended after the URL, so it would land in the
+fragment, which a client never sends. The server's half is the next section.
 
 ## Checking a device's key at the server
 
