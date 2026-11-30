@@ -19,6 +19,7 @@ import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.otel.MetricKey
 import us.tractat.kuilt.otel.MetricKind
 import us.tractat.kuilt.otel.WarpMetricExporter
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -107,6 +108,7 @@ class WarpMetricsTest {
             strategy = ClaimStrategy.Ring,
             registry = echoRegistry(),
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
 
@@ -220,6 +222,7 @@ class WarpMetricsTest {
                 quilterConfig = testQuilterConfig, clock = schedulerClock(testScheduler),
                 strategy = ClaimStrategy.Ring, registry = OpRegistry(), lazyFetch = lf, target = Target.Jvm,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
             val compilerNode = tieringNode(seamC.selfId, seamC, lfC)
             val weakNode = tieringNode(seamW.selfId, seamW, lfW)

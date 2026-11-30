@@ -146,6 +146,7 @@ class EligibilityLedgerOrthogonalityTest {
             quilterConfig = warpQuilterConfig, clock = clock, strategy = ClaimStrategy.Ring,
             registry = recordingRegistry(recorder), admissionControl = HeddleAdmissionControl(heddle),
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
         if (affinity != Affinity.Anywhere) {
             node.advertiseCapabilities(gpuUsEast)

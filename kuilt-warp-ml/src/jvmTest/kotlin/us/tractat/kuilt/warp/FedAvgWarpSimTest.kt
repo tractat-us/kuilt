@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.raftSimTest
@@ -149,6 +150,7 @@ class FedAvgWarpSimTest {
                     registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                     raftNode = checkNotNull(sim.nodes[nodeId]),
                     epoch = 0L,
+                    quilterClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
             try {
@@ -228,6 +230,7 @@ class FedAvgWarpSimTest {
                     registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                     raftNode = checkNotNull(sim.nodes[nodeId]),
                     epoch = 0L,
+                    quilterClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
             try {

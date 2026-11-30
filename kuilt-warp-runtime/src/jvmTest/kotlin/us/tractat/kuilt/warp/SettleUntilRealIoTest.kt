@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -67,12 +68,14 @@ class SettleUntilRealIoTest {
                 scope = backgroundScope, quilterConfig = REAL_IO_CONFIG,
                 clock = realIoClock(testScheduler), registry = reg(),
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = REAL_IO_CONFIG,
                 clock = realIoClock(testScheduler), registry = reg(),
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val taskId = TaskId("square-5")

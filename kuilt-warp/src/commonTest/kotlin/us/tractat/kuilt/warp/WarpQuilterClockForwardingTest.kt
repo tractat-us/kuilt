@@ -28,6 +28,7 @@ import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -41,6 +42,9 @@ private val CLOCK_QUILTER_CONFIG = QuilterConfig(
 )
 
 private const val ROUNDS = 5
+
+/** Seeds the calibration [Quilter]'s peer draw, so it runs the same way every time. */
+private const val CALIBRATION_SEED = 3623L
 
 /** The four replicators every [WarpNode] builds: queue, results, intent, coordinated queue. */
 private const val NODE_REPLICATORS = 4
@@ -86,6 +90,7 @@ private suspend fun TestScope.loneQuilterReads(): Int {
         scope = backgroundScope,
         config = CLOCK_QUILTER_CONFIG,
         clock = clock,
+        random = Random(CALIBRATION_SEED),
     )
     val reads = readsOverRounds(clock)
     assertTrue(
