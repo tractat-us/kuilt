@@ -31,6 +31,14 @@ They need one agreed sequence of moves.
 [Consensus](raft.md) keeps that sequence. Use it where the group must agree
 before anyone acts.
 
+## Know who came back
+
+Halfway through the game, a phone drops off the Wi-Fi. When it returns, it
+should get its own seat back, with nothing to tap.
+
+[Recognising Devices](identity.md) gives each device a key that never leaves
+it. A device that proves it still holds the key gets its seat back.
+
 ## Find out what happened
 
 When an app goes wrong on a phone with no signal, you still need the story.

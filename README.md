@@ -134,6 +134,7 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 | `kuilt-deal` | all | Cryptographically fair card dealing (`DealSession`, `SraScheme`) + dealer-less fair-random seed agreement (`FairRandom`). |
 | `kuilt-game` | all | Turn-based game facade over `kuilt-raft`: `TurnSequencer` + `IndexedAction` + `SpeculativeSequencer` (optimistic apply + rollback). |
 | `kuilt-raft` | all | Raft consensus — leader election, log replication, snapshots, dynamic membership, linearizable reads, leadership transfer. |
+| `kuilt-identity` | all | Recognise a device when it comes back: one key per device that never leaves it (`DeviceKeyStore`), its public `did:key` name (`DidKey`), signed passes back into a room (`Grant`, `GrantTrust`, `RevocationList`), and a one-time proof of the key for a server (`DeviceProof`, `ProofNonces`, `DeviceProofGate`). See the [Recognising Devices guide](https://tractat-us.github.io/kuilt/guide/identity.html). |
 | `kuilt-session` | all | Membership-aware `Room` (`SeamRoom`): handshake, roster, key-bound return, partition detection. |
 
 **Fabrics**
