@@ -677,14 +677,18 @@ jobs:
         run: |
           set -euo pipefail
           DIR=kuilt-identity/build/outputs/androidTest-results/connected/debug
-          FILES=$(find "$DIR" -name 'TEST-*.xml' 2>/dev/null || true)
-          if [ -z "$FILES" ]; then
+          # AGP names the file after the device, spaces included (`TEST-emulator-5554 - 14-…xml`),
+          # so the files are read through find, never word-split out of a variable.
+          XML=$(find "$DIR" -name 'TEST-*.xml' -exec cat {} + 2>/dev/null || true)
+          if [ -z "$XML" ]; then
             echo "::error::$DIR has no result file — the device run did not happen."
             exit 1
           fi
-          ROWS=$(cat $FILES | grep -o '<testcase ' | wc -l | tr -d ' ')
-          SKIPPED=$(cat $FILES | grep -o '<skipped' | wc -l | tr -d ' ')
-          FAILED=$(cat $FILES | grep -o '<failure' | wc -l | tr -d ' ')
+          # grep exits 1 on no match, which pipefail would turn into a failed step on a clean run.
+          count() { { grep -o "$1" <<<"$XML" || true; } | wc -l | tr -d ' '; }
+          ROWS=$(count '<testcase ')
+          SKIPPED=$(count '<skipped')
+          FAILED=$(count '<failure')
           echo "Android Keystore device run: rows=$ROWS skipped=$SKIPPED failed=$FAILED" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ] || [ "$FAILED" -ne 0 ]; then
             echo "::error::The device suite reported $ROWS rows, $SKIPPED skipped and $FAILED failed: it did not run whole against the Keystore."
