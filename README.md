@@ -129,6 +129,7 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 |--------|---------|-------------------|
 | `kuilt-crdt` | all | Delta-state CRDT zoo (`GCounter`, `ORSet`, `LWWMap`, `Rga`, `JsonCrdt`, `EphemeralMap`, …). Plain value types — no network needed. Live replication over a `Seam` is `kuilt-quilter`'s `Quilter`. |
 | `kuilt-store` | all | Put some bytes somewhere they will still be after a restart (`DurableStore`, `StoreKey`): a write returns only once the bytes are committed. `InMemoryDurableStore` everywhere (not crash-safe — tests); `FileChannelDurableStore` on JVM/Android, `NSFileManagerDurableStore` on iOS/macOS, `IndexedDbDurableStore` on wasmJs. |
+| `kuilt-seal` | all | Lock some bytes so only one recipient can open them (`SealedBox.seal`/`open` to a `SealPublicKey`): the sender needs no secret and cannot read the box afterwards. P-256 ECDH + HKDF-SHA-256 + AES-256-GCM over each platform's own crypto. |
 | `kuilt-bolt` | all | Write-only history archive kept beside a live replica (`Bolt`, `BoltDecorator`): a server can keep a year of edits while the phone that fed it keeps an hour. `InMemoryBolt` everywhere; memory-mapped files on JVM/Android (`MappedBolt`) and Apple (`PosixMappedBolt`). |
 | `kuilt-gossip` | all | Partial-mesh overlay (`GossipSeam`): each peer gossips with ~k neighbours so broadcast and GC scale O(k), not O(N), for large sessions. |
 | `kuilt-deal` | all | Cryptographically fair card dealing (`DealSession`, `SraScheme`) + dealer-less fair-random seed agreement (`FairRandom`). |

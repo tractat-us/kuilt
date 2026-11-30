@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
@@ -476,4 +477,32 @@ public suspend fun whoCameBackSample(room: Room) {
             else -> Unit
         }
     }
+}
+
+/**
+ * A room's whole surface in one place: host it, watch the roster and the membership events, read
+ * what members send, send to everyone, and leave. Quoted by `Writerside/topics/fabrics.md`.
+ */
+public suspend fun roomTourSample(
+    loom: Loom,
+    scope: CoroutineScope,
+    deviceKeyStore: DeviceKeyStore,
+    render: (Set<Member>) -> Unit,
+    handle: (MembershipEvent) -> Unit,
+    consume: (PeerId, ByteArray) -> Unit,
+) {
+    // The store holds this device's key. Every room the factory makes shares it.
+    val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore)
+    val room: Room = factory.host(
+        Pattern(sessionName = "alice", maxPeers = 4),
+        // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
+        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    )
+
+    scope.launch { room.roster.collect { members -> render(members) } }
+    scope.launch { room.events.collect { event -> handle(event) } }
+    scope.launch { room.incoming.collect { frame -> consume(frame.sender, frame.payload) } }
+
+    room.broadcast("hello room".encodeToByteArray())
+    room.leave()
 }
