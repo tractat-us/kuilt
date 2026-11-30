@@ -64,9 +64,11 @@ kotlin {
             // `SeamRoomFactory`'s public constructor — so a consumer writing an `AdmissionPolicy` or
             // building a factory needs them on its compile classpath (#3208).
             api(project(":kuilt-identity"))
+            // `api`: `RoomReplicator` returns a `Quilter` and takes its `QuilterConfig` and its
+            // `MonotonicMillis` clock (#3623), so a consumer calling it must name those types.
+            api(project(":kuilt-quilter"))
             implementation(project(":kuilt-liveness"))
             implementation(project(":kuilt-crdt"))
-            implementation(project(":kuilt-quilter"))
             implementation(libs.kotlin.logging)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlinx.coroutines.core)

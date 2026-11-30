@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
 
 package us.tractat.kuilt.session
 
@@ -6,9 +6,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.KSerializer
 import us.tractat.kuilt.crdt.Quilted
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 
 /**
  * Creates a [Quilter] over [Room.channel]`(id)` in one call.
@@ -23,10 +25,12 @@ import us.tractat.kuilt.quilter.QuilterConfig
  *     messageSerializer = QuiltMessage.serializer(stateSerializer),
  *     scope = scope,
  *     config = config,
+ *     clock = clock,
+ *     random = random,
  * )
  *
  * // After:
- * RoomReplicator(room, channelId, initial, stateSerializer, scope)
+ * RoomReplicator(room, channelId, initial, stateSerializer, scope, config, clock, random)
  * ```
  *
  * The admit-gating guarantee of [Room.channel] is preserved unchanged — the
@@ -42,6 +46,13 @@ import us.tractat.kuilt.quilter.QuilterConfig
  * @param scope the [CoroutineScope] for background replication coroutines. In tests pass
  *   `backgroundScope` from [kotlinx.coroutines.test.TestScope].
  * @param config optional tuning; defaults to [QuilterConfig] production defaults.
+ * @param clock the monotonic time the [Quilter] times peer eviction, the dominated-digest
+ *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
+ *   [MonotonicMillis.System]; a test on virtual time passes
+ *   `MonotonicMillis { testScheduler.currentTime }`, or those decisions are made on wall time while
+ *   everything else runs on the virtual clock.
+ * @param random the RNG the [Quilter] draws its anti-entropy peer from. Production leaves the
+ *   default, [Random.Default]; a test passes a seeded instance so the draw repeats.
  *
  * @return a fully wired [Quilter]`<S>` whose [Quilter.replica] is derived
  *   from [Room.selfId].
@@ -53,6 +64,8 @@ public fun <S : Quilted<S>> RoomReplicator(
     stateSerializer: KSerializer<S>,
     scope: CoroutineScope,
     config: QuilterConfig = QuilterConfig(),
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): Quilter<S> = Quilter(
     replica = ReplicaId(room.selfId.value),
     seam = room.channel(id),
@@ -60,4 +73,6 @@ public fun <S : Quilted<S>> RoomReplicator(
     messageSerializer = QuiltMessage.serializer(stateSerializer),
     scope = scope,
     config = config,
+    clock = clock,
+    random = random,
 )
