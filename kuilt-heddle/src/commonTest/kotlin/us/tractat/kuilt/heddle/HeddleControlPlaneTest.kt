@@ -17,6 +17,7 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.LogEntry
@@ -386,7 +387,7 @@ class HeddleControlPlaneTest {
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
 
         val governed = backgroundScope.heddleGoverned(
-            seam = seam, self = self, raft = counting, root = root, clock = clock, config = config(seed = 7),
+            seam = seam, self = self, raft = counting, root = root, clock = clock, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 7),
             incarnation = "boot-msg", epoch = 0L,
         )
 
@@ -436,7 +437,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 9),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 9),
             incarnation = "boot-revoke", epoch = 0L,
         )
         assertEquals(RevocationOutcome.NotShipped, governed.revocation.revoke(self, root))
@@ -537,7 +538,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 11),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 11),
             incarnation = "boot-retire", epoch = 0L,
         )
         assertIs<ControlOutcome.Applied>(governed.enroll(self))
@@ -803,7 +804,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 13),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 13),
             incarnation = "boot-reconcile-fence", epoch = 0L,
         )
         val outcome = governed.reconcile(GroupId("anything"))
@@ -835,7 +836,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 17),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 17),
             incarnation = "boot-neutral-stale", epoch = 0L,
         )
 
@@ -879,7 +880,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 19),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 19),
             incarnation = "boot-neutral-origin", epoch = 0L,
         )
         assertIs<ControlOutcome.Applied>(governed.enroll(self))

@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
@@ -47,6 +48,7 @@ class HeddleWriteGateOrderTest {
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = raft, root = root,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = HeddleConfig(
                 policy = PolicyConfig(quantum = 10L),
                 maxHoldingsPerPeer = 100_000L,

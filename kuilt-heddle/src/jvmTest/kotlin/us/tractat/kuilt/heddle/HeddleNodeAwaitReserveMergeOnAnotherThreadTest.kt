@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -83,8 +84,9 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val fundB = checkNotNull(minted.piece(fundA).delegate(idB, e2, FEEDS.toLong())) { "rig: B's delegation refused" }
             val funded = minted.piece(fundA).piece(fundB)
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
-            val a = HeddleNode(scope, seamA, idA, funded, clock, config(seed = 1), epoch = 1L)
-            val b = HeddleNode(scope, seamB, idB, funded, clock, config(seed = 2), epoch = 0L)
+            val replicationClock = MonotonicMillis { 0L }
+            val a = HeddleNode(scope, seamA, idA, funded, clock, replicationClock, config(seed = 1), epoch = 1L)
+            val b = HeddleNode(scope, seamB, idB, funded, clock, replicationClock, config(seed = 2), epoch = 0L)
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
             // On every merge's stack, under A's replicator lock: hold the merge open, then note whether

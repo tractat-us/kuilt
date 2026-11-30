@@ -16,6 +16,7 @@ import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.assertAll
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -75,7 +76,7 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
             demandTtl = 30.seconds,
             random = Random(seed),
         )
-        val node = HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, config, epoch = 1L)
+        val node = HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, MonotonicMillis { 0L }, config, epoch = 1L)
         node.advertise(edge, Demand(targetOutstanding = FUNDED, maximumUsefulGrant = FUNDED))
         node.schedule(root)
         check(node.ledger.value.holdings(leaf, self) == FUNDED) { "the rig: the leaf was not funded" }

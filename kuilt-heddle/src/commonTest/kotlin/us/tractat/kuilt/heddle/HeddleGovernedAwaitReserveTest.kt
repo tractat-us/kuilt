@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
@@ -274,6 +275,7 @@ class HeddleGovernedAwaitReserveTest {
         val node = backgroundScope.heddleGoverned(
             seam = seam, self = ReplicaId(seam.selfId.value), raft = raft, root = ROOT,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = CONFIG, incarnation = "governed-await", epoch = 0L,
         )
         return Peer(node, raft)

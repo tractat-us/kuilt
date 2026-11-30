@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -73,6 +74,7 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
                 self,
                 funded,
                 { Instant.fromEpochMilliseconds(0L) },
+                MonotonicMillis { 0L },
                 config(),
                 epoch = 1L,
             )

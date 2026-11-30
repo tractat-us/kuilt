@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -58,7 +59,7 @@ class HeddleNodeRefusesAFoldTest {
         val seam = loom.host(Pattern("heddle-fold"))
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val self = ReplicaId(seam.selfId.value)
-        val node = backgroundScope.heddleStatic(seam, self, root, mint = mapOf(self to 100L), clock = clock, config = config(), epoch = 0L)
+        val node = backgroundScope.heddleStatic(seam, self, root, mint = mapOf(self to 100L), clock = clock, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(), epoch = 0L)
 
         // The peer that sends the fold: a bare seam speaking the ledger channel's frames by hand.
         val peer = loom.join(InMemoryTag("rogue"))
@@ -111,6 +112,7 @@ class HeddleNodeRefusesAFoldTest {
                 self = ReplicaId(seam.selfId.value),
                 initialLedger = folded,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 config = config(),
                 epoch = 0L,
             )
