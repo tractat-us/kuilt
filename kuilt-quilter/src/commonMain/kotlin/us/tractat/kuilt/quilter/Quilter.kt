@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.checkNoRealTimeUnderTestDispatcher
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.Dot
@@ -77,7 +78,9 @@ internal const val RECENT_ROOTS: Int = 16
  * @param strictTestGuard When `true`, throw [IllegalStateException] at construction
  *   time if the owning [kotlinx.coroutines.CoroutineScope] contains a
  *   `kotlinx.coroutines.test.TestDispatcher`. When `false` (the default), emit a
- *   warning to stdout instead. Set to `true` in tests that want to assert the guard
+ *   warning to stdout instead. The same holds for the real-time check, which fires under a
+ *   `TestDispatcher` when the clock or the random is still [Quilter]'s real-time default, whatever
+ *   [expectVirtualTime] says. Set to `true` in tests that want to assert the guard
  *   fires. Leave `false` in production — the guard is informational there.
  */
 public data class QuilterConfig(
@@ -91,6 +94,9 @@ public data class QuilterConfig(
      * Suppresses the TestDispatcher warning for tests that intentionally run a real
      * [Quilter] under `UnconfinedTestDispatcher`. Has no effect in production.
      * Default `false`: warn as usual. See [strictTestGuard].
+     *
+     * It does not silence the real-time check: a [Quilter] that expects virtual time but still
+     * reads [MonotonicMillis.System] or [kotlin.random.Random.Default] is warned about regardless.
      */
     val expectVirtualTime: Boolean = false,
     /**
@@ -194,6 +200,28 @@ public fun interface MonotonicMillis {
 }
 
 /**
+ * The real-time sources a [Quilter] built with [clock] and [random] still reads, one sentence each,
+ * naming what a test injects instead. Both are recognised by identity with [Quilter]'s own
+ * defaults, so a wrapper that forwards those defaults is seen through, and one that builds its own
+ * copy is not (#3623).
+ */
+internal fun realTimeSources(clock: MonotonicMillis, random: Random): List<String> = buildList {
+    if (clock === MonotonicMillis.System) {
+        add(
+            "clock is MonotonicMillis.System, which reads real time, so peer eviction and the " +
+                "stale-digest skip follow the machine's speed: inject " +
+                "`clock = MonotonicMillis { testScheduler.currentTime }`.",
+        )
+    }
+    if (random === Random.Default) {
+        add(
+            "random is Random.Default, so the anti-entropy peer draw differs on every run: " +
+                "inject a seeded `random = Random(seed)`.",
+        )
+    }
+}
+
+/**
  * Runs any [Quilted] CRDT live over a [Seam], providing eventually-consistent
  * multi-peer replication via a simple delta-propagation protocol.
  *
@@ -279,8 +307,12 @@ public fun interface MonotonicMillis {
  * a diagnostic is emitted because [runAntiEntropy] uses real-clock [kotlinx.coroutines.delay] —
  * under virtual time those delays never advance automatically, causing tests to deadlock silently.
  * Either use `UnconfinedTestDispatcher` (delays execute eagerly) or advance virtual time via
- * `testScheduler.advanceTimeBy(…)` if you must use `StandardTestDispatcher`. Set
- * [QuilterConfig.strictTestGuard] to `true` to throw rather than warn.
+ * `testScheduler.advanceTimeBy(…)` if you must use `StandardTestDispatcher`.
+ * [QuilterConfig.expectVirtualTime] silences that diagnostic. A second one it does not silence:
+ * under a `TestDispatcher`, a [clock] still at [MonotonicMillis.System] or a [random] still at
+ * [Random.Default] reads real time while the test runs on virtual time, so inject
+ * `MonotonicMillis { testScheduler.currentTime }` and a seeded [Random]. Set
+ * [QuilterConfig.strictTestGuard] to `true` to throw rather than warn, for either.
  */
 public class Quilter<S : Quilted<S>>(
     public val replica: ReplicaId,
@@ -685,6 +717,14 @@ public class Quilter<S : Quilted<S>>(
             substitute = "a Quilter under UnconfinedTestDispatcher or with manual testScheduler.advanceTimeBy(…)",
             strict = config.strictTestGuard,
             expectVirtualTime = config.expectVirtualTime,
+        )
+        // Not silenced by `expectVirtualTime`: asking for virtual time while reading real time is
+        // the contradiction this catches (#3623).
+        checkNoRealTimeUnderTestDispatcher(
+            scope = scope,
+            typeName = "Quilter",
+            realTimeSources = realTimeSources(clock, random),
+            strict = config.strictTestGuard,
         )
 
         val incomingJob = seam.incoming
@@ -2064,7 +2104,7 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * survives reconnects with a different peer identity).
  *
  * ```kotlin
- * val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), backgroundScope)
+ * val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), scope)
  * tally.mutate { it.increment(tally.replica, 3L) }
  * ```
  *

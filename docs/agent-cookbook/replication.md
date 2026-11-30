@@ -217,6 +217,9 @@ internal fun sampleQuilterSetup() = runTest(
         messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
         scope = backgroundScope,
         config = cfg,
+        // Under runTest, read the test's clock and a seeded random, never the real ones.
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
 
     // Apply a mutation — the delta is broadcast to all current peers automatically.
@@ -262,7 +265,7 @@ Use plain `mutate { … }` when the transform always writes.
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
 
 **Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
-**Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }`, since the default reads real time.
+**Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Treat a `random` parameter the same way, defaulting it to `Random.Default`. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`: the defaults read real time and draw differently on every run, and `Quilter` warns at construction when it finds either, even with `expectVirtualTime = true`.
 
 <!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleForwardDefaultClock -->
 ```kotlin
@@ -270,11 +273,13 @@ It promises the frame was **handed to the seam**, not delivered. A send that fai
         seam: us.tractat.kuilt.core.Seam,
         scope: kotlinx.coroutines.CoroutineScope,
         clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+        random: Random = Random.Default,                 // the same holds for the random
     ) {
         val points = Quilter(
             seam, GCounter.ZERO, GCounter.serializer(), scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = clock,
+            random = random,
         )
     }
 ```

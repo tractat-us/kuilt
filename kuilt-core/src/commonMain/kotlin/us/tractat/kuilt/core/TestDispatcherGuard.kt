@@ -33,14 +33,63 @@ public fun checkNotUnderTestDispatcher(
     expectVirtualTime: Boolean,
 ) {
     if (expectVirtualTime) return
-    val interceptor = scope.coroutineContext[ContinuationInterceptor]
-    val className = interceptor?.let { it::class.qualifiedName ?: it::class.simpleName ?: "" } ?: ""
-    if (!isTestDispatcherClass(className)) return
+    val className = testDispatcherName(scope) ?: return
     val msg = "$typeName constructed under a TestDispatcher ($className). " +
         "Real $typeName uses real-clock delay() — under virtual time, delays never advance " +
         "and your test will deadlock silently. Use $substitute for tests; " +
         "reserve real $typeName for integration tests that drive real time."
     if (strict) error(msg) else println("WARNING: $msg")
+}
+
+/**
+ * Emits a warning (or throws, when [strict] is `true`) if [scope] contains a
+ * `kotlinx.coroutines.test.TestDispatcher` while the calling type still reads a real-time source.
+ *
+ * [checkNotUnderTestDispatcher] asks whether a type should run under virtual time at all, and a
+ * test answers it with `expectVirtualTime = true`. This asks the next question: given that it does,
+ * is every time source it reads on the test's clock? A type told to expect virtual time that still
+ * reads real time is contradicting itself, so there is no opt-out here. The fix is to inject the
+ * virtual source, and each entry of [realTimeSources] names one.
+ *
+ * The dispatcher is detected the same way [checkNotUnderTestDispatcher] detects it. Whether a source
+ * is real is the caller's to decide, since only the caller knows its own defaults.
+ *
+ * @param scope The scope to inspect.
+ * @param typeName Short name of the calling type, used in the diagnostic message.
+ * @param realTimeSources One sentence per real-time source the type still reads, each naming the
+ *   source and what to inject instead. Empty means the type reads nothing but virtual time.
+ * @param strict When `true`, throw [IllegalStateException] instead of printing.
+ */
+public fun checkNoRealTimeUnderTestDispatcher(
+    scope: CoroutineScope,
+    typeName: String,
+    realTimeSources: List<String>,
+    strict: Boolean,
+) {
+    val msg = realTimeUnderTestDispatcherDiagnostic(scope, typeName, realTimeSources) ?: return
+    if (strict) error(msg) else println("WARNING: $msg")
+}
+
+/** The diagnostic [checkNoRealTimeUnderTestDispatcher] emits, or `null` when it emits none. */
+internal fun realTimeUnderTestDispatcherDiagnostic(
+    scope: CoroutineScope,
+    typeName: String,
+    realTimeSources: List<String>,
+): String? {
+    if (realTimeSources.isEmpty()) return null
+    val className = testDispatcherName(scope) ?: return null
+    return "$typeName constructed under a TestDispatcher ($className) still reads real time, so its " +
+        "timing changes from run to run while the rest of the test runs on virtual time, and " +
+        "`expectVirtualTime` does not excuse it. " +
+        realTimeSources.joinToString(" ") +
+        " If a wrapper built this $typeName, inject them through the wrapper."
+}
+
+/** The class name of [scope]'s dispatcher when it is a `TestDispatcher`, else `null`. */
+private fun testDispatcherName(scope: CoroutineScope): String? {
+    val interceptor = scope.coroutineContext[ContinuationInterceptor]
+    val className = interceptor?.let { it::class.qualifiedName ?: it::class.simpleName ?: "" } ?: ""
+    return className.takeIf(::isTestDispatcherClass)
 }
 
 private fun isTestDispatcherClass(className: String): Boolean =
