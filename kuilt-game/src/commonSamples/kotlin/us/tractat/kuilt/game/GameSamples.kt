@@ -87,6 +87,8 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             raftConfig = RaftConfig(expectVirtualTime = true),
             // clock is required (no wall-clock default); production callers pass the system clock.
             clock = { Clock.System.now() },
+            // Presence times eviction on a monotonic clock: virtual time in a test; production
+            // leaves the default, MonotonicMillis.System. Never pass a wall clock here.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
         )
     }
