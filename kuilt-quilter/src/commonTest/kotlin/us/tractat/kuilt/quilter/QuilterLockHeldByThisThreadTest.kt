@@ -9,6 +9,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -33,6 +34,8 @@ class QuilterLockHeldByThisThreadTest {
             messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
         testScheduler.runCurrent()
         // Resumed inline by each write, on the write's own stack: the values it saw, and the answer there.

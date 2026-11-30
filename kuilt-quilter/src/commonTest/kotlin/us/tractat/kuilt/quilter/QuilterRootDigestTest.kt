@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
@@ -65,6 +66,8 @@ class QuilterRootDigestTest {
             messageSerializer = msgSer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
+            clock = virtualClock(scope),
+            random = Random(1),
         )
 
     /**

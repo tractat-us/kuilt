@@ -6,6 +6,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -742,6 +743,8 @@ class QuilterConcurrencyTest {
             messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
         runCurrent()
         assertTrue(seam.parked > 0, "precondition: first contact with the peer should have parked a send")

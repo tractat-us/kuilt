@@ -67,6 +67,7 @@ class QuilterStateRootCacheTest {
                 config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
                 binaryFormat = format,
                 random = Random(7),
+                clock = MonotonicMillis { testScheduler.currentTime },
             )
             testScheduler.runCurrent()
 
@@ -94,6 +95,7 @@ class QuilterStateRootCacheTest {
                 config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
                 binaryFormat = format,
                 random = Random(7),
+                clock = MonotonicMillis { testScheduler.currentTime },
             )
             testScheduler.runCurrent()
             val rootBefore = quilter.stateRootForTest()

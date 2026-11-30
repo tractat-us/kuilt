@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.serializer
@@ -132,6 +133,8 @@ class QuilterCausalFloorTest {
             messageSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>())),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
 
         val ids = List(3) { i ->

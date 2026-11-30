@@ -65,6 +65,8 @@ private fun wire(
         messageSerializer = bcSerOversized,
         scope = scope,
         config = OVERSIZED_CFG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
     val coordinator = BoundedCounterTransferCoordinator(
         coordSeam = mux.channel(0x01),

@@ -20,6 +20,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -49,6 +50,8 @@ private fun counterQuilter(seam: Seam, scope: CoroutineScope) = Quilter(
     messageSerializer = mutateOrSkipSer(),
     scope = scope,
     config = MUTATE_OR_SKIP_CONFIG,
+    clock = virtualClock(scope),
+    random = Random(1),
 )
 
 class QuilterMutateOrSkipTest {

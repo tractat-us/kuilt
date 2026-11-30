@@ -53,7 +53,7 @@ private fun replicatorFor(
     seam: Seam,
     scope: CoroutineScope,
     config: QuilterConfig = BASE_CONFIG,
-    random: Random = Random.Default,
+    random: Random = Random(1),
 ) = Quilter(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
@@ -62,6 +62,7 @@ private fun replicatorFor(
     scope = scope,
     config = config,
     random = random,
+    clock = virtualClock(scope),
 )
 
 class QuilterResettableCounterTest {

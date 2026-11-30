@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -61,6 +62,8 @@ class QuilterFullStateRetryTest {
         messageSerializer = serializer,
         scope = scope,
         config = config,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
 
     /**

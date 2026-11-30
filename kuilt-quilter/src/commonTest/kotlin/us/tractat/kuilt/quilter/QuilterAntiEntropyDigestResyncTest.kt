@@ -58,6 +58,7 @@ class QuilterAntiEntropyDigestResyncTest {
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
             random = Random(7),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         testScheduler.runCurrent()
 
@@ -113,6 +114,7 @@ class QuilterAntiEntropyDigestResyncTest {
                 fullStateRetryLimit = 0,
             ),
             random = Random(7),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         testScheduler.runCurrent()
 

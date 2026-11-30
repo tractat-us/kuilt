@@ -21,6 +21,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -60,6 +61,7 @@ private fun rgaRep(
         scope = scope,
         config = config,
         clock = clock,
+        random = Random(1),
     )
 
 private fun Quilter<Rga<String>>.insertHead(value: String) {

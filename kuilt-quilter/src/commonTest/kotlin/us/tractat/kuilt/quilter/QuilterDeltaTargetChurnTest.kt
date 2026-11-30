@@ -90,6 +90,7 @@ class QuilterDeltaTargetChurnTest {
             config = baseConfig,
             deltaTargets = { _ -> targetPeers.value },
             random = Random(77),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -98,6 +99,8 @@ class QuilterDeltaTargetChurnTest {
             messageSerializer = CHURN_MSG_SER,
             scope = backgroundScope,
             config = baseConfig,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
         Quilter(
             replica = ReplicaId(seamC.selfId.value),
@@ -106,6 +109,8 @@ class QuilterDeltaTargetChurnTest {
             messageSerializer = CHURN_MSG_SER,
             scope = backgroundScope,
             config = baseConfig,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
 
         // Phase 1: both B and C in target set — seq 1 acked by both.
@@ -194,6 +199,7 @@ class QuilterDeltaTargetChurnTest {
             config = baseConfig,
             deltaTargets = { _ -> targetPeers.value },
             random = Random(13),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         val repB = Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -202,6 +208,8 @@ class QuilterDeltaTargetChurnTest {
             messageSerializer = CHURN_MSG_SER,
             scope = backgroundScope,
             config = baseConfig,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(3),
         )
         val repC = Quilter(
             replica = ReplicaId(seamC.selfId.value),
@@ -210,6 +218,8 @@ class QuilterDeltaTargetChurnTest {
             messageSerializer = CHURN_MSG_SER,
             scope = backgroundScope,
             config = baseConfig,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(4),
         )
 
         testScheduler.advanceUntilIdle() // join handshakes

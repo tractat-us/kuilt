@@ -59,6 +59,7 @@ class QuilterBoundedCounterHealTest {
             scope = backgroundScope,
             config = config,
             random = Random(3),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         val repB = Quilter(
             replica = bRep,
@@ -67,6 +68,8 @@ class QuilterBoundedCounterHealTest {
             messageSerializer = BC_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
 
         testScheduler.advanceUntilIdle() // join handshake

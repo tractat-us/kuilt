@@ -22,6 +22,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
@@ -75,6 +76,8 @@ private suspend fun TestScope.gcPeer(
         messageSerializer = MSG_SER,
         scope = backgroundScope,
         config = CFG,
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(1),
     )
     wireSoundGcDriver(rep, backgroundScope)
     return GcPeer(replica, rep)

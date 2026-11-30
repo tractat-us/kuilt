@@ -80,6 +80,7 @@ class QuilterStateRootGoldenVectorTest {
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
         random = Random(11),
+        clock = virtualClock(scope),
     )
 
     @Test

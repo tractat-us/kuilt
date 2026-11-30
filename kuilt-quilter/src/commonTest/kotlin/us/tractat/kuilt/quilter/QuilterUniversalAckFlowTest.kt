@@ -11,6 +11,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -38,6 +39,8 @@ private fun gcounterRep(seam: Seam, scope: kotlinx.coroutines.CoroutineScope, co
         messageSerializer = MSG_SER,
         scope = scope,
         config = config,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
 
 /** Wraps a real seam but lets tests override [Seam.peers]. */
@@ -143,6 +146,7 @@ class QuilterUniversalAckFlowTest {
             scope = backgroundScope,
             config = config,
             clock = clock,
+            random = Random(2),
         )
         gcounterRep(seamB, backgroundScope, config)
         gcounterRep(seamC, backgroundScope, config)
