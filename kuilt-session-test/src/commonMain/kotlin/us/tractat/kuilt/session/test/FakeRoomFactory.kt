@@ -46,9 +46,9 @@ public class FakeRoomFactory : RoomFactory {
 
     /**
      * A joiner has no room id until it is admitted; drive that with [FakeRoom.setRoomId]. A fake room
-     * sends no `Hello`, so [deviceId] goes nowhere.
+     * sends no `Hello`, so it has no device id to send.
      */
-    override suspend fun join(tag: Tag, memberName: String?, deviceId: String?): Room =
+    override suspend fun join(tag: Tag, memberName: String?): Room =
         FakeRoom(
             selfId = PeerId(tag.sessionName),
             initialRole = SessionRole.Joiner,

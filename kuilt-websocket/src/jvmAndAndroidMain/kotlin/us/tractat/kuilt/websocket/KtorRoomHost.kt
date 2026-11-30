@@ -18,7 +18,7 @@ import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
-import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.SeamHostRoomFactory
 import us.tractat.kuilt.session.admit.HostAdmission
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost")
@@ -99,13 +99,13 @@ public class KtorRoomHost internal constructor(
     private var started = false
 
     /**
-     * Run the accept loop. Each call to [SeamRoomFactory.host] suspends until
+     * Run the accept loop. Each call to [SeamHostRoomFactory.host] suspends until
      * the next WebSocket connection arrives, then yields a fully-built [Room].
      * Each room is dispatched to [onRoom] in a child coroutine; the loop
      * continues accepting until the calling scope is cancelled or the underlying
      * accept fails.
      *
-     * **Error signalling.** A non-cancellation failure from [SeamRoomFactory.host]
+     * **Error signalling.** A non-cancellation failure from [SeamHostRoomFactory.host]
      * (e.g. the server loom stops accepting) is logged and rethrown — [start]
      * propagates the exception to the caller. Callers can wrap [start] in
      * `runCatching` or a `try/catch` to observe the failure and decide whether
@@ -123,7 +123,7 @@ public class KtorRoomHost internal constructor(
         }
         log.info { "ws.room.start path=$path sessionName=${pattern.sessionName}" }
         coroutineScope {
-            val factory = SeamRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore)
+            val factory = SeamHostRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore)
             while (true) {
                 val room: Room =
                     try {

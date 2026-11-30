@@ -9,7 +9,9 @@ the room that makes that happen.
 
 A `Room` knows who is in it, whether each of them can still be reached, and how a new arrival is
 let in. One device hosts the room; the others join it. `SeamRoomFactory` builds a room over any of
-kuilt's fabrics, from a `DeviceKeyStore` that holds this device's key.
+kuilt's fabrics, from a `DeviceKeyStore` that holds this device's key and a provider of the app's own
+id for the device, which every join sends. A device that only hosts, such as a server, builds a
+`SeamHostRoomFactory`, which needs no device id and cannot join.
 
 ## A device that comes back
 

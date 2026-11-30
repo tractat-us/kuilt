@@ -457,12 +457,14 @@ public interface Room {
 }
 
 /**
- * Creates [Room]s backed by a [us.tractat.kuilt.core.Loom].
+ * Creates [Room]s this peer **hosts**, backed by a [us.tractat.kuilt.core.Loom].
  *
- * The [RoomFactory] wraps one [us.tractat.kuilt.core.Loom] instance and creates
- * rooms via [host] (new session) or [join] (existing session).
+ * This is the whole of what a device that never joins needs — a server, a relay — and it has no way
+ * to join, so it needs no device id. A device that joins uses a [RoomFactory], which adds
+ * [RoomFactory.join]. [SeamHostRoomFactory] is the implementation for a host-only device, and
+ * [SeamRoomFactory] the one for a device that joins (#3868).
  */
-public interface RoomFactory {
+public interface HostRoomFactory {
     /**
      * Host a new room. The caller's peer becomes the [SessionRole.Host].
      *
@@ -497,7 +499,16 @@ public interface RoomFactory {
         roomId: RoomId? = null,
         admission: HostAdmission,
     ): Room
+}
 
+/**
+ * Creates [Room]s backed by a [us.tractat.kuilt.core.Loom], for a device that joins rooms and may
+ * host them too.
+ *
+ * The [RoomFactory] wraps one [us.tractat.kuilt.core.Loom] instance and creates
+ * rooms via [host] (new session) or [join] (existing session).
+ */
+public interface RoomFactory : HostRoomFactory {
     /**
      * Join an existing room. The caller's peer becomes a [SessionRole.Joiner].
      *
@@ -506,9 +517,9 @@ public interface RoomFactory {
      * deliberately *not* derived from the discovered [Tag.sessionName]: the session name
      * names the session being joined, not this joiner (#1177).
      *
-     * [deviceId] is a hardware-stable id for this device. It travels in the joiner's `Hello`, and the
-     * host records it as the member's [MemberIdentity.deviceId]. It defaults to null, which sends
-     * none.
+     * The device id the joiner sends is not a parameter: every join from one factory speaks for one
+     * device, so the factory holds it. [SeamRoomFactory] takes it as a required provider it reads at
+     * each join, and the host records it as the member's [MemberIdentity.deviceId] (#3868).
      */
-    public suspend fun join(tag: Tag, memberName: String? = null, deviceId: String? = null): Room
+    public suspend fun join(tag: Tag, memberName: String? = null): Room
 }

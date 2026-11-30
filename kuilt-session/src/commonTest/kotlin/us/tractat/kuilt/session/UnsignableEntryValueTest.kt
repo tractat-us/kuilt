@@ -2,21 +2,17 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.Rendezvous
-import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
@@ -38,8 +34,8 @@ import kotlin.time.Instant
  * rather than something further along. The control is the longest value that does fit.
  */
 class UnsignableEntryValueTest {
-    private fun TestScope.factory(loom: InMemoryLoom = InMemoryLoom(), store: Int = 0) =
-        SeamRoomFactory(loom, backgroundScope, { Instant.fromEpochMilliseconds(0) }, fakeKeyStore(store))
+    private fun TestScope.factory(loom: InMemoryLoom = InMemoryLoom(), store: Int = 0, deviceId: String = "device-$store") =
+        SeamRoomFactory(loom, backgroundScope, { Instant.fromEpochMilliseconds(0) }, fakeKeyStore(store), deviceId = { deviceId })
 
     private suspend fun refusal(field: String, block: suspend () -> Any?) {
         val e = assertFailsWith<IllegalArgumentException> { block() }
@@ -60,45 +56,39 @@ class UnsignableEntryValueTest {
 
     @Test
     fun joinRefusesAnUnsignableDeviceId() = runTest {
-        for (bad in UNSIGNABLE) refusal("deviceId") { factory().join(InMemoryTag("room"), deviceId = bad) }
+        for (bad in UNSIGNABLE) refusal("deviceId") { factory(deviceId = bad).join(InMemoryTag("room")) }
     }
 
     @Test
     fun joinerAdoptRefusesAnUnsignableDeviceId() = runTest {
         for (bad in UNSIGNABLE) {
-            refusal("deviceId") { factory().adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner, deviceId = bad) }
+            refusal("deviceId") { factory(deviceId = bad).adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner) }
         }
-    }
-
-    /**
-     * Refused before the election runs. The lobby has a second peer that never acknowledges, so a
-     * `start` that reached the freeze round would retry forever and this test would time out.
-     */
-    @Test
-    fun lobbyStartRefusesAnUnsignableDeviceIdBeforeTheElection() = runTest {
-        val loom = InMemoryLoom()
-        // A flat InMemoryLoom refuses a second `New`, so the second peer weaves `Existing`.
-        fun lobby(seam: Seam, store: Int) = SeamElectionLobby(
-            seam = seam,
-            factory = factory(loom, store),
-            scope = backgroundScope,
-            clock = { Instant.fromEpochMilliseconds(0) },
-            roomKey = null,
-        )
-        val lobbies = listOf(
-            lobby(loom.weave(Rendezvous.New(Pattern("game"))), store = 0),
-            lobby(loom.weave(Rendezvous.Existing(InMemoryTag("game"))), store = 1),
-        )
-        val elected = lobbies[0].host.first { lobbies[0].peers.value.size == 2 }
-        val host = lobbies.single { it.selfId == elected }
-        for (bad in UNSIGNABLE) refusal("deviceId") { host.start(deviceId = bad, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }
-        lobbies.forEach { it.leave() }
     }
 
     @Test
     fun lobbyAwaitRoomRefusesAnUnsignableDeviceId() = runTest {
-        val lobby = factory().electLobby(Pattern("game"))
-        for (bad in UNSIGNABLE) refusal("deviceId") { lobby.awaitRoom(deviceId = bad) }
+        for (bad in UNSIGNABLE) {
+            val lobby = factory(deviceId = bad).electLobby(Pattern("game"))
+            refusal("deviceId") { lobby.awaitRoom() }
+            lobby.leave()
+        }
+    }
+
+    /**
+     * An empty id is refused at every joining entry point (#3868): a proof signs `""` exactly as it
+     * signs no id, so a provider returning one would bring back the join with no device id.
+     */
+    @Test
+    fun everyJoiningEntryPointRefusesAnEmptyDeviceId() = runTest {
+        suspend fun emptyRefusal(block: suspend () -> Any?) {
+            val e = assertFailsWith<IllegalArgumentException> { block() }
+            assertTrue(e.message.orEmpty().startsWith("deviceId: the provider returned an empty id"), "refused for its empty id: ${e.message}")
+        }
+        val lobby = factory(deviceId = "").electLobby(Pattern("game"))
+        emptyRefusal { factory(deviceId = "").join(InMemoryTag("room")) }
+        emptyRefusal { factory(deviceId = "").adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner) }
+        emptyRefusal { lobby.awaitRoom() }
         lobby.leave()
     }
 
@@ -106,7 +96,7 @@ class UnsignableEntryValueTest {
     @Test
     fun theLongestSignableValuesAreAccepted() = runTest {
         val host = factory().adopt(FakeSeam(PeerId("h")), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = RoomId(LONGEST)))
-        val joiner = factory(store = 1).adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner, deviceId = LONGEST)
+        val joiner = factory(store = 1, deviceId = LONGEST).adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner)
         assertAll(
             { assertEquals(FIELD_LIMIT, LONGEST.encodeToByteArray().size, "rig: the value fills the field exactly") },
             { assertEquals(RoomId(LONGEST), host.roomId.value) },

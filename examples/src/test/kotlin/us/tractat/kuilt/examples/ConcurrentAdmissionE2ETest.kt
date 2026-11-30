@@ -111,6 +111,7 @@ class ConcurrentAdmissionE2ETest {
                 clusterConfig = ClusterConfig(voters = bothVoters, learners = setOf(clientAlphaId)),
                 raftConfig = raftCfg,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                deviceId = { "test-device" },
                 clock = { Clock.System.now() },
             )
             val clientBeta = betaScope.clusterClient(
@@ -120,6 +121,7 @@ class ConcurrentAdmissionE2ETest {
                 clusterConfig = ClusterConfig(voters = bothVoters, learners = setOf(clientBetaId)),
                 raftConfig = raftCfg,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                deviceId = { "test-device" },
                 clock = { Clock.System.now() },
             )
 

@@ -53,12 +53,13 @@ class MuxHubPrincipalTest {
                 backgroundScope,
                 clock = zeroClock,
                 deviceKeyStore = fakeKeyStore(0),
+                deviceId = { "device-0" },
             )
             val hostRoom = hostFactory.host(Pattern("room"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             // A joiner whose server-end connection is attested with a verified principal.
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L), principal = principal)
-            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1))
+            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), deviceId = { "device-1" })
             joinerFactory.join(InMemoryTag("room"))
 
             // Await the admit handshake, then assert the verified principal rode onto the member.

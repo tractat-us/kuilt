@@ -67,7 +67,7 @@ class RouteWatcherMarkOrderTest {
             val fake = FakeSeam(selfId = hostId, initialPeers = setOf(hostId, bob))
             val seam = BlockingReadSeam(fake, without = bob)
             try {
-                val room = SeamRoomFactory(InMemoryLoom(), scope, { Clock.System.now() }, fakeKeyStore(HOST_DEVICE))
+                val room = SeamRoomFactory(InMemoryLoom(), scope, { Clock.System.now() }, fakeKeyStore(HOST_DEVICE), deviceId = { "device-$HOST_DEVICE" })
                     .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = KEY_SEAT_ROOM), memberName = "Host")
 
                 // Its first read, of a list with bob, so that his leaving is a departure to it.

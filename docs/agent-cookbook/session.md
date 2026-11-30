@@ -62,12 +62,14 @@ public suspend fun returnIsAutomaticSample(
     scope: CoroutineScope,
     clock: () -> Instant,
     keyStore: DeviceKeyStore,
+    deviceId: () -> String,
     tag: Tag,
 ): Room {
     // One store per device, opened once at launch and shared by every room: it IS the device. In an
     // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
-    // new device every launch, and nothing comes back.
-    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore)
+    // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
+    // read at every join, so a join after the app minted a new id sends the new one.
+    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, deviceId = deviceId)
     // The first join and the join after an app kill are the same call. A torn link needs none: keep
     // the room, and on a loom that heals its seam in place it says Hello again by itself.
     return factory.join(tag, memberName = "Ada")
@@ -576,6 +578,17 @@ internal suspend fun sampleDeviceKeyStore() {
     store.keepGrant(first) // older than the one held from this host: ignored
     check(store.grants() == listOf(renewed))
 }
+```
+
+**The app's own device id goes on the factory, beside the key store.** A `SeamRoomFactory` that joins takes a required `deviceId: () -> String` and reads it once at every `join`, joiner `adopt` and lobby `awaitRoom`, so every join names its device and a join after the app minted a new id (an account wipe) sends the new one. The host records it as the member's `MemberIdentity.deviceId`. An empty id is refused like an unsignable one, because a proof signs `""` exactly as it signs no id. Do not hand-roll a wrapper that makes every client factory pass one, or a guard against building a factory outside it: the constructor already refuses to build one without it. A device that only hosts — a server, a relay — builds a `SeamHostRoomFactory`, which takes no device id and has no `join`.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#returnIsAutomaticSample -->
+```kotlin
+// One store per device, opened once at launch and shared by every room: it IS the device. In an
+// app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
+// new device every launch, and nothing comes back. Beside it, the app's own id for the device,
+// read at every join, so a join after the app minted a new id sends the new one.
+val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, deviceId = deviceId)
 ```
 
 **Keeping it across launches:** `DeviceKeyStore.platform(appId, …)`, one per platform. Do not hand-roll a key file, a PKCS#8 export or a "device id" saved to preferences. On the desktop JVM it is `DeviceKeyStore.platform("my-app", directory)` (a `FileDeviceKeyStore` over `directory/my-app`): the key is a JWK file only this user can read, read back with a sign-then-verify self-test, and the grants sit beside it. A damaged key file — truncated, edited, or two halves of different keys — is moved aside to `device-key.jwk.refused-<n>` and replaced with a new key and one warning in the log, never a throw, so the app carries on as a new device; `forget()` (below) is how to start again on purpose. A key file that is there but cannot be read — no permission, a link loop, an I/O error — throws `IOException` instead: that is not damage, and replacing it would change the device's identity over a passing fault. Two `platform` calls, or two processes, over one directory are one device. kuilt does not pick the directory: pass one that outlives the app and never travels to another machine, because a copied key makes two machines one device — `%LOCALAPPDATA%` on Windows (never the roaming `%APPDATA%`), `$XDG_STATE_HOME` on Linux, and on macOS `~/Library/Application Support/<app>` (see the macOS trade below).

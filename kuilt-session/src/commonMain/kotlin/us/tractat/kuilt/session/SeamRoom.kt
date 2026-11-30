@@ -129,7 +129,8 @@ public typealias JoinerReconnectControllerFactory =
     (roomId: RoomId, scope: CoroutineScope, clock: () -> Instant) -> JoinerReconnectController
 
 /**
- * [Loom]-backed implementation of [RoomFactory].
+ * [Loom]-backed implementation of [RoomFactory]: the factory for a device that **joins** rooms, and
+ * may host them too.
  *
  * Each call to [host] or [join] weaves a [Seam] via [loom] (new on most looms; one holding a live
  * session may answer a repeat with it), wraps it in a [SeamRoom], and drives the admit/identify
@@ -139,6 +140,9 @@ public typealias JoinerReconnectControllerFactory =
  *   broadcasting the welcome to all other admitted members.
  * - **Joiner** side: immediately sends [AdmitMessage.Hello] via broadcast and
  *   waits for the [AdmitMessage.Welcome] that confirms admission.
+ *
+ * A device that only ever hosts — a server, a relay — builds a [SeamHostRoomFactory] instead, which
+ * takes no device id and cannot join.
  *
  * [scope] is used to launch the per-Room admit loop coroutines. Callers should
  * use a scope whose lifetime matches the room's intended lifetime (e.g.
@@ -166,10 +170,25 @@ public typealias JoinerReconnectControllerFactory =
  * their caller when the store cannot produce one; a room never reads the store for its key (see
  * [RoomDevice]).
  *
+ * [deviceId] is the app's own id for this device, and it is required beside the key store for the
+ * same reason the key store is: every join from this factory speaks for this one device, so a join
+ * cannot leave it out (#3868). It is a provider rather than a value so that an app whose device id
+ * changes — an account wipe that mints a new one — sends the current id: [join], a joiner [adopt]
+ * and [ElectionLobby.awaitRoom] each call it **once**, at the start of the call, and read this
+ * device's key from [deviceKeyStore] at the same moment, so a room always pairs an id with the key
+ * that was current beside it. The room keeps both for its lifetime, resumes included. A host sends
+ * no `Hello`, so [host], a host [adopt] and [ElectionLobby.start] never call it. The joiner sends the id in its
+ * `Hello` and signs it into its proof, and the host records it as the member's
+ * [MemberIdentity.deviceId].
+ *
  * A host signs its room id into every challenge, and a joiner signs its device id into every proof,
- * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or `deviceId` no
+ * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or device id no
  * statement could carry — one holding an unpaired surrogate, or whose UTF-8 is longer than 65 535
- * bytes — before they touch the loom. Left to the exchange, it would fail every attempt.
+ * bytes — before they touch the loom or the seam. Left to the exchange, it would fail every
+ * attempt. An empty device id is refused the same way: the proof signs an empty id exactly as it
+ * signs none, so it would bring back the join with no device id that a required provider exists to
+ * rule out. [ElectionLobby.awaitRoom] refuses either before its election runs, though by then
+ * [electLobby] has already woven the lobby's seam.
  *
  * [heartbeatConfig] controls partition-detection timing.
  *
@@ -185,9 +204,10 @@ public class SeamRoomFactory(
     private val loom: Loom,
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
-    private val deviceKeyStore: DeviceKeyStore,
-    private val heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
-    private val admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
+    deviceKeyStore: DeviceKeyStore,
+    private val deviceId: () -> String,
+    heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
+    admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
     /**
      * How many unread frames each room this factory builds holds per member for [Room.incomingFrom]
      * (#2802). Default [DEFAULT_MEMBER_INBOX_CAPACITY].
@@ -203,7 +223,7 @@ public class SeamRoomFactory(
      * a configuration error, and completion is a signal ("this admission ended") that such a consumer
      * would act on in a loop.
      */
-    private val memberInboxCapacity: Int = DEFAULT_MEMBER_INBOX_CAPACITY,
+    memberInboxCapacity: Int = DEFAULT_MEMBER_INBOX_CAPACITY,
     /**
      * Optional override for the **host-side** reconnect-window controller (#1614). When supplied,
      * every host room this factory creates drives the [JoinerReconnectController] this lambda builds
@@ -213,75 +233,31 @@ public class SeamRoomFactory(
      * [JoinerReconnectController.expire] itself. Ignored for joiner rooms. See
      * [JoinerReconnectControllerFactory].
      */
-    private val reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+    reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
 ) : RoomFactory {
-    init {
-        // A negative depth would otherwise behave exactly as `0` — no inbox is opened, and
-        // [Room.incomingFrom] refuses — while the refusal said `memberInboxCapacity = 0`, which is not
-        // what the caller wrote. Refuse at construction instead, where the wrong value is.
-        require(memberInboxCapacity >= 0) {
-            "memberInboxCapacity must be >= 0, was $memberInboxCapacity: 0 holds nothing and any " +
-                "positive depth is how many unread frames a room holds per member"
-        }
-    }
+    private val rooms = SeamRooms(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = deviceKeyStore,
+        heartbeatConfig = heartbeatConfig,
+        admitTimeout = admitTimeout,
+        memberInboxCapacity = memberInboxCapacity,
+        reconnectControllerFactory = reconnectControllerFactory,
+    )
 
-    override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room {
-        KeyAdmission.requireSignable(roomId = roomId)
-        val device = RoomDevice.of(deviceKeyStore)
-        val seam = loom.host(pattern)
-        val resolvedRoomId = roomId ?: mintRoomId(seam)
-        return SeamRoom(
-            seam = seam,
-            role = SessionRole.Host,
-            admission = admission,
-            // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
-            // Deliberately NOT pattern.sessionName — the session name names the session, not this
-            // host (#1177).
-            memberName = memberName,
-            scope = scope,
-            clock = clock,
-            device = device,
-            heartbeatConfig = heartbeatConfig,
-            admitTimeout = admitTimeout,
-            roomId = resolvedRoomId,
-            // Host's own room identity — the value a joiner's Hello.targetRoom must
-            // match (or leave null) to be admitted. Null (the Pattern default) means
-            // this host declared no room and admits permissively.
-            roomKey = pattern.roomKey,
-            memberInboxCapacity = memberInboxCapacity,
-            reconnectControllerFactory = reconnectControllerFactory,
-        ).also { room -> room.start() }
-    }
+    override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
+        rooms.host(pattern, memberName, roomId, admission)
 
-    override suspend fun join(tag: Tag, memberName: String?, deviceId: String?): Room {
-        KeyAdmission.requireSignable(deviceId = deviceId)
-        val device = RoomDevice.of(deviceKeyStore)
-        val seam = loom.join(tag)
-        return SeamRoom(
-            seam = seam,
-            role = SessionRole.Joiner,
-            // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
-            // Deliberately NOT tag.sessionName — the discovered session name names the session being
-            // joined, not this joiner (the #1177 latent-bug fix).
-            memberName = memberName,
-            deviceId = deviceId,
-            scope = scope,
-            clock = clock,
-            device = device,
-            heartbeatConfig = heartbeatConfig,
-            admitTimeout = admitTimeout,
-            roomId = null,
-            // Joiner's declared target room — travels in Hello.targetRoom so the host
-            // can reject cross-room admission on a flat fabric. Null (the common case)
-            // means the transport already bound the room; the host admits permissively.
-            roomKey = tag.roomKey,
-            memberInboxCapacity = memberInboxCapacity,
-            // Re-weave the same tag on tear. For a resumable [Loom] (e.g. [MuxClientLoom])
-            // this heals the same [seam] handle onto a fresh base; for a non-resumable Loom
-            // it is a no-op with respect to auto-resume (see the `reweave` KDoc contract).
-            reweave = { loom.join(tag) },
-        ).also { room -> room.start() }
-    }
+    /**
+     * Join an existing room as a [SessionRole.Joiner], sending the id [deviceId] gives now, with the
+     * key [deviceKeyStore] holds now.
+     *
+     * @throws IllegalArgumentException when that id is empty or cannot be signed into a proof (see
+     *   [SeamRoomFactory]), before the loom is touched.
+     */
+    override suspend fun join(tag: Tag, memberName: String?): Room =
+        rooms.join(tag, memberName, joiningDevice())
 
     /**
      * Adopt an **already-woven** [seam] into a [Room] with an explicit [role] — no re-weave.
@@ -310,13 +286,12 @@ public class SeamRoomFactory(
      * A host's room id does **not** make a host restart resumable — see [Room.roomId]: a restarted
      * host holds no seats.
      *
-     * [deviceId] travels in this peer's `Hello` when it joins, and the host records it as the
-     * member's [MemberIdentity.deviceId]. Null, the default, sends none. A host sends no `Hello`, so
-     * a host adopt ignores it.
+     * A joiner sends the id [deviceId] gives now, as [join] does. A host sends no `Hello`, so a host
+     * adopt does not call [deviceId].
      *
-     * @throws IllegalArgumentException when a host's room id or [deviceId] cannot be signed into the
-     *   key-proving exchange: it holds an unpaired surrogate, or its UTF-8 is longer than 65 535
-     *   bytes. That is checked whatever the [role], before the seam is touched.
+     * @throws IllegalArgumentException when a host's room id, or a joiner's device id, cannot be signed
+     *   into the key-proving exchange: it holds an unpaired surrogate, or its UTF-8 is longer than
+     *   65 535 bytes; or when a joiner's device id is empty. Checked before the seam is touched.
      */
     public suspend fun adopt(
         seam: Seam,
@@ -324,28 +299,11 @@ public class SeamRoomFactory(
         memberName: String? = null,
         roomKey: String? = null,
         reweave: (suspend () -> Seam)? = null,
-        deviceId: String? = null,
     ): Room {
-        val host = role as? AdoptRole.Host
-        KeyAdmission.requireSignable(roomId = host?.roomId, deviceId = deviceId)
-        val device = RoomDevice.of(deviceKeyStore)
-        return SeamRoom(
-            seam = seam,
-            role = role.sessionRole,
-            admission = host?.admission,
-            memberName = memberName,
-            deviceId = deviceId,
-            scope = scope,
-            clock = clock,
-            device = device,
-            heartbeatConfig = heartbeatConfig,
-            admitTimeout = admitTimeout,
-            roomId = host?.let { it.roomId ?: mintRoomId(seam) },
-            roomKey = roomKey,
-            memberInboxCapacity = memberInboxCapacity,
-            reweave = reweave,
-            reconnectControllerFactory = reconnectControllerFactory,
-        ).also { room -> room.start() }
+        return when (role) {
+            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave)
+            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice())
+        }
     }
 
     /**
@@ -355,6 +313,9 @@ public class SeamRoomFactory(
      * on Start the elected host runs the freeze round and each peer adopts a [Room] once (#1439).
      *
      * The seam's lifetime belongs to the lobby until a [Room] adopts it (or [ElectionLobby.leave]).
+     *
+     * A peer does not know its role until the election settles, which is why the lobby lives on the
+     * factory that can join: a member's [ElectionLobby.awaitRoom] sends the id [deviceId] gives.
      *
      * **Weave timeout:** this delegates to the [Loom]'s own `weave`. On a real radio fabric (e.g.
      * `NwLoom`) `weave` blocks until the first peer resolves and may time out if no peer appears —
@@ -370,6 +331,290 @@ public class SeamRoomFactory(
             clock = clock,
             roomKey = pattern.roomKey,
         )
+    }
+
+    /**
+     * Reads [deviceId] once, refuses an id no proof could carry, and then reads this device's key, for a
+     * joining entry point to call before it builds anything. Empty is refused as well as unsignable:
+     * the proof signs `""` exactly as it signs no id, and a host would record none.
+     *
+     * The id and the key are read together so that a wipe — [DeviceKeyStore.forget] and a new id —
+     * landing while a lobby member waits cannot pair the old id with the new key: the room it adopts
+     * holds the pair read here.
+     */
+    internal suspend fun joiningDevice(): JoiningDevice {
+        val id = deviceId()
+        require(id.isNotEmpty()) {
+            "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
+                "a factory that joins must name its device"
+        }
+        KeyAdmission.requireSignable(deviceId = id)
+        return JoiningDevice(id, rooms.device())
+    }
+
+    /**
+     * Adopts [seam] as a joiner that [joining] names, which the caller already read through
+     * [joiningDevice] — the lobby reads it when [ElectionLobby.awaitRoom] is called, before the
+     * election runs, and adopts with that same pair.
+     */
+    internal suspend fun adoptJoiner(
+        seam: Seam,
+        memberName: String?,
+        roomKey: String?,
+        reweave: (suspend () -> Seam)?,
+        joining: JoiningDevice,
+    ): Room = rooms.adoptJoiner(seam, memberName, roomKey, reweave, joining)
+
+    public companion object {
+        /**
+         * Production convenience constructor that wires [kotlin.time.Clock.System.now()]
+         * as the clock. Use this for real deployments where wall-clock timestamps are needed.
+         *
+         * Tests should construct [SeamRoomFactory] directly with a virtual clock so
+         * timestamps are deterministic and test-controlled.
+         */
+        public fun systemClock(
+            loom: Loom,
+            scope: CoroutineScope,
+            deviceKeyStore: DeviceKeyStore,
+            deviceId: () -> String,
+            heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
+            admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
+            memberInboxCapacity: Int = DEFAULT_MEMBER_INBOX_CAPACITY,
+            reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+        ): SeamRoomFactory = SeamRoomFactory(
+            loom = loom,
+            scope = scope,
+            clock = { Clock.System.now() },
+            deviceKeyStore = deviceKeyStore,
+            deviceId = deviceId,
+            heartbeatConfig = heartbeatConfig,
+            admitTimeout = admitTimeout,
+            memberInboxCapacity = memberInboxCapacity,
+            reconnectControllerFactory = reconnectControllerFactory,
+        )
+
+        /**
+         * Default joiner admit deadline (#1178). Generous enough to cover a relay round-trip and
+         * host-side admit work on a slow link, short enough that a dropped/refused `Hello` fails
+         * loudly in seconds rather than hanging. Override per deployment via the [admitTimeout]
+         * constructor parameter.
+         */
+        internal val DEFAULT_ADMIT_TIMEOUT: Duration = 30.seconds
+
+        /**
+         * Default per-member inbox depth (#2802) — how many unread frames a room this factory builds
+         * holds for each member's [Room.incomingFrom]. Override per deployment via the
+         * [memberInboxCapacity] constructor parameter, which `0` turns off entirely.
+         *
+         * Deliberately not a public constant: the depth a room was built with is a property of that
+         * room, not a number a consumer should read off the factory type and reason about.
+         */
+        internal val DEFAULT_MEMBER_INBOX_CAPACITY: Int = 64
+    }
+}
+
+/**
+ * [Loom]-backed [HostRoomFactory]: the factory for a device that only ever **hosts** — a server, a
+ * relay, the accept loop of a [RoomHost]. It takes no device id, because a host sends no `Hello`, and
+ * it has no way to join: a device that joins builds a [SeamRoomFactory], whose device-id provider is
+ * required (#3868). Its parameters mean what [SeamRoomFactory]'s do, and its [host] behaves the same.
+ *
+ * @see SeamHostRoomFactory.systemClock for the production convenience constructor.
+ */
+public class SeamHostRoomFactory(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    deviceKeyStore: DeviceKeyStore,
+    heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
+    admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
+    /** As [SeamRoomFactory]'s `memberInboxCapacity`. */
+    memberInboxCapacity: Int = SeamRoomFactory.DEFAULT_MEMBER_INBOX_CAPACITY,
+    /** As [SeamRoomFactory]'s `reconnectControllerFactory`: every room this factory makes is a host. */
+    reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+) : HostRoomFactory {
+    private val rooms = SeamRooms(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = deviceKeyStore,
+        heartbeatConfig = heartbeatConfig,
+        admitTimeout = admitTimeout,
+        memberInboxCapacity = memberInboxCapacity,
+        reconnectControllerFactory = reconnectControllerFactory,
+    )
+
+    override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
+        rooms.host(pattern, memberName, roomId, admission)
+
+    public companion object {
+        /**
+         * Production convenience constructor that wires [kotlin.time.Clock.System.now()] as the
+         * clock, as [SeamRoomFactory.systemClock] does.
+         */
+        public fun systemClock(
+            loom: Loom,
+            scope: CoroutineScope,
+            deviceKeyStore: DeviceKeyStore,
+            heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
+            admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
+            memberInboxCapacity: Int = SeamRoomFactory.DEFAULT_MEMBER_INBOX_CAPACITY,
+            reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+        ): SeamHostRoomFactory = SeamHostRoomFactory(
+            loom = loom,
+            scope = scope,
+            clock = { Clock.System.now() },
+            deviceKeyStore = deviceKeyStore,
+            heartbeatConfig = heartbeatConfig,
+            admitTimeout = admitTimeout,
+            memberInboxCapacity = memberInboxCapacity,
+            reconnectControllerFactory = reconnectControllerFactory,
+        )
+    }
+}
+
+/**
+ * A joining device as one read: the app's [id] for it and its [device] key, taken together by
+ * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
+ */
+internal class JoiningDevice(val id: String, val device: RoomDevice)
+
+/**
+ * What [SeamRoomFactory] and [SeamHostRoomFactory] share: building a [SeamRoom] for each entry point.
+ * Its joining entry points take the device id as a value the public factory has already read and
+ * checked, so only the factory that holds a provider can reach them.
+ */
+private class SeamRooms(
+    private val loom: Loom,
+    private val scope: CoroutineScope,
+    private val clock: () -> Instant,
+    private val deviceKeyStore: DeviceKeyStore,
+    private val heartbeatConfig: HeartbeatConfig,
+    private val admitTimeout: Duration,
+    private val memberInboxCapacity: Int,
+    private val reconnectControllerFactory: JoinerReconnectControllerFactory?,
+) {
+    init {
+        // A negative depth would otherwise behave exactly as `0` — no inbox is opened, and
+        // [Room.incomingFrom] refuses — while the refusal said `memberInboxCapacity = 0`, which is not
+        // what the caller wrote. Refuse at construction instead, where the wrong value is.
+        require(memberInboxCapacity >= 0) {
+            "memberInboxCapacity must be >= 0, was $memberInboxCapacity: 0 holds nothing and any " +
+                "positive depth is how many unread frames a room holds per member"
+        }
+    }
+
+    suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room {
+        KeyAdmission.requireSignable(roomId = roomId)
+        val device = RoomDevice.of(deviceKeyStore)
+        val seam = loom.host(pattern)
+        val resolvedRoomId = roomId ?: mintRoomId(seam)
+        return SeamRoom(
+            seam = seam,
+            role = SessionRole.Host,
+            admission = admission,
+            // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
+            // Deliberately NOT pattern.sessionName — the session name names the session, not this
+            // host (#1177).
+            memberName = memberName,
+            deviceId = null,
+            scope = scope,
+            clock = clock,
+            device = device,
+            heartbeatConfig = heartbeatConfig,
+            admitTimeout = admitTimeout,
+            roomId = resolvedRoomId,
+            // Host's own room identity — the value a joiner's Hello.targetRoom must
+            // match (or leave null) to be admitted. Null (the Pattern default) means
+            // this host declared no room and admits permissively.
+            roomKey = pattern.roomKey,
+            memberInboxCapacity = memberInboxCapacity,
+            reconnectControllerFactory = reconnectControllerFactory,
+        ).also { room -> room.start() }
+    }
+
+    /** Reads this device's key; a store that cannot produce one throws here, to the caller. */
+    suspend fun device(): RoomDevice = RoomDevice.of(deviceKeyStore)
+
+    /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
+    suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice): Room {
+        val seam = loom.join(tag)
+        return SeamRoom(
+            seam = seam,
+            role = SessionRole.Joiner,
+            // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
+            // Deliberately NOT tag.sessionName — the discovered session name names the session being
+            // joined, not this joiner (the #1177 latent-bug fix).
+            memberName = memberName,
+            deviceId = joining.id,
+            scope = scope,
+            clock = clock,
+            device = joining.device,
+            heartbeatConfig = heartbeatConfig,
+            admitTimeout = admitTimeout,
+            roomId = null,
+            // Joiner's declared target room — travels in Hello.targetRoom so the host
+            // can reject cross-room admission on a flat fabric. Null (the common case)
+            // means the transport already bound the room; the host admits permissively.
+            roomKey = tag.roomKey,
+            memberInboxCapacity = memberInboxCapacity,
+            // Re-weave the same tag on tear. For a resumable [Loom] (e.g. [MuxClientLoom])
+            // this heals the same [seam] handle onto a fresh base; for a non-resumable Loom
+            // it is a no-op with respect to auto-resume (see the `reweave` KDoc contract).
+            reweave = { loom.join(tag) },
+        ).also { room -> room.start() }
+    }
+
+    suspend fun adoptHost(
+        seam: Seam,
+        role: AdoptRole.Host,
+        memberName: String?,
+        roomKey: String?,
+        reweave: (suspend () -> Seam)?,
+    ): Room {
+        KeyAdmission.requireSignable(roomId = role.roomId)
+        val device = device()
+        return adopted(seam, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
+    }
+
+    /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
+    suspend fun adoptJoiner(
+        seam: Seam,
+        memberName: String?,
+        roomKey: String?,
+        reweave: (suspend () -> Seam)?,
+        joining: JoiningDevice,
+    ): Room = adopted(seam, SessionRole.Joiner, admission = null, memberName, joining.id, joining.device, roomKey, reweave, roomId = null)
+
+    private suspend fun adopted(
+        seam: Seam,
+        role: SessionRole,
+        admission: HostAdmission?,
+        memberName: String?,
+        deviceId: String?,
+        device: RoomDevice,
+        roomKey: String?,
+        reweave: (suspend () -> Seam)?,
+        roomId: RoomId?,
+    ): Room {
+        return SeamRoom(
+            seam = seam,
+            role = role,
+            admission = admission,
+            memberName = memberName,
+            deviceId = deviceId,
+            scope = scope,
+            clock = clock,
+            device = device,
+            heartbeatConfig = heartbeatConfig,
+            admitTimeout = admitTimeout,
+            roomId = roomId,
+            roomKey = roomKey,
+            memberInboxCapacity = memberInboxCapacity,
+            reweave = reweave,
+            reconnectControllerFactory = reconnectControllerFactory,
+        ).also { room -> room.start() }
     }
 
     /**
@@ -398,52 +643,6 @@ public class SeamRoomFactory(
      */
     private fun mintRoomId(seam: Seam): RoomId =
         RoomId("${seam.selfId.value}-room-${clock().toEpochMilliseconds()}-${roomSequence.getAndIncrement()}")
-
-    public companion object {
-        /**
-         * Production convenience constructor that wires [kotlin.time.Clock.System.now()]
-         * as the clock. Use this for real deployments where wall-clock timestamps are needed.
-         *
-         * Tests should construct [SeamRoomFactory] directly with a virtual clock so
-         * timestamps are deterministic and test-controlled.
-         */
-        public fun systemClock(
-            loom: Loom,
-            scope: CoroutineScope,
-            deviceKeyStore: DeviceKeyStore,
-            heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
-            admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
-            memberInboxCapacity: Int = DEFAULT_MEMBER_INBOX_CAPACITY,
-            reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
-        ): SeamRoomFactory = SeamRoomFactory(
-            loom = loom,
-            scope = scope,
-            clock = { Clock.System.now() },
-            deviceKeyStore = deviceKeyStore,
-            heartbeatConfig = heartbeatConfig,
-            admitTimeout = admitTimeout,
-            memberInboxCapacity = memberInboxCapacity,
-            reconnectControllerFactory = reconnectControllerFactory,
-        )
-
-        /**
-         * Default joiner admit deadline (#1178). Generous enough to cover a relay round-trip and
-         * host-side admit work on a slow link, short enough that a dropped/refused `Hello` fails
-         * loudly in seconds rather than hanging. Override per deployment via the [admitTimeout]
-         * constructor parameter.
-         */
-        internal val DEFAULT_ADMIT_TIMEOUT: Duration = 30.seconds
-
-        /**
-         * Default per-member inbox depth (#2802) — how many unread frames a room this factory builds
-         * holds for each member's [Room.incomingFrom]. Override per deployment via the
-         * [memberInboxCapacity] constructor parameter, which `0` turns off entirely.
-         *
-         * Deliberately not a public constant: the depth a room was built with is a property of that
-         * room, not a number a consumer should read off the factory type and reason about.
-         */
-        internal val DEFAULT_MEMBER_INBOX_CAPACITY: Int = 64
-    }
 }
 
 /**
@@ -731,9 +930,12 @@ internal class SeamRoom(
      */
     private val memberName: String? = null,
     /**
-     * **Joiner only.** The hardware-stable id this peer sends in its [AdmitMessage.Hello], which the
-     * host records as the member's [MemberIdentity.deviceId]. Null sends none. A host sends no
-     * `Hello`, so a host room ignores it.
+     * **Joiner only, and required for a joiner.** The app's id for this device, which this peer
+     * sends in its [AdmitMessage.Hello] and the host records as the member's
+     * [MemberIdentity.deviceId]. Null for a host, which sends no `Hello`. [SeamRoomFactory] reads it
+     * from its required provider for every joining entry point, and [SeamHostRoomFactory] cannot
+     * join, so a caller outside this module cannot build a joiner without one (#3868). Defaulted
+     * only so the tests here that build a room directly still compile.
      */
     private val deviceId: String? = null,
     private val scope: CoroutineScope,

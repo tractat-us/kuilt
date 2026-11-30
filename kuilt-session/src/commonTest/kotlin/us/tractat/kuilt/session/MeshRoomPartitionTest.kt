@@ -69,6 +69,7 @@ class MeshRoomPartitionTest {
                 scope = backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(nextDevice++),
+                deviceId = { "test-device" },
                 heartbeatConfig = fastHeartbeat,
             )
             fun lobby(seam: Seam) = SeamElectionLobby(

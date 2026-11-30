@@ -167,8 +167,8 @@ class LivenessRouteGateTest {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             // One factory per device, each with its own key; the host and the dropped joiner share a config.
-            fun slowDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), slowConfig)
-            val fastFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), fastConfig)
+            fun slowDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, slowConfig)
+            val fastFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, fastConfig)
 
             val hostRoom = slowDevice(0).host(Pattern("Mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -233,7 +233,7 @@ class LivenessRouteGateTest {
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
 
-        val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(2), fastConfig)
+        val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(2), deviceId = { "device-2" }, fastConfig)
         val hostRoom = hostFactory.host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
         val aLoom = fabric.clientLoom(PeerId("joiner-a"), Random(1L))
@@ -242,9 +242,9 @@ class LivenessRouteGateTest {
         // assert what its `peers` set actually contains.
         val aSeam = aLoom.join(InMemoryTag(ROOM))
         val bSeam = bLoom.join(InMemoryTag(ROOM))
-        val aRoom = SeamRoomFactory(aLoom, backgroundScope, clock, fakeKeyStore(3), fastConfig)
+        val aRoom = SeamRoomFactory(aLoom, backgroundScope, clock, fakeKeyStore(3), deviceId = { "device-3" }, fastConfig)
             .adopt(aSeam, AdoptRole.Joiner)
-        val bRoom = SeamRoomFactory(bLoom, backgroundScope, clock, fakeKeyStore(4), fastConfig)
+        val bRoom = SeamRoomFactory(bLoom, backgroundScope, clock, fakeKeyStore(4), deviceId = { "device-4" }, fastConfig)
             .adopt(bSeam, AdoptRole.Joiner)
 
         hostRoom.roster.first { it.size == 2 }

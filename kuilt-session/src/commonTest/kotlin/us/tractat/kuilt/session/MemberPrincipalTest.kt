@@ -45,7 +45,7 @@ class MemberPrincipalTest {
         val hostJob = backgroundScope.launch { host.start { room -> hostRoomReady.complete(room) } }
         val hostRoom = hostRoomReady.await()
 
-        val joiner = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1)).join(InMemoryTag("server"))
+        val joiner = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         hostRoom.roster.first { it.size == 1 }
         assertEquals(

@@ -166,10 +166,11 @@ class WindowEpisodeIdentityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(0),
+                deviceId = { "device-0" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
-            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), fastConfig)
+            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, fastConfig)
 
             val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -322,11 +323,12 @@ class WindowEpisodeIdentityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(2),
+                deviceId = { "device-2" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
             // The two joiners are two devices: one factory, and one key, each.
-            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
 
             val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -496,11 +498,12 @@ class WindowEpisodeIdentityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(4),
+                deviceId = { "device-4" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
             // The two joiners are two devices: one factory, and one key, each.
-            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
 
             val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)

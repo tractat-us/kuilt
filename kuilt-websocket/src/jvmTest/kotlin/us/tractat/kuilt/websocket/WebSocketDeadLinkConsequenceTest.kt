@@ -230,7 +230,7 @@ class WebSocketDeadLinkConsequenceTest {
         val hubSeam = loom.host(Pattern(ROOM))
         // A slow pinger so a heartbeat cannot land in the window and do the eviction under test.
         val quietPinger = HeartbeatConfig(interval = 60.seconds, timeout = 1.seconds, reconnectWindow = 1.seconds)
-        val room = SeamRoomFactory.systemClock(loom, rigScope, InMemoryDeviceKeyStore(), heartbeatConfig = quietPinger).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val room = SeamRoomFactory.systemClock(loom, rigScope, InMemoryDeviceKeyStore(), deviceId = { "test-device" }, heartbeatConfig = quietPinger).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
         val memberScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val base = CapturingLoom(spokeLoom())
@@ -241,7 +241,7 @@ class WebSocketDeadLinkConsequenceTest {
             nameOf = { ROOM },
         )
         val member = memberScope.async {
-            SeamRoomFactory.systemClock(mux, memberScope, InMemoryDeviceKeyStore()).join(advertisement("member"))
+            SeamRoomFactory.systemClock(mux, memberScope, InMemoryDeviceKeyStore(), deviceId = { "test-device" }).join(advertisement("member"))
         }.await()
         room.roster.first { roster -> roster.any { it.id == SPOKE } }
         member.roster.first { roster -> roster.any { it.id == HUB } }

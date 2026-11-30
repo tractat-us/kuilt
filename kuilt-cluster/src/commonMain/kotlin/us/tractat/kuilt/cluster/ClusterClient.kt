@@ -240,6 +240,10 @@ public data class ClusterEndpoints(
  * @param deviceKeyStore This client's device key store. **Required**: see
  *   [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. Every room the reconnect
  *   loop joins, on any endpoint, is this one device, so they all share it.
+ * @param deviceId This client's device id, the app's own. **Required**, beside [deviceKeyStore]: every
+ *   join the reconnect loop makes sends it, and each server records it as the member's
+ *   `MemberIdentity.deviceId`. Read once per join, so a reconnect after the id changed sends the new
+ *   one; see [us.tractat.kuilt.session.SeamRoomFactory].
  * @param identity How this client obtains its Raft §8 dedup id. [ClientIdentity.Auto] (default)
  *   mints a per-incarnation id; pass [ClientIdentity.Durable] with a stable [ClientId] and its
  *   persisted floor for cross-crash exactly-once. **The floor is what makes a restart survivable:**
@@ -264,6 +268,7 @@ public fun CoroutineScope.clusterClient(
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
     deviceKeyStore: DeviceKeyStore,
+    deviceId: () -> String,
     identity: ClientIdentity = ClientIdentity.Auto,
     clock: () -> Instant,
 ): ClusterClient {
@@ -276,6 +281,7 @@ public fun CoroutineScope.clusterClient(
         clusterConfig = clusterConfig,
         raftConfig = raftConfig,
         deviceKeyStore = deviceKeyStore,
+        deviceId = deviceId,
         identity = identity,
         clock = clock,
     )
@@ -329,6 +335,7 @@ internal fun buildClusterClient(
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
     deviceKeyStore: DeviceKeyStore,
+    deviceId: () -> String,
     identity: ClientIdentity,
     clock: () -> Instant,
 ): ClusterClient {
@@ -357,7 +364,7 @@ internal fun buildClusterClient(
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // It is the only owner of the room it joined, so every way it can end leaves that room.
     val reconnectLoop = scope.launch {
-        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore)
+        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, deviceId = deviceId)
         var room: Room? = null
         try {
             while (true) {

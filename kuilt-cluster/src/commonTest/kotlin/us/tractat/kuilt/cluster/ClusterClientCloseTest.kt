@@ -448,7 +448,7 @@ class ClusterClientCloseTest {
     private suspend fun TestScope.rig(): Rig {
         val inMemory = InMemoryLoom()
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0)).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         return Rig(DialRecordingLoom(inMemory), server, backgroundScope, clock)
     }
 
@@ -498,6 +498,7 @@ class ClusterClientCloseTest {
             clusterConfig = CLUSTER_CONFIG,
             raftConfig = RaftConfig(random = Random(0)),
             deviceKeyStore = fakeKeyStore(1),
+            deviceId = { "device-1" },
             clock = clock,
         )
     }

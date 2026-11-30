@@ -237,6 +237,7 @@ class ReHelloReconnectTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(1),
+            deviceId = { "device-1" },
             heartbeatConfig = joinerConfig,
             admitTimeout = 1.seconds,
         ).adopt(link, AdoptRole.Joiner, memberName = "Bob", reweave = { link })
@@ -963,10 +964,10 @@ class ReHelloReconnectTest {
         val link = FlakyLifecycleSeam(path, backgroundScope)
         val hold = ObservedHold()
         val host = SeamRoomFactory(
-            base, backgroundScope, virtualClock(), fakeKeyStore(0),
+            base, backgroundScope, virtualClock(), fakeKeyStore(0), deviceId = { "device-0" },
             heartbeatConfig = hostConfig, reconnectControllerFactory = hold.factory,
         ).adopt(hostTap, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = roomId), memberName = "Host")
-        val joiner = SeamRoomFactory(base, backgroundScope, virtualClock(), fakeKeyStore(1), heartbeatConfig = joinerConfig)
+        val joiner = SeamRoomFactory(base, backgroundScope, virtualClock(), fakeKeyStore(1), deviceId = { "device-1" }, heartbeatConfig = joinerConfig)
             .adopt(link, AdoptRole.Joiner, memberName = "Bob", reweave = { link })
         testScheduler.runCurrent()
         assertEquals(1, host.roster.value.size, "rig: the joiner was admitted")

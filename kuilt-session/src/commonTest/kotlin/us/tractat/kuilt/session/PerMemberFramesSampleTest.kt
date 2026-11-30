@@ -37,12 +37,14 @@ class PerMemberFramesSampleTest {
                 backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(0),
+                deviceId = { "device-0" },
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val joiner = SeamRoomFactory(
                 loom,
                 backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(1),
+                deviceId = { "device-1" },
             ).join(InMemoryTag("Bob"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 

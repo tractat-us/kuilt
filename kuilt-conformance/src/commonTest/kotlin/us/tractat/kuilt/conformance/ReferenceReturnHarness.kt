@@ -140,6 +140,7 @@ internal fun TestScope.referenceReturnHarness(
             scope = scope,
             clock = clock,
             deviceKeyStore = store,
+            deviceId = { "test-device" },
             heartbeatConfig = REFERENCE_JOINER_HEARTBEAT,
         )
 
@@ -264,6 +265,7 @@ internal fun TestScope.referenceReturnHarness(
             scope = backgroundScope,
             clock = clock,
             deviceKeyStore = hostStore,
+            deviceId = { "test-device" },
             heartbeatConfig = REFERENCE_HOST_HEARTBEAT,
         ),
         hostPattern = Pattern(REFERENCE_SESSION),

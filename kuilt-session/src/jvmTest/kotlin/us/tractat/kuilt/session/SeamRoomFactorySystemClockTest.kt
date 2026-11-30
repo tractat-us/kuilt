@@ -24,7 +24,7 @@ class SeamRoomFactorySystemClockTest {
     @Test
     fun `systemClock factory produces a Host room`() = runBlocking {
         val loom = InMemoryLoom()
-        val factory = SeamRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = InMemoryDeviceKeyStore())
+        val factory = SeamRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = InMemoryDeviceKeyStore(), deviceId = { "test-device" })
         val room = factory.host(Pattern("SystemClockTest"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()

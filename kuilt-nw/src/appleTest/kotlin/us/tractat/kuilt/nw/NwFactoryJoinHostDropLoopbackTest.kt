@@ -68,10 +68,10 @@ class NwFactoryJoinHostDropLoopbackTest {
             val ceiling = 60.seconds
             try {
                 val hostFactory = SeamRoomFactory(
-                    NwLoom(hostApi, serviceType = serviceType, random = Random(0)), scope, clock, InMemoryDeviceKeyStore(), heartbeat,
+                    NwLoom(hostApi, serviceType = serviceType, random = Random(0)), scope, clock, InMemoryDeviceKeyStore(), deviceId = { "test-device" }, heartbeat,
                 )
                 val joinerFactory = SeamRoomFactory(
-                    NwLoom(joinerApi, serviceType = serviceType, random = Random(1)), scope, clock, InMemoryDeviceKeyStore(), heartbeat,
+                    NwLoom(joinerApi, serviceType = serviceType, random = Random(1)), scope, clock, InMemoryDeviceKeyStore(), deviceId = { "test-device" }, heartbeat,
                 )
                 val (host, joiner) = coroutineScope {
                     val h = async { hostFactory.host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }

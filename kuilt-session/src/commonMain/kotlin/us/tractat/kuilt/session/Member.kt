@@ -52,10 +52,12 @@ public data class Member(
  * All of it is self-asserted, and none of it recognises a returning member. The member's device
  * [Member.key] does that, through the host's table of which key holds which seat (#3159).
  *
- * [deviceId] is the app's own id for the device, when its `join` passed one. The joiner's device key
- * signs it into the admission proof, which binds the id to that key, and the host records it here.
- * A host's own [deviceId] is never sent, so it is null on every joiner's roster. [sessionId] is
- * minted by the joiner when it joins.
+ * [deviceId] is the app's own id for the device, which every joiner a [SeamRoomFactory] builds sends,
+ * read from the factory's required provider (#3868). The joiner's device key signs it into the
+ * admission proof, which binds the id to that key, and the host records it here. A host's own
+ * [deviceId] is never sent, so it is null on every joiner's roster; it is null too for a joiner whose
+ * `Hello` carried none, which no [SeamRoomFactory] sends. [sessionId] is minted by the joiner when it
+ * joins.
  */
 public data class MemberIdentity(
     val displayName: String,

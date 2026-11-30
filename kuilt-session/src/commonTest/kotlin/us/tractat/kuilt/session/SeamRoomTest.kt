@@ -45,7 +45,7 @@ class SeamRoomTest {
 
     private fun loom() = InMemoryLoom()
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++))
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" })
 
     // ── Role ──────────────────────────────────────────────────────────────────
 
@@ -371,7 +371,7 @@ class SeamRoomTest {
         runTest {
             val clock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
             val failingLoom = FailingLoom(IllegalStateException("loom closed"))
-            val factory = SeamRoomFactory(failingLoom, backgroundScope, clock, fakeKeyStore(nextDevice++))
+            val factory = SeamRoomFactory(failingLoom, backgroundScope, clock, fakeKeyStore(nextDevice++), deviceId = { "test-device" })
 
             val result = runCatchingCancellable { factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }
 

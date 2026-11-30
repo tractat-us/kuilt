@@ -54,13 +54,14 @@ class MultiRoomIsolationTest {
                 backgroundScope,
                 clock = zeroClock,
                 deviceKeyStore = fakeKeyStore(0),
+                deviceId = { "device-0" },
             )
             val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             // A joiner that targets ONLY room-1.
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L))
-            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1))
+            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), deviceId = { "device-1" })
             val joinerRoom = joinerFactory.join(InMemoryTag("room-1"))
 
             // Await the admit handshake into room-1 on both ends, deterministically.

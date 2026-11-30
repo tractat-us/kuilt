@@ -84,14 +84,15 @@ public interface ElectionLobby {
      * Throws [NotElectedHostException] if this peer is not currently `host`. [admission] decides who
      * the adopted room lets in; only the host's call takes one, so a member never supplies a policy.
      */
-    public suspend fun start(memberName: String? = null, deviceId: String? = null, admission: HostAdmission): Room
+    public suspend fun start(memberName: String? = null, admission: HostAdmission): Room
 
     /**
      * Await the session. On a MEMBER: suspend until the host's freeze arrives, ack it, adopt.
      * (The host obtains its Room from [start] instead.) Returns a sealed [ElectionOutcome] —
-     * `Adopted(room)`, `Torn(reason)`, or `BecameHost` (#1483; see below).
+     * `Adopted(room)`, `Torn(reason)`, or `BecameHost` (#1483; see below). The member's device id comes
+     * from its factory's provider, read with its key when this is called (#3868).
      */
-    public suspend fun awaitRoom(memberName: String? = null, deviceId: String? = null): ElectionOutcome
+    public suspend fun awaitRoom(memberName: String? = null): ElectionOutcome
 
     /** Leave the lobby, closing the underlying seam (only if no Room has adopted it). Idempotent. */
     public suspend fun leave()

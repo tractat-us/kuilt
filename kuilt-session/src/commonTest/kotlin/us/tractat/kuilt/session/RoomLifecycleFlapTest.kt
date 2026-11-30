@@ -73,7 +73,7 @@ class RoomLifecycleFlapTest {
     fun `room delivers again after the host seam flaps Woven Weaving Woven`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
 
@@ -100,7 +100,7 @@ class RoomLifecycleFlapTest {
     fun `joiner sees HostLost immediately when the host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
@@ -129,7 +129,7 @@ class RoomLifecycleFlapTest {
     fun `host sees Left for admitted joiners when host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
@@ -220,7 +220,7 @@ class RoomLifecycleFlapTest {
     fun `joiner receives HostLost but no Left event when host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }

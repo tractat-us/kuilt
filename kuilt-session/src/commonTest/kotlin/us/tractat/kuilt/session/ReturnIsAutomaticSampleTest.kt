@@ -52,13 +52,14 @@ class ReturnIsAutomaticSampleTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
+            deviceId = { "device-$HOST_DEVICE" },
         ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val hostLog = EventLog(host, backgroundScope)
         backgroundScope.launch { whoCameBackSample(host) }
         val store = fakeKeyStore(1)
 
         val first = rig.process(PeerId("ada-1"))
-        val firstRoom = returnIsAutomaticSample(first.loom, first.scope, virtualClock(), store, InMemoryTag(SESSION))
+        val firstRoom = returnIsAutomaticSample(first.loom, first.scope, virtualClock(), store, { "ada-phone" }, InMemoryTag(SESSION))
         runCurrent()
         val key = host.roster.value.single { it.id == firstRoom.selfId }.key
 
@@ -68,7 +69,7 @@ class ReturnIsAutomaticSampleTest {
 
         val mark = hostLog.mark()
         val second = rig.process(PeerId("ada-2"))
-        val secondRoom = returnIsAutomaticSample(second.loom, second.scope, virtualClock(), store, InMemoryTag(SESSION))
+        val secondRoom = returnIsAutomaticSample(second.loom, second.scope, virtualClock(), store, { "ada-phone" }, InMemoryTag(SESSION))
         runCurrent()
 
         assertAll(

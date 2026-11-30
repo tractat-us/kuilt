@@ -185,6 +185,7 @@ class ServerClusterM3E2ETest {
                     loom = clientLoom,
                     scope = clientScope,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                 )
                     .join(
                         WebSocketAdvertisement(

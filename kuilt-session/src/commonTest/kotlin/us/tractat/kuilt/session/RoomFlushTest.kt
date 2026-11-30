@@ -318,12 +318,13 @@ class RoomFlushTest {
         val hostEnd = HoldableConnection(hostConnection)
         val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to HoldableConnection(joinerConnection))
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val host = SeamRoomFactory(hostLoom, backgroundScope, clock, fakeKeyStore(0), relayHeartbeat).host(Pattern("table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = SeamRoomFactory(hostLoom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, relayHeartbeat).host(Pattern("table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joiner = SeamRoomFactory(
             joinerLoom,
             backgroundScope,
             clock,
             fakeKeyStore(1),
+            deviceId = { "device-1" },
             relayHeartbeat,
         ).join(InMemoryTag("table"))
         host.roster.first { it.size == 1 }

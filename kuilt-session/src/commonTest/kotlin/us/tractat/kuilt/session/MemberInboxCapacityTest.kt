@@ -41,9 +41,10 @@ class MemberInboxCapacityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(0),
+                deviceId = { "device-0" },
                 memberInboxCapacity = 0,
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1)).join(InMemoryTag("Alice"))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("Alice"))
             host.roster.first { it.size == 1 }
 
             val received = mutableListOf<String>()
@@ -68,9 +69,10 @@ class MemberInboxCapacityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(2),
+                deviceId = { "device-2" },
                 memberInboxCapacity = 0,
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(3)).join(InMemoryTag("Alice"))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(3), deviceId = { "device-3" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             val refusal = assertFailsWith<IllegalStateException> { host.incomingFrom(joinerId) }
@@ -92,7 +94,7 @@ class MemberInboxCapacityTest {
     fun `a negative capacity is refused at construction`() =
         runTest {
             assertFailsWith<IllegalArgumentException>("-1 would otherwise behave as 0 under a refusal message that says 0") {
-                SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(4), memberInboxCapacity = -1)
+                SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(4), deviceId = { "device-4" }, memberInboxCapacity = -1)
             }
         }
 
@@ -105,9 +107,10 @@ class MemberInboxCapacityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(5),
+                deviceId = { "device-5" },
                 memberInboxCapacity = 2,
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(6)).join(InMemoryTag("Alice"))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(6), deviceId = { "device-6" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             repeat(2) { joiner.broadcast("f-$it".encodeToByteArray()) }
@@ -136,9 +139,10 @@ class MemberInboxCapacityTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(7),
+                deviceId = { "device-7" },
                 memberInboxCapacity = 2,
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(8)).join(InMemoryTag("Alice"))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(8), deviceId = { "device-8" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             repeat(3) { joiner.broadcast("f-$it".encodeToByteArray()) }

@@ -96,7 +96,7 @@ class MeshRoomRecoveredWindowExpiryTest {
         val loom = InMemoryLoom()
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         // One factory per device: the host and both joiners each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), config)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, config)
 
         val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -362,6 +362,7 @@ class MeshRoomRecoveredWindowExpiryTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(index),
+                deviceId = { "device-$index" },
                 longDetectorWindow,
                 reconnectControllerFactory = controllerFactory,
             )

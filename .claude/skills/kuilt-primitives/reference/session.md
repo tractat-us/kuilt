@@ -15,4 +15,5 @@ Rows pair `;`-separated groups in order.
 |a "reconnecting…" flag, a `lastSeen` map, a seat-release countdown; that surface for a **game**; "you are offline" vs "theirs"|`Room.roster` + `Member.liveness` + `Liveness.Partitioned` (not `Room.events`); `RoomGameSession.presence`/`.roster` via `gameOverRoom`; `Room.localFabric` + `MembershipEvent.LocalFabricLost`/`LocalFabricRestored`|`session.md#liveness--presence`|
 |`room.incoming.filter { it.sender == peer }`, a member's first frame lost before subscribing|`Room.incomingFrom` (`FramesLost`)|`session.md#per-member-frames`|
 |a `delay` between a last send and `leave`/`close`|`Room`/`Seam.flush` → `FlushOutcome`|`session.md#a-last-frame-before-leaving`|
+|a device id passed per join, or a wrapper forcing one; a host-only device|`SeamRoomFactory(…, deviceId = { … })`; `SeamHostRoomFactory`|`session.md#device-identity--return`|
 |a `host == selfId` check, re-electing a host that left mid-lobby|`SeamRoomFactory.electLobby` → `awaitRoom` → `ElectionOutcome.BecameHost` → `start()`|`session.md#host-election--the-lobby`|

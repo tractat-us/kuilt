@@ -21,6 +21,7 @@ class ElectLobbyEntryTest {
                 backgroundScope,
                 clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) },
                 deviceKeyStore = fakeKeyStore(0),
+                deviceId = { "device-0" },
             )
             val lobby = factory.electLobby(Pattern("game"))
             // Alone on the mesh → this peer is the elected host.

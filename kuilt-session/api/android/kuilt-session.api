@@ -84,6 +84,15 @@ public final class us/tractat/kuilt/session/FramesLost : java/lang/RuntimeExcept
 	public final fun getMember-PaHlmAU ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/session/HostRoomFactory {
+	public abstract fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/HostRoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/HostRoomFactory$DefaultImpls {
+	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/HostRoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/session/LeaveReason {
 }
 
@@ -432,16 +441,13 @@ public final class us/tractat/kuilt/session/RoomChannel {
 	public final fun getCHANNEL_PREFIX ()B
 }
 
-public abstract interface class us/tractat/kuilt/session/RoomFactory {
-	public abstract fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+public abstract interface class us/tractat/kuilt/session/RoomFactory : us/tractat/kuilt/session/HostRoomFactory {
+	public abstract fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/RoomFactory$DefaultImpls {
-	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/RoomFrame {
@@ -480,20 +486,32 @@ public final class us/tractat/kuilt/session/RoomReplicatorKt {
 	public static synthetic fun RoomReplicator$default (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
 }
 
-public final class us/tractat/kuilt/session/SeamRoomFactory : us/tractat/kuilt/session/RoomFactory {
-	public static final field Companion Lus/tractat/kuilt/session/SeamRoomFactory$Companion;
+public final class us/tractat/kuilt/session/SeamHostRoomFactory : us/tractat/kuilt/session/HostRoomFactory {
+	public static final field Companion Lus/tractat/kuilt/session/SeamHostRoomFactory$Companion;
 	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun adopt (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun adopt$default (Lus/tractat/kuilt/session/SeamRoomFactory;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/SeamHostRoomFactory$Companion {
+	public final fun systemClock-TUY-ock (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
+	public static synthetic fun systemClock-TUY-ock$default (Lus/tractat/kuilt/session/SeamHostRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
+}
+
+public final class us/tractat/kuilt/session/SeamRoomFactory : us/tractat/kuilt/session/RoomFactory {
+	public static final field Companion Lus/tractat/kuilt/session/SeamRoomFactory$Companion;
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun adopt (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun adopt$default (Lus/tractat/kuilt/session/SeamRoomFactory;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun electLobby (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/SeamRoomFactory$Companion {
-	public final fun systemClock-TUY-ock (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamRoomFactory;
-	public static synthetic fun systemClock-TUY-ock$default (Lus/tractat/kuilt/session/SeamRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamRoomFactory;
+	public final fun systemClock-HOFDmpg (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamRoomFactory;
+	public static synthetic fun systemClock-HOFDmpg$default (Lus/tractat/kuilt/session/SeamRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamRoomFactory;
 }
 
 public abstract interface annotation class us/tractat/kuilt/session/SessionInternalApi : java/lang/annotation/Annotation {
@@ -986,20 +1004,20 @@ public final class us/tractat/kuilt/session/admit/ReturnKind$Companion {
 }
 
 public abstract interface class us/tractat/kuilt/session/election/ElectionLobby {
-	public abstract fun awaitRoom (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun awaitRoom (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun getHost ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun leave (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun start (Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun start (Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/election/ElectionLobby$DefaultImpls {
-	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/election/ElectionLobbyKt {

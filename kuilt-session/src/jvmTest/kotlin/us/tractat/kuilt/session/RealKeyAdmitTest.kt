@@ -46,7 +46,7 @@ import kotlin.time.Instant
  */
 class RealKeyAdmitTest {
     private fun factory(loom: InMemoryLoom, scope: kotlinx.coroutines.CoroutineScope, store: InMemoryDeviceKeyStore) =
-        SeamRoomFactory(loom, scope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = store)
+        SeamRoomFactory(loom, scope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = store, deviceId = { "test-device" })
 
     @Test
     fun `host and joiner exchange real P-256 keys through admission`() = runTest {
@@ -80,7 +80,7 @@ class RealKeyAdmitTest {
     private suspend fun TestScope.challengeBob(bobKey: DeviceKey): Pair<FakeSeam, Room> {
         val hostId = PeerId("host")
         val seam = FakeSeam(selfId = hostId, initialPeers = setOf(hostId, bob))
-        val room = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = InMemoryDeviceKeyStore())
+        val room = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = InMemoryDeviceKeyStore(), deviceId = { "test-device" })
             .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = RoomId("room-1")), memberName = "Host")
         runCurrent()
         val hello = AdmitMessage.Hello(

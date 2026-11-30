@@ -25,10 +25,10 @@ class SeamRoomMemberNameTest {
     fun `joiner appears under its own memberName not the session name`() = runTest {
         val loom = InMemoryLoom()
         val clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-        val host = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(0))
+        val host = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(0), deviceId = { "device-0" })
             .host(Pattern(sessionName = "Alice's game"), memberName = "Alice", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         // Joiner discovers the session ("Alice's game") but names itself "Bob".
-        val joiner = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(1))
+        val joiner = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(1), deviceId = { "device-1" })
             .join(InMemoryTag("Alice's game"), memberName = "Bob")
 
         val hostRoster = host.roster.first { it.size == 1 }      // the admitted joiner

@@ -3874,6 +3874,7 @@ public abstract class RoomConformanceSuite {
             scope = scope,
             clock = clock,
             deviceKeyStore = fakeKeyStore(device),
+            deviceId = { "device-$device" },
             heartbeatConfig = fastHeartbeatConfig,
         )
         val nextJoinerDevice = atomic(1)
@@ -3881,8 +3882,8 @@ public abstract class RoomConformanceSuite {
             override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
                 factory(nextJoinerDevice.getAndIncrement()).host(pattern, memberName, roomId, admission)
 
-            override suspend fun join(tag: Tag, memberName: String?, deviceId: String?): Room =
-                factory(nextJoinerDevice.getAndIncrement()).join(tag, memberName, deviceId)
+            override suspend fun join(tag: Tag, memberName: String?): Room =
+                factory(nextJoinerDevice.getAndIncrement()).join(tag, memberName)
         }
         return RoomHarness(
             hostFactory = factory(device = 0),

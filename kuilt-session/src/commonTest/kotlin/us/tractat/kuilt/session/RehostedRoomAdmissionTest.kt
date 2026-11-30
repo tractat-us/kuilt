@@ -57,6 +57,7 @@ class RehostedRoomAdmissionTest {
                 backgroundScope,
                 clock = zeroClock,
                 deviceKeyStore = fakeKeyStore(0),
+                deviceId = { "device-0" },
             )
 
             hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())).leave()
@@ -68,6 +69,7 @@ class RehostedRoomAdmissionTest {
                     backgroundScope,
                     clock = zeroClock,
                     deviceKeyStore = fakeKeyStore(1),
+                    deviceId = { "device-1" },
                 )
             val joiner = joinerFactory.join(InMemoryTag("t"))
 
