@@ -60,22 +60,49 @@ because a device whose key store was cleared would then wait out the hold.
 The binding `LinkAdmission` for a hub is `LinkAdmission.keyed()`, described in
 [Proving a device to a server](identity-server-proof.md#keyed-ids).
 
-### What pins each row {id="pins"}
+### What pins each promise {id="pins"}
 
-| Claim | Pinned by |
-|---|---|
-| A bystander cannot take a **connected** member's seat | `RoomConformanceSuite.differentKeyOnLiveIdIsRefused` |
-| A forged proof admits nobody | `KeyAdmissionTest.forgedProofIsRejectedBadProof` in `:kuilt-session` |
-| A captured proof cannot be replayed | `KeyAdmissionTest.proofReplayedUnderAnotherNonceIsDroppedNotRefused`, `.duplicateProofIsDroppedSilently` |
-| A proof made for another host, room or joiner is refused | `KeyAdmissionTest.proofForAnotherHostIsRejected`, `.proofForAnotherRoomIsRejected`, `.proofNamingAnotherJoinerIsRejected` |
-| A relay that cannot also take the host's id admits nobody | `KeyAdmissionTest.relayedChallengeAdmitsNobody` |
-| A pass from another host, for another room or for another key is ignored, and the device goes to the policy | `RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored`, `.grantForAnotherRoomIsIgnored`, `.grantForAnotherSubjectIsIgnored` |
-| A **partitioned** member's id can be taken (the gap) | `RoomConformanceSuite.aDifferentKeyOnAPartitionedIdReleasesTheSeat`, `.aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn` |
-| On a keyed hub, another key cannot claim a device's id | `KeyedPeerIdTest.keyedPeerIdSampleRuns` in `:kuilt-websocket`; `KeyedHostedOverlayTest` end to end |
+- **A bystander cannot take a connected member's seat.**
+
+  `RoomConformanceSuite`: `differentKeyOnLiveIdIsRefused`
+
+- **A forged proof admits nobody.**
+
+  `KeyAdmissionTest`: `forgedProofIsRejectedBadProof` (`:kuilt-session`)
+
+- **A captured proof cannot be replayed.**
+
+  `KeyAdmissionTest`: `proofReplayedUnderAnotherNonceIsDroppedNotRefused`,
+  `duplicateProofIsDroppedSilently`
+
+- **A proof made for another host, room or joiner is refused.**
+
+  `KeyAdmissionTest`: `proofForAnotherHostIsRejected`,
+  `proofForAnotherRoomIsRejected`, `proofNamingAnotherJoinerIsRejected`
+
+- **A relay that cannot also take the host's id admits nobody.**
+
+  `KeyAdmissionTest`: `relayedChallengeAdmitsNobody`
+
+- **A pass from another host, room or key is ignored, and the device goes to
+  the policy.**
+
+  `RoomConformanceSuite`: `aPassTheHostDidNotSignIsIgnored`,
+  `grantForAnotherRoomIsIgnored`, `grantForAnotherSubjectIsIgnored`
+
+- **A partitioned member's id can be taken.** This is the gap.
+
+  `RoomConformanceSuite`: `aDifferentKeyOnAPartitionedIdReleasesTheSeat`,
+  `aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn`
+
+- **On a keyed hub, another key cannot claim a device's id.**
+
+  `KeyedPeerIdTest`: `keyedPeerIdSampleRuns` (`:kuilt-websocket`)
+  · `KeyedHostedOverlayTest`, end to end
 
 ### The gap is kept on purpose {id="gap"}
 
-The partitioned-id row is a deliberate choice, not an oversight. The host
+The partitioned-id gap is a deliberate choice, not an oversight. The host
 cannot tell a bystander taking the id from the same device after its key store
 was cleared while its peer id survived. The design lets that device keep
 working with no prompt, so it leaves the gap open.
@@ -131,14 +158,36 @@ exchange, and shares neither the statement nor the nonce.
 Signatures are never used as identifiers, and every proof is single-use
 through its nonce, so ECDSA signature malleability buys an attacker nothing.
 
-| Claim | Pinned by |
-|---|---|
-| Each layout is exactly its documented bytes | `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `.layoutIsTheDocumentedBytes`; `GrantTest.layoutIsTheDocumentedBytesForARoomScope`, `.layoutIsTheDocumentedBytesForAnyRoomOfIssuer`; `LayoutTest.encodesTheDocumentedBytes` |
-| No statement decodes as another | `ChallengeTest` and `AdmissionProofTest`: `.decodeRejectsTheOtherStatementsTag`; `DeviceProofTest.noOtherStatementDecodesAsADeviceProofNorItAsThem` |
-| A tag outside `kuilt/` is refused by the layout | `LayoutTest.encodeAndDecodeRefuseATagOutsideKuilts` |
-| An app cannot be made to sign a kuilt statement | `AppSignatureTest.aPeerCannotObtainASignedKuiltStatementThroughSignApp`, `DeviceProofTest.aPeerCannotObtainADeviceProofThroughSignApp` |
-| A reserved field that is not empty does not decode | `AdmissionProofTest` and `DeviceProofTest`: `.nonEmptyChannelBindingDoesNotDecode`; `GrantTest.nonEmptyParentDoesNotDecode` |
-| Malformed input is refused without a throw | `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `.decodeRefusesMalformedFieldsWithoutThrowing`; `GrantTest.decodeRefusesWhatIsNotAGrant` |
+- **Each layout is exactly its documented bytes.**
+
+  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `layoutIsTheDocumentedBytes`
+  · `GrantTest`: `layoutIsTheDocumentedBytesForARoomScope`,
+  `layoutIsTheDocumentedBytesForAnyRoomOfIssuer`
+  · `LayoutTest`: `encodesTheDocumentedBytes`
+
+- **No statement decodes as another.**
+
+  `ChallengeTest`, `AdmissionProofTest`: `decodeRejectsTheOtherStatementsTag`
+  · `DeviceProofTest`: `noOtherStatementDecodesAsADeviceProofNorItAsThem`
+
+- **The layout refuses a tag outside `kuilt/`.**
+
+  `LayoutTest`: `encodeAndDecodeRefuseATagOutsideKuilts`
+
+- **An app cannot be made to sign a kuilt statement.**
+
+  `AppSignatureTest`: `aPeerCannotObtainASignedKuiltStatementThroughSignApp`
+  · `DeviceProofTest`: `aPeerCannotObtainADeviceProofThroughSignApp`
+
+- **A reserved field that is not empty does not decode.**
+
+  `AdmissionProofTest`, `DeviceProofTest`: `nonEmptyChannelBindingDoesNotDecode`
+  · `GrantTest`: `nonEmptyParentDoesNotDecode`
+
+- **Malformed input is refused without a throw.**
+
+  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `decodeRefusesMalformedFieldsWithoutThrowing`
+  · `GrantTest`: `decodeRefusesWhatIsNotAGrant`
 
 ## The cryptography {id="primitives"}
 
@@ -178,14 +227,31 @@ of HMAC-SHA-256 under a 32-byte secret drawn from the platform's
 cryptographically secure random source when the server starts. The secret is
 never stored. Grant ids are 16 random bytes from the same source.
 
-| Claim | Pinned by |
-|---|---|
-| Names match the published `did:key` P-256 vectors | `DidKeyTest.w3cVectorsRoundTrip`, `.matchesTheDraftExamples` |
-| A name with no point on the curve is refused on every platform | `DidKeyTest.offCurvePointIsRejectedByParseAndVerifiesNothing`, `P256CurveTest.decompressRefusesOffCurveAndOutOfRange` |
-| Decompression agrees with the provider, and imports on every target | `P256CurveTest.decompressAgreesWithTheProviderOnGeneratedKeys`, `.decodeOnCurveImportsTheUncompressedFormOnEveryTarget` |
-| Signatures verify against published edge cases on every target | `DeviceKeySignatureTest.wycheproofSignaturesVerifyOnEveryTarget` |
-| HMAC-SHA-256 matches its reference vectors on every target | `HmacProbeTest.hmacSha256MatchesRfc4231OnEveryTarget` |
-| Android's DER-to-raw conversion keeps short `r` and `s` | `AndroidKeystoreDeviceKeyStoreTest.derToRawIsLeftPaddedAndFixedWidth` in `androidUnitTest` |
+- **Names match the published `did:key` P-256 vectors.**
+
+  `DidKeyTest`: `w3cVectorsRoundTrip`, `matchesTheDraftExamples`
+
+- **A name with no point on the curve is refused on every platform.**
+
+  `DidKeyTest`: `offCurvePointIsRejectedByParseAndVerifiesNothing`
+  · `P256CurveTest`: `decompressRefusesOffCurveAndOutOfRange`
+
+- **Decompression agrees with the provider, and imports on every target.**
+
+  `P256CurveTest`: `decompressAgreesWithTheProviderOnGeneratedKeys`,
+  `decodeOnCurveImportsTheUncompressedFormOnEveryTarget`
+
+- **Signatures verify against published edge cases on every target.**
+
+  `DeviceKeySignatureTest`: `wycheproofSignaturesVerifyOnEveryTarget`
+
+- **HMAC-SHA-256 matches its reference vectors on every target.**
+
+  `HmacProbeTest`: `hmacSha256MatchesRfc4231OnEveryTarget`
+
+- **Android's DER-to-raw conversion keeps short `r` and `s`.**
+
+  `AndroidKeystoreDeviceKeyStoreTest`: `derToRawIsLeftPaddedAndFixedWidth` (`androidUnitTest`)
 
 ## Clocks {id="clocks"}
 
@@ -210,13 +276,27 @@ fixed order: `UntrustedIssuer`, `BadSignature`, `WrongSubject`, `WrongScope`,
   it, which the host would refuse. A renewal never does, so a replayed or late
   copy cannot displace the pass held.
 
-| Claim | Pinned by |
-|---|---|
-| The order of checks is fixed | `GrantTrustTest.checkOrderIsFixed`, `.everyDefectAtOnceReportsInTheFixedOrder` |
-| The skew allowance ends exactly at five minutes | `GrantTrustTest.skewAllowanceEndsExactlyAtTheAllowance` |
-| Expiry starts exactly at `notAfter` | `GrantTrustTest.expiryStartsExactlyAtNotAfter` |
-| Only passes before the cutoff are revoked | `GrantTrustTest.revokedOnlyBeforeCutoff`, `RevocationListTest.revokeIsMonotone` |
-| A fresh pass replaces a post-dated one; a renewal never does | `DeviceKeyStoreConformanceSuite.aFreshPassReplacesOneDatedBeyondTheAllowance`, `.anOlderRenewalNeverDisplacesTheHeldPass`; `GrantIssueTest.aRenewalNeverDisplacesAPostDatedPassHeld` in `:kuilt-session` |
+- **The order of checks is fixed.**
+
+  `GrantTrustTest`: `checkOrderIsFixed`, `everyDefectAtOnceReportsInTheFixedOrder`
+
+- **The skew allowance ends exactly at five minutes.**
+
+  `GrantTrustTest`: `skewAllowanceEndsExactlyAtTheAllowance`
+
+- **Expiry starts exactly at `notAfter`.**
+
+  `GrantTrustTest`: `expiryStartsExactlyAtNotAfter`
+
+- **Only passes before the cutoff are revoked.**
+
+  `GrantTrustTest`: `revokedOnlyBeforeCutoff` · `RevocationListTest`: `revokeIsMonotone`
+
+- **A fresh pass replaces a post-dated one; a renewal never does.**
+
+  `DeviceKeyStoreConformanceSuite`: `aFreshPassReplacesOneDatedBeyondTheAllowance`,
+  `anOlderRenewalNeverDisplacesTheHeldPass`
+  · `GrantIssueTest`: `aRenewalNeverDisplacesAPostDatedPassHeld` (`:kuilt-session`)
 
 ### A server's nonce has its own clock
 
@@ -245,17 +325,47 @@ nonce.
   closed, rather than forget a live one.
 - **Two copies of one good proof** meet at one atomic insert, and one wins.
 
-| Claim | Pinned by |
-|---|---|
-| Spent once, then replayed | `ProofNoncesTest.spentOnceThenReplayed` |
-| Expiry falls at exactly the `ttl` | `ProofNoncesTest.expiryFallsAtExactlyTheTtlOnTheTimeSource` |
-| No movement of either clock reopens a spent nonce | `ProofNoncesTest.aSpentNonceIsNeverReopenedHoweverEitherClockMoves`, `.aWallClockSetForwardThenBackNeverReopensASpentNonce`, `.aTimeSourceSetBackNeverReopensASweptNonce` |
-| A disagreement longer than the `ttl` draws a new secret; a shorter one does not | `ProofNoncesTest.aWallStepBackLongerThanTheTtlDrawsANewSecretAndAShorterOneDoesNot`, `.aSleepTheTimeSourceDidNotCountDrawsANewSecret`, `.aCheckThatStraddlesANewSecretCannotBeSpent` |
-| A full set refuses, then frees space as entries expire | `ProofNoncesTest.aFullSetAnswersOverloadedThenFreesSpaceAsItsEntriesExpire`, `.aSweepFreesOnlyTheEntriesExpiredAtThatMillisecond` |
-| Two concurrent spends, one winner | `ProofNoncesConcurrentSpendTest.twoConcurrentSpendsOfOneNonceHaveOneWinner` in `jvmTest` |
-| A bad signature leaves the nonce spendable by its holder | `DeviceProofGateTest.aBadSignatureIsRefusedAndLeavesTheNonceSpendableByItsHolder` |
-| A wrong origin is refused before the nonce is touched | `DeviceProofGateTest.aWrongAudienceIsRefusedBeforeTheNonceIsTouched` |
-| The gate's wall clock is read only for the pass | `DeviceProofGateTest.theGatesNowIsReadOnlyForThePass` |
+- **A spent nonce cannot be spent again.**
+
+  `ProofNoncesTest`: `spentOnceThenReplayed`
+
+- **Expiry falls at exactly the `ttl`.**
+
+  `ProofNoncesTest`: `expiryFallsAtExactlyTheTtlOnTheTimeSource`
+
+- **No movement of either clock reopens a spent nonce.**
+
+  `ProofNoncesTest`: `aSpentNonceIsNeverReopenedHoweverEitherClockMoves`,
+  `aWallClockSetForwardThenBackNeverReopensASpentNonce`,
+  `aTimeSourceSetBackNeverReopensASweptNonce`
+
+- **A disagreement longer than the `ttl` draws a new secret; a shorter one
+  does not.**
+
+  `ProofNoncesTest`: `aWallStepBackLongerThanTheTtlDrawsANewSecretAndAShorterOneDoesNot`,
+  `aSleepTheTimeSourceDidNotCountDrawsANewSecret`,
+  `aCheckThatStraddlesANewSecretCannotBeSpent`
+
+- **A full set refuses, then frees space as entries expire.**
+
+  `ProofNoncesTest`: `aFullSetAnswersOverloadedThenFreesSpaceAsItsEntriesExpire`,
+  `aSweepFreesOnlyTheEntriesExpiredAtThatMillisecond`
+
+- **Two concurrent spends have one winner.**
+
+  `ProofNoncesConcurrentSpendTest`: `twoConcurrentSpendsOfOneNonceHaveOneWinner` (`jvmTest`)
+
+- **A bad signature leaves the nonce spendable by its holder.**
+
+  `DeviceProofGateTest`: `aBadSignatureIsRefusedAndLeavesTheNonceSpendableByItsHolder`
+
+- **A wrong origin is refused before the nonce is touched.**
+
+  `DeviceProofGateTest`: `aWrongAudienceIsRefusedBeforeTheNonceIsTouched`
+
+- **The gate reads its wall clock only for the pass.**
+
+  `DeviceProofGateTest`: `theGatesNowIsReadOnlyForThePass`
 
 ## Losing state {id="state-loss"}
 
@@ -264,20 +374,67 @@ directions: "losing the store forgets every revocation (revoked friends
 return); losing the host key is the safe direction (every grant becomes
 `UntrustedIssuer`)."
 
-| What is lost | Direction | What happens | Pinned by |
-|---|---|---|---|
-| The host's revocation store | **Unsafe** | Every revocation is forgotten, and voided passes work again. An empty store looks exactly like a host that never revoked anyone | `RevocationListPersistenceTest.aLostStoreForgetsEveryRevocation` |
-| The host's revocation store, damaged | Fails loudly | `RevocationList.open` throws `IllegalStateException` naming the store key, and leaves the bytes where they are | `RevocationListPersistenceTest.corruptStoredListFailsLoudly` |
-| The host's key | Safe | Every pass it issued becomes `UntrustedIssuer`, and every device goes back through the policy | `RevocationListPersistenceTest.aLostHostKeyIsTheSafeDirection`; `ReturningAdmissionTest.newHostAfterLobbyReElectionTreatsGrantAsUntrusted` in `:kuilt-session` |
-| A host restart, key kept | Partial | `AnyRoomOfIssuer` passes keep working; a room pass works only under a stable room id | `ReturningAdmissionTest.anyRoomGrantSurvivesHostRestartRoomGrantNeedsStableRoomId` |
-| The host's record of a lost renewal | Partial | Forgotten at a host restart, when its pass runs out, or after 256 later departures; the device then needs the pass it holds | `DepartedMembersTest.aRecordIsForgottenWhenItsPassRunsOutOrALaterDeparturePushesItOut` in `:kuilt-session` |
-| A device's key | Safe | The device is a new device. Its old passes name the old key and get it nothing | `DeviceKeyStoreConformanceSuite.aClearedKeyStartsAsANewDevice` |
-| A device's key, damaged | Safe | Replaced with a warning: a new device, never a crash | `DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal`, `.aKeyThatFailsItsSelfTestIsReplaced` |
-| A device's key, unreadable for now | Kept | The store throws and keeps the key, so a passing fault does not make a stranger | `DeviceKeyStoreConformanceSuite.anUnreadableKeyIsRefusedNotReplaced` |
-| A device's key, **copied** to another device | **Unsafe** | Two devices are one. Each store keeps its key off synced keychains and backups where the platform allows; the desktop JVM and Mac stores do not, as [Keeping the device key](identity-key-stores.md#travel) explains | `KeychainDeviceKeyStoreTest.keychainItemIsThisDeviceOnlyAndUnsynced` and `RealKeychainDeviceKeyStoreConformanceTest.theStoredItemIsThisDeviceOnlyAndUnsynced` in `iosTest`; `AndroidKeystoreDeviceKeyStoreTest.platformKeepsGrantsUnderTheNoBackupDirectory`. The Mac and desktop trade is documented, not prevented |
-| A server's nonces, at restart | Safe | Every outstanding nonce is unknown; the device fetches another | `ProofNoncesTest.anotherInstancesNonceIsUnknown` |
+- **The host's revocation store — unsafe.** Every revocation is forgotten,
+  and voided passes work again. An empty store looks exactly like a host that
+  never revoked anyone.
 
-The rule behind the copied-key row is the design's: "A credential many hold
+  `RevocationListPersistenceTest`: `aLostStoreForgetsEveryRevocation`
+
+- **The host's revocation store, damaged — fails loudly.**
+  `RevocationList.open` throws `IllegalStateException` naming the store key,
+  and leaves the bytes where they are.
+
+  `RevocationListPersistenceTest`: `corruptStoredListFailsLoudly`
+
+- **The host's key — safe.** Every pass it issued becomes `UntrustedIssuer`,
+  and every device goes back through the policy.
+
+  `RevocationListPersistenceTest`: `aLostHostKeyIsTheSafeDirection`
+  · `ReturningAdmissionTest`: `newHostAfterLobbyReElectionTreatsGrantAsUntrusted` (`:kuilt-session`)
+
+- **A host restart, key kept — partial.** `AnyRoomOfIssuer` passes keep
+  working; a room pass works only under a stable room id.
+
+  `ReturningAdmissionTest`: `anyRoomGrantSurvivesHostRestartRoomGrantNeedsStableRoomId`
+
+- **The host's record of a lost renewal — partial.** Forgotten at a host
+  restart, when its pass runs out, or after 256 later departures; the device
+  then needs the pass it holds.
+
+  `DepartedMembersTest`: `aRecordIsForgottenWhenItsPassRunsOutOrALaterDeparturePushesItOut` (`:kuilt-session`)
+
+- **A device's key — safe.** The device is a new device. Its old passes name
+  the old key and get it nothing.
+
+  `DeviceKeyStoreConformanceSuite`: `aClearedKeyStartsAsANewDevice`
+
+- **A device's key, damaged — safe.** Replaced with a warning: a new device,
+  never a crash.
+
+  `DeviceKeyStoreConformanceSuite`: `aCorruptKeyIsReplacedNotFatal`,
+  `aKeyThatFailsItsSelfTestIsReplaced`
+
+- **A device's key, unreadable for now — kept.** The store throws and keeps
+  the key, so a passing fault does not make a stranger.
+
+  `DeviceKeyStoreConformanceSuite`: `anUnreadableKeyIsRefusedNotReplaced`
+
+- **A device's key, copied to another device — unsafe.** Two devices are one.
+  Each store keeps its key off synced keychains and backups where the platform
+  allows. The desktop JVM and Mac stores do not, as
+  [Keeping the device key](identity-key-stores.md#travel) explains; that trade
+  is documented, not prevented.
+
+  `KeychainDeviceKeyStoreTest`: `keychainItemIsThisDeviceOnlyAndUnsynced`
+  · `RealKeychainDeviceKeyStoreConformanceTest`: `theStoredItemIsThisDeviceOnlyAndUnsynced` (both `iosTest`)
+  · `AndroidKeystoreDeviceKeyStoreTest`: `platformKeepsGrantsUnderTheNoBackupDirectory`
+
+- **A server's nonces, at restart — safe.** Every outstanding nonce is
+  unknown; the device fetches another.
+
+  `ProofNoncesTest`: `anotherInstancesNonceIsUnknown`
+
+The rule behind the copied-key case is the design's: "A credential many hold
 never resumes; one a single device holds does."
 
 ## Floods {id="floods"}
@@ -299,7 +456,7 @@ A room's door is open to anyone who can reach it, so the checks are bounded.
 **Channel binding.** The admission proof and the device proof each reserve a
 field for a value that ties the proof to one connection, such as a TLS
 session. Nothing fills it, and decoding refuses a proof where it is not empty.
-A binding would close the active-relay row above, and only that row, on
+A binding would close the active-relay case above, and only that case, on
 WebSocket to a TLS-terminating host from a non-browser client, Nearby and
 WebRTC. A browser could never fill it. It would not touch the partitioned-id
 gap, since the bystander binds its own link honestly. When it lands, it
@@ -319,15 +476,28 @@ the dial to the same instance.
 
 ## Where each promise is run {id="runs"}
 
-| Run | What it covers | When |
-|---|---|---|
-| The PR build | Every common test on the JVM; the Android stores against a fake Keystore; the browser store in headless Chrome | Every pull request |
-| Apple nightly | The common tests on the iOS simulator and macOS | Daily |
-| Real Keychain | `RealKeychainDeviceKeyStoreConformanceTest`, the whole key store suite against the iOS simulator's real Keychain, with a step that fails if it reported no rows | Daily, in the Apple nightly |
-| WebKit | The browser tests in WebKit, the engine that refuses compressed keys | Daily, in the Apple nightly |
-| Real Android Keystore | `AndroidKeystoreDeviceKeyStoreDeviceConformanceTest` and the fault tests, against a device's or an emulator's own Keystore, with a check on the number of rows run | **By hand**, with `./gradlew :kuilt-identity:connectedDebugAndroidTest` and a device attached. No CI job runs it |
+- **The PR build, on every pull request.** Every common test on the JVM, the
+  Android stores against a fake Keystore, and the browser store in headless
+  Chrome.
+- **The Apple nightly, daily.** The common tests on the iOS simulator and
+  macOS. It also runs two more:
+  - **Real Keychain.** `RealKeychainDeviceKeyStoreConformanceTest`, the whole
+    key store suite against the iOS simulator's real Keychain, with a step that
+    fails if it reported no results.
+  - **WebKit.** The browser tests in WebKit, the engine that refuses
+    compressed keys.
+- **Real Android Keystore, by hand only.**
+  `AndroidKeystoreDeviceKeyStoreDeviceConformanceTest` and the fault tests,
+  against a device's or an emulator's own Keystore, with a check on the
+  number of tests run. No CI job runs it:
 
-Two rows of the Android device suite need root, so they run on an emulator's
+  ```bash
+  ./gradlew :kuilt-identity:connectedDebugAndroidTest
+  ```
+
+  with a device attached.
+
+Two tests of the Android device suite need root, so they run on an emulator's
 `google_apis` image and are skipped on a retail phone.
 
 ## Going deeper {id="deeper"}
