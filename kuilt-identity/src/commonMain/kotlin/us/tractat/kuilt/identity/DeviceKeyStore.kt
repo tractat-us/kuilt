@@ -72,7 +72,9 @@ public interface DeviceKeyStore {
      * **Durable.** It returns only once the erase is committed, the same promise
      * [us.tractat.kuilt.store.DurableStore.write] makes for a write: a crash after it returns does not
      * bring the old key or a grant back. Every grant goes, from every issuer and for every scope, since
-     * each one names the old key and presenting it would tie the new key to the old one. A platform store
+     * each one names the old key and presenting it would tie the new key to the old one. kuilt itself
+     * presents only a grant naming the key its proof is signed by, so the erase is defence in depth
+     * there; what it guarantees is that nothing left on the device names the old key. A platform store
      * also erases what it set aside, such as a refused key it kept for a person to put back by hand. A
      * platform store erases the grants before the key, so a wipe cut short leaves the old key with fewer
      * grants, never a new key beside a grant naming the old one.
@@ -84,8 +86,9 @@ public interface DeviceKeyStore {
      * **Serialised with [deviceKey].** It takes the same lock a first [deviceKey] takes, so a key being
      * made while this runs is either made before it, and erased, or after it, and new.
      *
-     * What it cannot reach: a [DeviceKey] already handed out keeps signing as the old key, so end every
-     * room built on this store first. Another store open over the same medium (a second `platform`
+     * What it cannot reach: a [DeviceKey] already handed out keeps signing as the old key, and a room
+     * still ending can keep a fresh grant naming the old key after the erase, so end every room built
+     * on this store first. Another store open over the same medium (a second `platform`
      * call, another process or another tab) keeps answering the key it already read until it is
      * reopened.
      *
