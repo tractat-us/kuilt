@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.math.plusOrNull
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -235,6 +236,7 @@ internal suspend fun TestScope.staticCluster(
             mint = mintById,
             topology = topology,
             clock = clock,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = heddleTestConfig(seed = 1_000 + i, quantum = quantum),
             epoch = 0L,
         )
@@ -410,6 +412,7 @@ internal class GovernedCluster(
                 raft = raft,
                 root = ACCEPTANCE_ROOT,
                 clock = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { test.testScheduler.currentTime },
                 config = heddleTestConfig(seed = 2_000 + joinAt, quantum = quantum, cap = cap),
                 incarnation = incarnation,
                 epoch = joinAt.toLong(),

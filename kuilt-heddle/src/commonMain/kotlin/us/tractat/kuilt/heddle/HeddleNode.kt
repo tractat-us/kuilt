@@ -94,6 +94,14 @@ public class HeddleNode internal constructor(
     public val self: ReplicaId,
     initialLedger: EntitlementLedger,
     private val clock: () -> Instant,
+    /**
+     * The monotonic time the ledger's [Quilter] times peer eviction, the dominated-digest backstop and
+     * its stale-digest skip on. Kept apart from [clock], the wall clock the demand board and the
+     * liveness detectors read: a wall clock can step, and a step would move those Quilter decisions
+     * with it (#3623). Required here so every internal caller chooses; the public front doors default
+     * it to [MonotonicMillis.System].
+     */
+    replicationClock: MonotonicMillis,
     private val config: HeddleConfig,
     /**
      * A per-process-boot **epoch** that seeds the high bits of this peer's demand-board clock,
@@ -130,7 +138,9 @@ public class HeddleNode internal constructor(
             scope = scope,
             replica = self,
             config = config.quilter,
-            clock = MonotonicMillis { clock().toEpochMilliseconds() },
+            clock = replicationClock,
+            // The only reader of [HeddleConfig.random] in a node, so its one seeded generator is never
+            // drawn from under two different locks.
             random = config.random,
         ),
     )

@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -157,6 +158,7 @@ class HeddleNodeReconcileOwnTest {
             val node = HeddleNode(
                 scope = backgroundScope, seam = seam, self = self, initialLedger = seen,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 config = heddleTestConfig(seed = 13), epoch = 1L,
             )
             val stale = node.reconcileOwn(ACME)
@@ -196,6 +198,7 @@ class HeddleNodeReconcileOwnTest {
             val node = HeddleNode(
                 scope = backgroundScope, seam = seam, self = self, initialLedger = l,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 config = heddleTestConfig(seed = 7), epoch = 0L,
             )
             val outcome = node.reconcileOwn(ACME)
@@ -343,6 +346,7 @@ class HeddleNodeReconcileOwnTest {
         return HeddleNode(
             scope = backgroundScope, seam = seam, self = ReplicaId(seam.selfId.value), initialLedger = ledger,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = heddleTestConfig(seed = 11), epoch = 1L,
         )
     }

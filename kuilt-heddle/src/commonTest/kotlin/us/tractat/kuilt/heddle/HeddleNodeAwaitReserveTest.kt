@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -106,10 +107,11 @@ class HeddleNodeAwaitReserveTest {
         val minted = buildInitialLedger(root, mapOf(a to 100L, b to 0L), flatTopology())
         val delegated = minted.piece(checkNotNull(minted.delegate(a, e1, 50L)) { "rig: the delegation refused" })
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+        val replicationClock = MonotonicMillis { testScheduler.currentTime }
         // A is cut off until its waiter has queued, so the merge cannot land first.
         val gateA = GatedSeam(seamA).apply { connected.value = false }
-        val nodeA = HeddleNode(backgroundScope, gateA, a, minted, clock, heddleTestConfig(seed = 1), epoch = 1L)
-        HeddleNode(backgroundScope, seamB, b, delegated, clock, heddleTestConfig(seed = 2), epoch = 0L)
+        val nodeA = HeddleNode(backgroundScope, gateA, a, minted, clock, replicationClock, heddleTestConfig(seed = 1), epoch = 1L)
+        HeddleNode(backgroundScope, seamB, b, delegated, clock, replicationClock, heddleTestConfig(seed = 2), epoch = 0L)
         val waiter = async { nodeA.sampleAwaitReserve(g1) }
         advanceTimeBy(400L)
         runCurrent()

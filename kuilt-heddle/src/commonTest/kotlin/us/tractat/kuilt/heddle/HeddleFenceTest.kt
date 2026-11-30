@@ -16,6 +16,7 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -489,7 +490,7 @@ class HeddleFenceTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 23),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 23),
             incarnation = "boot-gate", epoch = 0L,
         )
         val leaf = GroupId("leaf")
@@ -739,6 +740,7 @@ class HeddleFenceTest {
         val node = HeddleNode(
             scope = backgroundScope, seam = seam, self = self, initialLedger = initial,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = config(seed = 31), epoch = 0L,
         )
         val plane = HeddleControlPlane(

@@ -301,6 +301,8 @@ public abstract interface class us/tractat/kuilt/heddle/GovernedTimedReserveOutc
 }
 
 public final class us/tractat/kuilt/heddle/HeddleBootstrapKt {
+	public static final fun heddleStatic-BgrKX6Y (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;JLus/tractat/kuilt/quilter/MonotonicMillis;)Lus/tractat/kuilt/heddle/HeddleNode;
+	public static synthetic fun heddleStatic-BgrKX6Y$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;JLus/tractat/kuilt/quilter/MonotonicMillis;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/HeddleNode;
 	public static final fun heddleStatic-qWjQ89U (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;J)Lus/tractat/kuilt/heddle/HeddleNode;
 	public static synthetic fun heddleStatic-qWjQ89U$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/HeddleNode;
 }
@@ -329,6 +331,8 @@ public final class us/tractat/kuilt/heddle/HeddleConfig {
 
 public final class us/tractat/kuilt/heddle/HeddleGovernedKt {
 	public static final fun heddleGoverned-sg10HVI (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lus/tractat/kuilt/raft/RaftNode;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;Ljava/lang/String;J)Lus/tractat/kuilt/heddle/GovernedHeddleNode;
+	public static final fun heddleGoverned-wg0Wpsw (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lus/tractat/kuilt/raft/RaftNode;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;Ljava/lang/String;JLus/tractat/kuilt/quilter/MonotonicMillis;)Lus/tractat/kuilt/heddle/GovernedHeddleNode;
+	public static synthetic fun heddleGoverned-wg0Wpsw$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lus/tractat/kuilt/raft/RaftNode;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/heddle/HeddleConfig;Ljava/lang/String;JLus/tractat/kuilt/quilter/MonotonicMillis;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/GovernedHeddleNode;
 }
 
 public final class us/tractat/kuilt/heddle/HeddleNode : us/tractat/kuilt/heddle/FairShareExecution {

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +12,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.crdt.piece
 import kotlin.time.Instant
 
@@ -49,6 +52,12 @@ import kotlin.time.Instant
  *   incarnation's regardless of TTL timing (#1666). Required, not defaulted — the node cannot
  *   self-generate restart-freshness; never derive it from a test-seedable `Random`. Must be in
  *   `[0, 2^31)`.
+ * @param replicationClock the monotonic time the replicated ledger's Quilter times peer eviction, the
+ *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
+ *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
+ *   those decisions. Production leaves the default, `MonotonicMillis.System`; a test on virtual time
+ *   passes `MonotonicMillis { testScheduler.currentTime }`, or the ledger's replication timing runs
+ *   on wall time while everything else runs on the virtual clock (#3623).
  * @throws IllegalArgumentException if [topology] is not a tree — two records share an
  *   [AttachmentId], a group has two parents ([LedgerConflict.DualActiveInbound]), or the records
  *   close a loop ([LedgerConflict.LineageCycle]) — or if a parent's children carry weights a pick
@@ -64,12 +73,14 @@ public fun CoroutineScope.heddleStatic(
     clock: () -> Instant,
     config: HeddleConfig,
     epoch: Long,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ): HeddleNode = HeddleNode(
     scope = this,
     seam = seam,
     self = self,
     initialLedger = buildInitialLedger(root, mint, topology),
     clock = clock,
+    replicationClock = replicationClock,
     config = config,
     epoch = epoch,
 )

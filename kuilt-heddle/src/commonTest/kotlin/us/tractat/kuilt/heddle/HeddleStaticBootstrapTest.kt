@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -150,6 +151,7 @@ class HeddleStaticBootstrapTest {
                 mint = mapOf(self to 100L),
                 topology = listOf(first, second),
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L),
                 epoch = 0L,
             )

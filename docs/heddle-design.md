@@ -177,8 +177,9 @@ and nothing in the ledger may assume the tree's shape mirrors the roster.
 
 Kuilt disciplines that apply unchanged: `Seam.incoming` is single-collection —
 whatever type owns the seam (a `HeddleNode`, or the enclosing `WarpNode`)
-collects it once and fans out; scope, clock, and random are injected, never
-defaulted.
+collects it once and fans out; scope and the wall clock are injected, never
+defaulted. The ledger replicator's monotonic clock defaults to
+`MonotonicMillis.System` and random to `Random.Default`; a test injects both.
 
 ## 2. Fundamental types
 

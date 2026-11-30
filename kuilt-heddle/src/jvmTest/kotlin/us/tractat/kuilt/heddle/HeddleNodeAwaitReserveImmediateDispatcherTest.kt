@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
@@ -157,7 +158,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
                 random = Random(1),
             )
             val node = main.onMain {
-                HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, config, epoch = 1L)
+                HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, MonotonicMillis { 0L }, config, epoch = 1L)
             }
             body(Rig(main, scope, node))
         } finally {

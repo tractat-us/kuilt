@@ -38,8 +38,10 @@ kotlin {
             api(project(":kuilt-crdt"))
             api(project(":kuilt-core"))
             api(project(":kuilt-raft"))
+            // MonotonicMillis (heddleStatic's and heddleGoverned's `replicationClock`) and QuilterConfig
+            // (HeddleConfig.quilter) are on the public surface, so kuilt-quilter is an api dep.
+            api(project(":kuilt-quilter"))
             implementation(project(":kuilt-math"))
-            implementation(project(":kuilt-quilter"))
             implementation(project(":kuilt-liveness"))
             implementation(libs.kotlinx.serialization.core)
             implementation(libs.kotlinx.serialization.cbor)

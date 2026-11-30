@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
@@ -345,6 +346,7 @@ class HeddleWeightBudgetTest {
             mint = mapOf(self to SUPPLY),
             topology = topology,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = config(),
             epoch = 0L,
         )
@@ -374,6 +376,7 @@ class HeddleWeightBudgetTest {
             raft = raft,
             root = ROOT,
             clock = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { test.testScheduler.currentTime },
             config = config(),
             incarnation = "weight-budget",
             epoch = 0L,
@@ -388,6 +391,7 @@ class HeddleWeightBudgetTest {
             root = ROOT,
             mint = mapOf(self to SUPPLY),
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = config(),
             epoch = 0L,
         )

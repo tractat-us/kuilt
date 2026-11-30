@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -348,6 +349,7 @@ class HeddleWriteGateApplyLoopTest {
             raft = raft,
             root = ROOT,
             clock = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { test.testScheduler.currentTime },
             config = HeddleConfig(
                 policy = PolicyConfig(quantum = 10L),
                 maxHoldingsPerPeer = 100_000L,

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
@@ -6,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.raft.RaftNode
 import kotlin.time.Duration
@@ -113,6 +116,12 @@ import kotlin.time.Instant
  *   of the demand-board clock rather than the *uniqueness* of a dedup key. A restarted peer's demand
  *   out-clocks its dead incarnation's by this epoch, closing the TTL-timing-dependent restart window on
  *   the ephemeral demand board (#1666). Must be in `[0, 2^31)`.
+ * @param replicationClock the monotonic time the replicated ledger's Quilter times peer eviction, the
+ *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
+ *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
+ *   those decisions. Production leaves the default, `MonotonicMillis.System`; a test on virtual time
+ *   passes `MonotonicMillis { testScheduler.currentTime }`, or the ledger's replication timing runs
+ *   on wall time while everything else runs on the virtual clock (#3623).
  * @sample us.tractat.kuilt.heddle.sampleHeddleGoverned
  */
 public fun CoroutineScope.heddleGoverned(
@@ -124,6 +133,7 @@ public fun CoroutineScope.heddleGoverned(
     config: HeddleConfig,
     incarnation: String,
     epoch: Long,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ): GovernedHeddleNode {
     val initialLedger = EntitlementLedger.bootstrap(root, emptyMap(), nonce = GOVERNED_GENESIS_NONCE)
     val node = HeddleNode(
@@ -132,6 +142,7 @@ public fun CoroutineScope.heddleGoverned(
         self = self,
         initialLedger = initialLedger,
         clock = clock,
+        replicationClock = replicationClock,
         config = config,
         epoch = epoch,
     )

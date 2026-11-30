@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -123,9 +124,10 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             val minted = buildInitialLedger(root, mapOf(idA to 100L, idB to 0L), topology)
             val delegated = minted.piece(checkNotNull(minted.delegate(idA, e1, 50L)) { "rig: the delegation refused" })
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
+            val replicationClock = MonotonicMillis { 0L }
             gateA = GatedSeam(seamA).apply { connected.value = false }
-            a = HeddleNode(scope, gateA, idA, minted, clock, configA, epoch = 1L)
-            HeddleNode(scope, seamB, idB, delegated, clock, configB, epoch = 0L)
+            a = HeddleNode(scope, gateA, idA, minted, clock, replicationClock, configA, epoch = 1L)
+            HeddleNode(scope, seamB, idB, delegated, clock, replicationClock, configB, epoch = 0L)
             nodeLock = a.field("lock") as ReentrantLock
             quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             a.beforeLedgerWakeForTest = { wakes += look("ledger wake") }
