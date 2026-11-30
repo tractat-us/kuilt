@@ -45,7 +45,6 @@ import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.KeyAdmission
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -175,10 +174,7 @@ internal class SeamElectionLobby(
         }
     }
 
-    override suspend fun start(memberName: String?, deviceId: String?, admission: HostAdmission): Room {
-        // Before the election, so a device id no proof could sign is refused here, not after the
-        // freeze round, and never takes part (#3211).
-        KeyAdmission.requireSignable(deviceId = deviceId)
+    override suspend fun start(memberName: String?, admission: HostAdmission): Room {
         // Host collapse (the transport-tear watcher in guardElection handles a fabric that latches Torn;
         // startElection itself handles the membership-drain case where the seam stays Woven).
         answersPings.value = true
@@ -189,7 +185,9 @@ internal class SeamElectionLobby(
             guardElection(collapseSignals = listOf(membersLostSignal())) {
                 runHostElection()
             }
-            adoptAfterCommit(AdoptRole.Host(admission), memberName, deviceId)
+            adoptAfterCommit { reweave ->
+                factory.adopt(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave)
+            }
         } catch (e: LobbyTornException) {
             stopAnsweringPings()
             throw e
@@ -297,8 +295,10 @@ internal class SeamElectionLobby(
             result
         }
 
-    override suspend fun awaitRoom(memberName: String?, deviceId: String?): ElectionOutcome {
-        KeyAdmission.requireSignable(deviceId = deviceId)
+    override suspend fun awaitRoom(memberName: String?): ElectionOutcome {
+        // Read once, before the election, so an id no proof could sign is refused here rather than
+        // after the freeze round (#3211), and the room adopts with the id read now (#3868).
+        val deviceId = factory.currentDeviceId()
         answersPings.value = true
         return try {
             guardElection(
@@ -314,7 +314,11 @@ internal class SeamElectionLobby(
             }
             // Adoption OUTSIDE guardElection (finding #1): once the Commit is received the race is over,
             // so the became-host/tear collapse signals can no longer cancel adoptRoom mid-commit.
-            ElectionOutcome.Adopted(adoptAfterCommit(AdoptRole.Joiner, memberName, deviceId))
+            ElectionOutcome.Adopted(
+                adoptAfterCommit { reweave ->
+                    factory.adoptJoiner(seam, memberName = memberName, roomKey = roomKey, reweave = reweave, deviceId = deviceId)
+                },
+            )
         } catch (e: PromotedToHostSignal) {
             logger.info { "lobby.awaitRoom.promoted self=${selfId.value} roster=${e.roster.map { it.value }} → BecameHost (recovery: start() on this lobby)" }
             ElectionOutcome.BecameHost
@@ -582,7 +586,7 @@ internal class SeamElectionLobby(
     }
 
     /**
-     * Adopt the committed seam as [role] — run OUTSIDE [guardElection] so no collapse watcher can cancel
+     * Adopt the committed seam through [adopt] — run OUTSIDE [guardElection] so no collapse watcher can cancel
      * it mid-commit (finding #1: cancelling [adoptRoom] after it latched `adopted` but before/while
      * [SeamRoomFactory.adopt] ran wedged the lobby — `adopted == true` with no Room, `leave()` a no-op, a
      * live orphaned seam, and any retry hitting `check(!adopted)`). By the time this runs the 2PC has
@@ -590,17 +594,18 @@ internal class SeamElectionLobby(
      * we adopt is surfaced as a clean retryable [LobbyTornException]; a tear *during* the fast, now
      * uncancellable adopt is handled by the room's own `runTornWatcher` (a born-dead room), not a wedge.
      */
-    private suspend fun adoptAfterCommit(role: AdoptRole, memberName: String?, deviceId: String?): Room {
+    private suspend fun adoptAfterCommit(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room {
         (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
-        return adoptRoom(role, memberName, deviceId)
+        return adoptRoom(adopt)
     }
 
     /**
-     * Stop the lobby's `incoming` collector, then adopt the seam as [role]. Cancel-and-join guarantees
+     * Stop the lobby's `incoming` collector, then adopt the seam through [adopt], in the role the
+     * caller chose (the host with its admission, a member with the device id it read). Cancel-and-join guarantees
      * the lobby collector has fully stopped before the room starts its own collector (single-collection).
      * Callable at most once.
      */
-    private suspend fun adoptRoom(role: AdoptRole, memberName: String?, deviceId: String?): Room =
+    private suspend fun adoptRoom(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room =
         adoptMutex.withLock {
             check(!adopted) { "lobby already adopted a room" }
             adopted = true
@@ -616,7 +621,7 @@ internal class SeamElectionLobby(
             // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
             // WindowOpened; with it, a path that returns inside the window resumes the same room instead
             // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
-            factory.adopt(seam, role, memberName = memberName, roomKey = roomKey, reweave = { seam }, deviceId = deviceId)
+            adopt { seam }
         }
 
     private companion object {

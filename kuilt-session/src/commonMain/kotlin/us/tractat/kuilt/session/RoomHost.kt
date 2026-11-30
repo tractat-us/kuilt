@@ -48,7 +48,7 @@ public interface RoomHost : AutoCloseable {
 
 /**
  * Transport-agnostic single-room [RoomHost] over any [Loom]. Opens one host session
- * via [SeamRoomFactory.host], hands the live [Room] to `onRoom` exactly once, then
+ * via [SeamHostRoomFactory.host], hands the live [Room] to `onRoom` exactly once, then
  * suspends until cancelled (leaving the room cleanly on the way out).
  *
  * Constructed with an [us.tractat.kuilt.core.InMemoryLoom] it is the in-memory host
@@ -61,7 +61,7 @@ public interface RoomHost : AutoCloseable {
  *
  * @param loom the [Loom] to host over.
  * @param pattern the session [Pattern] (session name) to advertise.
- * @param deviceKeyStore this device's key store, handed to the [SeamRoomFactory] the host builds.
+ * @param deviceKeyStore this device's key store, handed to the [SeamHostRoomFactory] the host builds.
  *   Required: see [SeamRoomFactory] for why, and what to pass.
  * @param admission decides who the hosted room lets in: see [RoomFactory.host].
  * @param clock time source for partition detection; defaults to wall-clock
@@ -85,7 +85,7 @@ public class LoomRoomHost(
             started = true
         }
         coroutineScope {
-            val factory = SeamRoomFactory(
+            val factory = SeamHostRoomFactory(
                 loom = loom,
                 scope = this,
                 clock = clock,
