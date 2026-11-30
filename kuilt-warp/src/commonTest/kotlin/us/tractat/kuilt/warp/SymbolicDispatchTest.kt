@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -89,12 +90,14 @@ class SymbolicDispatchTest {
                 scope = backgroundScope, quilterConfig = DISPATCH_QUILTER_CONFIG,
                 clock = dispatchClock(testScheduler), registry = registryFor(seamA.selfId),
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = DISPATCH_QUILTER_CONFIG,
                 clock = dispatchClock(testScheduler), registry = registryFor(seamB.selfId),
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val tasks = (1..6).map { TaskId("rev-$it") }
@@ -138,12 +141,14 @@ class SymbolicDispatchTest {
                 quilterConfig = DISPATCH_QUILTER_CONFIG, clock = dispatchClock(testScheduler),
                 strategy = ClaimStrategy.Ring, registry = regA,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = roster, scope = backgroundScope,
                 quilterConfig = DISPATCH_QUILTER_CONFIG, clock = dispatchClock(testScheduler),
                 strategy = ClaimStrategy.Ring, registry = regB,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val task = TaskId("x")

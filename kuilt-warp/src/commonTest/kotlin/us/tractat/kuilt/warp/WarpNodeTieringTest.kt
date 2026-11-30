@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -70,6 +71,7 @@ class WarpNodeTieringTest {
                 registry = OpRegistry(), // op NOT registered ⇒ resolved via lazyFetch
                 lazyFetch = lazyFetch, target = Target.Jvm,
                 epoch = 0L,
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Interpret phase: run a task; only the raw bobbin exists.

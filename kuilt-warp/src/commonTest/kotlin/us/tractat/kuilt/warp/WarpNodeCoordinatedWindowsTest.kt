@@ -34,6 +34,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.RaftRole
@@ -83,6 +84,7 @@ class WarpNodeCoordinatedWindowsTest {
         coordinatedExecutor = coordinatedExecutor,
         raftNode = fakeRaft,
         epoch = 0L,
+        quilterClock = MonotonicMillis { testScheduler.currentTime },
     )
 
     /**

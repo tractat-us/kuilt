@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -137,6 +138,7 @@ class WarpNodePartitionRecoveryTest {
             heartbeatConfig = RECOVERY_TEST_HEARTBEAT,
             registry = registry(self),
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeA = node(a, seamA)
         val nodeB = node(b, seamB)

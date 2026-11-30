@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -171,6 +172,7 @@ class WarpEgressFlatnessTest {
         strategy = ClaimStrategy.Ring,
         registry = registry,
         epoch = 0L,
+        quilterClock = MonotonicMillis { testScheduler.currentTime },
     )
 
     private companion object {
