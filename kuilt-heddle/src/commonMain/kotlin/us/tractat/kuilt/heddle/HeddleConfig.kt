@@ -28,7 +28,9 @@ import kotlin.time.Duration.Companion.seconds
  * @property heartbeat the liveness detector timing ([HeartbeatConfig]); `timeout` marks
  *   a peer unresponsive (partition), `reconnectWindow` marks it lost (crash).
  * @property random injected RNG for the replicators' anti-entropy peer selection —
- *   seed it in tests for reproducibility.
+ *   seed it in tests for reproducibility. A node's ledger replicator is its only reader. Give each
+ *   node in a process its own config: a seeded `Random` is not thread-safe, and two nodes sharing
+ *   one would draw from it under two different locks.
  */
 public data class HeddleConfig(
     public val policy: PolicyConfig,

@@ -138,7 +138,9 @@ public class HeddleNode internal constructor(
             scope = scope,
             replica = self,
             config = config.quilter,
-            clock = MonotonicMillis { clock().toEpochMilliseconds() },
+            clock = replicationClock,
+            // The only reader of [HeddleConfig.random] in a node, so its one seeded generator is never
+            // drawn from under two different locks.
             random = config.random,
         ),
     )
