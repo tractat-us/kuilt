@@ -191,6 +191,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = HeddleAdmissionControl(heddle),
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         // Enqueue more tasks than either lane can afford — the surplus must DEFER, not run.
@@ -278,6 +279,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = admission,
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
         ids.forEach { node.enqueue(it, it.descriptor()) } // no .inLane → Lane.ROOT
         drainAntiEntropy(warpQuilterConfig.antiEntropyInterval, rounds = 5, settleWindow = 0.milliseconds)
@@ -340,6 +342,7 @@ class HeddleAdmissionControlTest {
             admissionControl = HeddleAdmissionControl(heddle),
             raftNode = null, // free path only — no consensus engine exists
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         repeat(30) { i -> node.enqueue(TaskId("t-$i"), TaskId("t-$i").descriptor().inLane("laneA")) }
@@ -424,6 +427,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = HeddleAdmissionControl(governed),
             epoch = 0L,
+            quilterClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val perLane = 80
