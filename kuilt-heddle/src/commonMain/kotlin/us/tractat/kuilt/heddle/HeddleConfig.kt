@@ -13,7 +13,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The house rule "time and randomness are dependencies" applies: [random] is injected
  * (never an unseeded default reached at runtime), and the wall clock is supplied to
- * [heddleStatic] separately as a `() -> Instant`.
+ * [heddleStatic] separately as a `() -> Instant`. The ledger replicator's monotonic clock is a
+ * second, separate parameter, `replicationClock`, and is never derived from the wall clock.
  *
  * @property policy the EEVDF allocation caps ([PolicyConfig]): quantum, per-child
  *   outstanding cap, sleeper credit.
