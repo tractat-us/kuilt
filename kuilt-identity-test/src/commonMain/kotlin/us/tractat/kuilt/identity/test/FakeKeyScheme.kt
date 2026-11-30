@@ -151,6 +151,8 @@ private class FakeDeviceKeyStore(
         key ?: scheme.generateFixed(index).also { key = it }
     }
 
+    override suspend fun forget(): Unit = TODO("#3860")
+
     override fun toString(): String = "fakeKeyStore($index)"
 }
 

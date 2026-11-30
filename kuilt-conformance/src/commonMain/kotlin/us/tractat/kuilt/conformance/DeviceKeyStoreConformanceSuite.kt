@@ -1,5 +1,6 @@
 package us.tractat.kuilt.conformance
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.TestResult
@@ -237,6 +238,197 @@ public abstract class DeviceKeyStoreConformanceSuite {
                 when (fixture) {
                     is DeviceKeyStoreFixture.Durable -> assertEquals(before, after, "a restart keeps every grant")
                     is DeviceKeyStoreFixture.KeepsNothing -> assertEquals(emptySet<Grant>(), after, "a restart forgets every grant")
+                }
+            },
+        )
+    }
+
+    // ── Forgetting ───────────────────────────────────────────────────────────
+
+    /**
+     * [DeviceKeyStore.forget] makes the same store a stranger at once: its next [DeviceKeyStore.deviceKey]
+     * makes one new key under a new name that signs, and it holds no grants — not from either issuer, in
+     * either scope. On the durable arm the medium agrees after a restart, so a store that only dropped
+     * its in-memory copy, or only filtered its grants, reds.
+     *
+     * The precondition is asserted, not assumed: a key was made and both grants were held before the
+     * forget, so "a new key and no grants" cannot come from a store that never had either.
+     */
+    @Test
+    public fun aForgottenStoreIsAStrangerAtOnce(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val gate = KeyGate()
+        val store = fixture.open(gate::pass)
+        val before = store.deviceKey().id
+        val held = keepTwoGrants(store, before)
+        val heldBefore = store.grants().toSet()
+        val madeBefore = gate.made
+
+        store.forget()
+        val after = store.deviceKey()
+        val verifies = after.id.verify(MESSAGE, after.sign(MESSAGE))
+        val grantsAfter = store.grants()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants() }
+
+        assertAll(
+            { assertEquals(1, madeBefore, "precondition: a key was made before the forget") },
+            { assertEquals(held, heldBefore, "precondition: both grants were held before the forget") },
+            { assertNotEquals(before, after.id, "after a forget the same store answers a new key") },
+            { assertEquals(2, gate.made, "made by the store, once, on the first call after the forget") },
+            { assertTrue(verifies, "and the new key signs under its own name") },
+            { assertEquals(emptyList<Grant>(), grantsAfter, "and the store holds no grants, from any issuer in any scope") },
+            {
+                if (restarted != null) {
+                    assertEquals(after.id to emptyList<Grant>(), restarted, "the medium keeps the new key and no grants")
+                }
+            },
+        )
+    }
+
+    /**
+     * A forget reaches the medium, not just the store's memory: a store opened after the forget, by a
+     * restart that never asks the forgotten store for a key again, makes a new key and finds no grants.
+     *
+     * On the durable arm a control reopen first proves the medium kept the key and the grants, so the
+     * new key after the forget is the forget's doing. On the [DeviceKeyStoreFixture.KeepsNothing] arm a
+     * restart forgets everything anyway, so this property holds there by construction and proves only
+     * that the forget did not throw.
+     */
+    @Test
+    public fun aForgottenStoreIsAStrangerAfterARestart(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val store = fixture.open { }
+        val before = store.deviceKey().id
+        val held = keepTwoGrants(store, before)
+        val heldBefore = store.grants().toSet()
+        val control = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants().toSet() }
+
+        store.forget()
+        val gate = KeyGate()
+        val reopened = fixture.open(gate::pass)
+        val after = reopened.deviceKey().id
+        val grantsAfter = reopened.grants()
+
+        assertAll(
+            { assertEquals(held, heldBefore, "precondition: both grants were held before the forget") },
+            { if (control != null) assertEquals(before to held, control, "precondition: a restart before the forget keeps the key and grants") },
+            { assertNotEquals(before, after, "a store opened after the forget answers a new key") },
+            { assertEquals(1, gate.made, "which that store made") },
+            { assertEquals(emptyList<Grant>(), grantsAfter, "and holds no grants") },
+        )
+    }
+
+    /**
+     * Forgetting twice is harmless, and so is forgetting a store that never made a key: a wipe resumed
+     * after a kill runs the forget again, possibly in a new process over a medium the first run already
+     * erased, possibly before the first run ever made a key.
+     *
+     * Three arms, one store each: two forgets in a row on a store that holds a key and a grant; a forget
+     * on a store that has made nothing, twice; and, on the durable arm, a forget from a store reopened
+     * over a medium another store already erased, which is the resumed wipe. Each ends asking for a key,
+     * which must be made once and be new.
+     */
+    @Test
+    public fun forgettingTwiceIsHarmless(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val gate = KeyGate()
+        val store = fixture.open(gate::pass)
+        val before = store.deviceKey().id
+        val held = keepTwoGrants(store, before)
+        val heldBefore = store.grants().toSet()
+        store.forget()
+        val secondForget = failureOf { store.forget() }
+        val afterTwice = store.deviceKey().id
+        val grantsAfterTwice = store.grants()
+
+        val neverGate = KeyGate()
+        val neverMade = newFixture().open(neverGate::pass)
+        val forgetBeforeAnyKey = failureOf {
+            neverMade.forget()
+            neverMade.forget()
+        }
+        val madeBeforeAnyKey = neverGate.made
+        val firstKeyAfterForgets = failureOf { neverMade.deviceKey() }
+        val grantsNeverMade = neverMade.grants()
+
+        val resumed = (fixture as? DeviceKeyStoreFixture.Durable)?.let { durable ->
+            store.forget()
+            val resumeGate = KeyGate()
+            val resumedStore = durable.open(resumeGate::pass)
+            val resumeFailure = failureOf { resumedStore.forget() }
+            Triple(resumeFailure, resumedStore.deviceKey().id, resumeGate.made)
+        }
+
+        assertAll(
+            { assertEquals(held, heldBefore, "precondition: a key and both grants were held before the forgets") },
+            { assertNull(secondForget, "a second forget does not throw") },
+            { assertNotEquals(before, afterTwice, "and the store still answers a new key") },
+            { assertEquals(2, gate.made, "made once after the two forgets") },
+            { assertEquals(emptyList<Grant>(), grantsAfterTwice, "holding no grants") },
+            { assertEquals(0, madeBeforeAnyKey, "precondition: forgetting a store that never made a key made none") },
+            { assertNull(forgetBeforeAnyKey, "forgetting a store that never made a key does not throw") },
+            { assertNull(firstKeyAfterForgets, "and that store still makes its first key") },
+            { assertEquals(1, neverGate.made, "once") },
+            { assertEquals(emptyList<Grant>(), grantsNeverMade, "holding no grants") },
+            {
+                if (resumed != null) {
+                    val (resumeFailure, resumedKey, resumedMade) = resumed
+                    assertNull(resumeFailure, "a forget resumed over an erased medium does not throw")
+                    assertNotEquals(afterTwice, resumedKey, "and the key the first run left is gone too")
+                    assertEquals(1, resumedMade, "the resumed store makes its own new key")
+                }
+            },
+        )
+    }
+
+    /**
+     * A forget that arrives while a first [DeviceKeyStore.deviceKey] is making the key waits for it and
+     * then erases it: the key made during the race is not the key the store answers afterwards, and the
+     * store and its medium agree on that later key.
+     *
+     * The interleaving is forced: the gate yields while the first key is being made, and the forget is
+     * called from inside that window, which the test asserts. A forget that did not take the store's
+     * lock would run inside the window, find nothing to erase, and then the first call would cache and
+     * write the key the forget was meant to erase. A grant kept before the race must be gone after it.
+     */
+    @Test
+    public fun aForgetRacingAFirstKeyLeavesTheStoreConsistent(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        var making = false
+        var forgetCalledWhileMaking = false
+        val makingStarted = CompletableDeferred<Unit>()
+        val gate = KeyGate {
+            making = true
+            makingStarted.complete(Unit)
+            yield() // let the forget arrive while this key is still being made
+            making = false
+        }
+        val store = fixture.open(gate::pass)
+        val held = grant(DeviceKey.generate(), DeviceKey.generate().id, T)
+        store.keepGrant(held)
+        val heldBefore = store.grants()
+
+        val racing = async { store.deviceKey().id }
+        val forgetting = async {
+            makingStarted.await()
+            forgetCalledWhileMaking = making
+            store.forget()
+        }
+        val raced = racing.await()
+        forgetting.await()
+        val after = store.deviceKey().id
+        val grantsAfter = store.grants()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants() }
+
+        assertAll(
+            { assertEquals(listOf(held), heldBefore, "precondition: a grant was held before the race") },
+            { assertTrue(forgetCalledWhileMaking, "precondition: the forget was called while the first key was being made") },
+            { assertNotEquals(raced, after, "the key made while the forget waited is erased by it") },
+            { assertEquals(2, gate.made, "and one new key is made after the forget") },
+            { assertEquals(emptyList<Grant>(), grantsAfter, "the store holds no grants") },
+            {
+                if (restarted != null) {
+                    assertEquals(after to emptyList<Grant>(), restarted, "the medium keeps the key the store answers, and no grants")
                 }
             },
         )
@@ -736,6 +928,19 @@ public abstract class DeviceKeyStoreConformanceSuite {
         throw e
     } catch (e: Throwable) {
         e
+    }
+
+    /**
+     * Keeps two grants naming [subject] in [store] — one from each of two issuers, in two scopes — and
+     * returns them, so a forget that erased only one issuer's or one scope's grants is seen.
+     */
+    private suspend fun keepTwoGrants(store: DeviceKeyStore, subject: DidKey): Set<Grant> {
+        val held = setOf(
+            grant(DeviceKey.generate(), subject, T, GrantScope.Room("A")),
+            grant(DeviceKey.generate(), subject, T + 1_000, GrantScope.AnyRoomOfIssuer),
+        )
+        held.forEach { store.keepGrant(it) }
+        return held
     }
 
     private suspend fun grant(

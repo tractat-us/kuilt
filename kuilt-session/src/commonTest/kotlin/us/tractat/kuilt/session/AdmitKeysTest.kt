@@ -177,6 +177,8 @@ class AdmitKeysTest {
         override suspend fun grants(): List<Grant> = emptyList()
 
         override suspend fun keepGrant(grant: Grant): Unit = Unit
+
+        override suspend fun forget(): Unit = error("this store's key is fixed; no test here forgets it")
     }
 
     /**

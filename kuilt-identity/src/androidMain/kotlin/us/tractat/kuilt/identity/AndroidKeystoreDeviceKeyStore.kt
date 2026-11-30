@@ -118,6 +118,8 @@ internal class AndroidKeystoreDeviceKeyStore(
 
     override suspend fun grants(): List<Grant> = exclusively { readGrants() }
 
+    override suspend fun forget(): Unit = TODO("#3860")
+
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
     @IdentityInternalApi

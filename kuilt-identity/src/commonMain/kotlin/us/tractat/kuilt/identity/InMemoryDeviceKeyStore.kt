@@ -46,6 +46,8 @@ public class InMemoryDeviceKeyStore private constructor(
 
     override suspend fun grants(): List<Grant> = mutex.withLock { held }
 
+    override suspend fun forget(): Unit = TODO("#3860")
+
     override suspend fun keepGrant(grant: Grant): Unit = mutex.withLock { held = held.keeping(grant) }
 
     @IdentityInternalApi

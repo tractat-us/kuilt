@@ -104,6 +104,8 @@ internal class WebCryptoDeviceKeyStore(
 
     override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it) } }
 
+    override suspend fun forget(): Unit = TODO("#3860")
+
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
     @IdentityInternalApi
