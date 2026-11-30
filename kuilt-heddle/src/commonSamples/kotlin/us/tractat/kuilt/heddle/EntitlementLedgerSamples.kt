@@ -33,7 +33,11 @@ internal fun CoroutineScope.sampleHeddleNode(seam: Seam, replicationClock: Monot
         mint = mapOf(self to 100L),        // this peer starts holding 100 units at the root
         topology = listOf(e),              // root → leaf, prepared and active at bootstrap
         clock = { Instant.fromEpochMilliseconds(0L) },
-        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L, random = random),
+        config = HeddleConfig(
+            policy = PolicyConfig(quantum = 10L),
+            maxHoldingsPerPeer = 1_000L,
+            random = random, // a seeded Random in a test; production leaves the default, Random.Default
+        ),
         epoch = 1L,                        // a persisted monotonic boot counter — bumped every restart
         replicationClock = replicationClock, // monotonic, never the wall clock above
     )
@@ -78,7 +82,11 @@ internal suspend fun CoroutineScope.sampleHeddleGoverned(
         raft = raft,
         root = root,
         clock = { Instant.fromEpochMilliseconds(0L) },
-        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L, random = random),
+        config = HeddleConfig(
+            policy = PolicyConfig(quantum = 10L),
+            maxHoldingsPerPeer = 1_000L,
+            random = random, // a seeded Random in a test; production leaves the default, Random.Default
+        ),
         incarnation = "boot-2026-07-24T00:00:00Z", // fresh per process incarnation — a boot id / epoch / UUID
         epoch = 1L,                                // numeric per-boot counter — bumped every restart
         replicationClock = replicationClock,       // monotonic, never the wall clock above
