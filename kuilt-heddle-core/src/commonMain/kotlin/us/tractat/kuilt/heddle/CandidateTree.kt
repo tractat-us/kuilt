@@ -192,6 +192,16 @@ internal class CandidateTree private constructor(private val root: Node?) {
     /** Every child, in key order. */
     fun entries(): List<CandidateEntry> = buildList(size) { walk(root, this) }
 
+    /**
+     * Walks every node and throws unless the keys are in strict order, each node's children differ in
+     * height by at most 1, and each node's stored height and sums equal a recomputation from its
+     * children. A check for tests: a rebuilt tree has a different shape, so two trees are compared by
+     * this plus their root's sums, never node by node.
+     */
+    fun checkInvariants() {
+        checkNode(root, null, null)
+    }
+
     private class Node(val entry: CandidateEntry, val left: Node?, val right: Node?) {
         val height: Int = 1 + maxOf(heightOf(left), heightOf(right))
         val sums: SubtreeSums = sumsOf(left) + SubtreeSums.of(entry) + sumsOf(right)
@@ -221,6 +231,21 @@ internal class CandidateTree private constructor(private val root: Node?) {
         private fun heightOf(node: Node?): Int = node?.height ?: 0
 
         private fun sumsOf(node: Node?): SubtreeSums = node?.sums ?: SubtreeSums.EMPTY
+
+        private fun checkNode(node: Node?, above: CandidateKey?, below: CandidateKey?) {
+            if (node == null) return
+            val key = node.entry.key
+            check(above == null || above < key) { "$key is not after $above" }
+            check(below == null || key < below) { "$key is not before $below" }
+            checkNode(node.left, above, key)
+            checkNode(node.right, key, below)
+            val lh = heightOf(node.left)
+            val rh = heightOf(node.right)
+            check(lh - rh in -1..1) { "at $key the children's heights are $lh and $rh" }
+            check(node.height == 1 + maxOf(lh, rh)) { "at $key the stored height is ${node.height}" }
+            val sums = sumsOf(node.left) + SubtreeSums.of(node.entry) + sumsOf(node.right)
+            check(node.sums == sums) { "at $key the stored sums are ${node.sums}, not $sums" }
+        }
 
         private fun walk(node: Node?, into: MutableList<CandidateEntry>) {
             if (node == null) return
