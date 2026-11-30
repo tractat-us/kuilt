@@ -56,18 +56,19 @@ public class WaitLine internal constructor(
         // The pick drops every other capped leaf from both sets. This one is not capped, by the
         // check above against the same counts the trial starts from, so it is still eligible.
         check(leaf in supplied.eligibleNow) { "${leaf.value} is below every ceiling, yet the pick drops it" }
-        val base = when (val supply = supplied.supply) {
-            is LocalHeddle.Supply.Funded -> supply.ledger
-            LocalHeddle.Supply.Short -> return WaitExplanation.SupplyExhausted
-            LocalHeddle.Supply.Exhausted -> return WaitExplanation.LifetimeExhausted(root)
+        val funded = when (val supply = supplied.supply) {
+            is Supply.Funded -> supply
+            Supply.Short -> return WaitExplanation.SupplyExhausted
+            Supply.Exhausted -> return WaitExplanation.LifetimeExhausted(root)
         }
+        val base = funded.base
         val lineage = checkNotNull(base.lineageOf(leaf)) { "${leaf.value} can be reached but has no lineage" }
         // A full edge on the leaf's own lineage: no acquire leases it again (#3475).
         lineage.firstOrNull { !pickFits(base.effectiveIssuance(it), reservation) }?.let { full ->
             return WaitExplanation.LifetimeExhausted(checkNotNull(base.record(full)) { "lineage edge ${full.value} has no record" }.parent)
         }
 
-        val picked = supplied.picked
+        val picked = funded.picked
         val descent = picked.descent
         // A pick that chose a full lane elsewhere: the acquire stalls there, whoever else is waiting.
         if (descent is LocalHeddle.Descent.Exhausted) return WaitExplanation.LifetimeExhausted(descent.parent)
@@ -98,33 +99,46 @@ public class WaitLine internal constructor(
     }
 
     /** The pick's inputs on [trial]: the sets below every ceiling, and whether the root can fund [reservation]. */
-    private class Supplied(
-        private val trial: LocalHeddle,
-        waiting: Set<GroupId>,
-        eligible: Set<GroupId>,
-        private val reservation: Long,
-    ) {
-        private val waitingNow: Set<GroupId>
+    private class Supplied(trial: LocalHeddle, waiting: Set<GroupId>, eligible: Set<GroupId>, reservation: Long) {
         val eligibleNow: Set<GroupId>
 
+        /** [LocalHeddle.fundedBase], which reads the trial and writes nothing, so it is taken at once. */
+        val supply: Supply
+
         init {
-            val (w, e) = trial.belowCeilings(waiting, eligible)
-            waitingNow = w
-            eligibleNow = e
+            val (waitingNow, eligibleNow) = trial.belowCeilings(waiting, eligible)
+            this.eligibleNow = eligibleNow
+            supply = when (val funded = trial.fundedBase(reservation)) {
+                is LocalHeddle.Supply.Funded -> Supply.Funded(trial, funded.ledger, waitingNow, eligibleNow, reservation)
+                LocalHeddle.Supply.Short -> Supply.Short
+                LocalHeddle.Supply.Exhausted -> Supply.Exhausted
+            }
         }
+    }
 
-        /** [LocalHeddle.fundedBase]: it reads the trial and writes nothing, so it is taken eagerly. */
-        val supply: LocalHeddle.Supply = trial.fundedBase(reservation)
+    /** [LocalHeddle.Supply], with the descent only a funded root can play. */
+    private sealed interface Supply {
+        data object Short : Supply
 
-        /**
-         * The descent, played the first time a funded row with room on its own lineage needs it, so
-         * in the order [LocalHeddleView.explain] plays it. It moves the trial's wake memory, and
-         * nothing writes to the trial after it.
-         */
-        val picked: Picked by lazy {
-            val base = (supply as LocalHeddle.Supply.Funded).ledger
-            val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
-            Picked(trial.allocator, demands, trial.descend(base, demands, eligibleNow, reservation))
+        data object Exhausted : Supply
+
+        /** The root can fund the pick, on [base]. */
+        class Funded(
+            private val trial: LocalHeddle,
+            val base: EntitlementLedger,
+            private val waitingNow: Set<GroupId>,
+            private val eligibleNow: Set<GroupId>,
+            private val reservation: Long,
+        ) : Supply {
+            /**
+             * The descent, played the first time a row with room on its own lineage needs it, so in
+             * the order [LocalHeddleView.explain] plays it. It moves the trial's wake memory, and
+             * nothing writes to the trial after it.
+             */
+            val picked: Picked by lazy {
+                val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
+                Picked(trial.allocator, demands, trial.descend(base, demands, eligibleNow, reservation))
+            }
         }
     }
 
