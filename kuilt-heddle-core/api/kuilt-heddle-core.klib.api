@@ -1845,6 +1845,38 @@ final class us.tractat.kuilt.heddle/MintRecord : kotlin/Comparable<us.tractat.ku
     }
 }
 
+final class us.tractat.kuilt.heddle/PermitPool : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.heddle/PermitPool> { // us.tractat.kuilt.heddle/PermitPool|null[0]
+    final val inForce // us.tractat.kuilt.heddle/PermitPool.inForce|{}inForce[0]
+        final fun <get-inForce>(): kotlin/Long // us.tractat.kuilt.heddle/PermitPool.inForce.<get-inForce>|<get-inForce>(){}[0]
+
+    final fun allowance(us.tractat.kuilt.crdt/ReplicaId): kotlin/Long // us.tractat.kuilt.heddle/PermitPool.allowance|allowance(us.tractat.kuilt.crdt.ReplicaId){}[0]
+    final fun burn(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.heddle/PermitPool>? // us.tractat.kuilt.heddle/PermitPool.burn|burn(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/PermitPool.equals|equals(kotlin.Any?){}[0]
+    final fun hasFree(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long): kotlin/Boolean // us.tractat.kuilt.heddle/PermitPool.hasFree|hasFree(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/PermitPool.hashCode|hashCode(){}[0]
+    final fun lend(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.heddle/PermitPool>? // us.tractat.kuilt.heddle/PermitPool.lend|lend(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
+    final fun piece(us.tractat.kuilt.heddle/PermitPool): us.tractat.kuilt.heddle/PermitPool // us.tractat.kuilt.heddle/PermitPool.piece|piece(us.tractat.kuilt.heddle.PermitPool){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.heddle/PermitPool.toString|toString(){}[0]
+
+    final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.heddle/PermitPool> { // us.tractat.kuilt.heddle/PermitPool.$serializer|null[0]
+        final val descriptor // us.tractat.kuilt.heddle/PermitPool.$serializer.descriptor|{}descriptor[0]
+            final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.heddle/PermitPool.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+        final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.heddle/PermitPool.$serializer.childSerializers|childSerializers(){}[0]
+        final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.heddle/PermitPool // us.tractat.kuilt.heddle/PermitPool.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+        final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.heddle/PermitPool) // us.tractat.kuilt.heddle/PermitPool.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.heddle.PermitPool){}[0]
+    }
+
+    final object Companion { // us.tractat.kuilt.heddle/PermitPool.Companion|null[0]
+        final val $childSerializers // us.tractat.kuilt.heddle/PermitPool.Companion.$childSerializers|{}$childSerializers[0]
+        final val EMPTY // us.tractat.kuilt.heddle/PermitPool.Companion.EMPTY|{}EMPTY[0]
+            final fun <get-EMPTY>(): us.tractat.kuilt.heddle/PermitPool // us.tractat.kuilt.heddle/PermitPool.Companion.EMPTY.<get-EMPTY>|<get-EMPTY>(){}[0]
+
+        final fun granted(kotlin.collections/Map<us.tractat.kuilt.crdt/ReplicaId, kotlin/Long>): us.tractat.kuilt.heddle/PermitPool // us.tractat.kuilt.heddle/PermitPool.Companion.granted|granted(kotlin.collections.Map<us.tractat.kuilt.crdt.ReplicaId,kotlin.Long>){}[0]
+        final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.heddle/PermitPool> // us.tractat.kuilt.heddle/PermitPool.Companion.serializer|serializer(){}[0]
+    }
+}
+
 final class us.tractat.kuilt.heddle/PolicyConfig { // us.tractat.kuilt.heddle/PolicyConfig|null[0]
     constructor <init>(kotlin/Long, kotlin/Long = ..., kotlin/Long = ...) // us.tractat.kuilt.heddle/PolicyConfig.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.Long){}[0]
 
