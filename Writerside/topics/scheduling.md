@@ -33,10 +33,16 @@ So the same calls in the same order make the same picks, on every platform
 kuilt runs on.
 
 [Fair share in one program](heddle-local.md) follows one build farm through
-that loop, a change to its tree, a crash and a restart. Its companion pages
-show [who goes next](heddle-local-preview.md),
-[explain a wait](heddle-local-explain.md) in words a person can read, and
-give [the exact rule](heddle-local-turns.md) with its measured fairness.
+that loop, a change to its tree, a crash and a restart. Then pick the page
+for your question:
+
+| You want to… | Read |
+|---|---|
+| Tell someone where their job sits in line | [Showing who goes next](heddle-local-preview.md) |
+| Tell them why it is not their turn yet | [Explaining a wait](heddle-local-explain.md) |
+| Check that every team gets what it was promised | [Is it fair right now?](heddle-local-shares.md) |
+| Let an admin change the shares from your own settings page | [Letting an admin reshape the tree](heddle-local-editor.md) |
+| See the exact rule, worked by hand, and its measured fairness | [How the next turn is chosen](heddle-local-turns.md) |
 
 ## 2. Wiring it in {id="wire"}
 
@@ -46,7 +52,9 @@ runner is free: whose job?", and keeps the books that answer depends on.
 
 [Embedding Heddle](heddle-embedding.md) builds that service end to end:
 teams signing up, Mac runners that only some teams can use, a ceiling per
-team, a job that runs long, and a restart that loses a runner.
+team, a job that runs long, and a restart that loses a runner. In a
+coroutine program, [Waiting your turn](heddle-local-pool.md) gets the same
+loop down to one line that waits: run this job when it is this team's turn.
 
 ## 3. Many machines, no boss {id="peers"}
 
