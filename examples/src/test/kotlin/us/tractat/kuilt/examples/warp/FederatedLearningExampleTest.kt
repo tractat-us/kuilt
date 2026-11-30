@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.test.raftSimTest
 import us.tractat.kuilt.warp.BobbinHash
@@ -147,6 +148,7 @@ class FederatedLearningExampleTest {
                 scope = backgroundScope,
                 quilterConfig = cfg,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                quilterClock = MonotonicMillis { testScheduler.currentTime },
                 strategy = ClaimStrategy.Ring,
                 registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                 raftNode = checkNotNull(sim.nodes[id]),

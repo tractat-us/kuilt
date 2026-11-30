@@ -558,13 +558,14 @@ val quilters = gossips.mapIndexed { i, gossip ->
         scope = backgroundScope,
         config = quilterCfg,
         deltaTargets = { gossip.activePeers.value },
+        clock = MonotonicMillis { testScheduler.currentTime },
         random = Random(100 + i),
     )
 }
 ```
 
-(`mesh.seams` there is just the seams you already have; the zeroed jitter and hour-scale heartbeats
-are what make that test deterministic — production takes the defaults.)
+(`mesh.seams` there is just the seams you already have; the zeroed jitter, hour-scale heartbeats
+and virtual-time `clock` are what make that test deterministic — production takes the defaults.)
 
 **Two views, answering different questions.** `activePeers` is the ~k neighbours this peer exchanges
 updates with, and is what `deltaTargets` should point at so the GC watermark tracks *those* acks

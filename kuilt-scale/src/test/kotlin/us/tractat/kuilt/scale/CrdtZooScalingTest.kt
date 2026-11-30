@@ -36,9 +36,11 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.BoundedCounterTransferConfig
 import us.tractat.kuilt.quilter.BoundedCounterTransferCoordinator
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -51,45 +53,75 @@ private val QUILTER_TEST_CFG = QuilterConfig(expectVirtualTime = true)
 
 // ---- per-CRDT Quilter factories --------------------------------------------------------
 
-private fun gcounterQuilter(seam: Seam, scope: CoroutineScope): Quilter<GCounter> =
+private fun gcounterQuilter(
+    seam: Seam,
+    scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
+): Quilter<GCounter> =
     Quilter(
         seam = seam,
         initial = GCounter.ZERO,
         valueSerializer = GCounter.serializer(),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
-private fun pncounterQuilter(seam: Seam, scope: CoroutineScope): Quilter<PNCounter> =
+private fun pncounterQuilter(
+    seam: Seam,
+    scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
+): Quilter<PNCounter> =
     Quilter(
         seam = seam,
         initial = ZERO,
         valueSerializer = PNCounter.serializer(),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
-private fun orSetQuilter(seam: Seam, scope: CoroutineScope): Quilter<ORSet<String>> =
+private fun orSetQuilter(
+    seam: Seam,
+    scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
+): Quilter<ORSet<String>> =
     Quilter(
         seam = seam,
         initial = ORSet.empty(),
         valueSerializer = ORSet.serializer(serializer<String>()),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
-private fun lwwMapQuilter(seam: Seam, scope: CoroutineScope): Quilter<LWWMap<String, String>> =
+private fun lwwMapQuilter(
+    seam: Seam,
+    scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
+): Quilter<LWWMap<String, String>> =
     Quilter(
         seam = seam,
         initial = LWWMap.empty(),
         valueSerializer = LWWMap.serializer(serializer<String>(), serializer<String>()),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
 private fun orMapQuilter(
     seam: Seam,
     scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
 ): Quilter<ORMap<String, GCounter>> =
     Quilter(
         seam = seam,
@@ -97,15 +129,24 @@ private fun orMapQuilter(
         valueSerializer = ORMap.serializer(serializer<String>(), GCounter.serializer()),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
-private fun rgaQuilter(seam: Seam, scope: CoroutineScope): Quilter<Rga<String>> =
+private fun rgaQuilter(
+    seam: Seam,
+    scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
+): Quilter<Rga<String>> =
     Quilter(
         seam = seam,
         initial = Rga.empty(),
         valueSerializer = Rga.wireSerializer(serializer<String>()),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
 
 // ---- BoundedCounter coordinator wiring ------------------------------------------------
@@ -127,6 +168,8 @@ private fun bcQuilter(
     self: ReplicaId,
     initial: BoundedCounter,
     scope: CoroutineScope,
+    clock: MonotonicMillis,
+    random: Random,
 ): Quilter<BoundedCounter> {
     val mux = MuxSeam(rawSeam, scope)
     val replicator = Quilter(
@@ -136,6 +179,8 @@ private fun bcQuilter(
         messageSerializer = QuiltMessage.serializer(BoundedCounter.serializer()),
         scope = scope,
         config = QUILTER_TEST_CFG,
+        clock = clock,
+        random = random,
     )
     BoundedCounterTransferCoordinator(
         coordSeam = mux.channel(0x01),
@@ -179,10 +224,11 @@ class GCounterScalingTest {
      */
     @Test
     fun gcounterConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
 
-            val quilters = mesh.seams.map { seam -> gcounterQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> gcounterQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val metricsBeforeOps = mesh.clusterMetrics()
 
@@ -233,9 +279,10 @@ class PNCounterScalingTest {
      */
     @Test
     fun pncounterConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
-            val quilters = mesh.seams.map { seam -> pncounterQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> pncounterQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val before = mesh.clusterMetrics()
 
@@ -283,9 +330,10 @@ class ORSetScalingTest {
      */
     @Test
     fun orSetConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
-            val quilters = mesh.seams.map { seam -> orSetQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> orSetQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val before = mesh.clusterMetrics()
 
@@ -331,9 +379,10 @@ class LWWMapScalingTest {
      */
     @Test
     fun lwwMapConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
-            val quilters = mesh.seams.map { seam -> lwwMapQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> lwwMapQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val before = mesh.clusterMetrics()
 
@@ -384,9 +433,10 @@ class ORMapScalingTest {
      */
     @Test
     fun orMapConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
-            val quilters = mesh.seams.map { seam -> orMapQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> orMapQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val before = mesh.clusterMetrics()
 
@@ -440,9 +490,10 @@ class RgaScalingTest {
      */
     @Test
     fun rgaConvergesAcrossAllMeshSizes() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
-            val quilters = mesh.seams.map { seam -> rgaQuilter(seam, backgroundScope) }
+            val quilters = mesh.seams.mapIndexed { i, seam -> rgaQuilter(seam, backgroundScope, virtualTime, Random(seed = i)) }
 
             val before = mesh.clusterMetrics()
 
@@ -550,6 +601,7 @@ class BoundedCounterTargetedBorrowScalingTest {
      */
     @Test
     fun targetedBorrowSendsGrowLinearly() = runTest(UnconfinedTestDispatcher()) {
+        val virtualTime = MonotonicMillis { testScheduler.currentTime }
         val results = MESH_SIZES.map { n ->
             val mesh = buildInMemoryMesh(n)
             val replicas = mesh.seams.map { seam -> ReplicaId(seam.selfId.value) }
@@ -559,8 +611,8 @@ class BoundedCounterTargetedBorrowScalingTest {
             val quotas = replicas.mapIndexed { i, r -> r to if (i == 0) 1L else 21L }.toMap()
             val initial = BoundedCounter.init(quotas)
 
-            val quilters = mesh.seams.map { seam ->
-                bcQuilter(seam, ReplicaId(seam.selfId.value), initial, backgroundScope)
+            val quilters = mesh.seams.mapIndexed { i, seam ->
+                bcQuilter(seam, ReplicaId(seam.selfId.value), initial, backgroundScope, virtualTime, Random(seed = i))
             }
 
             // Settle the initial FullState exchange first.

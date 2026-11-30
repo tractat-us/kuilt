@@ -95,6 +95,7 @@ class PatchworkReplicationClockForwardingTest {
             scope = backgroundScope,
             config = FORWARDING_CONFIG,
             clock = clock,
+            random = Random(seed = 0),
         )
         val reads = readsOverRounds(clock)
         assertTrue(reads > 0, "a lone Quilter read its clock 0 times over $ROUNDS rounds; this rig needs traffic now")

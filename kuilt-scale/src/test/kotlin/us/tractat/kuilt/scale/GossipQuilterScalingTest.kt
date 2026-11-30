@@ -13,6 +13,7 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.gossip.recommendedActiveViewSize
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import kotlin.random.Random
@@ -79,6 +80,7 @@ class GossipQuilterScalingTest {
                     scope = backgroundScope,
                     config = quilterCfg,
                     deltaTargets = { gossip.activePeers.value },
+                    clock = MonotonicMillis { testScheduler.currentTime },
                     random = Random(100 + i),
                 )
             }
@@ -180,6 +182,7 @@ class GossipQuilterScalingTest {
             scope = backgroundScope,
             config = quilterCfg,
             deltaTargets = if (fullMembershipAckSet) { it -> it } else { _ -> origin.activePeers.value },
+            clock = MonotonicMillis { testScheduler.currentTime },
             random = Random(100),
         )
         // Replicators for every other node EXCEPT the silent one — those ack normally.
@@ -192,6 +195,7 @@ class GossipQuilterScalingTest {
                 scope = backgroundScope,
                 config = quilterCfg,
                 deltaTargets = { gossip.activePeers.value },
+                clock = MonotonicMillis { testScheduler.currentTime },
                 random = Random(100 + i),
             )
         }

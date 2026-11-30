@@ -30,6 +30,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -1216,6 +1217,7 @@ class DotWireEncodingCostModelTest {
                 valueSerializer = probe.serializer,
                 scope = backgroundScope,
                 config = QuilterConfig(expectVirtualTime = true, antiEntropyInterval = antiEntropyInterval),
+                clock = MonotonicMillis { testScheduler.currentTime },
                 random = Random(100),
             )
         }
