@@ -3687,7 +3687,7 @@ internal class SeamRoom(
             return
         }
         lock.withLock { verifiedHostKeys[sender] = answer.hostKey }
-        val passes = passesFrom(answer.hostKey, answer.proof.roomId)
+        val passes = passesFrom(answer.hostKey, answer.proof.roomId, signer = device.key.id)
         runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes))) }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
     }
@@ -3700,11 +3700,17 @@ internal class SeamRoom(
      * at most, however many rooms this device has played with the host. Whether either is good here
      * and now — revoked, run out — is the host's to decide.
      *
+     * **Only those naming [signer]**, the key the Proof beside them is signed by (#3872). A store can
+     * still hold a pass naming the key it had before: one kept across a key replacement, or written by
+     * a room still ending after [DeviceKeyStore.forget]. Presented beside the new key's proof, it would
+     * tell the host the two keys are one device. [signer] is this room's [RoomDevice.key], the one key
+     * the room ever signs with, so the proof and the passes cannot name two keys.
+     *
      * A store that cannot be read presents nothing: the device is then vetted as a newcomer, not left
      * unanswered, and the failure is logged.
      */
-    private suspend fun passesFrom(issuer: DidKey, roomId: String): List<ByteArray> = try {
-        device.store.grants().filter { it.issuer == issuer && it.coversRoom(roomId) }.map { it.wire }
+    private suspend fun passesFrom(issuer: DidKey, roomId: String, signer: DidKey): List<ByteArray> = try {
+        device.store.grants().filter { it.issuer == issuer && it.subject == signer && it.coversRoom(roomId) }.map { it.wire }
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "room.pass.read-failed" }

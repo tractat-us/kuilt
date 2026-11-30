@@ -19,8 +19,10 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * [DeviceProofDialer] on the fake key scheme, so every target, wasmJs included, runs it on virtual
@@ -230,9 +232,64 @@ class DeviceProofDialerTest {
         assertEquals(thisRoom, presented)
     }
 
+    /**
+     * A device whose key was replaced, or forgotten, may still hold a pass naming the key it had
+     * before (#3872). Beside a proof from the new key, that pass would tell the server the two keys
+     * are one device, so the dial presents only a pass naming the key its proof is signed by.
+     *
+     * Two passes from the named issuer, both covering the room: the old key's is the newer, so a dial
+     * that picked by issuer, room and date alone would present it.
+     */
+    @Test
+    fun onlyAPassNamingTheKeyTheProofIsSignedByIsPresented(): TestResult = runTest {
+        val store = fakeKeyStore(DEVICE)
+        val current = store.deviceKey().id
+        val old = fakeDeviceKey(OLD_DEVICE).id
+        val currentKeys = Grant.issue(host, current, GrantScope.AnyRoomOfIssuer, issuedAt = 10, notAfter = Grant.NO_EXPIRY)
+        val oldKeys = Grant.issue(host, old, GrantScope.Room(ROOM), issuedAt = 20, notAfter = Grant.NO_EXPIRY)
+        store.keepGrant(currentKeys)
+        store.keepGrant(oldKeys)
+        val held = store.grants()
+
+        val context = DeviceProofDialer(store, host.id, ROOM, someNonce).dialContext(BOARD_URL)
+
+        assertAll(
+            { assertEquals(setOf(currentKeys, oldKeys), held.toSet(), "rig: the store holds both passes") },
+            { assertTrue(held.all { it.issuer == host.id && it.covers(ROOM) }, "rig: both are the named issuer's, for this room") },
+            { assertTrue(oldKeys.issuedAt > currentKeys.issuedAt, "rig: the old key's pass is the newer") },
+            { assertEquals(current, proofIn(context).subject, "the proof is signed by the current key") },
+            { assertEquals(currentKeys, passIn(context), "the pass presented names the same key") },
+        )
+    }
+
+    /** The same with only the old key's pass held: the dial carries the proof alone. */
+    @Test
+    fun aPassNamingAKeyTheDeviceNoLongerHoldsIsNotPresented(): TestResult = runTest {
+        val store = fakeKeyStore(DEVICE)
+        val current = store.deviceKey().id
+        val oldKeys = Grant.issue(host, fakeDeviceKey(OLD_DEVICE).id, GrantScope.Room(ROOM), issuedAt = 20, notAfter = Grant.NO_EXPIRY)
+        store.keepGrant(oldKeys)
+        val held = store.grants()
+
+        val context = DeviceProofDialer(store, host.id, ROOM, someNonce).dialContext(BOARD_URL)
+
+        assertAll(
+            { assertEquals(listOf(oldKeys), held, "rig: the store holds the old key's pass") },
+            { assertTrue(oldKeys.issuer == host.id && oldKeys.covers(ROOM), "rig: it is the named issuer's, for this room") },
+            { assertNotEquals(current, oldKeys.subject, "rig: it names a key other than the current one") },
+            { assertEquals(current, proofIn(context).subject, "the proof is signed by the current key") },
+            { assertNull(context.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "and no pass rides beside it") },
+        )
+    }
+
     private fun proofIn(context: WebSocketDialContext): DeviceProof {
         val wire = assertNotNull(context.queryParams[DeviceProofDialer.PROOF_QUERY_PARAM], "the dial carries a proof")
         return assertNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(wire)), "the proof decodes")
+    }
+
+    private fun Grant.covers(roomId: String): Boolean = when (val scope = scope) {
+        is GrantScope.Room -> scope.roomId == roomId
+        GrantScope.AnyRoomOfIssuer -> true
     }
 
     private fun passIn(context: WebSocketDialContext): Grant {
@@ -245,6 +302,7 @@ class DeviceProofDialerTest {
         const val HOST = 2
         const val OTHER_HOST = 3
         const val STRANGER_HOST = 4
+        const val OLD_DEVICE = 5
         const val ROOM = "board-1"
         const val BOARD_URL = "wss://boards.example/board"
 

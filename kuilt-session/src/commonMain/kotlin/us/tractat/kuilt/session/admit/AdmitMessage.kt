@@ -471,7 +471,8 @@ public sealed interface AdmitMessage {
      * [statement] is the wire form of a signed `us.tractat.kuilt.identity.AdmissionProof`, carried
      * opaque like [Challenge.statement]. [grants] are the wire forms of the grants this device holds
      * from the challenging host for the room the challenge named or for every room of that host's,
-     * each a signed `us.tractat.kuilt.identity.Grant`: two at most, and empty when it holds none. Sent
+     * naming the key [statement] is signed by (a grant naming any other key would tie the two keys
+     * together), each a signed `us.tractat.kuilt.identity.Grant`: two at most, and empty when it holds none. Sent
      * since v9 (#3222): a host that finds one good, and holds no seat for the device, lets it back in
      * without asking its admission policy. A host sets aside a grant whose fields rule it out before
      * checking any signature, and checks a few signatures at most. Compared by content, element by

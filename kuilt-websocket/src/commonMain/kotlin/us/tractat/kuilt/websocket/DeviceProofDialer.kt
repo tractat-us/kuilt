@@ -42,6 +42,8 @@ import kotlin.io.encoding.Base64
  * @param roomId The room the server checks a pass against, as its gate names it. A store keeps one
  *   pass per issuer and scope, so up to two from [issuer] can cover [roomId]: one for that room and
  *   one for every room of the issuer's. The query carries one, so the one issued last is presented.
+ *   Only a pass naming the key the proof is signed by is ever presented: one naming a key the device
+ *   held before would tie the two keys together.
  * @param fetchNonce Fetches a fresh nonce from the server for the URL being dialled, and answers
  *   its bytes as served, decoded from the server's base64url. Called once per [dialContext], never
  *   cached. A throw propagates out of [dialContext], and so out of the dial.
@@ -76,8 +78,10 @@ public class DeviceProofDialer(
     public suspend fun dialContext(url: String): WebSocketDialContext {
         val target = DialTarget.of(url)
         val nonce = fetchNonce(url)
-        val proof = DeviceProof.sign(keyStore.deviceKey(), target.audience, target.resource, nonce)
-        val pass = passFor()
+        // One read of the key, for the proof and the pass alike, so the two can never name two keys.
+        val key = keyStore.deviceKey()
+        val proof = DeviceProof.sign(key, target.audience, target.resource, nonce)
+        val pass = passFor(key.id)
         return WebSocketDialContext(
             queryParams = buildMap {
                 put(PROOF_QUERY_PARAM, WIRE_BASE64.encode(proof.wire))
@@ -86,9 +90,15 @@ public class DeviceProofDialer(
         )
     }
 
-    private suspend fun passFor(): Grant? =
+    /**
+     * [issuer]'s newest pass covering [roomId] that names [signer], the key the proof beside it is
+     * signed by (#3872). A store can still hold a pass naming the key it had before, kept across a
+     * key replacement or written after [DeviceKeyStore.forget]; beside the new key's proof it would
+     * tell the server the two keys are one device.
+     */
+    private suspend fun passFor(signer: DidKey): Grant? =
         keyStore.grants()
-            .filter { it.issuer == issuer && it.covers(roomId) }
+            .filter { it.issuer == issuer && it.subject == signer && it.covers(roomId) }
             .maxByOrNull { it.issuedAt }
 
     internal companion object {
