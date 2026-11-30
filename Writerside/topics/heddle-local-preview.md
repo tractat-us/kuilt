@@ -150,4 +150,6 @@ Three more things to know before you wire a screen up:
   Its answers carry exact fractions, which can overflow where the pick itself
   does not. [Explaining a wait](heddle-local-explain.md) covers both.
 - **The tree can change.** A reload or an attach changes the tree itself, so
-  ask again after an `apply` or an `attach`.
+  ask again after an `apply` or an `attach`. To ask about a tree before it is
+  applied, `previewApply` hands back a view of the engine straight after;
+  [Letting an admin reshape the tree](heddle-local-editor.md) uses it.

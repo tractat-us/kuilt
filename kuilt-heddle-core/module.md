@@ -64,13 +64,31 @@ The rest of the surface, by what you would ask it:
   `entitlement` owes it nothing until a lease beneath the node closes. Work
   already running is never refused or preempted.
 - **Other endings.** `extend` reserves more for a job still running, `cancel`
-  hands back a job that never ran and charges nothing, and `admit` charges work
-  that started without a pick. A job that ran settles with `complete` at what it
-  cost, however it ended.
+  hands back a job that never ran and charges nothing, `shrink(lease, amount)`
+  hands back part of a reservation and keeps the lease open, and `admit` charges
+  work that started without a pick. A job that ran settles with `complete` at
+  what it cost, however it ended. A `shrink` straight after the pick, before any
+  other call, leaves every position and the wake memory as if the lease had been
+  opened at its smaller size; that is how `previewPicks` over queues and
+  `FairSharePool` size a lease to the winner's head at the grant.
 - **The tree changes.** `apply` takes a whole new `Topology` and returns an
   `ApplyResult`, whose `StepRefusal`s name what is still draining.
   `attach` and `detach` add and remove children the
-  program names as it runs.
+  program names as it runs, at any depth of nested templates when given a
+  `GroupPath`; `Topology.findGroupId` and `findPath` turn a path into its id and
+  back, so an id is never parsed.
+- **An admin edits the tree.** `Topology.toDocument()` writes the running tree
+  out as a `TopologyDocument`, and the path-addressed edits on it (`setWeight`,
+  `setMaxConcurrent`, `addChild`, `remove`, `rename`, `move`, `setTemplate`,
+  `setAppSettings`) each return a `TopologyEdit`: `Edited`, with the edit's own
+  `TopologyEdit.History`, or a `Refused` naming the path to blame. `Topology.from`
+  validates the result into `TopologyProblem`s addressed the same way.
+  `loaded.changesTo(candidate)` lists the `TopologyChange`s a save makes, each
+  with a `saveEffect` of `KEPT`, `LOST` (a group loses its fairness history) or
+  `NEW_TREE` (a renamed root, which `apply` throws on). Each node's `appSettings`
+  are the app's own, kept beside it through every edit and never read; heddle
+  does not hold them, so `toDocument()` writes none, and
+  `appSettingsChangesTo` lists what an edit did to them.
 - **What would this edit do?** `previewApply` works an `apply` out on a copy and
   returns a `TopologyPreview`: the `ApplyResult` the apply would return, and a
   `LocalHeddleView` of the engine straight after it, to ask who goes next and
@@ -102,7 +120,11 @@ toward groups that under-reserve, and a lease still running when its group
 returns from idle can hand idle credit back. Both are explained, with what to
 do about them, in the guide's
 [Fair share in one program](https://tractat-us.github.io/kuilt/guide/heddle-local.html#how-fair-is-it),
-which walks a whole build farm through every call above.
+which walks a whole build farm through every call above. Its companion pages
+cover the reads ([Is it fair right now?](https://tractat-us.github.io/kuilt/guide/heddle-local-shares.html)),
+the editor model ([Letting an admin reshape the tree](https://tractat-us.github.io/kuilt/guide/heddle-local-editor.html))
+and the exact rule with its measured bounds
+([How the next turn is chosen](https://tractat-us.github.io/kuilt/guide/heddle-local-turns.html)).
 
 The sections below are the parts `LocalHeddle` is built from, for a caller that
 needs to drive them directly.
@@ -216,6 +238,15 @@ whole ledger inherits the three merge laws for free.
 - `Rational` — an exact `numerator/denominator` value over `Long`, the type the policy
   reasons in. Virtual times are compared by exact cross-multiplication (never `Double`),
   which is what makes a scheduling decision bit-identical on every platform.
+- Questions to ask before proposing a change, rather than re-deriving the rule:
+  `weightFitsTheBudget(weight)` (could this weight ever be activated) and
+  `EntitlementLedger.activationFitsTheBudget(edge)` (would its siblings let it
+  through); `EntitlementLedger.liveInboundEdges(child)` (the `ACTIVE` or
+  `CLOSING` edges feeding a child, at most one on a healthy ledger),
+  `mintedRoots()` (the roots supply was minted at, one on a healthy ledger) and
+  `hasForgotten()` (whether a `LocalHeddle` has folded retired edges away, which
+  a replicated ledger never does); and `FairShareAllocator.peakPositionFraction`
+  (how far a parent has climbed toward its position ceiling, a diagnostic).
 - `HeddleInternalApi` — an opt-in marker on the few declarations `:kuilt-heddle`'s control
   plane reads and no consumer should: the finals a replica declares on a fenced edge
   (`SlotFinals`), the move derived from them (`Relocation`), and the projections behind both.

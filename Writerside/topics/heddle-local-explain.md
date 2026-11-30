@@ -87,6 +87,12 @@ check(why(mobile, waiting = both, eligible = setOf(web)) == "This agent cannot r
 The arguments are the same two sets every pick takes: `waiting`, the lanes with
 work queued, and `eligible`, the lanes this agent can run.
 
+A screen with a reason on every row should not call `explain` once per row,
+since each call plays the whole pick again. `waitLine(waiting, eligible)` plays
+it once and gives each lane exactly the answer `explain` would.
+[Is it fair right now?](heddle-local-shares.md#why-every-waiting-group-is-waiting)
+shows it beside each group's share.
+
 ## Why did they go first?
 
 "Another team is ahead" has two everyday causes. The other team pays for a
@@ -137,6 +143,9 @@ really there, and a team with nothing queued leaves its part to the rest. The
 answer is an exact fraction, a `Rational`, so one agent split three ways is a
 third, not 0.333. Compare it with what each lane was really charged over a
 stretch of time, and you have checked the promise yourself.
+[Is it fair right now?](heddle-local-shares.md) does that for every group at
+once, a team as well as its lanes, and says how far each one stands from its
+share.
 
 ## What explain promises
 
