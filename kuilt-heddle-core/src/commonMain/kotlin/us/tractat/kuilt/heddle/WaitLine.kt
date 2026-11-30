@@ -1,0 +1,161 @@
+package us.tractat.kuilt.heddle
+
+/**
+ * Why each leaf is waiting, for one waiting set, eligible set and reservation: the next pick played
+ * once, answered leaf by leaf with [explain]. A table that shows a reason beside every waiting
+ * group takes one line and looks each row up, rather than asking the engine once per row, which
+ * plays the whole pick again for every row.
+ *
+ * Each answer is the one [LocalHeddleView.explain] gives for that leaf on the same arguments,
+ * reason for reason: the line only shares between rows the work that does not depend on the leaf.
+ * That is the pick itself: the throwaway engine, the ceiling filter, the supply check, the demand
+ * views and the descent. Each is done once, the first time a row needs it, so a line whose rows
+ * are all `NotWaiting` plays no pick at all. What is left per row is the leaf's own lineage: its
+ * checks, and at the level where it leaves the descent, its own position there. Each level's
+ * fronts are read once, by the first row that leaves the descent at that level.
+ *
+ * Get one from [LocalHeddle.waitLine] or [LocalHeddleView.waitLine]. It is a value: it keeps
+ * what it read when it was taken, so it answers the same however the engine moves on, and any
+ * number of threads may read it at once.
+ *
+ * @sample us.tractat.kuilt.heddle.sampleWaitLine
+ */
+public class WaitLine internal constructor(
+    private val root: GroupId,
+    private val ledger: EntitlementLedger,
+    private val leasable: Leasable,
+    /** How many leases are open beneath each capped group: the counts the ceiling checks read. */
+    private val openBeneath: Map<GroupId, Int>,
+    private val waiting: Set<GroupId>,
+    private val eligible: Set<GroupId>,
+    private val reservation: Long,
+    /** A throwaway engine over the state the line was taken from, with its own wake memory. */
+    trial: () -> LocalHeddle,
+) {
+
+    /**
+     * The pick's supply, played the first time a row reaches it. A lazy is the lock: the default
+     * mode is synchronized, so concurrent rows play it once and read the same value.
+     */
+    private val supplied: Supplied by lazy { Supplied(trial(), waiting, eligible, reservation) }
+
+    /**
+     * Why [leaf] is not, or is, what the next [LocalHeddle.acquire] on this line's arguments picks:
+     * exactly [LocalHeddleView.explain]'s answer for it. Changes nothing, not even the wake memory.
+     *
+     * @throws ArithmeticException as [LocalHeddleView.explain] does, for this leaf alone: the rest
+     *   of a table still reads.
+     * @sample us.tractat.kuilt.heddle.sampleWaitLine
+     */
+    public fun explain(leaf: GroupId): WaitExplanation {
+        if (leaf !in waiting) return WaitExplanation.NotWaiting
+        if (leaf !in eligible) return WaitExplanation.NotEligible
+        if (!ledger.canEndAt(leaf, root, leasable)) return WaitExplanation.NoLiveLineage(leaf)
+        ledger.ceilingOver(leaf, openBeneath, leasable)?.let { return it }
+        val supplied = supplied
+        // The pick drops every other capped leaf from both sets. This one is not capped, by the
+        // check above against the same counts the trial starts from, so it is still eligible.
+        check(leaf in supplied.eligibleNow) { "${leaf.value} is below every ceiling, yet the pick drops it" }
+        val base = when (val supply = supplied.supply) {
+            is LocalHeddle.Supply.Funded -> supply.ledger
+            LocalHeddle.Supply.Short -> return WaitExplanation.SupplyExhausted
+            LocalHeddle.Supply.Exhausted -> return WaitExplanation.LifetimeExhausted(root)
+        }
+        val lineage = checkNotNull(base.lineageOf(leaf)) { "${leaf.value} can be reached but has no lineage" }
+        // A full edge on the leaf's own lineage: no acquire leases it again (#3475).
+        lineage.firstOrNull { !pickFits(base.effectiveIssuance(it), reservation) }?.let { full ->
+            return WaitExplanation.LifetimeExhausted(checkNotNull(base.record(full)) { "lineage edge ${full.value} has no record" }.parent)
+        }
+
+        val picked = supplied.picked
+        val descent = picked.descent
+        // A pick that chose a full lane elsewhere: the acquire stalls there, whoever else is waiting.
+        if (descent is LocalHeddle.Descent.Exhausted) return WaitExplanation.LifetimeExhausted(descent.parent)
+        // An eligible leaf the pick can end at, with the root funded: the root's pick has a candidate
+        // in the leaf's own top edge, and every pick below goes toward an eligible leaf.
+        check(descent is LocalHeddle.Descent.Reached) { "no pick reached any leaf, though ${leaf.value} is eligible and reachable" }
+        if (descent.leaf == leaf) return WaitExplanation.WouldBePickedNext
+        // Every group above the leaf on its lineage has an active child, so the pick cannot have
+        // stopped there: it left the lineage at some level.
+        val level = checkNotNull(lineage.indices.firstOrNull { it >= descent.levels.size || descent.levels[it].edge != lineage[it] }) {
+            "the pick went past ${leaf.value}, an eligible leaf on its own path"
+        }
+        check(level < descent.levels.size) { "the pick stopped above ${leaf.value}, at a group with an active child" }
+        val at = descent.levels[level]
+        val reads = picked.levels[level]
+        // The trial's wake memory has moved on below this level, but each level writes only its own
+        // children's entries, so what it holds for this level's children is what this level read.
+        val nextChild = checkNotNull(base.record(at.edge)) { "picked edge ${at.edge.value} has no record" }.child
+        val side = checkNotNull(reads.children[lineage[level]]) { "${lineage[level].value} is not an active child of ${at.parent.value}" }
+        @Suppress("DEPRECATION")
+        return WaitExplanation.BehindAtLevel(
+            parent = at.parent,
+            nextChild = nextChild,
+            leafSide = effectiveVirtualServiceOf(side) to effectiveVirtualTimeOf(side),
+            front = reads.front,
+            eligibleFront = reads.eligibleFront,
+        )
+    }
+
+    /** The pick's inputs on [trial]: the sets below every ceiling, and whether the root can fund [reservation]. */
+    private class Supplied(
+        private val trial: LocalHeddle,
+        waiting: Set<GroupId>,
+        eligible: Set<GroupId>,
+        private val reservation: Long,
+    ) {
+        private val waitingNow: Set<GroupId>
+        val eligibleNow: Set<GroupId>
+
+        init {
+            val (w, e) = trial.belowCeilings(waiting, eligible)
+            waitingNow = w
+            eligibleNow = e
+        }
+
+        /** [LocalHeddle.fundedBase]: it reads the trial and writes nothing, so it is taken eagerly. */
+        val supply: LocalHeddle.Supply = trial.fundedBase(reservation)
+
+        /**
+         * The descent, played the first time a funded row with room on its own lineage needs it, so
+         * in the order [LocalHeddleView.explain] plays it. It moves the trial's wake memory, and
+         * nothing writes to the trial after it.
+         */
+        val picked: Picked by lazy {
+            val base = (supply as LocalHeddle.Supply.Funded).ledger
+            val demands = trial.demands(base, waitingNow, eligibleNow, reservation)
+            Picked(trial.allocator, demands, trial.descend(base, demands, eligibleNow, reservation))
+        }
+    }
+
+    /** One played [descent], with what each of its levels reads for a row that leaves the descent there. */
+    private class Picked(allocator: FairShareAllocator, demands: LocalHeddle.Demands, val descent: LocalHeddle.Descent) {
+        val levels: List<LevelReads> =
+            (descent as? LocalHeddle.Descent.Reached)?.levels?.map { LevelReads(allocator, it, demands) }.orEmpty()
+    }
+
+    /**
+     * What a row that leaves the descent at [level] reads there, each read once by the first such
+     * row: its parent's children, and the two fronts. Each is its own lazy, so a read that throws
+     * throws for every row that reaches it and for no row that does not, as a separate call would.
+     */
+    private class LevelReads(allocator: FairShareAllocator, level: LocalHeddle.Level, demands: LocalHeddle.Demands) {
+        private val noChildren = { "${level.parent.value} has no active children, though a pick was made there" }
+
+        val children: Map<AttachmentId, PolicyEdge> by lazy { allocator.effectiveEdges(level.seated, level.parent) }
+
+        @Suppress("DEPRECATION")
+        val front: Pair<Rational, VirtualTime?> by lazy {
+            checkNotNull(allocator.virtualTime(level.seated, level.parent, demands.waiting), noChildren) to
+                allocator.virtualTimeWide(level.seated, level.parent, demands.waiting)
+        }
+
+        // Over the children the pick saw as candidates: every one is seated by now, and each is
+        // granted the whole reservation, so the set the pick averaged is exactly the set `eligible` wants.
+        @Suppress("DEPRECATION")
+        val eligibleFront: Pair<Rational, VirtualTime?> by lazy {
+            checkNotNull(allocator.virtualTime(level.seated, level.parent, demands.eligible), noChildren) to
+                allocator.virtualTimeWide(level.seated, level.parent, demands.eligible)
+        }
+    }
+}

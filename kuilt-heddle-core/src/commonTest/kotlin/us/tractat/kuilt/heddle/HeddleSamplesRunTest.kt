@@ -103,6 +103,9 @@ class HeddleSamplesRunTest {
     fun shareLineHolds() = sampleShareLine()
 
     @Test
+    fun waitLineHolds() = sampleWaitLine()
+
+    @Test
     fun shareLineLagHolds() = sampleShareLineLag()
 
     @Test

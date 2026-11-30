@@ -680,20 +680,14 @@ public class FairShareAllocator(
     }
 
     /**
-     * [edge]'s effective virtual service as a pick at [parent] would read it in [ledger]: its
-     * [HeddlePolicy.virtualService] plus this allocator's stored wake clamp. `null` when [edge] is
-     * not an active child of [parent]. A diagnostic, like [virtualTime]: it observes nothing.
+     * Every active child of [parent] as a pick there would read it in [ledger], by its edge, with
+     * this allocator's stored wake clamp: what [effectiveVirtualServiceOf] and
+     * [effectiveVirtualTimeOf] read one child from. One pass over the children, so a caller asking
+     * about many of them reads the parent once. A diagnostic, like [virtualTime]: it observes
+     * nothing.
      */
-    /** [effectiveVirtualService] as a [VirtualTime], exact and never held. */
-    internal fun effectiveVirtualTime(ledger: EntitlementLedger, parent: GroupId, edge: AttachmentId): VirtualTime? =
-        policyEdges(ledger, parent, demand = { Demand.NONE })
-            .firstOrNull { it.record.id == edge }
-            ?.let { VirtualTime.of(HeddlePolicy.effectiveTicksWide(it), it.record.weight) }
-
-    internal fun effectiveVirtualService(ledger: EntitlementLedger, parent: GroupId, edge: AttachmentId): Rational? =
-        policyEdges(ledger, parent, demand = { Demand.NONE })
-            .firstOrNull { it.record.id == edge }
-            ?.let { readVirtual(HeddlePolicy.effectiveTicksWide(it), it.record.weight) }
+    internal fun effectiveEdges(ledger: EntitlementLedger, parent: GroupId): Map<AttachmentId, PolicyEdge> =
+        policyEdges(ledger, parent, demand = { Demand.NONE }).associateBy { it.record.id }
 
     /**
      * How far [parent] has climbed: the highest effective position among its active children in
@@ -1570,4 +1564,14 @@ public data class ChildPick(
  * next return ([ShiftRemainder]), so a child's shifts never run more than one tick past the clock.
  */
 internal const val CLOCK_GRID: Long = 720_720L
+
+/**
+ * [edge]'s effective virtual service as a pick at its parent reads it: its
+ * [HeddlePolicy.virtualService] plus the wake clamp it was read with
+ * ([FairShareAllocator.effectiveEdges]), held inside its window.
+ */
+internal fun effectiveVirtualServiceOf(edge: PolicyEdge): Rational = readVirtual(HeddlePolicy.effectiveTicksWide(edge), edge.record.weight)
+
+/** [effectiveVirtualServiceOf] as a [VirtualTime], exact and never held. */
+internal fun effectiveVirtualTimeOf(edge: PolicyEdge): VirtualTime = VirtualTime.of(HeddlePolicy.effectiveTicksWide(edge), edge.record.weight)
 
