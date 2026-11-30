@@ -48,15 +48,8 @@ A group with a `template()` takes children your program attaches while it
 runs: one per customer, say, all at the same weight. When the tree comes from
 an admin's file rather than code, decode a `TopologyDocument` and call
 `Topology.from`, which lists every problem with an address instead of throwing.
-
-**Your own settings can ride in the file.** Each group, lane and template in a
-`TopologyDocument` has `appSettings`, a map of text that heddle keeps and never
-reads. Put there what your program knows about each part of the tree, such as
-the rule that sends a build to a lane. The edits keep each setting on its own
-part of the tree when that part moves or is renamed, and
-`appSettingsChangesTo` lists what changed between two files. `Topology.from`
-ignores them, so the running tree cannot give them back: keep the file you
-loaded.
+[Letting an admin reshape the tree](heddle-local-editor.md) builds a settings
+page on that document, with the app's own settings carried on each node.
 
 **A rename or a move is a delete plus an add.** A child is known by its name and
 its place in the tree. Rename it, or move it under another group, and the engine
@@ -184,7 +177,9 @@ and its group ids. The numbers move on every pick.
 `entitlement` is the fair share as a number of agents: of four, web is owed
 three while both teams keep work queued. To turn every answer `explain` can give
 into words a person can act on, from a running engine or a saved one, see
-[Explaining a wait](heddle-local-explain.md).
+[Explaining a wait](heddle-local-explain.md). For a table with a share, a
+distance from it and a reason on every row, see
+[Is it fair right now?](heddle-local-shares.md)
 
 ## A build that runs long
 
@@ -322,6 +317,42 @@ check(heddle.complete(byHand.lease.id, actualCost = 4L, waiting = both) == Lease
   running. Pass `waiting` too, and the scheduler sees the queue as a pick would
   have, so a lane that sat idle and comes back is placed as a pick would place it.
 
+### Handing back part of an estimate
+
+Sometimes a slot is leased before anyone knows which build it will run, so it
+is leased at the longest build any team might send. Once the pick names the
+lane, its next build may be much shorter. `shrink` hands back the difference:
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/LocalHeddleSamples.kt#sampleShrinkAfterPick -->
+
+```kotlin
+val queued = setOf(heavy, light)
+val picked = heddle.acquire(waiting = queued, eligible = queued, startedAt = 0L)
+check(picked is AcquireOutcome.Acquired && picked.lease.reserved == 8L)
+
+// The winner's next job takes 2 units: hand back the other 6 before anything else happens.
+check(heddle.shrink(picked.lease.id, amount = 6L) == LeaseOutcome.Done(charged = 0L, overrun = 0L, unrecorded = 0L))
+check(heddle.snapshot().leases.single().reserved == 2L)
+```
+
+Straight after the pick, before any other call, a shrink leaves the books
+exactly as if the lease had been opened at the smaller size. Later it is a
+refund like any other. It charges nothing and the lease stays open, so the
+build still settles with `complete`. It throws `IllegalArgumentException` for
+an amount below 1 or above what the lease reserves. `extend` is its opposite,
+for a build that turns out longer. A queue that knows each build's estimate
+needs neither by hand: `previewPicks` over queues, and the coroutine pool in
+[Waiting your turn](heddle-local-pool.md), shrink or extend each lease to the
+winner's next build at the grant.
+
+The three ways to close or trim a lease, side by side:
+
+| Call | For | Charges | Lease afterwards |
+|---|---|---|---|
+| `complete(lease, actualCost, waiting)` | Work that ran, however it ended | What it cost | Closed |
+| `cancel(lease)` | Work that never ran | Nothing | Closed |
+| `shrink(lease, amount)` | An estimate that was too big | Nothing | Open, reserving less |
+
 ## Change the tree while builds run
 
 Shares get renegotiated, and teams come and go. A web build is running when the
@@ -348,7 +379,10 @@ check(heddle.complete(running.lease.id, actualCost = 3L, waiting = setOf(web)) =
 `apply` takes the whole new tree, works out what changed, and makes every change
 in one step, so no pick ever sees a tree halfway through. `generation` counts
 your reloads, and the engine uses it to name the parts a reload adds. Reusing a
-number is safe, because the engine moves it past any it already holds.
+number is safe, because the engine moves it past any it already holds. When a
+person makes the edit from a settings page, the checked form
+`apply(new, generation, startedFrom)` saves only if nobody else saved first;
+[Letting an admin reshape the tree](heddle-local-editor.md) walks that loop.
 
 A build that was running when its team's weight changed carries on. It keeps
 its lease, and `complete` charges it once, as usual. From your side, nothing
@@ -378,6 +412,27 @@ check(heddle.detach(listOf("forks"), "ana").refusals.isEmpty())
 A group is named by its path from the top, here `listOf("forks")`, and the
 child by its own name. `attachedChildId` turns the pair into the id you lease
 with. Every child of `forks` gets the weight its template gives, 1 by default.
+
+**Templates nest.** A template can carry a template of its own, so a CI queue
+can attach a repository and, beneath it, each of its authors:
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/LocalHeddleSamples.kt#sampleNestedAttach -->
+
+```kotlin
+// Attaching an author attaches its repository too, in the same unit.
+val kuilt = GroupPath.Attached(listOf("repos"), "kuilt")
+val alice = GroupPath.Nested(kuilt, "alice")
+check(heddle.attach(alice, generation = 1L).refusals.isEmpty())
+val aliceId = checkNotNull(ci.findGroupId(alice))
+check(aliceId == GroupId("ci/repos/!kuilt/!alice") && ci.findPath(aliceId) == alice)
+```
+
+A `GroupPath` names an attached child at any depth, and attaching the author
+attaches its repository too. `findGroupId` and `findPath` turn a path into an
+id and back. The id is only a name: read the path back with `findPath` rather
+than parsing it. Work is charged to the deepest level, the author, and
+detaching the repository closes every author beneath it, waiting for their
+running builds like any removal.
 
 **Taking something out waits for its builds.** A fork you detach, or a lane a
 reload leaves out, closes at once: nothing new is leased there, and `acquire`
@@ -556,8 +611,7 @@ reserve a positive amount and come from an epoch no later than the snapshot's.
 Its path must lead from the top of the tree to its lane, over parts the books
 hold and none that has retired. The leases must be in id order, and the tree
 must be valid. The check does not ask whether every number is one an engine could
-have reached. A huge but well-formed reservation still decodes, and that gap is
-tracked by [#3261](https://github.com/tractat-us/kuilt/issues/3261). So read
+have reached. A huge but well-formed reservation still decodes. So read
 snapshots only from storage your own program writes.
 
 ## How fair is it?
@@ -593,9 +647,8 @@ The last two shrink as estimates get closer to the truth, so:
   meets it. A build that runs past its estimate hands nothing back, so it adds
   nothing either.
 
-Both are known gaps, and they are the bound
-[#3239](https://github.com/tractat-us/kuilt/issues/3239) accepted, measured by a
-benchmark. The cancel is not a gap: `cancel` is for work that never ran, and
+Both are known gaps, accepted as a bound and measured by a benchmark. The
+cancel is not a gap: `cancel` is for work that never ran, and
 work that held its slot settles with `complete`.
 [What it does not promise](heddle-local-turns.md#what-it-does-not-promise) gives
 the arithmetic and the measured sizes.

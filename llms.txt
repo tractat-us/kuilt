@@ -164,8 +164,11 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Fair share in one program](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local.md)
 - [Showing who goes next](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-preview.md): Fair share in one program
 - [Explaining a wait](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-explain.md): Fair share in one program
+- [Is it fair right now?](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-shares.md): Fair share in one program
+- [Letting an admin reshape the tree](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-editor.md): Fair share in one program
 - [How the next turn is chosen](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-turns.md): Fair share in one program
 - [Embedding Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-embedding.md)
+- [Waiting your turn in a coroutine program](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-pool.md): Embedding Heddle
 - [Fair share with Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle.md)
 - [Inside Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-accounting.md): Fair share with Heddle
 - [How Heddle is verified](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-verification.md)

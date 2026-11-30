@@ -72,7 +72,9 @@ states the same steps for the replicated version.
 less, the remainder goes back up the path as `returned`, and `ev` falls. When it
 took more, the shortfall is handed down first, raising `ev`, and reported as the
 overrun. Then the real cost is charged. `cancel` returns everything, which is
-right for a build that never ran. So once a build is settled, its team's `ev`
+right for a build that never ran. `shrink` returns part of an estimate and
+leaves the lease open; made straight after the pick, it leaves every `ev` as if
+the lease had been opened at the smaller size. So once a build is settled, its team's `ev`
 reflects exactly the time it used, as long as a build that ran settles with
 `complete` and never with `cancel`.
 
@@ -199,23 +201,21 @@ the one web's overrun owed it, and then the three-to-one pattern resumes.
   share on average by reserving a quarter of its real cost, and 0.043 at most.
   Reserving four times its cost, it lost about 0.01, and 0.034 at most. Most
   callers send `defaultReservation`, so its size picks the side: small favours
-  long jobs, large penalises them. This is the bound
-  [#3239](https://github.com/tractat-us/kuilt/issues/3239) accepted, and a
-  benchmark measures it.
+  long jobs, large penalises them. This is an accepted bound, and a benchmark
+  measures it.
 - **A sibling's refund across a quiet spell.** A lane that goes
   quiet with one of its own leases open comes back by the clock, which does not
   read the lane's own `ev`. So when that lease completes under its estimate, the
   refund lowers the lane's `ev` as it would with no quiet spell. On the slot
   probe, over- or under-reserving the job that empties the queue now moves share
-by nothing measurable. What is left is smaller. A *sibling's* open lease
+  by nothing measurable. What is left is smaller. A *sibling's* open lease
   counts in the clock at the weight of everyone competing, while its refund
   lands at the weight of whoever is still competing. A lane away across that
   refund comes back owed a little more than it is. That one is new with the
   clock: the clamp it replaced brought the lane back level, which got this case
   exactly right, and the regression was accepted for the bursts the clock
   fixes. The refund is part
-  of the bound [#3239](https://github.com/tractat-us/kuilt/issues/3239)
-  accepted: over 54 setups with two lanes under one group, a lane that reserved
+  of the same accepted bound: over 54 setups with two lanes under one group, a lane that reserved
   four times the cost of the job that empties its queue cost its honest sibling
   about 0.03 of share on average. The networked
   `HeddleNode` does not take either path: its `complete` keeps an unused
@@ -230,8 +230,7 @@ by nothing measurable. What is left is smaller. A *sibling's* open lease
   measures 0.0712. With quiet spells the same cancel gains 0.015 to 0.044, and
   charging the cancel its reservation takes that to zero, so none of it comes
   from the quiet spell. How much the lease reserved does not change it. This is
-  the ruling on [#3238](https://github.com/tractat-us/kuilt/issues/3238), not a
-  gap left open.
+  a ruling, not a gap left open.
 - **A ceiling that only the reports meet.** Each child's progress is a count of
   sixteenths of a unit. It is stored exactly, in 128 bits, and a pick compares
   it in 128 bits too, so no fork ever stops picking because a child went far.

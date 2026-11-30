@@ -73,6 +73,11 @@ engine whose turn it is and grants the slot to that lane's first waiter. Waiters
 after the lock is released, so a waiter that completes its lease the moment it resumes hands out the
 next slot itself.
 
+- **Estimates.** Every pick is made at the engine's default reservation, and the lease is then sized
+  to the waiter's own `reservation` at the grant: a smaller one is handed back at once with
+  `LocalHeddle.shrink`, which leaves the books as a lease opened at that size would, and a larger
+  one is extended, or arrives as an overrun at `complete` when the engine cannot extend it.
+
 - **Cancellation.** A waiter cancelled while queued leaves its queue. One cancelled after its grant
   was made but before it resumed hands the lease back to the engine, charged nothing.
 - **Refusals.** A lane no lease can end at is refused with the engine's own `WaitExplanation`, and
@@ -127,6 +132,9 @@ The farm's program crashed while both agents were busy. Name the leases whose wo
         pool.complete(granted.lease.id, actualCost = 3L)
     }
 ```
+
+The guide's [Waiting your turn in a coroutine program](https://tractat-us.github.io/kuilt/guide/heddle-local-pool.html)
+walks these samples in order.
 
 This module adds coroutines on top of `:kuilt-heddle-core`, which has none and must never gain
 them. Waiting on the networked `HeddleNode` is not here.

@@ -37,7 +37,8 @@ on its own. `reconcileCapacity` tells the engine how many runners exist;
 call it again when the pool grows or shrinks. An admin-edited file works
 too: decode a `TopologyDocument` and pass it to `Topology.from`, which
 lists every problem with its address. [Fair share in one program](heddle-local.md#draw-the-tree)
-covers both forms.
+covers both forms, and [Letting an admin reshape the tree](heddle-local-editor.md)
+builds a settings page that edits the running tree.
 
 `epoch` is a boot counter. Keep it in your database and raise it on every
 start of the service. [Survive a restart](#survive-a-restart) shows why.
@@ -195,7 +196,9 @@ Before you ship it, check each of these against your service.
 
 - **One caller at a time.** `LocalHeddle` is not thread-safe and takes no
   locks of its own. Call it under the lock your scheduler already holds.
-  `snapshot()` returns an immutable view you can hand to another thread.
+  `snapshot()` returns an immutable view you can hand to another thread. In a
+  coroutine program, `FairSharePool` is that lock, and a caller simply waits
+  for its turn: see [Waiting your turn](heddle-local-pool.md).
 - **Pass time in.** Heddle never reads a clock. `startedAt`, `now` and every
   cost are numbers you supply, in one unit. Minutes or seconds both work.
 - **`eligible` must be inside `waiting`.** Otherwise `acquire` throws
@@ -206,6 +209,10 @@ Before you ship it, check each of these against your service.
   the job queued and try on the next free runner.
 - **Work started elsewhere** is charged with `admit`, which makes no pick
   and is never refused for supply or a ceiling.
+- **`cancel` only work that never ran.** A cancel charges nothing, so a job
+  that ran and was then cancelled is free time the other teams pay for.
+  Settle a job that ran with `complete`, even when it failed. To hand back
+  part of an estimate that was too big, `shrink` the lease instead.
 - **Estimates matter.** Set `defaultReservation` at or a little below a
   typical job, and pass `reservation` when you know better, such as the
   team's last run time. [How fair is it?](heddle-local.md#how-fair-is-it) shows why.
