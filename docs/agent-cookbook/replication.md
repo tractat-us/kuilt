@@ -295,13 +295,15 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
-private fun setReplicator(room: Room, scope: CoroutineScope): Quilter<GSet<String>> = Quilter(
+private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
     replica = ReplicaId(room.selfId.value),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
     scope = scope,
     config = quilterConfig,
+    clock = clock,
+    random = random,
 )
 ```
 

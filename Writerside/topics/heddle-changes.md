@@ -38,9 +38,10 @@ the same entries.
         raft = raft,
         root = root,
         clock = { Instant.fromEpochMilliseconds(0L) },
-        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L),
+        config = HeddleConfig(policy = PolicyConfig(quantum = 10L), maxHoldingsPerPeer = 1_000L, random = random),
         incarnation = "boot-2026-07-24T00:00:00Z", // fresh per process incarnation — a boot id / epoch / UUID
         epoch = 1L,                                // numeric per-boot counter — bumped every restart
+        replicationClock = replicationClock,       // monotonic, never the wall clock above
     )
 
     // Before enrolling, the write gate is closed and both spend verbs say so rather than looking idle.

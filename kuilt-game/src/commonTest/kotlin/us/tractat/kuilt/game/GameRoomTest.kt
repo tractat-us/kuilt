@@ -146,6 +146,7 @@ class GameRoomTest {
                 fabric.serverLoom, "casual", peerCount = 3,
                 raftConfig = fastRaftConfig(seed = 1L), random = Random(41), clock = inertTestClock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         val aliceDeferred = async {
@@ -153,6 +154,7 @@ class GameRoomTest {
                 aliceLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 2L), random = Random(42), clock = inertTestClock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(2L),
             )
         }
         val bobDeferred = async {
@@ -160,6 +162,7 @@ class GameRoomTest {
                 bobLoom, "casual",
                 raftConfig = fastRaftConfig(seed = 3L), random = Random(43), clock = inertTestClock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(3L),
             )
         }
         val host = hostDeferred.await()

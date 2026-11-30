@@ -59,6 +59,7 @@ class GameHostedAttestationTest {
                     clock = clock,
                     admission = binding,
                     presenceClock = MonotonicMillis { testScheduler.currentTime },
+                    presenceRandom = Random(1L),
                 )
             }
             runCurrent()
@@ -129,7 +130,7 @@ class GameHostedAttestationTest {
                 random = Random(seedBase + 1),
                 clock = clock,
             ).also { it.start(backgroundScope) }
-            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2), presenceClock = MonotonicMillis { testScheduler.currentTime })
+            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seedBase + 2))
         }
         source.offer(hubEnd.withPrincipal(Principal("user-$id")))
         return join

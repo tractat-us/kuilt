@@ -22,6 +22,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -71,6 +72,7 @@ class ConsensusPlacementTest {
             clock = inertTestClock,
             placement = ConsensusPlacement.preBuilt(fake),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(1L),
         )
 
         assertSame<RaftNode>(fake, session.node)
@@ -222,13 +224,14 @@ class ConsensusPlacementTest {
                 clock = inertTestClock,
                 placement = placement,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime })
+            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L))
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime })
+            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
         }
     }
 

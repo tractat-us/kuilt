@@ -12,6 +12,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,7 +51,7 @@ class GamePresenceDeclareConcurrencyTest {
     @Test
     fun concurrentDeclarationsEachAdvanceTheClock() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val seam = InMemoryLoom().host(Pattern("presence-declare-race"))
-        val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
+        val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
 
         val startLine = CyclicBarrier(DECLARE_THREADS)
         (0 until DECLARE_THREADS).map { t ->
@@ -97,7 +98,7 @@ class GamePresenceDeclareConcurrencyTest {
 
         repeat(SIGNAL_RACE_ROUNDS) { round ->
             val seam = InMemoryLoom().host(Pattern("presence-signal-race-$round"))
-            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
+            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
             presence.declareHost()
 
             val startLine = CyclicBarrier(SIGNAL_RACERS * 2)
@@ -148,7 +149,7 @@ class GamePresenceDeclareConcurrencyTest {
 
         repeat(SIGNAL_RACE_ROUNDS) { round ->
             val seam = InMemoryLoom().host(Pattern("presence-reopen-race-$round"))
-            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime })
+            val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
             presence.declareHost()
             presence.declareAdmissionClosed(voters)
 

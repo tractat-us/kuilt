@@ -34,6 +34,9 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             // Presence times eviction on a monotonic clock: virtual time in a test; production
             // leaves the default, MonotonicMillis.System. Never pass a wall clock here.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
+            // …and draws its anti-entropy peer from this: a seeded one in a test, so a run
+            // repeats; production leaves the default, Random.Default.
+            presenceRandom = Random(seed = 1),
         )
     }
     val joinDeferred = async {
@@ -41,6 +44,7 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             joinSeam,
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
         )
     }
 

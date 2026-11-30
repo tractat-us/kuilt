@@ -17,12 +17,14 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -49,7 +51,7 @@ class ThreePeerLateJoinerConvergenceTest {
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
     private val messageSer = QuiltMessage.serializer(GCounter.serializer())
 
-    private fun gcounterReplicator(room: Room, scope: CoroutineScope): Quilter<GCounter> =
+    private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("crdt-test"),
@@ -57,6 +59,8 @@ class ThreePeerLateJoinerConvergenceTest {
             messageSerializer = messageSer,
             scope = scope,
             config = replicatorConfig,
+            clock = clock,
+            random = random,
         )
 
     /**
@@ -81,9 +85,10 @@ class ThreePeerLateJoinerConvergenceTest {
             joiner1Room.roster.first { it.isNotEmpty() }
             joiner2Room.roster.first { it.isNotEmpty() }
 
-            val repHost = gcounterReplicator(hostRoom, backgroundScope)
-            val repJoiner1 = gcounterReplicator(joiner1Room, backgroundScope)
-            val repJoiner2 = gcounterReplicator(joiner2Room, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner1 = gcounterReplicator(joiner1Room, backgroundScope, virtualTime, Random(2))
+            val repJoiner2 = gcounterReplicator(joiner2Room, backgroundScope, virtualTime, Random(3))
 
             repHost.apply(repHost.state.value.inc(repHost.replica, 2L))
             repJoiner1.apply(repJoiner1.state.value.inc(repJoiner1.replica, 3L))
@@ -128,8 +133,9 @@ class ThreePeerLateJoinerConvergenceTest {
             hostRoom.roster.first { it.size == 1 }
             joiner1Room.roster.first { it.isNotEmpty() }
 
-            val repHost = gcounterReplicator(hostRoom, backgroundScope)
-            val repJoiner1 = gcounterReplicator(joiner1Room, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner1 = gcounterReplicator(joiner1Room, backgroundScope, virtualTime, Random(2))
 
             repHost.apply(repHost.state.value.inc(repHost.replica, 3L))
             repJoiner1.apply(repJoiner1.state.value.inc(repJoiner1.replica, 5L))
@@ -141,7 +147,7 @@ class ThreePeerLateJoinerConvergenceTest {
 
             // ── Phase 2: late joiner + new deltas trigger gap-fill ────────────
             val joiner2Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(5), deviceId = { "device-5" }).join(InMemoryTag("Joiner2"))
-            val repJoiner2 = gcounterReplicator(joiner2Room, backgroundScope)
+            val repJoiner2 = gcounterReplicator(joiner2Room, backgroundScope, virtualTime, Random(3))
 
             hostRoom.roster.first { it.size == 2 }
             joiner2Room.roster.first { it.isNotEmpty() }

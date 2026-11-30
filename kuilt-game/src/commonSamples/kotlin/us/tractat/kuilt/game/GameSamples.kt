@@ -90,6 +90,9 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             // Presence times eviction on a monotonic clock: virtual time in a test; production
             // leaves the default, MonotonicMillis.System. Never pass a wall clock here.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
+            // …and draws its anti-entropy peer from this: a seeded one in a test, so a run
+            // repeats; production leaves the default, Random.Default.
+            presenceRandom = Random(seed = 1),
         )
     }
     val joinDeferred = async {
@@ -97,6 +100,7 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             joinSeam,
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
         )
     }
 
@@ -352,7 +356,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
     val alice = backgroundScope.gameNode(seamAlice, voterIds, raftConfig = RaftConfig(expectVirtualTime = true))
     val bob = backgroundScope.gameNode(seamBob, voterIds, raftConfig = RaftConfig(expectVirtualTime = true))
 
-    // Both peers attach a Quilter<Rga<String>> to the "chat" app channel.
+    // Both peers attach a Quilter<Rga<String>> to the "chat" app channel. A test hands each one
+    // virtual time and a seeded random; production leaves both defaults.
     val chatMsgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
     val aliceChat = Quilter(
         replica = ReplicaId(seamAlice.selfId.value),
@@ -361,6 +366,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         messageSerializer = chatMsgSer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
     val bobChat = Quilter(
         replica = ReplicaId(seamBob.selfId.value),
@@ -369,6 +376,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         messageSerializer = chatMsgSer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 2),
     )
 
     // Each peer appends a message to its local RGA replica, then broadcasts the delta.
@@ -415,14 +424,14 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
         backgroundScope.gameHostedRoom(
             fabric.serverLoom, "casual", peerCount = 2,
             raftConfig = config(1), random = Random(11), clock = clock,
-            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(31),
         )
     }
     val casualAlice = async {
         backgroundScope.gameJoinRoom(
             fabric.clientLoom(PeerId("alice"), Random(21)), "casual",
             raftConfig = config(2), random = Random(12), clock = clock,
-            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(32),
         )
     }
 

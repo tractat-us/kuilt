@@ -19,9 +19,11 @@ import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -55,6 +57,8 @@ class MemberMetadataConvergenceTest {
     private fun memberMetadataReplicator(
         room: Room,
         scope: CoroutineScope,
+        clock: MonotonicMillis,
+        random: Random,
     ): Quilter<LWWMap<PeerId, String>> = Quilter(
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("member-metadata"),
@@ -62,6 +66,8 @@ class MemberMetadataConvergenceTest {
         messageSerializer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), String.serializer())),
         scope = scope,
         config = replicatorConfig,
+        clock = clock,
+        random = random,
     )
 
     @Test
@@ -76,8 +82,9 @@ class MemberMetadataConvergenceTest {
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val repHost = memberMetadataReplicator(hostRoom, backgroundScope)
-            val repJoiner = memberMetadataReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = memberMetadataReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner = memberMetadataReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
             // Each peer sets its own display name.
             // Derive ReplicaId from PeerId to match MemberMetadata.set's tie-break contract.

@@ -1,5 +1,6 @@
 package us.tractat.kuilt.cluster
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -80,11 +81,17 @@ class ServerClusterReplicationClockTest {
         cluster.close()
     }
 
-    /** The pre-0.7.9 call shapes, positional with a trailing `storageFactory`, still compile. */
-    @Test
-    fun theOlderTrailingLambdaCallShapesStillCompile() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val plain = backgroundScope.serverCluster(IdleRoomHost, voters, raftConfig) { InMemoryRaftStorage() }
-        val withGrace = backgroundScope.serverCluster(IdleRoomHost, voters, raftConfig, 30.seconds) { InMemoryRaftStorage() }
+    /**
+     * The pre-0.7.9 call shapes, positional with a trailing `storageFactory`, still compile.
+     *
+     * Compiled, never called: a call in this shape cannot pass a clock, so running it under a
+     * test dispatcher would build the overlay on the wall clock, which is what #3623 removes from
+     * the tests. Compiling is the whole check, so nothing is lost by not running it.
+     */
+    @Suppress("unused")
+    private suspend fun CoroutineScope.theOlderTrailingLambdaCallShapesStillCompile() {
+        val plain = serverCluster(IdleRoomHost, voters, raftConfig) { InMemoryRaftStorage() }
+        val withGrace = serverCluster(IdleRoomHost, voters, raftConfig, 30.seconds) { InMemoryRaftStorage() }
         plain.close()
         withGrace.close()
     }

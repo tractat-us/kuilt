@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -32,7 +33,7 @@ class PresenceClockForwardingTest {
     @Test
     fun gamePresenceReadsTheClockItIsGiven() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val reads = atomic(0)
-        val presence = GamePresence(seats(InMemoryLoom(), 1).single(), backgroundScope, clock = countingClock(reads))
+        val presence = GamePresence(seats(InMemoryLoom(), 1).single(), backgroundScope, clock = countingClock(reads), random = Random(1))
 
         presence.declareHost()
 
@@ -53,10 +54,11 @@ class PresenceClockForwardingTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
                 presenceClock = countingClock(hostReads),
+                presenceRandom = Random(1L),
             )
         }
         val join = async {
-            backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = countingClock(joinReads))
+            backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = countingClock(joinReads), presenceRandom = Random(2L))
         }
         host.await()
         join.await()
@@ -67,6 +69,7 @@ class PresenceClockForwardingTest {
                 raftConfig = fastRaftConfig(seed = 3L),
                 spectateAdmissionTimeout = 200.milliseconds,
                 presenceClock = countingClock(spectateReads),
+                presenceRandom = Random(3L),
             )
         }
 

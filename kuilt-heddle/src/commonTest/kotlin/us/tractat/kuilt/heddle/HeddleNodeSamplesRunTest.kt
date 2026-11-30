@@ -4,10 +4,12 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 
 /**
@@ -30,13 +32,13 @@ class HeddleNodeSamplesRunTest {
     @Test
     fun staticNodeSampleRuns() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val seam = InMemoryLoom().host(Pattern("heddle-sample-static"))
-        backgroundScope.sampleHeddleNode(seam)
+        backgroundScope.sampleHeddleNode(seam, MonotonicMillis { testScheduler.currentTime }, Random(1))
     }
 
     @Test
     fun governedNodeSampleRuns() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val seam = InMemoryLoom().host(Pattern("heddle-sample-governed"))
         val raft = FakeRaftNode(selfId = NodeId(seam.selfId.value), initialRole = RaftRole.Leader)
-        backgroundScope.sampleHeddleGoverned(seam, raft)
+        backgroundScope.sampleHeddleGoverned(seam, raft, MonotonicMillis { testScheduler.currentTime }, Random(1))
     }
 }

@@ -11,10 +11,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -42,13 +44,15 @@ class StarQuilterConvergenceTest {
 
     private val quilterConfig = QuilterConfig(expectVirtualTime = true)
 
-    private fun setReplicator(room: Room, scope: CoroutineScope): Quilter<GSet<String>> = Quilter(
+    private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("star-set"),
         initial = GSet.empty(),
         messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
         scope = scope,
         config = quilterConfig,
+        clock = clock,
+        random = random,
     )
 
     @Test
@@ -57,8 +61,9 @@ class StarQuilterConvergenceTest {
             val star = relayStar()
 
             // Quilter auto-starts — there is no start().
-            val onA = setReplicator(star.joinerA.room, backgroundScope)
-            val onB = setReplicator(star.joinerB.room, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val onA = setReplicator(star.joinerA.room, backgroundScope, virtualTime, Random(1))
+            val onB = setReplicator(star.joinerB.room, backgroundScope, virtualTime, Random(2))
             testScheduler.runCurrent()
 
             onA.apply(onA.state.value.add("from-a"))
