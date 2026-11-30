@@ -234,10 +234,9 @@ the one web's overrun owed it, and then the three-to-one pattern resumes.
 - **A ceiling that only the reports meet.** Each child's progress is a count of
   sixteenths of a unit. It is stored exactly, in 128 bits, and a pick compares
   it in 128 bits too, so no fork ever stops picking because a child went far.
-  Long before a busy fork's children pass the ceiling, a pick moves them all
-  back down by the same amount, so nobody's turn changes and the virtual-time
-  reports stay exact. A fork with one waiting child that is never served can
-  still pass it, and then only the reports read the ceiling. What a long-lived
+  Nothing moves them back down, so a busy fork passes the ceiling in time.
+  Past it, picks go on exactly as before, and only the older virtual-time
+  reports stop at the ceiling. What a long-lived
   engine meets first is its counters: about 9.2 × 10¹⁸ units of service per
   child, and as many minted per run. Pick a coarse unit anyway, minutes or seconds rather than
   nanoseconds: one reservation can be at most 2⁴⁴ units.
