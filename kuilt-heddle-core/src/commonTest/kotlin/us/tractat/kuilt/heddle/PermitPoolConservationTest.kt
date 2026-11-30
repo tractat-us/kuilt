@@ -12,15 +12,20 @@ import kotlin.test.assertTrue
  *
  * Three peers each keep their own view of one pool and their own count of reservations in use, and
  * a seeded history interleaves reserving (only while [PermitPool.hasFree]), completing, lending, a
- * lowering whose proposer burns its debt, a governed raise that reaches each peer at its own time,
- * gossip, rounds of anti-entropy within one side, and partitions that cut one peer off and heal. No
- * peer ever restarts, which is the one case the type does not cover (#1782, ruled in #3813).
+ * governed raise that reaches each peer at its own time, gossip, rounds of anti-entropy within one
+ * side, and partitions that cut one peer off and heal. A lowering by one opens the first time its
+ * proposer is full, so its burn is first refused for permits in use and paid only once one frees;
+ * opened at the start it would land at once on an idle peer, and a burn that ignored `inUse` would
+ * pass (#3864's review). The bound is checked after the burn and again after the step's own op, since
+ * a `complete` in the same step would hide an overrun the burn caused. No peer ever restarts, which
+ * is the one case the type does not cover (#1782, ruled in #3813).
  *
- * Each history must reach its rigs: a reservation refused at the ceiling, a lend refused only
- * because the lender's permits were in use, a lend written to a peer across a partition, a step
- * where the work in flight sat exactly at the ceiling, the debt burned, and the raise applied by
- * every peer. A fixture that never reaches the ceiling would pass the bound by never testing it, so
- * it reds instead. Draws walk the sorted [peers] list.
+ * Each history must reach its rigs: a reservation refused at the ceiling, a lend and a burn each
+ * refused only because the writer's permits were in use, a lend written to a peer across a
+ * partition, a step where the work in flight sat exactly at the ceiling, and the raise applied by
+ * every peer. And the debt must be paid as a lowered ceiling, not merely a patch returned: the final
+ * join holds [LOWERED_CEILING] in force. A fixture that never reaches the ceiling would pass the
+ * bound by never testing it, so it reds instead. Draws walk the sorted [peers] list.
  */
 class PermitPoolConservationTest {
 
@@ -29,6 +34,7 @@ class PermitPoolConservationTest {
     private class Rigs {
         var refusedAtCeiling = 0
         var lendRefusedForInUse = 0
+        var burnRefusedForInUse = 0
         var atCeiling = 0
         var crossedPartitionLends = 0
     }
@@ -48,19 +54,30 @@ class PermitPoolConservationTest {
         // A governed raise, one permit to the third peer, applied by each peer when it gets there.
         val raise = PermitPool.granted(mapOf(peers[0] to 2L, peers[1] to 1L, peers[2] to 1L))
         val raised = peers.associateWith { false }.toMutableMap()
-        // A lowering by one, proposed by the first peer, which alone owes it (#3813's ruling).
-        var debt = 1L
+        // A lowering by one, proposed by the first peer, which alone owes it (#3813's ruling). It
+        // opens the first time that peer is full, so its burn has to wait for a permit to free.
+        var lowered = false
+        var debt = 0L
         // The side each peer is on; one side while healed.
         val side = peers.associateWith { 0 }.toMutableMap()
 
         repeat(STEPS) { step ->
             val r = peers[rnd.nextInt(peers.size)]
+            if (r == peers[0] && !lowered && inUse.getValue(r) > 0 && !views.getValue(r).hasFree(r, inUse.getValue(r))) {
+                lowered = true
+                debt = 1L
+            }
             // A peer that owes burns a permit as soon as one is free, before it reserves or lends.
             if (r == peers[0] && debt > 0L) {
-                views.getValue(r).burn(r, amount = 1L, inUse = inUse.getValue(r))?.let {
-                    views[r] = views.getValue(r).piece(it.delta)
+                val owing = views.getValue(r)
+                val patch = owing.burn(r, amount = 1L, inUse = inUse.getValue(r))
+                if (patch == null) {
+                    if (owing.allowance(r) >= 1L) rigs.burnRefusedForInUse++
+                } else {
+                    views[r] = owing.piece(patch.delta)
                     debt--
                 }
+                assertBound(views, inUse, rigs = null, "seed $seed, step $step, after the burn")
             }
             val view = views.getValue(r)
             when (rnd.nextInt(13)) {
@@ -110,18 +127,23 @@ class PermitPoolConservationTest {
         }
 
         assertTrue(
-            rigs.refusedAtCeiling > 0 && rigs.lendRefusedForInUse > 0 &&
-                rigs.atCeiling > 0 && rigs.crossedPartitionLends > 0 && debt == 0L && raised.values.all { it },
-            "seed $seed: a rig never fired — debt=$debt raised=$raised refusedAtCeiling=${rigs.refusedAtCeiling} " +
-                "lendRefusedForInUse=${rigs.lendRefusedForInUse} atCeiling=${rigs.atCeiling} " +
+            rigs.refusedAtCeiling > 0 && rigs.lendRefusedForInUse > 0 && rigs.burnRefusedForInUse > 0 &&
+                rigs.atCeiling > 0 && rigs.crossedPartitionLends > 0 && lowered && debt == 0L &&
+                raised.values.all { it },
+            "seed $seed: a rig never fired — lowered=$lowered debt=$debt raised=$raised " +
+                "refusedAtCeiling=${rigs.refusedAtCeiling} lendRefusedForInUse=${rigs.lendRefusedForInUse} " +
+                "burnRefusedForInUse=${rigs.burnRefusedForInUse} atCeiling=${rigs.atCeiling} " +
                 "crossedPartitionLends=${rigs.crossedPartitionLends}",
         )
+        // Paid as a ceiling, not as a patch: three granted, one raised, one burned.
+        val join = peers.map(views::getValue).reduce { acc, v -> acc.piece(v) }
+        assertEquals(LOWERED_CEILING, join.inForce, "seed $seed: the lowering did not lower the ceiling in force")
     }
 
     private fun assertBound(
         views: Map<ReplicaId, PermitPool>,
         inUse: Map<ReplicaId, Long>,
-        rigs: Rigs,
+        rigs: Rigs?,
         where: String,
     ) {
         val join = peers.map(views::getValue).reduce { acc, v -> acc.piece(v) }
@@ -133,12 +155,13 @@ class PermitPoolConservationTest {
         peers.forEach { p ->
             assertTrue(join.allowance(p) >= inUse.getValue(p), "$where: $p runs more than it holds in the join")
         }
-        if (inFlight == join.inForce) rigs.atCeiling++
+        if (rigs != null && inFlight == join.inForce) rigs.atCeiling++
     }
 
     private companion object {
         const val SEED = 0x3813
         const val HISTORIES = 40
         const val STEPS = 1_000
+        const val LOWERED_CEILING = 3L
     }
 }
