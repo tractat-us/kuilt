@@ -86,7 +86,8 @@ purpose.
 The desktop JVM store cannot pick a safe folder for you, so it takes one.
 Choose a folder that stays on this machine:
 
-- **Windows:** under `%LOCALAPPDATA%`, never the roaming `%APPDATA%`.
+- **Windows:** under the folder the `LOCALAPPDATA` variable names, never the
+  roaming one that `APPDATA` names.
 - **Linux:** under `$XDG_STATE_HOME`, by default `~/.local/state`, not a
   config folder people sync.
 - **macOS:** under `~/Library/Application Support/<app>`, and read the Mac
