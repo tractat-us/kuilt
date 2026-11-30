@@ -690,6 +690,18 @@ public class FairShareAllocator(
         policyEdges(ledger, parent, demand = { Demand.NONE }).associateBy { it.record.id }
 
     /**
+     * [edge]'s effective virtual service as a pick at [parent] would read it in [ledger]: its
+     * [HeddlePolicy.virtualService] plus this allocator's stored wake clamp. `null` when [edge] is
+     * not an active child of [parent]. A diagnostic, like [virtualTime]: it observes nothing.
+     */
+    internal fun effectiveVirtualService(ledger: EntitlementLedger, parent: GroupId, edge: AttachmentId): Rational? =
+        policyEdges(ledger, parent, demand = { Demand.NONE }).firstOrNull { it.record.id == edge }?.let(::effectiveVirtualServiceOf)
+
+    /** [effectiveVirtualService] as a [VirtualTime], exact and never held. */
+    internal fun effectiveVirtualTime(ledger: EntitlementLedger, parent: GroupId, edge: AttachmentId): VirtualTime? =
+        policyEdges(ledger, parent, demand = { Demand.NONE }).firstOrNull { it.record.id == edge }?.let(::effectiveVirtualTimeOf)
+
+    /**
      * How far [parent] has climbed: the highest effective position among its active children in
      * [ledger], each divided by its own position ceiling, the largest position a `Long` could hold
      * on that child's grid. A plain ratio with no unit, `0.0` at the start and `1.0` at the ceiling.

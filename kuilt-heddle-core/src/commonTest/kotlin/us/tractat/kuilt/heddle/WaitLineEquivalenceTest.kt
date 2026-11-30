@@ -76,6 +76,7 @@ class WaitLineEquivalenceTest {
         val rng = Random(3836)
         val topology = tree(rng)
         askEveryRow(rootExhausted(topology), topology, rng, counts, "the root past its watermark")
+        println("WAIT-LINE-ROOT rows=${counts.rows} " + ARMS.joinToString(" ") { "$it=${counts.arms[it] ?: 0}" })
         assertTrue((counts.arms["rootExhausted"] ?: 0) > 0, "the rig: the root's mint is past the watermark: ${counts.arms}")
     }
 
@@ -118,7 +119,12 @@ class WaitLineEquivalenceTest {
         val snapshot = h.persist()
         val view = snapshot.view(policy)
         val viewLine = view.waitLine(waiting, eligible, reservation)
-        val engineLine = h.waitLine(waiting, eligible, reservation)
+        // Handed sets the caller then empties: the line keeps its own copy.
+        val handedWaiting = HashSet(waiting)
+        val handedEligible = HashSet(eligible)
+        val engineLine = h.waitLine(handedWaiting, handedEligible, reservation)
+        handedWaiting.clear()
+        handedEligible.clear()
         val expected = rows.associateWith { row -> answer { reference(snapshot, row, waiting, eligible, reservation) } }
         // The engine moves on before its line is read: the line must not follow it.
         h.acquire(waiting, eligible, startedAt = 0L, reservation = reservation)
@@ -294,15 +300,13 @@ class WaitLineEquivalenceTest {
         val at = descent.levels[level]
         val side = lineage[level]
         val noChildren = { "${at.parent.value} has no active children, though a pick was made there" }
-        // The one read not kept verbatim: the per-edge read it used is now [FairShareAllocator.effectiveEdges].
-        val sideEdge = trial.allocator.effectiveEdges(at.seated, at.parent)[side]
         @Suppress("DEPRECATION")
         return WaitExplanation.BehindAtLevel(
             parent = at.parent,
             nextChild = checkNotNull(base.record(at.edge)) { "picked edge ${at.edge.value} has no record" }.child,
-            leafSide = checkNotNull(sideEdge?.let(::effectiveVirtualServiceOf)) {
+            leafSide = checkNotNull(trial.allocator.effectiveVirtualService(at.seated, at.parent, side)) {
                 "${side.value} is not an active child of ${at.parent.value}"
-            } to checkNotNull(sideEdge?.let(::effectiveVirtualTimeOf)),
+            } to checkNotNull(trial.allocator.effectiveVirtualTime(at.seated, at.parent, side)),
             front = checkNotNull(trial.allocator.virtualTime(at.seated, at.parent, demands.waiting), noChildren) to
                 trial.allocator.virtualTimeWide(at.seated, at.parent, demands.waiting),
             eligibleFront = checkNotNull(trial.allocator.virtualTime(at.seated, at.parent, demands.eligible), noChildren) to
