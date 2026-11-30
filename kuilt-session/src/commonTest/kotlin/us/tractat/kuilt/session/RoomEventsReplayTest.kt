@@ -39,7 +39,7 @@ class RoomEventsReplayTest {
         val hostJob = backgroundScope.launch { host.start { room -> hostRoomReady.complete(room) } }
         val hostRoom = hostRoomReady.await()
 
-        val joiner = SeamRoomFactory(loom, backgroundScope, zeroClock, fakeKeyStore(1)).join(InMemoryTag("server"))
+        val joiner = SeamRoomFactory(loom, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         // Admit completes: the host emits Joined while NOTHING is collecting events yet.
         hostRoom.roster.first { it.size == 1 }

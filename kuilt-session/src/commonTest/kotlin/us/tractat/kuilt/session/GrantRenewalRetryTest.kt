@@ -218,6 +218,7 @@ class GrantRenewalRetryTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = store,
+            deviceId = { "test-device" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         ).adopt(link, AdoptRole.Host(admitting(), roomId = KEY_SEAT_ROOM), memberName = "Host")
@@ -350,6 +351,7 @@ class GrantRenewalRetryTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = store,
+            deviceId = { "test-device" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         ).adopt(link, AdoptRole.Host(admitting(), roomId = KEY_SEAT_ROOM), memberName = "Host")

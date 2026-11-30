@@ -98,6 +98,7 @@ class GrantIssueTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
+            deviceId = { "device-$HOST_DEVICE" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT.copy(reconnectWindow = reconnectWindow),
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         ).adopt(seam, AdoptRole.Host(admission, roomId = KEY_SEAT_ROOM), memberName = "Host")
@@ -367,6 +368,7 @@ class GrantIssueTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
+            deviceId = { "device-$HOST_DEVICE" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         ).adopt(link, AdoptRole.Host(admitting(GrantTerms(term)), roomId = KEY_SEAT_ROOM), memberName = "Host")
@@ -695,9 +697,9 @@ class GrantIssueTest {
             override val retryable = false
         }
         val loom = InMemoryLoom()
-        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE))
+        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), deviceId = { "device-$HOST_DEVICE" })
             .host(us.tractat.kuilt.core.Pattern("room"), memberName = "Host", admission = HostAdmission(AdmissionPolicy { AdmissionDecision.Reject(banned) }, RevocationList.inMemory()))
-        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1)).join(us.tractat.kuilt.core.InMemoryTag("room"), memberName = "Bob")
+        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), deviceId = { "device-1" }).join(us.tractat.kuilt.core.InMemoryTag("room"), memberName = "Bob")
 
         val failed = joiner.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()
         val code = (failed.reason as? AdmissionFailure.Rejected)?.code

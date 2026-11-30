@@ -37,7 +37,7 @@ class RoomBoundAdmissionTest {
     private var nextDevice = 0
 
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++))
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" })
 
     /**
      * Match → admitted. A joiner whose target room equals the host's [Pattern.roomKey]

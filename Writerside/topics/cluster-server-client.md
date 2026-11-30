@@ -82,6 +82,7 @@ val clientRoom = SeamRoomFactory.systemClock(
     loom = clientLoom,
     scope = clientScope,
     deviceKeyStore = InMemoryDeviceKeyStore(),
+    deviceId = { "cluster-client" },
 )
     .join(
         WebSocketAdvertisement(

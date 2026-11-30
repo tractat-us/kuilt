@@ -50,7 +50,7 @@ class LobbyHeartbeatTest {
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         return SeamElectionLobby(
             seam = seam,
-            factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++)),
+            factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" }),
             scope = backgroundScope,
             clock = clock,
             roomKey = null,

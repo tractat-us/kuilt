@@ -364,6 +364,7 @@ private suspend fun TestScope.blipHarness(
         scope = backgroundScope,
         clock = clock,
         deviceKeyStore = fakeKeyStore(index),
+        deviceId = { "device-$index" },
         heartbeatConfig = config,
     )
     val hostRoom = device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Host")

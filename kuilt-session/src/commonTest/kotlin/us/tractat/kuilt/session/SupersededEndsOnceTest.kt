@@ -38,6 +38,7 @@ class SupersededEndsOnceTest {
             backgroundScope,
             virtualClock(),
             fakeKeyStore(1),
+            deviceId = { "device-1" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         ).adopt(seam, AdoptRole.Joiner, memberName = "A") as SeamRoom

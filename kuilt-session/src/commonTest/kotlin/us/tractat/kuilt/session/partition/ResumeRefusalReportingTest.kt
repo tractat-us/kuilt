@@ -132,6 +132,7 @@ class ResumeRefusalReportingTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(1),
+            deviceId = { "device-1" },
             heartbeatConfig = config,
             admitTimeout = 1.seconds,
         ).adopt(link, AdoptRole.Joiner, memberName = "Joiner", reweave = { link }) as SeamRoom

@@ -91,10 +91,10 @@ class NwMeshRoomPartitionTest {
                     random = Random(i.toLong()),
                 )
 
-            val hostFactory = SeamRoomFactory(nwLoom(0), backgroundScope, clock, fakeKeyStore(0), heartbeat)
+            val hostFactory = SeamRoomFactory(nwLoom(0), backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, heartbeat)
             val droppedLoom = nwLoom(1)
-            val droppedFactory = SeamRoomFactory(droppedLoom, backgroundScope, clock, fakeKeyStore(1), heartbeat)
-            val bystanderFactory = SeamRoomFactory(nwLoom(2), backgroundScope, clock, fakeKeyStore(2), heartbeat)
+            val droppedFactory = SeamRoomFactory(droppedLoom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, heartbeat)
+            val bystanderFactory = SeamRoomFactory(nwLoom(2), backgroundScope, clock, fakeKeyStore(2), deviceId = { "device-2" }, heartbeat)
 
             // Weave concurrently — host()/join() each block until their first peer connects, so a
             // sequential setup would deadlock (peer 0 has no one to connect to yet). Mirrors

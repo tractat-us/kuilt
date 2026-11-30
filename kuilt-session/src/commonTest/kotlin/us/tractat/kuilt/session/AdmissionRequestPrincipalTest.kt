@@ -86,7 +86,7 @@ class AdmissionRequestPrincipalTest {
         val host = LoomRoomHost(attesting(mesh, principal), Pattern("server"), fakeKeyStore(0), clock = zeroClock, admission = recording.admission)
         val hostRoom = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { room -> hostRoom.complete(room) } }
-        SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1)).join(InMemoryTag("server"))
+        SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         val member = hostRoom.await().roster.first { it.size == 1 }.single()
 
@@ -104,13 +104,13 @@ class AdmissionRequestPrincipalTest {
             val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "no dispatcher in the test's context" }
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(42L))
             val recording = Recording()
-            val hostRoom = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(0))
+            val hostRoom = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(0), deviceId = { "device-0" })
                 .host(Pattern("room"), admission = recording.admission)
             val ada = Principal("account-ada")
             val bea = Principal("account-bea")
             for ((index, principal) in listOf(ada, bea).withIndex()) {
                 val loom = fabric.clientLoom(PeerId("joiner-$index"), Random(index + 1L), principal = principal)
-                SeamRoomFactory(loom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(index + 1)).join(InMemoryTag("room"))
+                SeamRoomFactory(loom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(index + 1), deviceId = { "test-device" }).join(InMemoryTag("room"))
             }
 
             val roster = hostRoom.roster.first { it.size == 2 }
@@ -169,7 +169,7 @@ class AdmissionRequestPrincipalTest {
                 },
                 RevocationList.inMemory(),
             )
-            val hostRoom = SeamRoomFactory(capturing, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(0))
+            val hostRoom = SeamRoomFactory(capturing, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(0), deviceId = { "device-0" })
                 .host(Pattern("room"), admission = admission)
             val settled = MutableStateFlow(emptyList<String>())
             assertNotNull(hostRoom as? SeamRoom, "rig: the host is a SeamRoom").seatSettledForTest = { outcome ->
@@ -185,7 +185,7 @@ class AdmissionRequestPrincipalTest {
             }
             val adaLoom = fabric.clientLoom(joiner, Random(1L), principal = ADA)
             backgroundScope.launch {
-                SeamRoomFactory(adaLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1)).join(InMemoryTag("room"))
+                SeamRoomFactory(adaLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("room"))
             }
 
             firstAsked.await()
@@ -415,7 +415,7 @@ class AdmissionRequestPrincipalTest {
         val host = LoomRoomHost(mesh, Pattern("server"), fakeKeyStore(0), clock = zeroClock, admission = recording.admission)
         val hostRoom = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { room -> hostRoom.complete(room) } }
-        SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1)).join(InMemoryTag("server"))
+        SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         hostRoom.await().roster.first { it.size == 1 }
 

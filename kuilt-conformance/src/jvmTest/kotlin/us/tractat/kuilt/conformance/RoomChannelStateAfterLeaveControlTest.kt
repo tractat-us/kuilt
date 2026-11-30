@@ -51,6 +51,7 @@ class RoomChannelStateAfterLeaveControlTest {
                         scope = scope,
                         clock = clock,
                         deviceKeyStore = fakeKeyStore(device),
+                        deviceId = { "device-$device" },
                         heartbeatConfig = fastHeartbeatConfig,
                     ),
                 )
@@ -86,8 +87,8 @@ class RoomChannelStateAfterLeaveControlTest {
         override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
             StuckOpenRoom(delegate.host(pattern, memberName, roomId, admission))
 
-        override suspend fun join(tag: Tag, memberName: String?, deviceId: String?): Room =
-            StuckOpenRoom(delegate.join(tag, memberName, deviceId))
+        override suspend fun join(tag: Tag, memberName: String?): Room =
+            StuckOpenRoom(delegate.join(tag, memberName))
     }
 
     private class StuckOpenRoom(private val delegate: Room) : Room by delegate {

@@ -79,7 +79,7 @@ class MeshRoomRecoveryTest {
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         // One factory per device, each with its own key store: one shared store would make all three
         // rooms one device, which the key-to-seat table reads as one key holding three seats.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), config)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, config)
 
         val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -282,6 +282,7 @@ class MeshRoomRecoveryTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(index),
+                deviceId = { "device-$index" },
                 longDetectorWindow,
                 reconnectControllerFactory = controllerFactory,
             )

@@ -68,7 +68,7 @@ class PartitionRoleTest {
      */
     @Test
     fun `host factory method assigns Host role`() = runTest {
-        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), fastConfig)
+        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, fastConfig)
         val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()
@@ -80,8 +80,8 @@ class PartitionRoleTest {
     @Test
     fun `join factory method assigns Joiner role`() = runTest {
         val loom = InMemoryLoom()
-        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-        val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), fastConfig).join(InMemoryTag("Bob"))
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, fastConfig).join(InMemoryTag("Bob"))
         assertEquals(SessionRole.Joiner, joinerRoom.role.value)
         joinerRoom.leave()
     }

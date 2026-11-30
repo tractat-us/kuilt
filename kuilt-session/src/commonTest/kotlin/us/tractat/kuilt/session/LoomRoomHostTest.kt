@@ -50,6 +50,7 @@ class LoomRoomHostTest {
             scope = backgroundScope,
             clock = zeroClock,
             deviceKeyStore = fakeKeyStore(1),
+            deviceId = { "device-1" },
         )
         val joinerRoom = joinerFactory.join(InMemoryTag("server"))
 

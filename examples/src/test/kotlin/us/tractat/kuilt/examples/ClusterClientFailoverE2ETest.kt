@@ -273,6 +273,7 @@ class ClusterClientFailoverE2ETest {
                     clusterConfig = clusterConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )
 

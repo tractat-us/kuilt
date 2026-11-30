@@ -116,6 +116,7 @@ class NwRejoinTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(0),
+                deviceId = { "device-0" },
                 heartbeat,
             )
             val joinerFactory =
@@ -124,6 +125,7 @@ class NwRejoinTest {
                     backgroundScope,
                     clock,
                     fakeKeyStore(1),
+                    deviceId = { "device-1" },
                     heartbeat,
                 )
             val (host, joiner) = coroutineScope {

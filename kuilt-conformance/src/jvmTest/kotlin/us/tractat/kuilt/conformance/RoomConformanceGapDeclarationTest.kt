@@ -67,6 +67,7 @@ class RoomConformanceGapDeclarationTest {
                     scope = scope,
                     clock = clock,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                     heartbeatConfig = fastHeartbeatConfig,
                 )
                 return RoomHarness(

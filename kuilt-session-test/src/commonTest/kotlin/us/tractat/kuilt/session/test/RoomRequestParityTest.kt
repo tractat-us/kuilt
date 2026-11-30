@@ -21,8 +21,9 @@ import kotlin.time.Instant
 /**
  * [admissionRequest] builds the request a real room builds (#3220): for the same joiner, the room's
  * request and the factory's agree field by field. Otherwise a policy's unit test passes on a request
- * production never sends — the case that motivated it is `deviceId`, where the proof signs a missing
- * id as `""`, so `""` and none must reach a policy as one value.
+ * production never sends. The case that motivated it is `deviceId`, where the proof signs a missing
+ * id as `""`, so `""` and none must reach a policy as one value. A real joiner can send neither now:
+ * its factory's device-id provider is required and refuses `""` (#3868).
  *
  * Each joiner is a real room on its own device, admitted by a real host whose policy records what it
  * was asked; the factory is then given what the app gave its join.
@@ -30,7 +31,7 @@ import kotlin.time.Instant
 @OptIn(AdmissionTestApi::class)
 class RoomRequestParityTest {
 
-    private class Joining(val memberName: String?, val deviceId: String?)
+    private class Joining(val memberName: String?, val deviceId: String)
 
     @Test
     fun theRoomAsksWithTheRequestTheFactoryBuilds() = runTest {
@@ -39,18 +40,17 @@ class RoomRequestParityTest {
         val admission = HostAdmission(AdmissionPolicy { request -> asked += request; open.decide(request) }, RevocationList.inMemory())
         val loom = InMemoryLoom()
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val host = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0))
+        val host = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" })
             .host(Pattern("room"), memberName = "Host", admission = admission)
 
         val joinings = listOf(
             Joining(memberName = "Ada", deviceId = "phone-1"),
-            Joining(memberName = null, deviceId = null), // unnamed: shown under its peer id
-            Joining(memberName = "Cy", deviceId = ""), // signs the same bytes as no device id
+            Joining(memberName = null, deviceId = "phone-2"), // unnamed: shown under its peer id
         )
         val expected = joinings.mapIndexed { i, joining ->
             val store = fakeKeyStore(i + 1)
-            val room = SeamRoomFactory(loom, backgroundScope, clock, store)
-                .join(InMemoryTag("room"), memberName = joining.memberName, deviceId = joining.deviceId)
+            val room = SeamRoomFactory(loom, backgroundScope, clock, store, deviceId = { joining.deviceId })
+                .join(InMemoryTag("room"), memberName = joining.memberName)
             host.roster.first { roster -> roster.any { it.id == room.selfId } }
             admissionRequest(
                 key = store.deviceKey().id,
@@ -68,7 +68,6 @@ class RoomRequestParityTest {
                     { assertEquals(factory.deviceId, room.deviceId, "deviceId") },
                 )
             }.toTypedArray(),
-            { assertEquals(null, asked[2].deviceId, "an empty device id reaches the policy as none") },
         )
         host.leave()
     }

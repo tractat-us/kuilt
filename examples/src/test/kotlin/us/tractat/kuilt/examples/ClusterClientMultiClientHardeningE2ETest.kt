@@ -163,6 +163,7 @@ class ClusterClientMultiClientHardeningE2ETest {
                     clusterConfig = clientConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )
                 val clientBeta: ClusterClient = betaScope.clusterClient(
@@ -172,6 +173,7 @@ class ClusterClientMultiClientHardeningE2ETest {
                     clusterConfig = clientConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )
 

@@ -794,7 +794,7 @@ class WindowLevelTest {
     private suspend fun TestScope.hostFaultedPair(): HostFaultedPair {
         val loom = InMemoryLoom()
         // One factory per device: the host and the joiner each have their own key.
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         // Fault the HOST's link so its own detector times out on the joiner. `adopt` with
         // SessionRole.Host still mints a RoomId, so the reconnect controller exists — the
         // characterization test above depends on that.
@@ -811,7 +811,7 @@ class WindowLevelTest {
 
     private suspend fun TestScope.joinerFaultedPair(): JoinerFaultedPair {
         val loom = InMemoryLoom()
-        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), fastConfig)
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, fastConfig)
         val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val faultedLink = FaultySeam(loom.join(InMemoryTag("Joiner")), backgroundScope)
         val joinerRoom = device(1).adopt(faultedLink, AdoptRole.Joiner)
@@ -943,9 +943,9 @@ class WindowLevelTest {
     private suspend fun TestScope.mesh(hostConfig: HeartbeatConfig, joinerConfig: HeartbeatConfig): Mesh {
         val loom = InMemoryLoom()
         val clock = virtualClock()
-        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(2), hostConfig)
+        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(2), deviceId = { "device-2" }, hostConfig)
         // The two joiners are two devices: one factory, and one key, each.
-        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), joinerConfig)
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, joinerConfig)
 
         val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)

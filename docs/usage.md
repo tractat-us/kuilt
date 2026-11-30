@@ -107,8 +107,9 @@ members appear in the `roster` or deliver frames to `incoming`.
 or mDNS fabrics in production:
 
 ```kotlin
-// loom = any Loom; scope owns the room's coroutines; the store holds this device's key.
-val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore)
+// loom = any Loom; scope owns the room's coroutines; the store holds this device's key, and
+// deviceId gives the app's own id for the device, read at every join.
+val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore, deviceId = { appDeviceId() })
 
 // Host a room (this peer becomes the Host) or join one (becomes a Joiner).
 val room: Room = factory.host(
@@ -137,8 +138,13 @@ room.leave()  // idempotent
 and every room the factory makes shares it, because they are all one device.
 `InMemoryDeviceKeyStore()` forgets the key when the process ends, so the app is
 a new device every run. That suits tests, and apps that choose not to be
-remembered. `join` also takes an optional `deviceId`, which the host records as
-the member's `MemberIdentity.deviceId`.
+remembered.
+
+**A factory that joins also needs a device id.** `deviceId` is a provider of
+the app's own id for the device. Each join reads it, so a join after the app
+mints a new id sends the new one. The host records it as the member's
+`MemberIdentity.deviceId`. A device that only hosts, such as a server, builds a
+`SeamHostRoomFactory` instead. It takes no device id and cannot join.
 
 **Host loss is terminal — there is no auto-election.** When a joiner's link to
 the host drops permanently, the room emits `MembershipEvent.HostLost` and
@@ -606,6 +612,7 @@ val client: ClusterClient = clientScope.clusterClient(
     ),
     raftConfig = RaftConfig(/* … */),
     deviceKeyStore = clientKeyStore,          // this client's key, shared by every room it rejoins
+    deviceId = { appDeviceId() },             // the app's id for this device, read at every rejoin
     clock = { Clock.System.now() },
 )
 

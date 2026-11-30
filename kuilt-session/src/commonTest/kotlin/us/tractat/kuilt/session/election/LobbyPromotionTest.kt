@@ -61,6 +61,7 @@ class LobbyPromotionTest {
                 scope,
                 clock = { Instant.fromEpochMilliseconds(0L) },
                 deviceKeyStore = fakeKeyStore(nextDevice++),
+                deviceId = { "test-device" },
             ),
             scope = scope,
             clock = { Instant.fromEpochMilliseconds(0L) },

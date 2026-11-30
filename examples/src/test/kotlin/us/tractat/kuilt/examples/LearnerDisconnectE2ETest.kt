@@ -116,6 +116,7 @@ class LearnerDisconnectE2ETest {
         clusterConfig = ClusterConfig(voters = voters.toSet(), learners = setOf(leavingId)),
         raftConfig = raftCfg,
         deviceKeyStore = InMemoryDeviceKeyStore(),
+        deviceId = { "test-device" },
         clock = { Clock.System.now() },
     )
 

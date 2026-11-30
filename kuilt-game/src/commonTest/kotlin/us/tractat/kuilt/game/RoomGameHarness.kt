@@ -62,6 +62,7 @@ internal suspend fun adopt3PeerMeshRoom(
         scope = scope,
         clock = clock,
         deviceKeyStore = fakeKeyStore(device),
+        deviceId = { "device-$device" },
         heartbeatConfig = heartbeat,
     )
 

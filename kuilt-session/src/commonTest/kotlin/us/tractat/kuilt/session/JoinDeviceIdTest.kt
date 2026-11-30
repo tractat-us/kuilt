@@ -4,10 +4,13 @@ package us.tractat.kuilt.session
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
@@ -17,99 +20,164 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.ElectionOutcome
 import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertIs
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.time.Instant
 
 /**
- * A joiner's `deviceId` reaches the host (#3208). Until `join` and `adopt` took one, nothing could
- * send it: the `Hello` field existed and every joiner left it null.
+ * A joiner's device id reaches the host (#3208), and it comes from the factory, not the call (#3868).
+ * A [SeamRoomFactory] that joins takes a required provider, which it reads once at each join, joiner
+ * adopt and lobby `awaitRoom`, so every join names its device and an app whose id changes sends the
+ * current one. A host sends no `Hello`, so hosting never reads it, and a [SeamHostRoomFactory] has
+ * none to read.
  */
 class JoinDeviceIdTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
 
-    @Test
-    fun helloCarriesTheSuppliedDeviceId() =
-        runTest {
-            val loom = InMemoryLoom()
-            val host = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0)).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val withId = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1))
-                .join(InMemoryTag("Alice"), memberName = "Bob", deviceId = "d-1")
-            val withoutId = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(2))
-                .join(InMemoryTag("Alice"), memberName = "Carol")
+    /** A device-id provider that counts its reads, so a test can say when it was consulted. */
+    private class CountingId(var current: String) {
+        var reads = 0
+            private set
+        val provider: () -> String = { reads++; current }
+    }
 
-            val roster = host.roster.first { it.size == 2 }.associateBy { it.identity.displayName }
-
-            assertAll(
-                { assertEquals("d-1", roster.getValue("Bob").identity.deviceId) },
-                { assertNull(roster.getValue("Carol").identity.deviceId) },
-            )
-
-            withoutId.leave()
-            withId.leave()
-            host.leave()
-        }
-
-    @Test
-    fun adoptedJoinerSendsItsDeviceId() =
-        runTest {
-            val loom = InMemoryLoom()
-            val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
-            val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            // Two devices, so two factories: one store would make the host and the joiner one device.
-            val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(3))
-            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(4))
-
-            val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Alice")
-            val joinerRoom = joinerFactory.adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob", deviceId = "d-2")
-
-            assertEquals("d-2", hostRoom.roster.first { it.size == 1 }.single().identity.deviceId)
-
-            joinerRoom.leave()
-            hostRoom.leave()
-        }
+    private fun TestScope.factory(loom: Loom, device: Int, id: CountingId) =
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(device), deviceId = id.provider)
 
     /**
-     * A joiner that reaches its room through the election lobby sends its `deviceId` too (#3271).
-     * Until `awaitRoom` took one, every lobby-admitted joiner sent null, and from the admission proof
-     * on (#3211) the proof signs that field, so the device could not be told from one with no id.
+     * The id changes between two joins from one factory, as an account wipe would change it, and the
+     * host records the id the provider gave at each join. The two joins go to two rooms, because one
+     * device joining one room twice would take back its own seat, which keeps the identity it was first
+     * admitted with. The rooms sit on [InMemoryRoomFabric], since a flat `InMemoryLoom` cannot hold two.
      */
     @Test
-    fun lobbyJoinerSendsItsDeviceId() =
-        runTest {
-            val loom = InMemoryLoom()
-            // Two devices, two factories, two lobbies over one mesh. `electLobby` weaves `New` on every
-            // peer, which a flat InMemoryLoom refuses twice, so the second peer weaves `Existing`.
-            fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
-                seam = seam,
-                factory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(device)),
-                scope = backgroundScope,
-                clock = clock,
-                roomKey = null,
-            )
-            val lobbies = listOf(
-                lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 5),
-                lobby(loom.weave(Rendezvous.Existing(InMemoryTag("lobby"))), device = 6),
-            )
-            val elected = lobbies[0].host.first { lobbies[0].peers.value.size == 2 }
-            lobbies[1].host.first { lobbies[1].peers.value.size == 2 }
-            val hostLobby = lobbies.single { it.selfId == elected }
-            val memberLobby = lobbies.single { it.selfId != elected }
+    fun eachJoinSendsTheIdTheProviderGivesAtThatJoin() = runTest {
+        val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "no dispatcher in the test context" }
+        val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
+        val hosting = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(0))
+        val first = hosting.host(Pattern("first"), admission = open)
+        val second = hosting.host(Pattern("second"), admission = open)
+        val id = CountingId("before-wipe")
+        val joiner = factory(fabric.clientLoom(PeerId("bob"), Random(1L)), device = 1, id)
 
-            val memberOutcome = async { memberLobby.awaitRoom(memberName = "Bob", deviceId = "d-lobby") }
-            val hostRoom = hostLobby.start(memberName = "Alice", deviceId = "d-host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
+        val firstRoom = joiner.join(InMemoryTag("first"), memberName = "Bob")
+        val onFirst = first.roster.first { it.size == 1 }.single()
+        val readsAfterFirstJoin = id.reads
+        id.current = "after-wipe"
+        val secondRoom = joiner.join(InMemoryTag("second"), memberName = "Bob")
+        val onSecond = second.roster.first { it.size == 1 }.single()
 
-            // The rig: the host admitted exactly the one lobby joiner, so its Hello reached the host.
-            val admitted = hostRoom.roster.first { it.size == 1 }.single()
-            assertAll(
-                { assertEquals(memberLobby.selfId, admitted.id) },
-                { assertEquals("d-lobby", admitted.identity.deviceId) },
-            )
+        assertAll(
+            { assertEquals(1, readsAfterFirstJoin, "rig: the first join read the provider once") },
+            { assertEquals(2, id.reads, "rig: the second join read it again") },
+            { assertNotEquals(first.roomId.value, second.roomId.value, "rig: two rooms, two admissions") },
+            { assertEquals("before-wipe", onFirst.identity.deviceId) },
+            { assertEquals("after-wipe", onSecond.identity.deviceId) },
+            {
+                assertEquals(
+                    "before-wipe",
+                    first.roster.value.single().identity.deviceId,
+                    "the first room keeps the id it joined with",
+                )
+            },
+        )
+        secondRoom.leave()
+        firstRoom.leave()
+        second.leave()
+        first.leave()
+    }
 
-            memberRoom.leave()
-            hostRoom.leave()
-        }
+    @Test
+    fun adoptedJoinerSendsTheProvidersId() = runTest {
+        val loom = InMemoryLoom()
+        val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
+        val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
+        // Two devices, so two factories: one store would make the host and the joiner one device.
+        val hostId = CountingId("host-phone")
+        val joinerId = CountingId("bob-phone")
+
+        val hostRoom = factory(loom, device = 3, hostId).adopt(hostSeam, AdoptRole.Host(open), memberName = "Alice")
+        val joinerRoom = factory(loom, device = 4, joinerId).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob")
+
+        val admitted = hostRoom.roster.first { it.size == 1 }.single()
+        assertAll(
+            { assertEquals(joinerRoom.selfId, admitted.id, "rig: the host admitted the adopted joiner") },
+            { assertEquals("bob-phone", admitted.identity.deviceId) },
+            { assertEquals(1, joinerId.reads, "the joiner adopt read its provider once") },
+            { assertEquals(0, hostId.reads, "a host adopt sends no Hello, so it never reads its provider") },
+        )
+        joinerRoom.leave()
+        hostRoom.leave()
+    }
+
+    /**
+     * A joiner that reaches its room through the election lobby sends its id too (#3271). The lobby
+     * reads it when `awaitRoom` is called, and the elected host, which sends no `Hello`, never does.
+     */
+    @Test
+    fun lobbyMemberSendsTheProvidersIdAndTheHostReadsNone() = runTest {
+        val loom = InMemoryLoom()
+        val ids = mapOf(5 to CountingId("phone-5"), 6 to CountingId("phone-6"))
+        // Two devices, two factories, two lobbies over one mesh. `electLobby` weaves `New` on every
+        // peer, which a flat InMemoryLoom refuses twice, so the second peer weaves `Existing`.
+        fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
+            seam = seam,
+            factory = factory(loom, device, ids.getValue(device)),
+            scope = backgroundScope,
+            clock = clock,
+            roomKey = null,
+        )
+        val lobbies = mapOf(
+            5 to lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 5),
+            6 to lobby(loom.weave(Rendezvous.Existing(InMemoryTag("lobby"))), device = 6),
+        )
+        val elected = lobbies.getValue(5).host.first { lobbies.getValue(5).peers.value.size == 2 }
+        lobbies.getValue(6).host.first { lobbies.getValue(6).peers.value.size == 2 }
+        val (hostDevice, hostLobby) = lobbies.entries.single { it.value.selfId == elected }
+        val (memberDevice, memberLobby) = lobbies.entries.single { it.value.selfId != elected }
+
+        val memberOutcome = async { memberLobby.awaitRoom(memberName = "Bob") }
+        val hostRoom = hostLobby.start(memberName = "Alice", admission = open)
+        val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
+
+        // The rig: the host admitted exactly the one lobby joiner, so its Hello reached the host.
+        val admitted = hostRoom.roster.first { it.size == 1 }.single()
+        assertAll(
+            { assertEquals(memberLobby.selfId, admitted.id, "rig: the host admitted the lobby member") },
+            { assertEquals("phone-$memberDevice", admitted.identity.deviceId) },
+            { assertEquals(1, ids.getValue(memberDevice).reads, "awaitRoom read the member's provider once") },
+            { assertEquals(0, ids.getValue(hostDevice).reads, "start never reads the host's provider") },
+        )
+        memberRoom.leave()
+        hostRoom.leave()
+    }
+
+    /**
+     * A [SeamHostRoomFactory] — the host-only factory, with no device id — admits joiners, and records
+     * the id each one's own factory sent.
+     */
+    @Test
+    fun aHostOnlyFactoryAdmitsJoiners() = runTest {
+        val loom = InMemoryLoom()
+        val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(7)).host(Pattern("relay"), memberName = "Relay", admission = open)
+        val bob = factory(loom, device = 8, CountingId("bob-phone")).join(InMemoryTag("relay"), memberName = "Bob")
+        val carol = factory(loom, device = 9, CountingId("carol-phone")).join(InMemoryTag("relay"), memberName = "Carol")
+
+        val roster = host.roster.first { it.size == 2 }.associateBy { it.id }
+        assertAll(
+            { assertEquals(SessionRole.Host, host.role.value, "rig: the host-only factory's room hosts") },
+            { assertEquals(setOf(bob.selfId, carol.selfId), roster.keys, "both joiners are admitted") },
+            { assertEquals("bob-phone", roster.getValue(bob.selfId).identity.deviceId) },
+            { assertEquals("carol-phone", roster.getValue(carol.selfId).identity.deviceId) },
+        )
+        carol.leave()
+        bob.leave()
+        host.leave()
+    }
 }

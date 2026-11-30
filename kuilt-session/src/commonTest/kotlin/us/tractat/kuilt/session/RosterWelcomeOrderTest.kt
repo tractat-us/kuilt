@@ -210,6 +210,7 @@ class RosterWelcomeOrderTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
+            deviceId = { "device-$HOST_DEVICE" },
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
             reconnectControllerFactory = hold.factory,

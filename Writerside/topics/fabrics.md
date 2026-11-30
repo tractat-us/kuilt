@@ -167,8 +167,9 @@ reconnect behavior), add `kuilt-session`.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#roomTourSample -->
 ```kotlin
-// The store holds this device's key. Every room the factory makes shares it.
-val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore)
+// The store holds this device's key. Every room the factory makes shares it. This device only
+// hosts, so it needs no device id; one that joins builds a SeamRoomFactory, which needs one.
+val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, deviceKeyStore)
 val room: Room = factory.host(
     Pattern(sessionName = "alice", maxPeers = 4),
     // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.

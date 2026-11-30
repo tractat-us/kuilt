@@ -343,7 +343,7 @@ class LocalFabricTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             // One factory per device: every room here is its own device, with its own key.
-            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), dropConfig)
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, dropConfig)
             device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             val capability = MutableStateFlow(
@@ -395,7 +395,7 @@ class LocalFabricTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             // One factory per device: every room here is its own device, with its own key.
-            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), dropConfig)
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, dropConfig)
 
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
@@ -444,7 +444,7 @@ class LocalFabricTest {
             // fire on its own, so the only Partitioned is the one the Paused frame drives, at the
             // instant we choose.
             // One factory per device: every room here is its own device, with its own key.
-            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), inertConfig)
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, inertConfig)
 
             // Adopting the host's seam keeps a handle on it, so the authoritative Paused can be sent
             // by hand rather than waiting for a detector inside an advanceTimeBy.
@@ -492,7 +492,7 @@ class LocalFabricTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             // One factory per device: every room here is its own device, with its own key.
-            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), dropConfig)
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), deviceId = { "device-$index" }, dropConfig)
             device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             val radio = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)

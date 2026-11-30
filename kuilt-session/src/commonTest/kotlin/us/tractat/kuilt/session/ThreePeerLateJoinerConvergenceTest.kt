@@ -73,9 +73,9 @@ class ThreePeerLateJoinerConvergenceTest {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0)).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner1Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1)).join(InMemoryTag("Joiner1"))
-            val joiner2Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2)).join(InMemoryTag("Joiner2"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), deviceId = { "device-0" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val joiner1Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("Joiner1"))
+            val joiner2Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2), deviceId = { "device-2" }).join(InMemoryTag("Joiner2"))
 
             hostRoom.roster.first { it.size == 2 }
             joiner1Room.roster.first { it.isNotEmpty() }
@@ -122,8 +122,8 @@ class ThreePeerLateJoinerConvergenceTest {
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
             // ── Phase 1: two-peer convergence ─────────────────────────────────
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(3)).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joiner1Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(4)).join(InMemoryTag("Joiner1"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(3), deviceId = { "device-3" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val joiner1Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(4), deviceId = { "device-4" }).join(InMemoryTag("Joiner1"))
 
             hostRoom.roster.first { it.size == 1 }
             joiner1Room.roster.first { it.isNotEmpty() }
@@ -140,7 +140,7 @@ class ThreePeerLateJoinerConvergenceTest {
             assertEquals(8L, repJoiner1.state.value.value, "joiner1 must converge to 8 before late join")
 
             // ── Phase 2: late joiner + new deltas trigger gap-fill ────────────
-            val joiner2Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(5)).join(InMemoryTag("Joiner2"))
+            val joiner2Room = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(5), deviceId = { "device-5" }).join(InMemoryTag("Joiner2"))
             val repJoiner2 = gcounterReplicator(joiner2Room, backgroundScope)
 
             hostRoom.roster.first { it.size == 2 }

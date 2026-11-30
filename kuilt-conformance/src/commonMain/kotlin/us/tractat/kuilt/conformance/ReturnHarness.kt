@@ -505,9 +505,9 @@ internal class AppCalls {
             return CountedRoom(inner.host(pattern, memberName, roomId, admission))
         }
 
-        override suspend fun join(tag: Tag, memberName: String?, deviceId: String?): Room {
+        override suspend fun join(tag: Tag, memberName: String?): Room {
             record("join")
-            return CountedRoom(inner.join(tag, memberName, deviceId))
+            return CountedRoom(inner.join(tag, memberName))
         }
     }
 

@@ -166,6 +166,7 @@ class ClusterClientDurableRestartE2ETest {
         clusterConfig = clusterConfig,
         raftConfig = raftCfg,
         deviceKeyStore = InMemoryDeviceKeyStore(),
+        deviceId = { "test-device" },
         identity = ClientIdentity.Durable(clientId, issuedThrough = floor),
         clock = { Clock.System.now() },
     )

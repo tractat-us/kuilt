@@ -174,6 +174,7 @@ class RelayRoomTest {
                     loom = clientLoom,
                     scope = clientScope,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    deviceId = { "test-device" },
                 )
                     .join(
                         WebSocketAdvertisement(
