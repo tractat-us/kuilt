@@ -152,9 +152,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.WarpNode")
  *   on membership change. Use [Seam.rosterSnapshot] for eventual consistency or
  *   [RaftNode.rosterSnapshot] for strong consistency backed by Raft membership.
  * @param scope Coroutine scope for background collection jobs. Required — no default.
- * @param quilterConfig [QuilterConfig] for both internal [Quilter]s. Defaults to the
- *   [QuilterConfig] production defaults. Pass a short-cadence config in tests that need
- *   fast anti-entropy.
+ * @param quilterConfig [QuilterConfig] for every internal [Quilter]: four, or five with a
+ *   [lazyFetch]. Defaults to the [QuilterConfig] production defaults. Pass a short-cadence
+ *   config in tests that need fast anti-entropy.
  * @param clock Provides the current [Instant] for per-peer [HeartbeatPartitionDetector]s.
  *   Required — never [kotlin.time.Clock.System] by default. Production callers use
  *   `{ Clock.System.now() }`; tests inject a fixed or virtual clock so liveness timeouts

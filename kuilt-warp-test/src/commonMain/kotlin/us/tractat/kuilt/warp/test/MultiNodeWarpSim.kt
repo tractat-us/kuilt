@@ -14,7 +14,7 @@
  *   settle windows, heartbeat liveness and every internal Quilter's eviction and stale-digest
  *   timing all share one timeline with `delay(...)`.
  * - **Deterministic per-node seeding**: [InMemoryLoom] assigns stable `peer-1..peer-n`
- *   ids in join order, and [WarpNode] derives each internal Quilter's jitter RNG from its
+ *   ids in join order, and [WarpNode] derives each internal Quilter's peer-selection RNG from its
  *   own [PeerId] — so every node's randomness is distinct and reproducible across runs.
  * - Bounded [settle] / `await*` helpers that advance virtual time in explicit steps and
  *   **fail fast with a state dump on non-convergence**. Never call `advanceUntilIdle()` —
