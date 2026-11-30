@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -13,7 +13,9 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.WarpLogRecordExporter
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.random.Random
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.tap.LogTapHost")
 
@@ -38,7 +40,9 @@ public class LogTapHost internal constructor(
     private val exporter: WarpLogRecordExporter,
     parentScope: CoroutineScope,
     private val config: LogTapConfig,
-    admission: LogTapAdmission = LogTapAdmission.Open,
+    admission: LogTapAdmission,
+    clock: MonotonicMillis,
+    random: Random,
 ) : ScopedCloseable(parentScope) {
 
     // When admission is not Open, the woven seam is wrapped in a token gate that runs in
@@ -56,6 +60,8 @@ public class LogTapHost internal constructor(
         scope = scope,
         config = config.quilterConfig,
         binaryFormat = TapCbor,
+        clock = clock,
+        random = random,
     )
 
     init {
@@ -114,6 +120,13 @@ public class LogTapHost internal constructor(
  * @param admission how peers are admitted. The default [LogTapAdmission.Open] keeps the
  *   loopback-safe ungated behaviour; pass [LogTapAdmission.Verify] to require a join code
  *   before a peer can pull (see [installLogTapJoining] for the device-joins topology).
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  *
  * @sample us.tractat.kuilt.otel.tap.sampleLogTapHostAndPull
  */
@@ -123,10 +136,12 @@ public suspend fun installLogTap(
     scope: CoroutineScope,
     config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): LogTapHost {
     admission.announceGatedTap()
     val seam = loom.host(config.pattern)
-    return LogTapHost(seam, exporter, scope, config, admission)
+    return LogTapHost(seam, exporter, scope, config, admission, clock, random)
 }
 
 /**
@@ -146,6 +161,13 @@ public suspend fun installLogTap(
  * @param config tap tuning.
  * @param admission how the pulling peer is admitted — [LogTapAdmission.Verify] to require a
  *   join code, or [LogTapAdmission.Open] on a trusted link.
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  */
 public suspend fun installLogTapJoining(
     loom: Loom,
@@ -154,10 +176,12 @@ public suspend fun installLogTapJoining(
     tag: Tag,
     config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): LogTapHost {
     admission.announceGatedTap()
     val seam = loom.join(tag)
-    return LogTapHost(seam, exporter, scope, config, admission)
+    return LogTapHost(seam, exporter, scope, config, admission, clock, random)
 }
 
 /**

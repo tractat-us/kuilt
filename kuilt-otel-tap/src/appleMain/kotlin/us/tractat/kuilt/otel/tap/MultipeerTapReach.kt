@@ -1,9 +1,13 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.otel.tap
 
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.multipeer.MultipeerPeerLinkFactory
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.WarpMetricExporter
+import us.tractat.kuilt.quilter.MonotonicMillis
+import kotlin.random.Random
 
 /**
  * Reach a real iPhone's captured logs from a nearby Mac, **encrypted end to end**.
@@ -38,6 +42,13 @@ import us.tractat.kuilt.otel.WarpMetricExporter
  *   fabric-agnostic gate the plain path uses, unchanged). The offering side must hold
  *   [LogTapAdmission.Verify] or [LogTapAdmission.Open]; [LogTapAdmission.Present] is the puller's
  *   role.
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  */
 public suspend fun installMultipeerLogTap(
     factory: MultipeerPeerLinkFactory,
@@ -45,7 +56,9 @@ public suspend fun installMultipeerLogTap(
     scope: CoroutineScope,
     config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
-): LogTapHost = installLogTap(factory, exporter, scope, config, admission)
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
+): LogTapHost = installLogTap(factory, exporter, scope, config, admission, clock, random)
 
 /**
  * Reach a real iPhone's converged metric buffer from a nearby Mac over the same DTLS-encrypted
@@ -71,6 +84,13 @@ public suspend fun installMultipeerLogTap(
  *   fabric-agnostic gate the log path and the plain path use, unchanged). The offering side must
  *   hold [LogTapAdmission.Verify] or [LogTapAdmission.Open]; [LogTapAdmission.Present] is the
  *   puller's role.
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
+ *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
+ *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
+ *   wall-clock step would move eviction.
+ * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
+ *   one, so the draw repeats from run to run.
  */
 public suspend fun installMultipeerMetricTap(
     factory: MultipeerPeerLinkFactory,
@@ -78,4 +98,6 @@ public suspend fun installMultipeerMetricTap(
     scope: CoroutineScope,
     config: MetricTapConfig = MetricTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
-): MetricTapHost = installMetricTap(factory, exporter, scope, config, admission)
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
+): MetricTapHost = installMetricTap(factory, exporter, scope, config, admission, clock, random)

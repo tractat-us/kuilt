@@ -26,6 +26,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
 
 /**
  * The whole extraction loop, end to end, the way a consumer would wire it:
@@ -68,8 +70,8 @@ class LogTapHelpersEndToEndTest {
 
             // 2 + 3. Host the tap and pull from a joining client.
             val loom = InMemoryLoom()
-            val host = installLogTap(loom, exporter, backgroundScope, tapConfig)
-            val client = LogTapClient(loom.join(InMemoryTag("harness")), backgroundScope, tapConfig)
+            val host = installLogTap(loom, exporter, backgroundScope, tapConfig, clock = virtualClock, random = Random(1))
+            val client = LogTapClient(loom.join(InMemoryTag("harness")), backgroundScope, tapConfig, clock = virtualClock, random = Random(2))
             try {
                 val pulled = client.pull()
 
@@ -100,3 +102,6 @@ class LogTapHelpersEndToEndTest {
         }
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }
