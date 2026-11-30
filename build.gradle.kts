@@ -61,6 +61,21 @@ subprojects {
     tasks.withType<AbstractTestTask>().configureEach {
         addTestListener(TimeoutShapedFailureReporter(reports.junitXml.outputLocation.locationOnly.map { it.asFile.path }))
     }
+    // 4. A stress-probe run always executes (#3865). `-Pconcurrency.stress.tests=true` is how every
+    //    module un-gates its `*ConcurrencyTest` probes, and how the `concurrency-probes`,
+    //    `nw-concurrency-probes` and `capability-probes` CI jobs and apple-nightly select them. A probe
+    //    samples a different thread interleaving on each run, so a result replayed from the build
+    //    cache, or a task skipped as up to date, is a green row that sampled nothing: before this,
+    //    six `main` runs carried one byte-identical `kuilt-heddle` results timestamp. Gradle never
+    //    caches a failure, so only the greens were affected. Keyed on the flag alone, so an ordinary
+    //    test task's caching is untouched. With the flag on, a whole test task is uncacheable,
+    //    ordinary tests included, unless `--tests` narrows it, as every CI step does.
+    if (providers.gradleProperty("concurrency.stress.tests").orNull == "true") {
+        tasks.withType<AbstractTestTask>().configureEach {
+            outputs.doNotCacheIf("a -Pconcurrency.stress.tests run samples a fresh interleaving every time (#3865)") { true }
+            outputs.upToDateWhen { false }
+        }
+    }
 }
 
 // ─── Timeout-shaped failures print elapsed-vs-ceiling (#1931) ────────────────────────────────────
