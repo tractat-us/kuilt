@@ -20,8 +20,10 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 
 /**
  * One peer's view of a shared Patchwork quilt — the collaborative canvas at the
@@ -58,6 +60,12 @@ import us.tractat.kuilt.quilter.QuilterConfig
  * @param clock wall-clock source for LWW stitch timestamps; see [StitchClock].
  * @param quilterConfig replication tuning, passed through to each [Quilter].
  *   Tests set `expectVirtualTime = true`.
+ * @param replicationClock the monotonic clock each [Quilter] times eviction and
+ *   its stale-digest skip on. Never [clock]: that one is a wall clock for stitch
+ *   timestamps, and a wall-clock step would move the replicator's timing. Tests
+ *   pass `MonotonicMillis { testScheduler.currentTime }`.
+ * @param replicationRandom the source each [Quilter] draws its anti-entropy peer
+ *   from. Tests pass a seeded [Random] so the draw repeats run to run.
  */
 class PatchworkSession(
     private val loom: Loom,
@@ -65,6 +73,8 @@ class PatchworkSession(
     private val scope: CoroutineScope,
     private val clock: StitchClock,
     private val quilterConfig: QuilterConfig = QuilterConfig(),
+    private val replicationClock: MonotonicMillis = MonotonicMillis.System,
+    private val replicationRandom: Random = Random.Default,
 ) {
     /**
      * Guards [board], [quilter], [seam], [mirrorJob], [watcherJob],
@@ -125,6 +135,8 @@ class PatchworkSession(
                 valueSerializer = BOARD_SERIALIZER,
                 scope = scope,
                 config = quilterConfig,
+                clock = replicationClock,
+                random = replicationRandom,
             ).also {
                 seam = newSeam
                 quilter = it

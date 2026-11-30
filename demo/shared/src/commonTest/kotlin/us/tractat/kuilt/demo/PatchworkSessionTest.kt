@@ -9,9 +9,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -44,6 +46,8 @@ class PatchworkSessionTest {
         scope = backgroundScope,
         clock = clock,
         quilterConfig = QuilterConfig(expectVirtualTime = true),
+        replicationClock = MonotonicMillis { testScheduler.currentTime },
+        replicationRandom = Random(seed = 0),
     )
 
     @Test

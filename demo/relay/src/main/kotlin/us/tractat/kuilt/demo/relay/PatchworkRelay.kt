@@ -14,9 +14,11 @@ import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.demo.Cell
 import us.tractat.kuilt.demo.Colour
 import us.tractat.kuilt.gossip.hostedOverlay
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.websocket.KtorConnectionSource
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -76,11 +78,17 @@ class PatchworkRelay private constructor(
          * port back from [PatchworkRelay.port]). All background work — the
          * accept pump, the gossip hub, the relay's replicator — runs on
          * [scope]; cancel it (and [close] the relay) to shut down.
+         *
+         * [clock] is the monotonic clock the relay's replicator times eviction
+         * and its stale-digest skip on, and [random] is where it draws its
+         * anti-entropy peer from. Both go to the [Quilter] unchanged.
          */
         suspend fun start(
             scope: CoroutineScope,
             port: Int,
             path: String = DEFAULT_PATH,
+            clock: MonotonicMillis = MonotonicMillis.System,
+            random: Random = Random.Default,
         ): PatchworkRelay {
             lateinit var source: KtorConnectionSource
             val server = embeddedServer(Netty, port = port) {
@@ -107,6 +115,8 @@ class PatchworkRelay private constructor(
                     // pin the relay's pending-delta buffer for the default 5 minutes.
                     evictionAfter = 30.seconds,
                 ),
+                clock = clock,
+                random = random,
             )
 
             // The merge echo (see class KDoc). Joining the full state is idempotent
