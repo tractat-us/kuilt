@@ -38,6 +38,7 @@ class ParentIndexPropertyTest {
             { assertTrue(tally.scansAnswered > 100, "reads past the guard: ${tally.scansAnswered}") },
             { assertTrue(tally.fallbackFronts > 100, "joiners' fronts with nobody competing: ${tally.fallbackFronts}") },
             { assertTrue(tally.meansThatThrew > 0, "means the scan's fold threw on: ${tally.meansThatThrew}") },
+            { assertTrue(tally.nonCandidateJoiners > SEEDS * STEPS / 4, "fronts naming a joiner that is not a candidate: ${tally.nonCandidateJoiners}") },
         )
     }
 
@@ -84,7 +85,7 @@ class ParentIndexPropertyTest {
     /** The three reads the harness checks, so a control can replace one. */
     private interface Reads {
         fun mean(index: ParentIndex): IndexRead<VirtualTime?> = index.mean()
-        fun joinFront(index: ParentIndex, joiners: List<AttachmentId>): IndexRead<VirtualTime> = index.joinFront(joiners)
+        fun joinFront(index: ParentIndex, joiners: Set<AttachmentId>): IndexRead<VirtualTime> = index.joinFront(joiners)
         fun pick(index: ParentIndex, v: VirtualTime, quantum: Long): IndexRead<AttachmentId?> = index.pick(v, quantum)
     }
 
@@ -132,6 +133,7 @@ class ParentIndexPropertyTest {
         var picksAcrossClasses = 0
         var scansAnswered = 0
         var fallbackFronts = 0
+        var nonCandidateJoiners = 0
     }
 
     private enum class Regime(val weights: List<Weight>) {
@@ -255,15 +257,19 @@ class ParentIndexPropertyTest {
         if (scanMean is Outcome.Threw) tally.meansThatThrew++
         val mean = assertAgrees(scanMean, indexMean, answerable = candidates.isEmpty() || !pastGuard, tally, "$context: mean")
 
-        // The joiners' front: every unseated child, plus a few seated candidates, as joiners.
+        // The joiners' front: every unseated child, a few seated candidates, and a few seated
+        // children that are not candidates. The scan is handed all of them; so is the index, which
+        // must leave out the terms of the candidates alone.
         val seatedCandidates = candidates.map { it.record.id }
         val joining = seatedCandidates.filter { random.nextInt(3) == 0 }
-        val joiners = edges.filter { it.gauge == null }.map { it.record.id } + joining
+        val idle = edges.filter { it.gauge != null && !HeddlePolicy.isDemanding(it) }.map { it.record.id }
+        val joiners = (edges.filter { it.gauge == null }.map { it.record.id } + joining + idle.filter { random.nextBoolean() }).toSet()
         val competing = seatedCandidates.size > joining.size
+        if (joiners.size > joining.size) tally.nonCandidateJoiners++
         if (!competing) tally.fallbackFronts++
         if (model.isNotEmpty()) {
-            val scanFront = outcome { ALLOCATOR.joinFront(edges, joiners.toSet()) }
-            val indexFront = outcome { reads.joinFront(index, joining) }
+            val scanFront = outcome { ALLOCATOR.joinFront(edges, joiners) }
+            val indexFront = outcome { reads.joinFront(index, joiners) }
             assertAgrees(scanFront, indexFront, answerable = !competing || !pastGuard, tally, "$context: joiners' front")
         }
 

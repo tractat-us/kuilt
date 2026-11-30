@@ -107,11 +107,12 @@ internal class ParentIndex private constructor(
      * that are not joining, or, when none is left, the furthest-ahead child of all, the joiners
      * included (`FairShareAllocator.joinFront`). The candidates leave out every unseated child by
      * construction, so [joiners] need name only the seated ones for the two to agree; naming an
-     * unseated one is harmless. Throws when the index is empty.
+     * unseated child, or one that is not a candidate, changes nothing. A set, as the scan's is, so
+     * no joiner's term can be taken out twice. Throws when the index is empty.
      *
      * @throws ArithmeticException where [VirtualTime.mean] throws on `L` or `S`.
      */
-    fun joinFront(joiners: Collection<AttachmentId>): IndexRead<VirtualTime> {
+    fun joinFront(joiners: Set<AttachmentId>): IndexRead<VirtualTime> {
         check(size > 0) { "a front over no children" }
         val excluded = joiners.mapNotNull { byId[it] }.filter { it.entry.candidate }
         return when (val mean = meanExcluding(excluded)) {
