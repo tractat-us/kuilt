@@ -17,7 +17,7 @@ import us.tractat.kuilt.store.NSFileManagerDurableStore
  * Application Support never roams between machines while both are in use, but **Time Machine backs it
  * up, and Migration Assistant copies it to a new Mac** — from that backup or straight from the old
  * Mac. After a migration the old Mac and the new one hold one key and are one device, until one of
- * them deletes its key file (`device-key.jwk`) and starts again as a new device. kuilt does not
+ * them forgets its key ([DeviceKeyStore.forget]) and starts again as a new device. kuilt does not
  * exclude the directory from Time Machine: that would also lose the key when someone restores this
  * same Mac from its backup. An app that would rather a restore make a new device can exclude the
  * directory itself (`NSURLIsExcludedFromBackupKey`).
@@ -30,8 +30,8 @@ import us.tractat.kuilt.store.NSFileManagerDurableStore
  * a P-256 JWK, or fails the self-test, is moved aside to `device-key.jwk.refused-<n>` and replaced with
  * a new key, with one warning in the log and no throw. A key file that is there but cannot be read — no
  * permission, a symbolic-link loop, an I/O error — throws [IllegalStateException] and nothing is
- * written: replacing it would turn a passing fault into a new identity. Deleting the key file is the
- * deliberate way to start again.
+ * written: replacing it would turn a passing fault into a new identity. [DeviceKeyStore.forget] is the
+ * deliberate way to start again: it erases the key, the refused keys and the grants.
  *
  * Opening a store creates its directory. Key and grant calls do file I/O, and wait for another
  * process's lock, on the caller's dispatcher.
@@ -67,6 +67,7 @@ internal fun fileDeviceKeyStore(
     return AppleDeviceKeyStore(
         medium = medium,
         grantStore = NSFileManagerDurableStore(medium.directory),
+        grantsDirectory = medium.directory,
         mediumId = "file:${medium.directory}",
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,

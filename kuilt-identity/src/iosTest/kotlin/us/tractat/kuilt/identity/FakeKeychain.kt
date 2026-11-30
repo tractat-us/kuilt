@@ -57,6 +57,11 @@ internal class FakeKeychain : KeychainBackend {
         return errSecSuccess
     }
 
+    override fun delete(service: String, account: String): Int {
+        refusing?.let { return it }
+        return if (items.remove(service to account) != null) errSecSuccess else errSecItemNotFound
+    }
+
     fun held(service: String, account: String): ByteArray? = items[service to account]?.copyOf()
 
     /** Holds [data] under [service] and [account], whatever it is. */

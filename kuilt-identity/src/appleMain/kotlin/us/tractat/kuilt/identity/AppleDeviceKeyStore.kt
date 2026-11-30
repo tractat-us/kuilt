@@ -7,6 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
+import platform.posix.ENOENT
+import platform.posix.errno
+import platform.posix.unlink
 import kotlin.concurrent.Volatile
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDeviceKeyStore")
@@ -50,6 +53,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDevice
  *
  * Safe under a multi-threaded dispatcher. Medium and file I/O run on the caller's dispatcher.
  *
+ * @param grantsDirectory the directory [grantStore] writes in, where a crash can leave its temporary copy.
  * @param mediumId names the medium for the in-process mutex: two stores with one id take turns.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
@@ -59,6 +63,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDevice
 internal class AppleDeviceKeyStore(
     private val medium: KeyMedium,
     private val grantStore: DurableStore,
+    private val grantsDirectory: String,
     mediumId: String,
     private val beforeKeyIsMade: suspend () -> Unit,
     private val selfTestVerifier: SelfTestVerifier,
@@ -75,7 +80,22 @@ internal class AppleDeviceKeyStore(
 
     override suspend fun grants(): List<Grant> = exclusively { readGrants() }
 
-    override suspend fun forget(): Unit = TODO("#3860")
+    /**
+     * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
+     * leave, then the key and whatever the medium set aside ([KeyMedium.erase]); then drops the key this
+     * store read. The grants go through [DurableStore.delete], whose commit is the one a grant write
+     * makes on this platform.
+     */
+    override suspend fun forget(): Unit = exclusively {
+        grantStore.delete(GRANTS)
+        val temp = "$grantsDirectory/$GRANTS_TEMP_FILE"
+        if (unlink(temp) != 0) {
+            val code = errno
+            check(code == ENOENT) { "kuilt-identity: could not delete $temp (errno=$code)" }
+        }
+        medium.erase()
+        key = null
+    }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
@@ -140,6 +160,12 @@ internal class AppleDeviceKeyStore(
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
 
+        /**
+         * Where the grants store writes the grants record before renaming it into place: a crash between
+         * the two leaves grants here, so a forget deletes it too.
+         */
+        const val GRANTS_TEMP_FILE: String = "grants.tmp"
+
         private val registryLock = reentrantLock()
 
         /** One mutex per medium for the life of the process; a handful of entries. */
@@ -171,6 +197,13 @@ internal interface KeyMedium {
      * one, as the rest of a sentence beginning "It is": "kept as …", "overwritten".
      */
     fun replaceRefused(jwk: ByteArray): String
+
+    /**
+     * Erases the key and anything this medium set aside or left behind, committed before it returns,
+     * so the next [read] answers `null`. Nothing to erase is not a failure; a medium that refuses the
+     * erase throws.
+     */
+    fun erase()
 }
 
 /** Letters, digits, `.`, `_` and `-`, and neither `.` nor `..`: one path segment, one Keychain service suffix. */

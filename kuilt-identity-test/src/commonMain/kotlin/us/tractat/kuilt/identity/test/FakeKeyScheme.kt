@@ -42,7 +42,8 @@ import kotlin.random.Random
  * Every fake scheme checks every other fake scheme's signatures, and [fakeDeviceKey]'s: the scheme
  * holds no secret. A store's key does not come from [generate] but from the index the store was built
  * with, so two stores with different indices are two devices with two different keys whichever
- * schemes they share.
+ * schemes they share. The one exception is a store that has been told to
+ * [DeviceKeyStore.forget]: its index's key is spent, so its next key is drawn from [generate].
  *
  * @param random where [generate]'s points come from. There is no default: pass a seeded `Random`, so a
  *   red that depends on which key sorts first replays the same way. Two schemes on equal seeds draw
@@ -123,8 +124,10 @@ public sealed interface FakeKeyOperation {
  *
  * The first [DeviceKeyStore.deviceKey] call runs [scheme]'s `before` hook with
  * [FakeKeyOperation.Generate], so a hook can hold or fail a store's key the way a slow or broken
- * provider would. The store's key never comes from [scheme]'s `Random`: that only feeds a test that
- * calls [FakeKeyScheme.generate] itself, and by default it is seeded with [index].
+ * provider would. Until [DeviceKeyStore.forget], the store's key never comes from [scheme]'s `Random`: that
+ * feeds a test that calls [FakeKeyScheme.generate] itself, and by default it is seeded with [index].
+ * After a forget the store is a stranger, so each next key is a [FakeKeyScheme.generate] draw, which
+ * replays the same way for the same seed.
  *
  * @param scheme the scheme a room built on this store signs and checks with. Pass one to share a
  *   `before` hook across devices.
@@ -134,7 +137,8 @@ public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme = FakeKeyScheme(Random
     FakeDeviceKeyStore(index, scheme)
 
 /**
- * [fakeKeyStore]'s store: the key is [FakeKeyScheme.generateFixed]'s, made once under [mutex] as
+ * [fakeKeyStore]'s store: the key is [FakeKeyScheme.generateFixed]'s until a [forget], and a
+ * [FakeKeyScheme.generate] draw after one, made once under [mutex] as
  * [InMemoryDeviceKeyStore] makes its own, and the grants and the scheme are [grantsKept]'s. That inner
  * store's own key is never asked for, so its `Random` is never drawn from.
  */
@@ -147,11 +151,18 @@ private class FakeDeviceKeyStore(
     private val mutex = Mutex()
     private var key: DeviceKey? = null
 
+    /** Guarded by [mutex]: whether this store has forgotten, so its index's fixed key is spent. */
+    private var forgotten = false
+
     override suspend fun deviceKey(): DeviceKey = mutex.withLock {
-        key ?: scheme.generateFixed(index).also { key = it }
+        key ?: (if (forgotten) scheme.generate() else scheme.generateFixed(index)).also { key = it }
     }
 
-    override suspend fun forget(): Unit = TODO("#3860")
+    override suspend fun forget(): Unit = mutex.withLock {
+        grantsKept.forget()
+        key = null
+        forgotten = true
+    }
 
     override fun toString(): String = "fakeKeyStore($index)"
 }

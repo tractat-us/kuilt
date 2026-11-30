@@ -160,6 +160,9 @@ private class RefusingKeychain(private val delegate: KeychainBackend) : Keychain
 
     override fun update(service: String, account: String, data: ByteArray): Int =
         refusing ?: delegate.update(service, account, data)
+
+    override fun delete(service: String, account: String): Int =
+        refusing ?: delegate.delete(service, account)
 }
 
 private fun checkStatus(status: Int, what: String) =

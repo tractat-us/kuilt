@@ -118,7 +118,22 @@ internal class AndroidKeystoreDeviceKeyStore(
 
     override suspend fun grants(): List<Grant> = exclusively { readGrants() }
 
-    override suspend fun forget(): Unit = TODO("#3860")
+    /**
+     * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
+     * leave, then the key-made marker and the failing-since time, then the Keystore entry; then drops
+     * the key this store read. The marker goes before the key for the reason [replace] gives: a cut
+     * short wipe leaves a key the next launch reads and re-marks, never a marker with no key, which
+     * below Android 12 would make the next launches wait out an hour before making one. `deleteEntry`
+     * on an alias the Keystore does not hold is not a failure there, so a second forget passes.
+     */
+    override suspend fun forget(): Unit = exclusively {
+        store.delete(GRANTS)
+        File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
+        store.delete(KEY_MADE)
+        store.delete(FAILING_SINCE)
+        backend.delete(alias)
+        key = null
+    }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
@@ -267,6 +282,12 @@ internal class AndroidKeystoreDeviceKeyStore(
 
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
+
+        /**
+         * Where [FileChannelDurableStore] writes the grants record before renaming it into place: a crash
+         * between the two leaves grants here, so a forget deletes it too.
+         */
+        const val GRANTS_TEMP_FILE: String = "grants.tmp"
 
         /** The [StoreKey] of the start of the current run of failures, 8 bytes of epoch milliseconds. */
         val FAILING_SINCE: StoreKey = StoreKey("keystore-failing-since")

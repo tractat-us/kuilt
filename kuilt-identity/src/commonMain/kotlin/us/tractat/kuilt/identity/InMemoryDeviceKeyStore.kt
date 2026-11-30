@@ -46,7 +46,11 @@ public class InMemoryDeviceKeyStore private constructor(
 
     override suspend fun grants(): List<Grant> = mutex.withLock { held }
 
-    override suspend fun forget(): Unit = TODO("#3860")
+    /** Drops the key and every grant under the one [Mutex]; there is no medium to commit to. */
+    override suspend fun forget(): Unit = mutex.withLock {
+        key = null
+        held = emptyList()
+    }
 
     override suspend fun keepGrant(grant: Grant): Unit = mutex.withLock { held = held.keeping(grant) }
 
