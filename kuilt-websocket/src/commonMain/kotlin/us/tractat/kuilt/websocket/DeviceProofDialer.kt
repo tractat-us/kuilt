@@ -68,7 +68,7 @@ public class DeviceProofDialer(
      *
      * @throws IllegalArgumentException when [url] is not an absolute `ws`, `wss`, `http` or `https`
      *   URL, Ktor cannot parse it (a port that is no number, for one), it has a fragment, it holds a
-     *   malformed escape anywhere, query included, its path is not already percent-encoded (a
+     *   malformed escape in its path, query or user info (the host is never decoded), its path is not already percent-encoded (a
      *   character outside RFC 3986 `pchar`, an escape that is lower-case or of an unreserved
      *   character, or a `.` or `..` segment), or the server's nonce is empty. Nothing is fetched for a
      *   refused [url].
@@ -155,8 +155,8 @@ internal class DialTarget private constructor(val audience: String, val resource
             } catch (unparseable: URLParserException) {
                 throw IllegalArgumentException("a device proof's URL cannot be parsed: $url", unparseable)
             } catch (malformed: URLDecodeException) {
-                // Ktor decodes the path, query and user info as it parses, so a malformed escape in any of
-                // them throws here, before rewriteOf sees the path.
+                // Ktor decodes the path, query and user info in build(), which Url(url) calls, so a malformed
+                // escape in any of them throws here, before rewriteOf sees the path.
                 throw IllegalArgumentException(
                     "a device proof's URL must be already percent-encoded, as the request sends it: " +
                         "a malformed escape (${malformed.message}), in $url",
