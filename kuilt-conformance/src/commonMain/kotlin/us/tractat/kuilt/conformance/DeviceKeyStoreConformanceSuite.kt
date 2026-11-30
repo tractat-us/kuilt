@@ -85,8 +85,11 @@ import kotlin.test.assertTrue
  *
  * ## What it deliberately does not require
  *
- * - **That a store drops grants when it replaces a key.** A grant names the old key, so it is useless
- *   with the new one and harmless to keep; whether to tidy it away is the store's choice.
+ * - **That a store drops grants when it replaces a key.** A kept grant names the old key, and a room
+ *   picks the passes it presents by issuer and room, not by subject, so the device can present it
+ *   beside the new key. That tells the host the two keys are one device. Whether to keep such a grant
+ *   is the store's choice today, and the suite does not check it; [DeviceKeyStore.forget] is the call
+ *   that erases every grant.
  * - **That a replacement is reported.** A store should log it, and a platform store's own tests can
  *   assert its log line, but a log line is a platform backend's business and not reachable here.
  *

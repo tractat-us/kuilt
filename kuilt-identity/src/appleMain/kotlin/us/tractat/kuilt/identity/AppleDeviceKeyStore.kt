@@ -8,7 +8,14 @@ import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
 import platform.posix.ENOENT
+import platform.posix.F_FULLFSYNC
+import platform.posix.O_CLOEXEC
+import platform.posix.O_RDONLY
+import platform.posix.close
 import platform.posix.errno
+import platform.posix.fcntl
+import platform.posix.fsync
+import platform.posix.open
 import platform.posix.unlink
 import kotlin.concurrent.Volatile
 
@@ -81,10 +88,15 @@ internal class AppleDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { readGrants() }
 
     /**
-     * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
-     * leave, then the key and whatever the medium set aside ([KeyMedium.erase]); then drops the key this
-     * store read. The grants go through [DurableStore.delete], whose commit is the one a grant write
-     * makes on this platform.
+     * Deletes the grants record and the temporary copy a crash in its write can leave, flushes the grants
+     * directory, then erases the key and whatever the medium set aside ([KeyMedium.erase]); then drops
+     * the key this store read. It holds this process's mutex for the medium throughout. On macOS it
+     * also holds the `flock` on `device-key.lock`, which orders processes; the iOS Keychain medium takes
+     * no lock across processes.
+     *
+     * The flush comes before the key is erased because the two can live on different media: on iOS the
+     * key is a Keychain item and the grants a file. Without it a power cut could bring the grants file
+     * back while the key stayed gone, the one order the grants-before-key rule exists to rule out.
      */
     override suspend fun forget(): Unit = exclusively {
         grantStore.delete(GRANTS)
@@ -93,6 +105,7 @@ internal class AppleDeviceKeyStore(
             val code = errno
             check(code == ENOENT) { "kuilt-identity: could not delete $temp (errno=$code)" }
         }
+        flushDirectory(grantsDirectory)
         medium.erase()
         key = null
     }
@@ -204,6 +217,23 @@ internal interface KeyMedium {
      * erase throws.
      */
     fun erase()
+}
+
+/**
+ * Commits the entries of [directory] — a deletion or a rename in it — with `F_FULLFSYNC`, falling back to
+ * `fsync(2)` where the file system refuses it, as the key file's own writes do. Throws naming the
+ * `errno` when the directory cannot be opened or flushed.
+ */
+internal fun flushDirectory(directory: String) {
+    val fd = open(directory, O_RDONLY or O_CLOEXEC)
+    if (fd < 0) throw IllegalStateException("kuilt-identity: could not open $directory to flush it (errno=$errno)")
+    try {
+        if (fcntl(fd, F_FULLFSYNC) != 0 && fsync(fd) != 0) {
+            throw IllegalStateException("kuilt-identity: could not flush $directory (errno=$errno)")
+        }
+    } finally {
+        close(fd)
+    }
 }
 
 /** Letters, digits, `.`, `_` and `-`, and neither `.` nor `..`: one path segment, one Keychain service suffix. */

@@ -65,8 +65,8 @@ another phone.
 
 On a Mac the same call keeps the key in a file in the app's Application Support folder instead,
 which only this user can read. The trade is stated plainly: Time Machine and Migration Assistant
-copy that folder to the next Mac, and the two Macs are then one device until one of them deletes its
-key file.
+copy that folder to the next Mac, and the two Macs are then one device until one of them calls
+`forget()` on its store.
 
 On Android 8.0 and later, `DeviceKeyStore.platform("my-app", context)` keeps the key in the Android
 Keystore, which signs with it and never hands it to the app, and the grants in the app's no-backup
