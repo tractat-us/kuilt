@@ -126,6 +126,8 @@ leaf, and the same unit can never be in two places.
 changing the tree, and enrolling or departing a peer do, and those go
 through kuilt's Raft
 ([design §9](https://github.com/tractat-us/kuilt/blob/main/docs/heddle-design.md#9-the-consensus-seam--the-embroidery)).
+[Changing the budget and the teams](heddle-changes.md) shows each call that
+goes through it.
 
 - D. Ongaro, J. Ousterhout. *In Search of an Understandable Consensus
   Algorithm.* USENIX ATC 2014.

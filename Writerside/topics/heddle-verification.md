@@ -6,8 +6,11 @@ each promise Heddle makes is pinned by a test, and this page lists them,
 each next to the test that makes it.
 
 Every test named here is in `kuilt-heddle-core/src` or `kuilt-heddle/src`,
-and runs in the normal build. The two modules' test sources hold about 850
-`@Test` functions across more than 90 files.
+and runs in the normal build. The two modules' test sources hold about 1,200
+`@Test` functions across more than 150 files. For the promises themselves,
+each with the conditions it holds under and its test, read
+[What Heddle promises](heddle-guarantees.md). This page is about how the
+checking is done.
 
 ## The choice is exact
 
@@ -37,19 +40,20 @@ the browser. It drives a seeded sequence of picks and compares the result
 byte for byte with a checked-in record. Any platform-dependent arithmetic
 would diverge there.
 
-**Moving the origin changes no pick.** A busy parent's counts would
-eventually reach their ceiling, so before that the engine moves every
-child down by the same amount: a **rebase**.
-`LocalHeddleRebasePropertyTest.aBusyParentRebasesBeforeItsCeilingAndPicksAsAnUnrebasedTwin`
-runs seven lanes plus a nested group of two, every lease at the largest
-size, beside a twin engine with the
-rebase switched off. The twin must pass its ceiling inside the run, which
-proves the run reaches the regime the rebase is for. Every pick the twin
-makes must match the rebasing engine's, past the ceiling too. Halfway
-through, the rebasing engine is saved, encoded, decoded and restored, and
-the restored copy must keep matching. In `:kuilt-heddle`,
-`HeddleAcceptanceTest.aNoRebaseTwinPassesItsCeilingAndPicksAsTheRebasingClusterCallForCall`
-makes the same comparison for a three-peer governed cluster.
+**A long run never stops picking.** A busy parent's counts climb for as
+long as it runs, and nothing moves them back down. A pick compares the whole
+128-bit count, so no count is ever too large to order.
+`LocalHeddleLongRunTest.aBusyParentPassesItsCeilingAndKeepsPickingFairly`
+runs seven lanes plus a nested group of two, with weights far apart, every
+lease at the largest size. The heaviest lane's count passes 2⁶³ ticks inside
+the run, which the test asserts, so a pick narrowed to a 64-bit number would
+throw or misorder there. Halfway through, the engine is saved, encoded,
+decoded and restored, and the restored copy must keep making the same picks
+as the original. In `:kuilt-heddle`,
+`HeddleAcceptanceTest.aParentWeightedSixtyThirtyTenOneRunsPastTheOldCeiling`
+runs a three-peer governed cluster at weights 60, 30, 10 and 1 past the same
+point, and checks every call still grants and every created unit is
+accounted for.
 
 **A pick never throws at a reachable state.**
 In two arms of `LocalHeddleOverflowPropertyTest`, the waiting set changes
@@ -124,17 +128,19 @@ test pass. A later release must still read it, or refuse it by name.
 A test can pass because it checks nothing. Heddle's suite carries habits
 against that, and some files record the measurement.
 
-- **Assert that the rig fired.** The overflow and rebase property tests
+- **Assert that the rig fired.** The overflow and long-run property tests
   each assert their loop count and that the condition they exist for was
-  reached. A twin that never passes its ceiling fails the run.
+  reached. A long run that never passes the old ceiling fails, and so does a
+  partition test whose two sides never disagreed.
 - **Literals, not the fixture's own constants.**
   `EntitlementLedgerLeafGainsChildRelocationTest` records why: with
   expectations spelled from the fixture's constants, zeroing a charge
   reddened 1 test of 4. With literal expectations, the same two mutations
   red 4 of 4.
 - **Run the samples, not just compile them.** `HeddleSamplesRunTest` calls
-  every zero-argument sample in `:kuilt-heddle-core`, on every target. A
-  check in a sample that this guide quotes is a check that runs.
+  every zero-argument sample in `:kuilt-heddle-core`, on every target, and
+  `HeddleNodeSamplesRunTest` hands the two networked setup samples a seam to
+  run on. A check in a sample that this guide quotes is a check that runs.
 
 ## Every target, not one
 

@@ -40,10 +40,11 @@ removes the earmark and leaves three available.
 A reservation the leaf cannot cover returns `ReserveOutcome.NoHoldings`.
 A governed node that may not spend returns `GateClosed` instead, with a reason,
 so it never looks like a team with nothing left. That happens before it enrolls
-itself and after it departs. Cost must lie between zero and the
+itself, after it departs, and once it meets a log entry it cannot read. Cost must lie between zero and the
 reserved maximum; an invalid cost throws without discarding the reservation.
 Repeated completion on the same node charges once. Reservations are not
-durable receipts across a restart.
+durable receipts across a restart. To wait for holdings instead of hearing
+`NoHoldings`, see [Waiting for budget on a peer](heddle-waiting.md).
 
 For setup, use `heddleStatic` with the same root, mint distribution, and tree
 on every peer. Supply an advancing clock and a persisted epoch that increases
@@ -67,6 +68,33 @@ randomness, no floating point. Their pictures can differ while updates travel.
 not completion times. An idle child does not compete or bank credit for
 all the work done while it slept.
 
+A `schedule` call says what it did, so an idle tree never looks like a stuck
+one:
+
+<!-- verbatim from kuilt-heddle/src/commonSamples/kotlin/us/tractat/kuilt/heddle/EntitlementLedgerSamples.kt#sampleScheduleOutcomes -->
+
+```kotlin
+internal fun HeddleNode.sampleScheduleOutcomes(root: GroupId): String =
+    when (val outcome = schedule(root)) {
+        // Granted this many rounds. A call that granted and then met a refusal answers this; the next call answers the refusal.
+        is ScheduleOutcome.Delegated -> "delegated ${outcome.grants}"
+        // Nothing to move toward any advertised demand: an idle tree, or no holdings at the root.
+        ScheduleOutcome.NothingToDelegate -> "idle"
+        // The pick chose an edge near the end of its Long lifetime counter. Leave the work queued: nothing clears it.
+        is ScheduleOutcome.LifetimeExhausted -> "exhausted at ${outcome.parent.value}"
+        // The active children's weights put a pick's sums out of Long, as gossip can merge. Close one of them.
+        is ScheduleOutcome.WeightBudget -> "stuck at ${outcome.parent.value}: close a child, its weights cannot be summed"
+        // Only a governed node has a write gate; a static node never answers this.
+        is GateClosed -> "gate closed: ${outcome.reason}"
+    }
+```
+
+A refusal writes nothing. `WeightBudget` can reach a static node when two
+peers each activate a sibling that fits on its own, and gossip merges a set
+that does not; it clears when one of those children closes.
+`LifetimeExhausted` comes only once one edge has issued close to 9 × 10¹⁸
+units, the end of its 64-bit counter less a safety margin.
+
 ## When the network splits
 
 Peers can spend their existing holdings locally. Shares may be temporarily
@@ -81,27 +109,21 @@ can briefly report a problem that clears when updates arrive.
 ## When teams change
 
 `heddleGoverned` adds [Consensus](raft.md) for creating supply, changing
-attachments, and enrolling or departing peers. Grants and charges stay local.
-
-Every peer reads the same agreed record of those decisions. A peer that meets
-an entry it cannot read stops spending rather than guess. It answers
-`GateClosed` until a version that reads the entry arrives; a restart stops
-at the same entry. So give
-the record a Raft node of its own, and upgrade peers together.
-
-A decision call that times out can still take effect later. Check before you
-send it again: a second `mint` creates more supply.
+attachments, and enrolling or departing peers. Grants and charges stay
+local, and send no consensus messages at all.
 
 Attachments move through **prepared → active → closing → retired**.
-Closing stops new delegation; retirement requires observed allowance to drain.
-A prepared attachment that nothing has crossed can skip ahead: it retires at
-once, with no closing step.
-But a local observation cannot prove that all peers have stopped writing.
+Closing stops new delegation; retirement requires observed allowance to
+drain. On a static node, a prepared attachment that nothing has crossed can
+skip ahead and retire at once. A governed node retires only a closing one.
 
-For governed recovery, `quiesce` asks enrolled peers to stop writing a retired
-edge and acknowledge their final values. `pendingAcks` shows who has not answered.
-Once that barrier completes, `reconcile` can move stranded budget to a live
-attachment. An unreachable peer can therefore delay recovery.
+A local observation cannot prove that all peers have stopped writing, so a
+retire that races another peer's grant can strand allowance on the retired
+edge. It stays safe: nobody can spend it twice.
+[Changing the budget and the teams](heddle-changes.md#bringing-stranded-budget-home)
+shows how to bring it home. That page also covers the write gate a governed
+peer must open before it spends, a call that times out but still lands, and
+a peer that meets a log entry it cannot read.
 
 Before a clean departure, stop new work and finish outstanding reservations.
 Departure alone does not reclaim that peer's holdings.

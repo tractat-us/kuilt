@@ -171,6 +171,9 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Waiting your turn in a coroutine program](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-pool.md): Embedding Heddle
 - [Fair share with Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle.md)
 - [Inside Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-accounting.md): Fair share with Heddle
+- [Waiting for budget on a peer](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-waiting.md): Fair share with Heddle
+- [Changing the budget and the teams](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-changes.md): Fair share with Heddle
+- [What Heddle promises](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-guarantees.md)
 - [How Heddle is verified](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-verification.md)
 - [Where the ideas come from](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-lineage.md)
 

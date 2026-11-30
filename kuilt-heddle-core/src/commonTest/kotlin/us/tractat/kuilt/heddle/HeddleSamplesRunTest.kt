@@ -15,6 +15,7 @@ import kotlin.test.Test
  * `:kuilt-heddle`'s own samples (`sampleHeddleNode`, `sampleHeddleGoverned`) are not here: they
  * take a `Seam` and a `CoroutineScope` receiver, so they cannot be called without a fixture, and
  * `verifySamplesAreRun` exempts every parameterised sample for that reason.
+ * `HeddleNodeSamplesRunTest` in `:kuilt-heddle` runs those two over a fixture.
  */
 class HeddleSamplesRunTest {
 

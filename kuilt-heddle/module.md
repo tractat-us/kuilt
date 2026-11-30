@@ -54,8 +54,16 @@ and a snapshot to survive a restart, and no `Seam` or Raft underneath.
   reshapes serialized through `kuilt-raft`; its control calls return a `ControlOutcome`
   (`Applied` / `Conflict` / `Indeterminate`) so an overlapping reshape's loser surfaces, never
   silently drops.
-- `HeddleConfig` — the node's policy caps, the §8.2 bound cap, the demand-staleness window,
-  and the injected replication/liveness/RNG knobs.
+- `HeddleConfig` — the pick policy, `maxHoldingsPerPeer` (the per-peer cap the §8.2 worst case
+  is built from), the demand-staleness window, and the injected replication/liveness/RNG knobs.
+- `ControlOutcome` / `ControlConflict` — what a governed control call did: `Applied`, `Conflict`
+  with a `DualInbound`, `WeightBudget` or `Refused` reason, or `Indeterminate` when the peer stopped
+  at an unreadable entry with the call in flight.
+- `ReconcileOwnOutcome` — what `HeddleNode.reconcileOwn` did: `Repaired`, `NothingToRepair`,
+  `NoRetiredEdge` / `NoLiveEdge` (not yet seen here, call again), or `TwoLiveEdges` / `CrossParent`
+  / `Refused`, which write nothing and need an operator.
+- `RevocationSeam` / `RevocationOutcome` — the reclamation seam a governed node exposes as
+  `revocation`; every call answers `NotShipped` today.
 - `DemandBoard` — one peer's advertised appetite across the edges it serves; the value
   carried in that peer's slot of the presence-style demand board.
 - `ReservationId` — the handle a leaf earmark is completed against.
@@ -107,6 +115,14 @@ What a node does for you:
 - **Publishes how far off fair it could be.** `boundMetrics(parent)` reports the worst-case,
   current, and actually-observed fairness gap, so a consumer never claims tighter fairness
   than it can prove while peers are still reconciling.
+- **Lets a static peer repair its own row.** Reweighting a group that has children of its own,
+  after work ran under it, leaves that work charged through the old edge, and the group's
+  holdings read negative. `reconcileOwn(child)` moves this peer's own share of the retired edges
+  onto the live one. Every peer calls it for itself: each moves only the slots it wrote, so the
+  repairs join in any order, across a partition, and the ledger validates clean once every peer
+  that spent through the old edge has called it. Repair after a restart only once the peer has
+  caught up on its own earlier writes. A governed node has no such call; `reconcile` does it
+  through the log.
 
 ## Creating supply and reshaping at runtime
 
@@ -174,6 +190,14 @@ and nothing else does:
 - **A saved record from v0.7.3 does not carry over.** Its `Mint` and `Prepare` entries no longer
   read, so a peer stops at the first one. Start a fresh record. There is no migrator: this is the
   accepted price of a reader that never guesses, not a gap waiting to be filled.
+- **A reused `incarnation` can cost a mint, never double one.** Every act but a mint carries a
+  per-run nonce in its idempotency key, so a reused `incarnation` cannot touch it (#3057). A mint's
+  key carries none, because its ledger id derives from the key. A mint under a reused key is
+  refused with `ControlConflict.Refused`, and logged as an error, when the key is already applied,
+  or is first applied by a different act or by an entry the Raft node proves this run did not
+  propose (`RaftNode.mayHaveProposed`, #3731). Where the Raft node cannot tell runs apart, an
+  identical mint is answered by the earlier entry and mints once: too little supply, never too
+  much.
 - **A call that gave up may still land.** Each control call waits for its act to be agreed, and a
   `timeout` or a cancellation stops only the wait. The act can still be agreed afterwards, and it
   takes effect when it is — an `enroll` or `depart` included, which opens or closes the spend gate
@@ -197,5 +221,14 @@ agreed list). Reclaiming a
 crashed peer's stranded share is a fenced control-plane act whose seam is **defined but not yet
 shipped** (`revocation`): a wrong reclaim would let two peers spend the same units, so v1 leaves the
 share safely stranded.
+
+## Further reading
+
+The guide teaches this module in four pages:
+[Fair share with Heddle](https://tractat-us.github.io/kuilt/guide/heddle.html),
+[Waiting for budget on a peer](https://tractat-us.github.io/kuilt/guide/heddle-waiting.html),
+[Changing the budget and the teams](https://tractat-us.github.io/kuilt/guide/heddle-changes.html),
+and, for an audit, [What Heddle promises](https://tractat-us.github.io/kuilt/guide/heddle-guarantees.html),
+which states each guarantee beside the test that pins it.
 
 See `docs/heddle-design.md` and `docs/heddle-ledger-design.md` for the full model.

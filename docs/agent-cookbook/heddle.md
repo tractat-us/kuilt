@@ -485,7 +485,7 @@ hand-rolling a tree copier, a validator, a diff or a "has someone else saved" ch
 3. **Validate** with `Topology.from`. Every `TopologyProblem` carries the path to edit; see
    [Loading the tree from a config file](#loading-the-tree-from-a-config-file).
 4. **List what the save changes** with `startedFrom.changesTo(candidate)`, and warn on each change
-   whose `history` is `LOST`; the list is under
+   whose `saveEffect` is `LOST`; the list is under
    [Showing an admin what an edit changes](#showing-an-admin-what-an-edit-changes).
 5. **Preview** with `previewApply(candidate, generation, startedFrom)`; see
    [Previewing a change to the tree](#previewing-a-change-to-the-tree).
@@ -550,7 +550,7 @@ hand-rolling a tree copier, a validator, a diff or a "has someone else saved" ch
 - **The page's state is two values:** the tree it loaded (`startedFrom`) and the document being
   edited. Every check after an edit is against `startedFrom`, never against the previous edit, so
   a rename and the rename back show no change at all.
-- **Each change says what it costs in `history`.** The page warns on every `LOST`, which takes in
+- **Each change says what saving it costs, as `saveEffect`.** The page warns on every `LOST`, which takes in
   a `Removed`, a `WeightChanged`, a `TemplateRemoved`, and a `TemplateChanged` with a new weight,
   without listing them itself. It refuses a `NEW_TREE`, a renamed root, before it previews,
   because `apply` throws on it.
@@ -800,7 +800,7 @@ blame. None throws, and the document it was asked of is unchanged.
   an edit that changes nothing are `KEPT`. Edits cancel out: a rename and the rename back are
   `REPLACED` twice and change nothing. So the warning before saving is
   `loaded.changesTo(candidate)`, the tree the editor started from against the edited one, read
-  through each change's `history`.
+  through each change's `saveEffect`.
 - **`setTemplate` replaces a group's whole template, nested ones included,** so change one field
   with `template.copy(...)`. Its `history` is what happens to the children attached under it:
   `KEPT` for a template added, a ceiling or a nested level added; `SHARE_RESTARTS` for a new
@@ -980,7 +980,7 @@ and `Topology.from` reads the edited one back, an exact round trip:
 - **A `RootRenamed` replaces every child** and `Topology.diff` refuses it: it is a new tree, not an
   edit.
 
-**Warn from `history`, not from a list of arms.** Each `TopologyChange` says what landing it costs
+**Warn from `saveEffect`, not from a list of arms.** Each `TopologyChange` says what landing it costs
 as `TopologyChange.SaveEffect`: `LOST` when a group loses its history, the changes above that drain,
 restart a share or detach for good; `KEPT` when nobody loses any; and `NEW_TREE` for a renamed
 root, which `apply` throws on. So a page warns on every `LOST` and refuses the save on a
