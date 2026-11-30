@@ -174,18 +174,21 @@ public typealias JoinerReconnectControllerFactory =
  * same reason the key store is: every join from this factory speaks for this one device, so a join
  * cannot leave it out (#3868). It is a provider rather than a value so that an app whose device id
  * changes — an account wipe that mints a new one — sends the current id: [join], a joiner [adopt]
- * and [ElectionLobby.awaitRoom] each call it **once**, at the start of the call and before the loom
- * is touched, and the room keeps that id for its lifetime, resumes included. A host sends no `Hello`,
- * so [host], a host [adopt] and [ElectionLobby.start] never call it. The joiner sends the id in its
+ * and [ElectionLobby.awaitRoom] each call it **once**, at the start of the call, and read this
+ * device's key from [deviceKeyStore] at the same moment, so a room always pairs an id with the key
+ * that was current beside it. The room keeps both for its lifetime, resumes included. A host sends
+ * no `Hello`, so [host], a host [adopt] and [ElectionLobby.start] never call it. The joiner sends the id in its
  * `Hello` and signs it into its proof, and the host records it as the member's
  * [MemberIdentity.deviceId].
  *
  * A host signs its room id into every challenge, and a joiner signs its device id into every proof,
  * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or device id no
  * statement could carry — one holding an unpaired surrogate, or whose UTF-8 is longer than 65 535
- * bytes — before they touch the loom. Left to the exchange, it would fail every attempt. An empty
- * device id is refused the same way: the proof signs an empty id exactly as it signs none, so it
- * would bring back the join with no device id that a required provider exists to rule out.
+ * bytes — before they touch the loom or the seam. Left to the exchange, it would fail every
+ * attempt. An empty device id is refused the same way: the proof signs an empty id exactly as it
+ * signs none, so it would bring back the join with no device id that a required provider exists to
+ * rule out. [ElectionLobby.awaitRoom] refuses either before its election runs, though by then
+ * [electLobby] has already woven the lobby's seam.
  *
  * [heartbeatConfig] controls partition-detection timing.
  *
@@ -247,13 +250,14 @@ public class SeamRoomFactory(
         rooms.host(pattern, memberName, roomId, admission)
 
     /**
-     * Join an existing room as a [SessionRole.Joiner], sending the id [deviceId] gives now.
+     * Join an existing room as a [SessionRole.Joiner], sending the id [deviceId] gives now, with the
+     * key [deviceKeyStore] holds now.
      *
      * @throws IllegalArgumentException when that id is empty or cannot be signed into a proof (see
      *   [SeamRoomFactory]), before the loom is touched.
      */
     override suspend fun join(tag: Tag, memberName: String?): Room =
-        rooms.join(tag, memberName, currentDeviceId())
+        rooms.join(tag, memberName, joiningDevice())
 
     /**
      * Adopt an **already-woven** [seam] into a [Room] with an explicit [role] — no re-weave.
@@ -298,7 +302,7 @@ public class SeamRoomFactory(
     ): Room {
         return when (role) {
             is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave)
-            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, currentDeviceId())
+            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice())
         }
     }
 
@@ -330,32 +334,36 @@ public class SeamRoomFactory(
     }
 
     /**
-     * Reads [deviceId] once and refuses an id no proof could carry, for a joining entry point to call
-     * before it builds anything. Empty is refused as well as unsignable: the proof signs `""` exactly as
-     * it signs no id, and a host would record none.
+     * Reads [deviceId] once, refuses an id no proof could carry, and then reads this device's key, for a
+     * joining entry point to call before it builds anything. Empty is refused as well as unsignable:
+     * the proof signs `""` exactly as it signs no id, and a host would record none.
+     *
+     * The id and the key are read together so that a wipe — [DeviceKeyStore.forget] and a new id —
+     * landing while a lobby member waits cannot pair the old id with the new key: the room it adopts
+     * holds the pair read here.
      */
-    internal fun currentDeviceId(): String {
+    internal suspend fun joiningDevice(): JoiningDevice {
         val id = deviceId()
         require(id.isNotEmpty()) {
             "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
                 "a factory that joins must name its device"
         }
         KeyAdmission.requireSignable(deviceId = id)
-        return id
+        return JoiningDevice(id, rooms.device())
     }
 
     /**
-     * Adopts [seam] as a joiner sending [deviceId], which the caller already read through
-     * [currentDeviceId] — the lobby reads it when [ElectionLobby.awaitRoom] is called, before the
-     * election runs, and adopts with that same value.
+     * Adopts [seam] as a joiner that [joining] names, which the caller already read through
+     * [joiningDevice] — the lobby reads it when [ElectionLobby.awaitRoom] is called, before the
+     * election runs, and adopts with that same pair.
      */
     internal suspend fun adoptJoiner(
         seam: Seam,
         memberName: String?,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
-        deviceId: String,
-    ): Room = rooms.adoptJoiner(seam, memberName, roomKey, reweave, deviceId)
+        joining: JoiningDevice,
+    ): Room = rooms.adoptJoiner(seam, memberName, roomKey, reweave, joining)
 
     public companion object {
         /**
@@ -467,6 +475,12 @@ public class SeamHostRoomFactory(
 }
 
 /**
+ * A joining device as one read: the app's [id] for it and its [device] key, taken together by
+ * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
+ */
+internal class JoiningDevice(val id: String, val device: RoomDevice)
+
+/**
  * What [SeamRoomFactory] and [SeamHostRoomFactory] share: building a [SeamRoom] for each entry point.
  * Its joining entry points take the device id as a value the public factory has already read and
  * checked, so only the factory that holds a provider can reach them.
@@ -520,9 +534,11 @@ private class SeamRooms(
         ).also { room -> room.start() }
     }
 
-    /** [deviceId] was read and checked by [SeamRoomFactory.currentDeviceId]. */
-    suspend fun join(tag: Tag, memberName: String?, deviceId: String): Room {
-        val device = RoomDevice.of(deviceKeyStore)
+    /** Reads this device's key; a store that cannot produce one throws here, to the caller. */
+    suspend fun device(): RoomDevice = RoomDevice.of(deviceKeyStore)
+
+    /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
+    suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice): Room {
         val seam = loom.join(tag)
         return SeamRoom(
             seam = seam,
@@ -531,10 +547,10 @@ private class SeamRooms(
             // Deliberately NOT tag.sessionName — the discovered session name names the session being
             // joined, not this joiner (the #1177 latent-bug fix).
             memberName = memberName,
-            deviceId = deviceId,
+            deviceId = joining.id,
             scope = scope,
             clock = clock,
-            device = device,
+            device = joining.device,
             heartbeatConfig = heartbeatConfig,
             admitTimeout = admitTimeout,
             roomId = null,
@@ -558,17 +574,18 @@ private class SeamRooms(
         reweave: (suspend () -> Seam)?,
     ): Room {
         KeyAdmission.requireSignable(roomId = role.roomId)
-        return adopted(seam, SessionRole.Host, role.admission, memberName, null, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
+        val device = device()
+        return adopted(seam, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
     }
 
-    /** [deviceId] was read and checked by [SeamRoomFactory.currentDeviceId]. */
+    /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
     suspend fun adoptJoiner(
         seam: Seam,
         memberName: String?,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
-        deviceId: String,
-    ): Room = adopted(seam, SessionRole.Joiner, admission = null, memberName, deviceId, roomKey, reweave, roomId = null)
+        joining: JoiningDevice,
+    ): Room = adopted(seam, SessionRole.Joiner, admission = null, memberName, joining.id, joining.device, roomKey, reweave, roomId = null)
 
     private suspend fun adopted(
         seam: Seam,
@@ -576,11 +593,11 @@ private class SeamRooms(
         admission: HostAdmission?,
         memberName: String?,
         deviceId: String?,
+        device: RoomDevice,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
         roomId: RoomId?,
     ): Room {
-        val device = RoomDevice.of(deviceKeyStore)
         return SeamRoom(
             seam = seam,
             role = role,

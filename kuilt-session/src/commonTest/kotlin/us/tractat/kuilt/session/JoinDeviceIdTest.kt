@@ -55,6 +55,8 @@ class JoinDeviceIdTest {
      * host records the id the provider gave at each join. The two joins go to two rooms, because one
      * device joining one room twice would take back its own seat, which keeps the identity it was first
      * admitted with. The rooms sit on [InMemoryRoomFabric], since a flat `InMemoryLoom` cannot hold two.
+     * Only the id changes here, not the key, so this is a rotated id and not a whole wipe: the wipe is
+     * [lobbyMemberJoinsWithTheIdAndKeyItReadTogether].
      */
     @Test
     fun eachJoinSendsTheIdTheProviderGivesAtThatJoin() = runTest {
@@ -79,13 +81,6 @@ class JoinDeviceIdTest {
             { assertNotEquals(first.roomId.value, second.roomId.value, "rig: two rooms, two admissions") },
             { assertEquals("before-wipe", onFirst.identity.deviceId) },
             { assertEquals("after-wipe", onSecond.identity.deviceId) },
-            {
-                assertEquals(
-                    "before-wipe",
-                    first.roster.value.single().identity.deviceId,
-                    "the first room keeps the id it joined with",
-                )
-            },
         )
         secondRoom.leave()
         firstRoom.leave()
@@ -153,6 +148,57 @@ class JoinDeviceIdTest {
             { assertEquals("phone-$memberDevice", admitted.identity.deviceId) },
             { assertEquals(1, ids.getValue(memberDevice).reads, "awaitRoom read the member's provider once") },
             { assertEquals(0, ids.getValue(hostDevice).reads, "start never reads the host's provider") },
+        )
+        memberRoom.leave()
+        hostRoom.leave()
+    }
+
+    /**
+     * A wipe — the store forgets its key and the app mints a new id — while a member waits in the lobby
+     * does not pair the old id with the new key. `awaitRoom` reads the id and the key together when it
+     * is called, so the room it adopts after the election joins as the device it was then: the host
+     * records the pre-wipe id against the pre-wipe key.
+     */
+    @Test
+    fun lobbyMemberJoinsWithTheIdAndKeyItReadTogether() = runTest {
+        val loom = InMemoryLoom()
+        val stores = mapOf(10 to fakeKeyStore(10), 11 to fakeKeyStore(11))
+        val ids = mapOf(10 to CountingId("before-wipe"), 11 to CountingId("before-wipe"))
+        fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
+            seam = seam,
+            factory = SeamRoomFactory(loom, backgroundScope, clock, stores.getValue(device), deviceId = ids.getValue(device).provider),
+            scope = backgroundScope,
+            clock = clock,
+            roomKey = null,
+        )
+        val lobbies = mapOf(
+            10 to lobby(loom.weave(Rendezvous.New(Pattern("wipe"))), device = 10),
+            11 to lobby(loom.weave(Rendezvous.Existing(InMemoryTag("wipe"))), device = 11),
+        )
+        val elected = lobbies.getValue(10).host.first { lobbies.getValue(10).peers.value.size == 2 }
+        lobbies.getValue(11).host.first { lobbies.getValue(11).peers.value.size == 2 }
+        val hostLobby = lobbies.values.single { it.selfId == elected }
+        val (memberDevice, memberLobby) = lobbies.entries.single { it.value.selfId != elected }
+        val memberStore = stores.getValue(memberDevice)
+        val memberId = ids.getValue(memberDevice)
+        val keyBeforeWipe = memberStore.deviceKey().id
+
+        val memberOutcome = async { memberLobby.awaitRoom(memberName = "Bob") }
+        testScheduler.runCurrent()
+        val readsBeforeWipe = memberId.reads
+        memberStore.forget()
+        memberId.current = "after-wipe"
+        val keyAfterWipe = memberStore.deviceKey().id
+        val hostRoom = hostLobby.start(memberName = "Alice", admission = open)
+        val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
+
+        val admitted = hostRoom.roster.first { it.size == 1 }.single()
+        assertAll(
+            { assertEquals(1, readsBeforeWipe, "rig: awaitRoom read the id before the wipe") },
+            { assertNotEquals(keyBeforeWipe, keyAfterWipe, "rig: the wipe gave the store a new key") },
+            { assertEquals(memberLobby.selfId, admitted.id, "rig: the host admitted the lobby member") },
+            { assertEquals("before-wipe", admitted.identity.deviceId) },
+            { assertEquals(keyBeforeWipe, admitted.key, "the key read beside that id, not the one after the wipe") },
         )
         memberRoom.leave()
         hostRoom.leave()

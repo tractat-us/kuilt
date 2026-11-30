@@ -19,7 +19,6 @@ import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
 import us.tractat.kuilt.session.SeamHostRoomFactory
-import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.HostAdmission
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost")

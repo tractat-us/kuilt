@@ -297,8 +297,9 @@ internal class SeamElectionLobby(
 
     override suspend fun awaitRoom(memberName: String?): ElectionOutcome {
         // Read once, before the election, so an id no proof could sign is refused here rather than
-        // after the freeze round (#3211), and the room adopts with the id read now (#3868).
-        val deviceId = factory.currentDeviceId()
+        // after the freeze round (#3211), and the room adopts with the id and the key read together
+        // now (#3868): a wipe while this waits cannot pair the old id with the new key.
+        val joining = factory.joiningDevice()
         answersPings.value = true
         return try {
             guardElection(
@@ -316,7 +317,7 @@ internal class SeamElectionLobby(
             // so the became-host/tear collapse signals can no longer cancel adoptRoom mid-commit.
             ElectionOutcome.Adopted(
                 adoptAfterCommit { reweave ->
-                    factory.adoptJoiner(seam, memberName = memberName, roomKey = roomKey, reweave = reweave, deviceId = deviceId)
+                    factory.adoptJoiner(seam, memberName = memberName, roomKey = roomKey, reweave = reweave, joining = joining)
                 },
             )
         } catch (e: PromotedToHostSignal) {
