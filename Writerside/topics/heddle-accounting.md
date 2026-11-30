@@ -27,10 +27,12 @@ Once a leaf holds allowance, work reserves a maximum cost:
 
 ```kotlin
 val outcome = node.reserve(leaf, maximumCost = 10L)
-if (outcome is ReserveOutcome.Reserved) {
-    node.complete(outcome.id, actualCost = 7L)
-    node.complete(outcome.id, actualCost = 7L) // idempotent no-op
-}
+check(outcome is ReserveOutcome.Reserved)
+val held = node.ledger.value.holdings(leaf, self)
+node.complete(outcome.id, actualCost = 7L)
+node.complete(outcome.id, actualCost = 7L) // idempotent no-op
+check(node.ledger.value.holdings(leaf, self) == held - 7L) // charged seven, once
+check(node.earmarked(leaf) == 0L) // and the earmark of ten is released
 ```
 
 The reservation earmarks ten units on this node. Other local jobs cannot
