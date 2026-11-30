@@ -5,6 +5,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -79,6 +80,63 @@ class WaitLineEquivalenceTest {
         println("WAIT-LINE-ROOT rows=${counts.rows} " + ARMS.joinToString(" ") { "$it=${counts.arms[it] ?: 0}" })
         assertTrue((counts.arms["rootExhausted"] ?: 0) > 0, "the rig: the root's mint is past the watermark: ${counts.arms}")
     }
+
+    /**
+     * A descent that throws fails every row that reaches it, as a separate `explain` per row would,
+     * and never hands a later row an answer read off the half-played trial the throw left behind:
+     * the levels above the throw seated and clamped their children before it.
+     *
+     * The rig throws from the first pick of each trial it is handed, and from no later pick of that
+     * trial. That is the shape of a throw the trial's own state decides: a row that replayed the
+     * descent on the trial the first row dirtied would get past it, and answer.
+     */
+    @Test
+    fun aDescentThatThrowsFailsEveryRowThatReachesIt() {
+        val tree = draft("pool") {
+            lane("heavy", Weight.of(2))
+            lane("light")
+        }
+        val h = LocalHeddle.bootWhole(tree, policy, epoch = 0L).also { it.reconcileCapacity(2L) }
+        val rows = listOf(tree.groupId("heavy"), tree.groupId("light"))
+        val queued = rows.toSet()
+        val snapshot = h.persist()
+        val leasable = Leasable.ByTopology(snapshot.lastApplied)
+        val openBeneath = ledgerOpenBeneath(snapshot, leasable)
+        var fired = 0
+        val line = WaitLine(snapshot.root, snapshot.ledger, leasable, openBeneath, queued, queued, reservation = 1L) {
+            var firstPick = true
+            trialOf(snapshot, leasable, openBeneath).withAfterPickForTest {
+                if (firstPick) {
+                    firstPick = false
+                    fired++
+                    throw IllegalStateException("rigged: the descent throws")
+                }
+            }
+        }
+        val first = assertFailsWith<IllegalStateException> { line.explain(rows[0]) }
+        val second = assertFailsWith<IllegalStateException> { line.explain(rows[1]) }
+        assertAll(
+            { assertEquals("rigged: the descent throws", first.message) },
+            { assertEquals("rigged: the descent throws", second.message) },
+            { assertEquals(2, fired, "the rig fired once per row, on a trial of its own") },
+        )
+    }
+
+    private fun ledgerOpenBeneath(snapshot: LocalHeddleSnapshot, leasable: Leasable): Map<GroupId, Int> =
+        snapshot.ledger.openBeneath(snapshot.open.asSequence().map { it.path }, leasable)
+
+    /** A throwaway engine over [snapshot], as [LocalHeddleSnapshot.view] would play a question on. */
+    private fun trialOf(snapshot: LocalHeddleSnapshot, leasable: Leasable, openBeneath: Map<GroupId, Int>): LocalHeddle =
+        LocalHeddle.scratch(
+            snapshot.root,
+            policy,
+            snapshot.epoch,
+            snapshot.ledger,
+            FairShareAllocator(LocalHeddle.SELF, LocalHeddle.policyConfig(policy), snapshot.allocatorMemory),
+            leasable,
+            Capacity.sized(snapshot.totalSlots, policy),
+            openBeneath,
+        )
 
     /** One random step of a history: attach a user, acquire, complete, cancel, extend, reweight, close or open an edge, or fill one. */
     private fun act(h: LocalHeddle, users: MutableList<String>, rng: Random, step: Int) {
