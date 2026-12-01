@@ -1,6 +1,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.serialization.json.Json
+import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.heddle.Topology.Group
 import us.tractat.kuilt.heddle.Topology.Lane
 import us.tractat.kuilt.heddle.Topology.Node
@@ -88,6 +89,42 @@ class IndexedPickTwinTest {
             { assertEquals(0, tally.built, "parents indexed from nothing on a warm engine: $tally") },
             { assertEquals(emptyMap(), tally.scanned.toMap(), "picks the index declined: $tally") },
             { assertEquals(emptyList(), h.allocator.indexDrift(), "the warm index against a rebuild") },
+        )
+    }
+
+    /**
+     * A child whose own need trims its grant is left to the scan. The index orders every candidate
+     * by one grant, and a child within a grant of `Long.MAX_VALUE` outstanding wants less than that.
+     * One writer's ledger cannot get there, since a child's outstanding and its parent's holdings are
+     * both out of one inflow, so two other replicas each fill a child to one below the top here, and
+     * this one holds 10 at the root. The scan grants 1, what each child still has room for; an index
+     * that answered would grant 3.
+     */
+    @Test
+    fun aChildWhoseNeedTrimsItsGrantIsReadByTheScan() {
+        val root = GroupId("root")
+        val records = listOf("a", "b").map { AttachmentRecord(AttachmentId("root>$it"), root, GroupId("root/$it"), Weight.ONE) }
+        var l = EntitlementLedger.ZERO
+        for (r in records) l = l.piece(checkNotNull(l.prepare(r)).delta)
+        for (r in records) l = l.piece(checkNotNull(l.activate(r.id)).delta)
+        for ((k, r) in records.withIndex()) {
+            val writer = ReplicaId("R$k")
+            l = l.piece(l.mint(MintId("m$k"), root, writer, Long.MAX_VALUE - 1L).delta)
+            l = l.piece(checkNotNull(l.delegate(writer, r.id, Long.MAX_VALUE - 1L)).delta)
+        }
+        l = l.piece(l.mint(MintId("mine"), root, LocalHeddle.SELF, 10L).delta)
+        val ledger = l
+        val waiting: (AttachmentId) -> Demand = { LocalHeddle.wanted(ledger.outstanding(it), 3L) }
+        fun pickOn(allocator: FairShareAllocator): Grant? =
+            (allocator.pickChildStep(root, ledger, waiting, FairShareAllocator.PickView.Waiting(3L), NOT_HELD) as? FairShareAllocator.ChildStep.Picked)?.pick?.grant
+        val tally = IndexTally()
+        val indexed = FairShareAllocator(LocalHeddle.SELF, LocalHeddle.policyConfig(POLICY)).also { it.indexTally = tally }
+        val scan = FairShareAllocator(LocalHeddle.SELF, LocalHeddle.policyConfig(POLICY)).also { it.readsIndex = false }
+        val expected = pickOn(scan)
+        assertAll(
+            { assertEquals(1L, expected?.amount, "the rig: the scan trims the grant to the child's need") },
+            { assertEquals(expected, pickOn(indexed), "the indexed engine's pick") },
+            { assertEquals(mapOf("a child near the top" to 1), tally.scanned.toMap(), "why the index declined: $tally") },
         )
     }
 
