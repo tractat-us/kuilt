@@ -1675,18 +1675,23 @@ val forbidSourcelessKmpTarget by tasks.registering {
 //
 // THE POSITIVE CONTROL, run on every execution before the verdict, has two halves.
 //   * `ApiLeakScanner.selfTestFailures()`: the dump reader must find a sibling type in each shape a
-//     dump writes it (descriptor, array, supertype list, value class, generic argument, nested
-//     reference) and must not find it in the near misses (a longer name, a signature comment).
+//     dump writes it (descriptor, array, supertype list, value class, generic argument, generic
+//     declaration, nested reference) and must not find it in the near misses (a longer name, a
+//     signature comment).
 //   * A mirror on the real tree. Every EXPORTED edge is fed through the same matcher as if it were
 //     `implementation`, and for each dump kind (jvm, android, klib) at least one must come back
 //     naming types, so the guard would red. This proves on real data, every run, that the Gradle read
 //     returned edges and the dump reader recognises each format. A planted flip of `:kuilt-quilter`'s
-//     `api(project(":kuilt-crdt"))` to `implementation` reds in all three dumps, with `ReplicaId` in
-//     the klib dump only (receipt in #3895's PR).
+//     `api(project(":kuilt-crdt"))` to `implementation` reds in all three dumps: two classes in the
+//     JVM and Android dumps, nine in the klib dump, among them the value class `ReplicaId` and the
+//     generic classes `Rga` and `Fugue`, which only the klib dump shows (receipt in #3895's PR).
 //
 // THE FLOORS, each a red rather than a quiet skip: a module with committed dumps that is not a KMP
 // module, a target of an unknown platform type, a target whose main compilation or `*ApiElements`
-// configuration cannot be found, a dump file missing for a kind A or X publishes.
+// configuration cannot be found, a dump file missing for a kind A or X publishes, and a dump line
+// that starts like a class declaration but yields no name (`unreadDeclarations`). That last one is
+// not hypothetical: this reader's first version, and the scan in #3895, missed all 124 generic klib
+// classes, because a klib dump writes the type parameters before the name, and nothing said so.
 //
 // WHAT IT DOES NOT SEE, stated rather than found later:
 //   * External libraries (coroutines, serialization, Ktor). Out of scope per #3895: they reach
@@ -2019,7 +2024,8 @@ val forbidImplementationTypeInPublicApi by tasks.registering {
                     .map { it.dependency }.distinct().filter { dependency in reachable(it, kind) }
                 val route = if (others.isEmpty()) "" else
                     "\n      Consumers compile today only because ${others.sorted().joinToString(" and ")} " +
-                        "export(s) it; that does not excuse the declaration, see the guard's header."
+                        (if (others.size == 1) "exports" else "export") +
+                        " it; that does not excuse the declaration, see the guard's header."
                 leaks += "$module → $dependency [$kind dump; not exported on " +
                     internal.joinToString(", ") { it.target } + "; declared in " +
                     internal.flatMap { it.configs }.distinct().sorted().joinToString(", ") + "]\n      " +
