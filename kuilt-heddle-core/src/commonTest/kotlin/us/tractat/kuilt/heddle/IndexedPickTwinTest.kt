@@ -114,7 +114,7 @@ class IndexedPickTwinTest {
         }
         l = l.piece(l.mint(MintId("mine"), root, LocalHeddle.SELF, 10L).delta)
         val ledger = l
-        val waiting: (AttachmentId) -> Demand = { LocalHeddle.wanted(ledger.outstanding(it), 3L) }
+        val waiting: (AttachmentId) -> Demand = { LocalHeddle.wanted(ledger.edge(it)?.outstanding ?: 0L, 3L) }
         fun pickOn(allocator: FairShareAllocator): Grant? =
             (allocator.pickChildStep(root, ledger, waiting, FairShareAllocator.PickView.Waiting(3L), NOT_HELD) as? FairShareAllocator.ChildStep.Picked)?.pick?.grant
         val tally = IndexTally()
