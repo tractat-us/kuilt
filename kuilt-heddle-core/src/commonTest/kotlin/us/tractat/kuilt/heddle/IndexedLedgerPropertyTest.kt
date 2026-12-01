@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * [IndexedLedger] over seeded random ledger histories (#3199): two replicas prepare, activate,
@@ -96,6 +97,11 @@ class IndexedLedgerPropertyTest {
             { assertNull(next.ledger.record(record.id), "the rig: two records for one id diverge") },
             { assertNull(next.indexAt(ROOT, next.ledger)?.get(record.id), "a diverged edge stayed in its index") },
             { assertEquals(rebuilt.indexAt(ROOT, rebuilt.ledger)?.children(), next.indexAt(ROOT, next.ledger)?.children(), "against a rebuild") },
+            {
+                // The demand view is asked only about an edge whose record is whole (#3859 review, finding 6).
+                val summary = checkNotNull(next.ledger.edge(record.id)) { "the rig: a diverged edge keeps its summary" }
+                assertNull(policyEdgeOf(next.ledger, summary, { fail("the demand of a diverged edge was asked") }, Int128.ZERO))
+            },
         )
     }
 
