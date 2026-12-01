@@ -82,7 +82,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API exposes PeerId/Tag/Loom — expose the contract transitively
-            implementation(project(":kuilt-crdt"))
+            api(project(":kuilt-crdt"))  // PeerRoster's public constructor takes a ReplicaId
             implementation(libs.kotlinx.coroutines.core)
             // Real mutual exclusion for PeerRoster's lattice read-modify-write (#2655). It is a
             // public primitive a consumer wires its own Bonjour/NSD callbacks into, and those are

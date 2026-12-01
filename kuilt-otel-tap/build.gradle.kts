@@ -52,7 +52,8 @@ kotlin {
         // iOS/macOS complement to the plaintext mDNS+WS path. :kuilt-multipeer's real impl
         // is Apple-native, so the Multipeer tap entry points live in appleMain only.
         appleMain.dependencies {
-            implementation(project(":kuilt-multipeer"))
+            // `api`: `installMultipeerLogTap` takes a `MultipeerPeerLinkFactory`.
+            api(project(":kuilt-multipeer"))
         }
         commonTest.dependencies {
             implementation(project(":kuilt-test"))

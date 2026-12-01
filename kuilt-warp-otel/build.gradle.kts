@@ -5,9 +5,11 @@ plugins {
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":kuilt-warp"))
+            // `api`: `recordPlan` and `recordStats` take a `Draft`, a `WarpStats` and the
+            // `WarpMetricExporter` they record into.
+            api(project(":kuilt-warp"))
             api(project(":kuilt-warp-planning"))
-            implementation(project(":kuilt-otel"))
+            api(project(":kuilt-otel"))
             implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

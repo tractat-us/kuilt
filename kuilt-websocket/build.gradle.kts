@@ -65,7 +65,8 @@ kotlin {
             // (#3778), and `KtorRoomHost` a `DeviceKeyStore` (#3208).
             // `KeyedPeerId` names a `DidKey` in its public constructor (#3781).
             api(project(":kuilt-identity"))
-            implementation(project(":kuilt-session"))
+            // `api`: `KtorRoomHost` is a `RoomHost` and takes a `HostAdmission`.
+            api(project(":kuilt-session"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.cbor)
             implementation(libs.ktor.client.core)

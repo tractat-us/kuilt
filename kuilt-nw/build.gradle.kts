@@ -100,7 +100,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API returns Seam from weave() — expose the contract transitively
-            implementation(project(":kuilt-session"))
+            api(project(":kuilt-session"))  // NwRoomHost is a RoomHost and takes a HostAdmission
             // `DeviceKeyStore` is in the room host's public constructor, so consumers must see it (#3208).
             api(project(":kuilt-identity"))
             implementation(project(":kuilt-stream"))
