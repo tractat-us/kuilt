@@ -1357,6 +1357,10 @@ val forbidSourcelessKmpTarget by tasks.registering {
 //              split on bare `// …` lines and each part must be a contiguous run of the source,
 //              in order, non-overlapping, with at least one real line elided at every marker
 //              (#1825)
+// Where a declaration ENDS is found lexically by `declEnd`: brackets of all three kinds balanced, and
+// no operator or leading `.`/`?:` chain saying the expression goes on (#3891). Its comment lists the
+// shapes it does not parse; each ends a region early, which reds loudly, never late, which would let
+// a block splice two declarations. A positive control checks it on every run.
 // The slice modes are what let one long E2E test back three separate walkthrough blocks;
 // the de-indent is what lets a chunk lifted from inside a nested scope sit flush in a doc;
 // the annotation mode is what lets a doc quote `@Test fun …` as written. Anything looser —
@@ -1492,7 +1496,7 @@ val verifyDocCitations by tasks.registering {
         // A "code-only" projection of a whole file: one output line per input line, with the
         // contents of comments and literals blanked out but the line count preserved (so an
         // index into this list is the same index into the raw lines). Locating a declaration
-        // and balancing its braces run over THIS list; the content comparison always runs
+        // and balancing its brackets run over THIS list; the content comparison always runs
         // over the raw lines.
         //
         // Blanking comments is not a nicety. KDoc prose in this repo routinely carries braces
@@ -1503,9 +1507,10 @@ val verifyDocCitations by tasks.registering {
         //
         // Handled: line comments, block comments/KDoc (multi-line, and nested, which Kotlin
         // permits), "…" strings, """…""" raw strings, '…' char literals, and `…` quoted
-        // identifiers (a test named `fun \`closes the } group\`()` would otherwise miscount).
+        // identifiers (a test named `fun \`closes the } group\`()` would otherwise miscount;
+        // `declEnd` also skips a quoted name's `(` and `[`, which this keeps for `declStart`).
         // Known limits, none of which occurs in any cited file today: a `$`-template whose
-        // braces span lines, and a declaration whose braces genuinely do not balance — the
+        // braces span lines, and a declaration whose brackets genuinely do not balance — the
         // latter is reported honestly, with relabelling as the way forward.
         fun codeOnly(rawLines: List<String>): List<String> {
             var blockDepth = 0
@@ -2116,7 +2121,7 @@ val verifyDocCitations by tasks.registering {
                 }
                 // A condensed block is checked for existence only — the whole point of the
                 // weaker marker is that its content is deliberately not a quote. Placed BEFORE
-                // brace balancing so that relabelling is always an available way forward: if the
+                // bracket balancing so that relabelling is always an available way forward: if the
                 // region cannot be delimited, `condensed from` still gets the author unstuck.
                 if (kind == "condensed") continue
 
@@ -2132,7 +2137,7 @@ val verifyDocCitations by tasks.registering {
                 val unbalanced = regions.unbalanced
                 if (unbalanced != null) {
                     failures += "$where\n      $label\n      could not delimit `$unbalanced` in $path: " +
-                        "its braces do not balance, so the citation cannot be verified. This is a limit " +
+                        "its brackets do not balance, so the citation cannot be verified. This is a limit " +
                         "of the checker, not necessarily a defect in the source.\n      Relabel the " +
                         "citation `<!-- condensed from $payload -->` to record it as unverified, and " +
                         "please report the declaration that broke it."
