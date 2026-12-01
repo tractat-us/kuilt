@@ -33,9 +33,9 @@ class ClusterRealTimeEntryPointTest {
     @Test
     fun overlayServerNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val loom = InMemoryLoom()
-            val core = loom.host(Pattern("overlay-core-real-time"))
-            val directory = loom.host(Pattern("overlay-directory-real-time"))
+            // One loom per seam: an InMemoryLoom hosts a single session.
+            val core = InMemoryLoom().host(Pattern("overlay-core-real-time"))
+            val directory = InMemoryLoom().host(Pattern("overlay-directory-real-time"))
             assertNamesItsParameters("overlayServer", "replicationClock", "replicationRandom") {
                 overlayServer(
                     self = PeerId("s1"),
