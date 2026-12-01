@@ -77,7 +77,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfC, target = Target.Jvm,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             compilerNode.registerCompiler { source, target, _ -> fakeCompile(source, target) }
             val weakNode = WarpNode(
@@ -85,7 +85,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfW, target = Target.Jvm,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Phase 1 — interpret: the weak node runs a task on the raw bobbin.
@@ -135,7 +135,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler),
                 registry = OpRegistry(), // no lazyFetch ⇒ cannot fetch sources or publish variants
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             assertFailsWith<IllegalStateException> {
                 node.registerCompiler { source, _, _ -> source }

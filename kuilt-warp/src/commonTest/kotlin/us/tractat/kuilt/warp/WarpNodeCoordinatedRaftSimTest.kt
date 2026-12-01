@@ -122,7 +122,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = fakeRaft,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             nodeA.enqueue(taskId, CoordinationKind.Coordinated)
@@ -179,7 +179,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 registry = OpRegistry().also { it.register(OpId("free"), Op { args -> args }) },
                 // raftNode intentionally omitted — must fail loud at enqueue
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             assertFailsWith<IllegalStateException>("enqueue(Coordinated) without raftNode must throw") {
@@ -237,7 +237,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 
@@ -329,7 +329,7 @@ class WarpNodeCoordinatedRaftSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 

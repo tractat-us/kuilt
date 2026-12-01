@@ -94,7 +94,7 @@ class LazyFetchAndRunTest {
                         registry = registryA,
                         lazyFetch = WarpLazyFetch(Creel(), runtimeA, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
                     @Suppress("UNUSED_VARIABLE")
                     val nodeB = WarpNode(
@@ -104,7 +104,7 @@ class LazyFetchAndRunTest {
                         registry = OpRegistry(), // also lacks reverse; serves bytes from its creel
                         lazyFetch = WarpLazyFetch(servingCreel, runtimeB, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
 
                     val input = "Hello, warp!".encodeToByteArray()
@@ -167,7 +167,7 @@ class LazyFetchAndRunTest {
                         registry = OpRegistry(),
                         lazyFetch = WarpLazyFetch(Creel(), runtimeA, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
                     @Suppress("UNUSED_VARIABLE")
                     val nodeB = WarpNode(
@@ -177,7 +177,7 @@ class LazyFetchAndRunTest {
                         registry = OpRegistry(),
                         lazyFetch = WarpLazyFetch(servingCreel, runtimeB, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
 
                     val taskId = taskOwnedBy(seamA.selfId, setOf(seamA.selfId, seamB.selfId))
@@ -259,7 +259,7 @@ class LazyFetchAndRunTest {
                         registry = OpRegistry(),
                         lazyFetch = WarpLazyFetch(Creel(), runtimeA, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
                     @Suppress("UNUSED_VARIABLE")
                     val nodeB = WarpNode(
@@ -269,7 +269,7 @@ class LazyFetchAndRunTest {
                         registry = OpRegistry(),
                         lazyFetch = WarpLazyFetch(servingCreel, runtimeB, opToBobbin),
                         epoch = 0L,
-                        quilterClock = MonotonicMillis { testScheduler.currentTime },
+                        replicationClock = MonotonicMillis { testScheduler.currentTime },
                     )
 
                     val taskId = taskOwnedBy(seamA.selfId, setOf(seamA.selfId, seamB.selfId))
@@ -348,7 +348,7 @@ class LazyFetchAndRunTest {
                 clock = c5bClock(testScheduler),
                 registry = OpRegistry(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             @Suppress("UNUSED_VARIABLE")
             val nodeB = WarpNode(
@@ -357,7 +357,7 @@ class LazyFetchAndRunTest {
                 clock = c5bClock(testScheduler),
                 registry = OpRegistry(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val taskId = taskOwnedBy(seamA.selfId, setOf(seamA.selfId, seamB.selfId))

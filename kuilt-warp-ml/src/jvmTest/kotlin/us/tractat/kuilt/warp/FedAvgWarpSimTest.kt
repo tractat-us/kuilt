@@ -150,7 +150,7 @@ class FedAvgWarpSimTest {
                     registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                     raftNode = checkNotNull(sim.nodes[nodeId]),
                     epoch = 0L,
-                    quilterClock = MonotonicMillis { testScheduler.currentTime },
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
             try {
@@ -230,7 +230,7 @@ class FedAvgWarpSimTest {
                     registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                     raftNode = checkNotNull(sim.nodes[nodeId]),
                     epoch = 0L,
-                    quilterClock = MonotonicMillis { testScheduler.currentTime },
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
             }
             try {

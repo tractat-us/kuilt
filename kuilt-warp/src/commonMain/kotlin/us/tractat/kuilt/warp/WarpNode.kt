@@ -223,7 +223,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.WarpNode")
  *   steering placement (H8, design §14.6). Re-advertise via [advertiseCapabilities] periodically
  *   to keep a slot live. A pure TTL tuning knob; the empty default view leaves placement over the
  *   whole roster (today's behaviour) until the first advertisement.
- * @param quilterClock The monotonic time every internal [Quilter] — the queue, results, intent and
+ * @param replicationClock The monotonic time every internal [Quilter] — the queue, results, intent and
  *   coordinated-queue replicators, and the [BobbinExchange] manifest when [lazyFetch] is present —
  *   times peer eviction, the dominated-digest backstop and its stale-digest skip on. Separate from
  *   [clock], which is wall time for heartbeat liveness and the capability board: **never pass a wall
@@ -264,7 +264,7 @@ public class WarpNode(
      * entropy; never derive it from a test-seedable `Random`. Must be in `[0, 2^31)`.
      */
     epoch: Long,
-    @IntroducedAt("0.7.9") quilterClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ) {
     private val replica = ReplicaId(selfId.value)
 
@@ -326,7 +326,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
-        clock = quilterClock,
+        clock = replicationClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong()),
     )
 
@@ -340,7 +340,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
-        clock = quilterClock,
+        clock = replicationClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0x5555L),
     )
 
@@ -356,7 +356,7 @@ public class WarpNode(
         ),
         scope = scope,
         config = quilterConfig,
-        clock = quilterClock,
+        clock = replicationClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0xAAAAL),
     )
 
@@ -376,7 +376,7 @@ public class WarpNode(
         messageSerializer = QuiltMessage.serializer(ORSet.serializer(serializer<TaskId>())),
         scope = scope,
         config = quilterConfig,
-        clock = quilterClock,
+        clock = replicationClock,
         random = kotlin.random.Random(selfId.value.hashCode().toLong() xor 0xCCCCL),
     )
 
@@ -390,7 +390,7 @@ public class WarpNode(
      * event loop.
      */
     private val bobbinExchange: BobbinExchange? =
-        lazyFetch?.let { BobbinExchange(mux.channel(CHANNEL_BOBBIN), it.creel, scope, quilterConfig, quilterClock) }
+        lazyFetch?.let { BobbinExchange(mux.channel(CHANNEL_BOBBIN), it.creel, scope, quilterConfig, replicationClock) }
 
     // ── capability board: an EphemeralMap of per-peer CapSets, broadcast best-effort and aged
     //    out by local receive time — the H8 location-eligibility soft state (design §14.6). It

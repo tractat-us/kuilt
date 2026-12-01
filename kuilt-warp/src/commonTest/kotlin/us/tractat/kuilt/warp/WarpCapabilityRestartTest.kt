@@ -61,7 +61,7 @@ class WarpCapabilityRestartTest {
         val nodeB = WarpNode(
             selfId = bId, seam = seamB, rosterFlow = MutableStateFlow(roster), scope = backgroundScope,
             quilterConfig = cfg, clock = clock, registry = OpRegistry(), epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         // A's first incarnation (epoch 1) advertises GPU; relay its frames to B.
@@ -69,7 +69,7 @@ class WarpCapabilityRestartTest {
         val nodeA1 = WarpNode(
             selfId = aId, seam = seamA1, rosterFlow = MutableStateFlow(roster), scope = backgroundScope,
             quilterConfig = cfg, clock = clock, registry = OpRegistry(), epoch = 1L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         nodeA1.advertiseCapabilities(gpu)
         drainAntiEntropy(cfg.antiEntropyInterval, rounds = 3)
@@ -84,7 +84,7 @@ class WarpCapabilityRestartTest {
         val nodeA2 = WarpNode(
             selfId = aId, seam = seamA2, rosterFlow = MutableStateFlow(roster), scope = backgroundScope,
             quilterConfig = cfg, clock = clock, registry = OpRegistry(), epoch = 2L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         nodeA2.advertiseCapabilities(cpu)
         drainAntiEntropy(cfg.antiEntropyInterval, rounds = 3)

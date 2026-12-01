@@ -90,14 +90,14 @@ class SymbolicDispatchTest {
                 scope = backgroundScope, quilterConfig = DISPATCH_QUILTER_CONFIG,
                 clock = dispatchClock(testScheduler), registry = registryFor(seamA.selfId),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = DISPATCH_QUILTER_CONFIG,
                 clock = dispatchClock(testScheduler), registry = registryFor(seamB.selfId),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val tasks = (1..6).map { TaskId("rev-$it") }
@@ -141,14 +141,14 @@ class SymbolicDispatchTest {
                 quilterConfig = DISPATCH_QUILTER_CONFIG, clock = dispatchClock(testScheduler),
                 strategy = ClaimStrategy.Ring, registry = regA,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = roster, scope = backgroundScope,
                 quilterConfig = DISPATCH_QUILTER_CONFIG, clock = dispatchClock(testScheduler),
                 strategy = ClaimStrategy.Ring, registry = regB,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val task = TaskId("x")

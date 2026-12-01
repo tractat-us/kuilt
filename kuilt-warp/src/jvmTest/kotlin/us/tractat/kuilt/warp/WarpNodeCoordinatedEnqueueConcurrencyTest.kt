@@ -61,7 +61,7 @@ class WarpNodeCoordinatedEnqueueConcurrencyTest {
             coordinatedExecutor = { taskId -> "coord-${taskId.value}" },
             raftNode = FakeRaftNode(initialRole = RaftRole.Leader),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val expected = (0 until THREADS).flatMap { t ->

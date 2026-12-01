@@ -133,7 +133,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = trackA,
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeB = WarpNode(
             selfId = seamB.selfId,
@@ -144,7 +144,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = trackB,
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         // With only peer A in the roster, A owns every task.
@@ -220,7 +220,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = trackingRegistry(seamA.selfId),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeB = WarpNode(
             selfId = seamB.selfId,
@@ -231,7 +231,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = trackingRegistry(seamB.selfId),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val tasks = (1..10).map { TaskId("task-$it") }
@@ -269,9 +269,9 @@ class WarpNodeTest {
             })
         }
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
-        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, quilterClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, TEST_QUILTER_CONFIG, schedulerClock(testScheduler), registry = trackingRegistry(), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
 
         // Let the three-peer mesh stabilise
         drain()
@@ -316,7 +316,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = echoRegistry(),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeB = WarpNode(
             selfId = seamB.selfId,
@@ -327,7 +327,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = echoRegistry(),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val tasks = (1..8).map { TaskId("conv-task-$it") }
@@ -368,7 +368,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = echoRegistry(),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeB = WarpNode(
             selfId = seamB.selfId,
@@ -379,7 +379,7 @@ class WarpNodeTest {
             clock = schedulerClock(testScheduler),
             registry = echoRegistry(),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val taskId = TaskId("dedup-task")
@@ -424,7 +424,7 @@ class WarpNodeTest {
                 clock = schedulerClock(testScheduler),
                 registry = echoRegistry(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId,
@@ -435,7 +435,7 @@ class WarpNodeTest {
                 clock = schedulerClock(testScheduler),
                 registry = echoRegistry(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Collect the first swatch that arrives on B's rawIncoming.

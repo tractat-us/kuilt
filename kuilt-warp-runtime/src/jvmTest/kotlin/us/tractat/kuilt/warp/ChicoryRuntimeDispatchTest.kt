@@ -66,14 +66,14 @@ class ChicoryRuntimeDispatchTest {
                 scope = backgroundScope, quilterConfig = C3_QUILTER_CONFIG,
                 clock = c3Clock(testScheduler), registry = registryWith(chicorySquareOp()),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = C3_QUILTER_CONFIG,
                 clock = c3Clock(testScheduler), registry = registryWith(chicorySquareOp()),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val input = 5

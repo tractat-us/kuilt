@@ -148,7 +148,7 @@ class FederatedLearningExampleTest {
                 scope = backgroundScope,
                 quilterConfig = cfg,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 strategy = ClaimStrategy.Ring,
                 registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                 raftNode = checkNotNull(sim.nodes[id]),

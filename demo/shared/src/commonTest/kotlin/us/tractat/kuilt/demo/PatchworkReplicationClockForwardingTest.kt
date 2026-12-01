@@ -57,7 +57,7 @@ private class CountingRandom(seed: Int) : Random() {
  * clock and the random it was given, never `MonotonicMillis.System` or `Random.Default` (#3623).
  *
  * The clock arm counts against a lone bare [Quilter] on the same config, the way
- * `WarpQuilterClockForwardingTest` does, so the expectation stays out of `:kuilt-quilter`'s
+ * `WarpReplicationClockForwardingTest` does, so the expectation stays out of `:kuilt-quilter`'s
  * internals. The random arm needs a peer, because a lone replica has nobody to draw.
  */
 class PatchworkReplicationClockForwardingTest {

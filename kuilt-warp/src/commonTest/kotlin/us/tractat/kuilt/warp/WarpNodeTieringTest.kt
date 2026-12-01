@@ -71,7 +71,7 @@ class WarpNodeTieringTest {
                 registry = OpRegistry(), // op NOT registered ⇒ resolved via lazyFetch
                 lazyFetch = lazyFetch, target = Target.Jvm,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Interpret phase: run a task; only the raw bobbin exists.

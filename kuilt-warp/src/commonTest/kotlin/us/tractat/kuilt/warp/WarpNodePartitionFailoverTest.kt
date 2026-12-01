@@ -133,7 +133,7 @@ class WarpNodePartitionFailoverTest {
                 heartbeatConfig = FAST_HEARTBEAT,
                 registry = trackRegistry(seamA.selfId),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId,
@@ -145,7 +145,7 @@ class WarpNodePartitionFailoverTest {
                 heartbeatConfig = FAST_HEARTBEAT,
                 registry = trackRegistry(seamB.selfId),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeC = WarpNode(
                 selfId = seamC.selfId,
@@ -157,7 +157,7 @@ class WarpNodePartitionFailoverTest {
                 heartbeatConfig = FAST_HEARTBEAT,
                 registry = trackRegistry(seamC.selfId),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Let the mesh stabilise — tick forward so detectors start.
@@ -261,7 +261,7 @@ class WarpNodePartitionFailoverTest {
                 heartbeatConfig = FAST_HEARTBEAT,
                 registry = OpRegistry().also { it.register(OpId("ping-test"), Op { args -> args }) },
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Let the detector start and fire at least one ping interval.
