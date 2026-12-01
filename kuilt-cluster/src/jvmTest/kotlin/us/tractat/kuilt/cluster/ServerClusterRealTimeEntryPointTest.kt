@@ -8,6 +8,7 @@ import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_BASE_CONFIG
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertRealTimeCheckNames
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
@@ -31,7 +32,7 @@ class ServerClusterRealTimeEntryPointTest {
     @Test
     fun serverClusterNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            assertNamesItsParameters("serverCluster", "replicationClock", "replicationRandom") {
+            assertRealTimeCheckNames("serverCluster", "replicationClock", "replicationRandom") {
                 backgroundScope.serverCluster(host = IdleRoomHost, voterIds = voters, raftConfig = raftConfig)
             }
         }
@@ -39,7 +40,7 @@ class ServerClusterRealTimeEntryPointTest {
     @Test
     fun serverClusterWithLearnerGraceNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            assertNamesItsParameters("serverCluster", "replicationClock", "replicationRandom") {
+            assertRealTimeCheckNames("serverCluster", "replicationClock", "replicationRandom") {
                 backgroundScope.serverCluster(
                     host = IdleRoomHost,
                     voterIds = voters,

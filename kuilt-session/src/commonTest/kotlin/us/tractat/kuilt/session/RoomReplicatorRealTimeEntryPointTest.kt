@@ -12,10 +12,8 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.assertRealTimeCheckNames
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -35,7 +33,7 @@ class RoomReplicatorRealTimeEntryPointTest {
                 fakeKeyStore(0),
                 deviceId = { "device-0" },
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val message = assertFailsWith<IllegalStateException> {
+            assertRealTimeCheckNames("RoomReplicator", "clock", "random") {
                 RoomReplicator(
                     room = room,
                     id = "real-time",
@@ -43,16 +41,6 @@ class RoomReplicatorRealTimeEntryPointTest {
                     stateSerializer = GCounter.serializer(),
                     scope = backgroundScope,
                 )
-            }.message.orEmpty()
-            assertAll(
-                {
-                    assertTrue(
-                        message.startsWith("RoomReplicator constructed under a TestDispatcher"),
-                        "names RoomReplicator, the entry point the caller called: $message",
-                    )
-                },
-                { assertTrue("as `clock`." in message, "tells the caller to pass `clock`: $message") },
-                { assertTrue("as `random`." in message, "tells the caller to pass `random`: $message") },
-            )
+            }
         }
 }

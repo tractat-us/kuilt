@@ -8,6 +8,7 @@ import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.WarpMetricExporter
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertRealTimeCheckNames
 import kotlin.test.Test
 
 /**
@@ -23,7 +24,7 @@ class MultipeerTapRealTimeEntryPointTest {
     fun installMultipeerLogTapNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val exporter = WarpLogRecordExporter(replica = ReplicaId("device"), store = InMemoryDurableStore())
-            assertNamesItsParameters("installMultipeerLogTap", "clock", "random") {
+            assertRealTimeCheckNames("installMultipeerLogTap", "clock", "random") {
                 installMultipeerLogTap(factory(), exporter, backgroundScope)
             }
         }
@@ -32,7 +33,7 @@ class MultipeerTapRealTimeEntryPointTest {
     fun installMultipeerMetricTapNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val exporter = WarpMetricExporter(replica = ReplicaId("device"), store = InMemoryDurableStore())
-            assertNamesItsParameters("installMultipeerMetricTap", "clock", "random") {
+            assertRealTimeCheckNames("installMultipeerMetricTap", "clock", "random") {
                 installMultipeerMetricTap(factory(), exporter, backgroundScope)
             }
         }

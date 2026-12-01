@@ -33,7 +33,7 @@ public inline fun assertRealTimeCheckNames(
 ) {
     val thrown = try {
         build()
-        null
+        throw AssertionError("expected $entryPoint to throw its real-time check, but it returned")
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (check: IllegalStateException) {
@@ -45,12 +45,11 @@ public inline fun assertRealTimeCheckNames(
 /** The assertions of [assertRealTimeCheckNames], out of line so the inlined body stays small. */
 @PublishedApi
 internal fun assertRealTimeCheckMessage(
-    thrown: IllegalStateException?,
+    thrown: IllegalStateException,
     entryPoint: String,
     parameters: List<String>,
     neverMentions: List<String>,
 ) {
-    if (thrown == null) throw AssertionError("expected $entryPoint to throw its real-time check, but it returned")
     val message = thrown.message.orEmpty()
     val checks = buildList<() -> Unit> {
         add {

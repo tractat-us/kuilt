@@ -6,11 +6,9 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.assertRealTimeCheckNames
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 /**
  * Under a `TestDispatcher`, every game entry point left on its real-time defaults throws naming
@@ -27,7 +25,7 @@ class GameRealTimeEntryPointTest {
     fun gamePresenceNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("presence-real-time"))
-            assertNamesItsParameters("GamePresence", "clock", "random") {
+            assertRealTimeCheckNames("GamePresence", "clock", "random") {
                 GamePresence(seam, backgroundScope)
             }
         }
@@ -36,7 +34,7 @@ class GameRealTimeEntryPointTest {
     fun gameHostNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("host-real-time"))
-            assertNamesItsParameters("gameHost", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameHost", "presenceClock", "presenceRandom") {
                 backgroundScope.gameHost(seam, peerCount = 1, clock = inertTestClock)
             }
         }
@@ -45,7 +43,7 @@ class GameRealTimeEntryPointTest {
     fun gameJoinNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("join-real-time"))
-            assertNamesItsParameters("gameJoin", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameJoin", "presenceClock", "presenceRandom") {
                 backgroundScope.gameJoin(seam)
             }
         }
@@ -54,7 +52,7 @@ class GameRealTimeEntryPointTest {
     fun gameSpectateNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("spectate-real-time"))
-            assertNamesItsParameters("gameSpectate", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameSpectate", "presenceClock", "presenceRandom") {
                 backgroundScope.gameSpectate(seam)
             }
         }
@@ -62,7 +60,7 @@ class GameRealTimeEntryPointTest {
     @Test
     fun gameHostedNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            assertNamesItsParameters("gameHosted", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameHosted", "presenceClock", "presenceRandom") {
                 backgroundScope.gameHosted(
                     selfId = PeerId("hub"),
                     source = InMemoryConnectionSource(),
@@ -75,7 +73,7 @@ class GameRealTimeEntryPointTest {
     @Test
     fun gameHostedRoomNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            assertNamesItsParameters("gameHostedRoom", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameHostedRoom", "presenceClock", "presenceRandom") {
                 backgroundScope.gameHostedRoom(InMemoryLoom(), "hosted-room-real-time", peerCount = 1, clock = inertTestClock)
             }
         }
@@ -83,27 +81,9 @@ class GameRealTimeEntryPointTest {
     @Test
     fun gameJoinRoomNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            assertNamesItsParameters("gameJoinRoom", "presenceClock", "presenceRandom") {
+            assertRealTimeCheckNames("gameJoinRoom", "presenceClock", "presenceRandom") {
                 backgroundScope.gameJoinRoom(InMemoryLoom(), "join-room-real-time", clock = inertTestClock)
             }
         }
 }
 
-/**
- * Asserts [build] throws the real-time check of [entryPoint] itself: the message opens with the
- * entry point, and tells the caller to pass each of [parameters].
- */
-internal inline fun assertNamesItsParameters(entryPoint: String, vararg parameters: String, build: () -> Unit) {
-    val message = assertFailsWith<IllegalStateException> { build() }.message.orEmpty()
-    assertAll(
-        {
-            assertTrue(
-                message.startsWith("$entryPoint constructed under a TestDispatcher"),
-                "names $entryPoint, the entry point the caller called: $message",
-            )
-        },
-        *parameters.map { parameter ->
-            { assertTrue("as `$parameter`." in message, "tells the caller to pass `$parameter`: $message") }
-        }.toTypedArray(),
-    )
-}

@@ -8,11 +8,9 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.assertRealTimeCheckNames
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -33,7 +31,7 @@ class HeddleRealTimeEntryPointTest {
     fun heddleStaticNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("heddle-static-real-time"))
-            assertNamesItsParameters("heddleStatic", "replicationClock", "HeddleConfig.random") {
+            assertRealTimeCheckNames("heddleStatic", "replicationClock", "HeddleConfig.random") {
                 backgroundScope.heddleStatic(
                     seam = seam,
                     self = ReplicaId(seam.selfId.value),
@@ -50,7 +48,7 @@ class HeddleRealTimeEntryPointTest {
     fun heddleGovernedNamesItselfAndItsParameters() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = InMemoryLoom().host(Pattern("heddle-governed-real-time"))
-            assertNamesItsParameters("heddleGoverned", "replicationClock", "HeddleConfig.random") {
+            assertRealTimeCheckNames("heddleGoverned", "replicationClock", "HeddleConfig.random") {
                 backgroundScope.heddleGoverned(
                     seam = seam,
                     self = ReplicaId(seam.selfId.value),
@@ -65,21 +63,3 @@ class HeddleRealTimeEntryPointTest {
         }
 }
 
-/**
- * Asserts [build] throws the real-time check of [entryPoint] itself: the message opens with the
- * entry point, and tells the caller to pass each of [parameters].
- */
-internal inline fun assertNamesItsParameters(entryPoint: String, vararg parameters: String, build: () -> Unit) {
-    val message = assertFailsWith<IllegalStateException> { build() }.message.orEmpty()
-    assertAll(
-        {
-            assertTrue(
-                message.startsWith("$entryPoint constructed under a TestDispatcher"),
-                "names $entryPoint, the entry point the caller called: $message",
-            )
-        },
-        *parameters.map { parameter ->
-            { assertTrue("as `$parameter`." in message, "tells the caller to pass `$parameter`: $message") }
-        }.toTypedArray(),
-    )
-}
