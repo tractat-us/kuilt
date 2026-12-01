@@ -421,6 +421,126 @@ class TimeoutShapedFailureReporter(private val resultsDir: Provider<String>) : T
     }
 }
 
+// The host-sleep note's POSITIVE CONTROL (#3901), run by `verifyTimeoutShapeHostSleep` below and so
+// by `rootGuards`. In the task rather than a test source set for the reason
+// `ConstructionLaunchControls` gives: nothing can compile against this script but the script.
+//
+// The fixture is `pmset -g log` from the run #3888 came from, 2026-11-30 13:41–14:29 -0500, copied
+// from `pmset -g log | grep -E '^2026-11-30 1[34]:'` keeping the `Sleep`, `Wake` and `DarkWake`
+// lines and two of its nine `Wake Requests` lines, the ones that land inside a sleep: misread as a
+// `Wake`, either would end that sleep early and cut the run's total. The tab after the type column
+// is shown as a space, as a terminal shows it, and trailing padding is trimmed; the `realTab` arm
+// puts the tab back.
+//
+// The expected values were computed outside this code, by a separate Python reading of the same
+// lines, not by hand and not by this parser.
+object TimeoutShapeControls {
+    private val log = """
+            2026-11-30 13:47:11 -0500 Sleep                Entering DarkWake state due to 'Clamshell Sleep':TCPKeepAlive=active Using AC (Charge:100%)
+            2026-11-30 13:47:16 -0500 Sleep                Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 383 secs
+            2026-11-30 13:47:16 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 15:47:16 info="upkeep wake"] [process=dasd request=SleepService deltaSecs=981 wakeAt=2026-11-30 14:03:38 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=316859 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=7254 wakeAt=2026-11-30 15:48:11] [*process=powerd request=UserWake deltaSecs=594 wakeAt=2026-11-30 13:57:11 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 13:53:39 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:54:24 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 167 secs
+            2026-11-30 13:57:11 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to NUB.SPMI0Sw3IRQ nub-spmi0.0x02 rtc/Maintenance Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:57:56 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 129 secs
+            2026-11-30 14:00:05 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:00:50 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 18 secs
+            2026-11-30 14:01:08 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:01:53 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 61 secs
+            2026-11-30 14:02:54 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:03:39 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 674 secs
+            2026-11-30 14:14:53 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 132 secs
+            2026-11-30 14:17:05 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 36 secs
+            2026-11-30 14:17:41 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:18:26 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 8 secs
+            2026-11-30 14:18:34 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:19:19 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 26 secs
+            2026-11-30 14:19:20 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 16:19:19 info="upkeep wake"] [*process=dasd request=SleepService deltaSecs=973 wakeAt=2026-11-30 14:35:33 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=314936 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=5331 wakeAt=2026-11-30 15:48:11] [process=powerd request=UserWake deltaSecs=1670 wakeAt=2026-11-30 14:47:10 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 14:19:45 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 10 secs
+            2026-11-30 14:19:55 -0500 Wake                 DarkWake to FullWake from Deep Idle [CDNVA] : due to HID Activity Using BATT (Charge:100%)
+    """.trimIndent()
+
+    /** The same lines as `pmset` writes them, the type column ended by a tab. */
+    private val realTab = log.lines().joinToString("\n") {
+        it.replaceFirst(Regex("""^(.{25} \S+(?: \S+)?) {2,}"""), "$1\t")
+    }
+
+    /** Epoch milliseconds for a time on 2026-11-30 at -0500, parsed as ISO rather than as pmset's. */
+    private fun at(hms: String): Long = java.time.OffsetDateTime.parse("2026-11-30T$hms-05:00").toInstant().toEpochMilli()
+
+    private fun slept(text: String, from: String, to: String) = TimeoutShape.hostSleep(text.lineSequence(), at(from), at(to))
+
+    private val identityEnd = at("14:19:47")
+    private val identityStart = identityEnd - 1_007
+
+    private val cases: List<Triple<String, Any?, Any?>> get() = listOf(
+        Triple("the #3888 run, 13:41:43–14:29:48", slept(log, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("the realTab rig put a tab on every line", realTab.count { it == '\t' }, log.lines().size),
+        Triple("the #3888 run with real tabs", slept(realTab, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("before the lid closed, 13:41:43–13:47:10", slept(log, "13:41:43", "13:47:10"), null),
+        Triple("wholly inside one sleep, 14:05:00–14:10:00", slept(log, "14:05:00", "14:10:00"), TimeoutShape.HostSleep(300_000, 1)),
+        Triple("wholly inside a dark wake, 14:15:00–14:17:00", slept(log, "14:15:00", "14:17:00"), null),
+        Triple("a Sleep line entering DarkWake is awake, 13:47:11–13:47:16", slept(log, "13:47:11", "13:47:16"), null),
+        Triple(
+            "a sleep still open at the end of the log is clipped at the window's end",
+            slept(log.lines().takeWhile { !it.startsWith("2026-11-30 14:19:45") }.joinToString("\n"), "14:19:00", "14:19:30"),
+            TimeoutShape.HostSleep(11_000, 1),
+        ),
+        Triple(
+            "a recorded 1.007 s that began after the wake, widened by its 30 s ceiling",
+            TimeoutShape.hostSleep(log.lineSequence(), TimeoutShape.budgetStart(identityStart, identityEnd, 30_000.0), identityEnd),
+            TimeoutShape.HostSleep(26_000, 1),
+        ),
+        Triple(
+            "the same recorded 1.007 s, not widened",
+            TimeoutShape.hostSleep(log.lineSequence(), identityStart, identityEnd),
+            null,
+        ),
+        Triple("budgetStart keeps a recorded start already earlier than end - ceiling", TimeoutShape.budgetStart(0, 383_100, 60_000.0), 0L),
+        Triple("budgetStart without a ceiling", TimeoutShape.budgetStart(5, 10, null), 5L),
+        Triple("text that is not a pmset log", TimeoutShape.hostSleep("BUILD FAILED in 48m 5s".lineSequence(), 0, Long.MAX_VALUE), null),
+        Triple(
+            "the note for the #3888 run",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(1_502_000, 9)),
+            "    host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here",
+        ),
+        Triple(
+            "the note for one spell over an hour",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(3_723_000, 1)),
+            "    host slept 1h 2m 3s during this test (pmset): wall-clock budgets are not meaningful here",
+        ),
+    )
+
+    fun failures(): List<String> = cases.mapNotNull { (name, actual, expected) ->
+        if (actual == expected) null else "$name — expected $expected, got $actual"
+    }
+
+    val arms: Int get() = cases.size
+}
+
+val verifyTimeoutShapeHostSleep by tasks.registering {
+    group = "verification"
+    description = "Replays the 2026-11-30 pmset log through the timeout reporter's host-sleep note (#3901)."
+    // No inputs: the fixture and the code under test are both this script, which Gradle already folds
+    // into the task's implementation hash. The stamp is what lets it be UP-TO-DATE (see "Guard plumbing").
+    val stamp = layout.buildDirectory.file("verification/verify-timeout-shape-host-sleep.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    doLast {
+        val failures = TimeoutShapeControls.failures()
+        if (failures.isNotEmpty()) {
+            error(
+                "The timeout reporter's host-sleep note does not agree with its positive control (#3901), " +
+                    "so a host that slept would read as a slow box or a wedge again:\n  " +
+                    failures.joinToString("\n  "),
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText("positive control agreed on all ${TimeoutShapeControls.arms} arms\n")
+    }
+}
+
 // ─── Guard plumbing ─────────────────────────────────────────────────────────────────────────
 //
 // Every guard below is a `check`-wired verification task, and every one of them carries a stamp
@@ -9399,6 +9519,7 @@ tasks.register("rootGuards") {
     group = "verification"
     description = "Run every root source-scan guard that `check` runs."
     dependsOn("verifyCapabilityProbeManifest")
+    dependsOn("verifyTimeoutShapeHostSleep")
     dependsOn("forbidBareSeamStateFlow")
     dependsOn("forbidBareLaunchIn")
     dependsOn("verifyTestResultParity")
