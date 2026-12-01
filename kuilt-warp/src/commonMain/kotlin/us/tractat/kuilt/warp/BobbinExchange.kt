@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.warp
 
@@ -27,6 +27,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.BobbinExchange")
 
@@ -104,6 +105,15 @@ public class BobbinExchange(
     private val quilterConfig: QuilterConfig = QuilterConfig(),
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ) {
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = scope,
+            entryPoint = "BobbinExchange",
+            clockParameter = "replicationClock",
+            clock = replicationClock,
+        )
+    }
+
     private val replica = ReplicaId(seam.selfId.value)
 
     // MuxSeam takes sole ownership of seam.incoming (ADR-034 single-collection).

@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.heddle
 
@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.crdt.piece
 import kotlin.time.Instant
 
@@ -74,16 +75,28 @@ public fun CoroutineScope.heddleStatic(
     config: HeddleConfig,
     epoch: Long,
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
-): HeddleNode = HeddleNode(
-    scope = this,
-    seam = seam,
-    self = self,
-    initialLedger = buildInitialLedger(root, mint, topology),
-    clock = clock,
-    replicationClock = replicationClock,
-    config = config,
-    epoch = epoch,
-)
+): HeddleNode {
+    // The topology is checked first, so a bad tree is an IllegalArgumentException whatever the clock.
+    val initialLedger = buildInitialLedger(root, mint, topology)
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "heddleStatic",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "HeddleConfig.random",
+        random = config.random,
+    )
+    return HeddleNode(
+        scope = this,
+        seam = seam,
+        self = self,
+        initialLedger = initialLedger,
+        clock = clock,
+        replicationClock = replicationClock,
+        config = config,
+        epoch = epoch,
+    )
+}
 
 /**
  * Deterministically assemble the bootstrap ledger: seed the root supply, then prepare and

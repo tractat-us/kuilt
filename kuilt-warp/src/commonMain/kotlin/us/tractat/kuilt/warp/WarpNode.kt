@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.warp
 
@@ -50,6 +50,7 @@ import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
@@ -266,6 +267,15 @@ public class WarpNode(
     epoch: Long,
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ) {
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = scope,
+            entryPoint = "WarpNode",
+            clockParameter = "replicationClock",
+            clock = replicationClock,
+        )
+    }
+
     private val replica = ReplicaId(selfId.value)
 
     /**

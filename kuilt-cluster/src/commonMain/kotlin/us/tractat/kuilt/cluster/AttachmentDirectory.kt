@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -12,6 +12,7 @@ import us.tractat.kuilt.gossip.TwoTier
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -180,6 +181,14 @@ public fun attachmentDirectory(
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
 ): AttachmentDirectory {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "attachmentDirectory",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val quilter = Quilter(
         seam = interServerSeam,
         initial = LWWMap.empty<PeerId, PeerId>(),

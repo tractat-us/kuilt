@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.game
 
@@ -10,6 +10,7 @@ import us.tractat.kuilt.gossip.hostedMesh
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.RaftConfig
@@ -95,6 +96,14 @@ public suspend fun CoroutineScope.gameHosted(
     val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) {
         "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
     }
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHosted",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     return gameHost(
         seam = hostedMesh(selfId, source, dispatcher, admission),
         peerCount = peerCount,

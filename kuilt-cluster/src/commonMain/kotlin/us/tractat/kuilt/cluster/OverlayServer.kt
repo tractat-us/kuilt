@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -259,6 +260,14 @@ public fun overlayServer(
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
 ): OverlayServer {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "overlayServer",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val directory = attachmentDirectory(
         self = self,
         interServerSeam = directorySeam,

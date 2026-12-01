@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -7,6 +7,7 @@ import us.tractat.kuilt.multipeer.MultipeerPeerLinkFactory
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.WarpMetricExporter
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -59,7 +60,17 @@ public suspend fun installMultipeerLogTap(
     admission: LogTapAdmission = LogTapAdmission.Open,
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
-): LogTapHost = installLogTap(factory, exporter, scope, config, admission, clock, random)
+): LogTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMultipeerLogTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
+    return installLogTap(factory, exporter, scope, config, admission, clock, random)
+}
 
 /**
  * Reach a real iPhone's converged metric buffer from a nearby Mac over the same DTLS-encrypted
@@ -102,4 +113,14 @@ public suspend fun installMultipeerMetricTap(
     admission: LogTapAdmission = LogTapAdmission.Open,
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
-): MetricTapHost = installMetricTap(factory, exporter, scope, config, admission, clock, random)
+): MetricTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMultipeerMetricTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
+    return installMetricTap(factory, exporter, scope, config, admission, clock, random)
+}

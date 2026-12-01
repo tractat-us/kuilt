@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.game
 
@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -104,6 +105,14 @@ public suspend fun CoroutineScope.gameHostedRoom(
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHostedRoom",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     return gameHost(
         seam = rooms.host(Pattern(gameId)),
         peerCount = peerCount,
@@ -159,6 +168,14 @@ public suspend fun CoroutineScope.gameJoinRoom(
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameJoinRoom",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     return gameJoin(
         seam = rooms.join(RoomChannelTag(gameId)),
         storage = storage,

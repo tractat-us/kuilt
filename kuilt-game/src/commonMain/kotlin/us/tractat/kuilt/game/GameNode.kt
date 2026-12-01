@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.game
 
@@ -28,6 +28,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -496,6 +497,14 @@ public suspend fun CoroutineScope.gameHost(
     require(peerCount >= 1) { "peerCount must be >= 1" }
     require(maxSpectators >= 0) { "maxSpectators must be >= 0" }
     requireSessionPeerSeating(placement, entryPoint = "gameHost")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHost",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
 
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
@@ -616,6 +625,14 @@ public suspend fun CoroutineScope.gameJoin(
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameJoin",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -712,6 +729,14 @@ public suspend fun CoroutineScope.gameSpectate(
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameSpectate",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)

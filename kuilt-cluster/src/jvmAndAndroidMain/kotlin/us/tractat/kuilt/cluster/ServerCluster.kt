@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -326,6 +327,14 @@ private fun CoroutineScope.localServerCluster(
     replicationRandom: Random,
 ): ServerCluster {
     require(voterIds.isNotEmpty()) { "voterIds must be non-empty" }
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "serverCluster",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val serverScope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
     val serverPeerId = PeerId(voterIds.first().value)
     // A single-server deployment replicates nothing, so the overlay rides two peerless

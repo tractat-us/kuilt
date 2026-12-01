@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -15,6 +15,7 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -45,6 +46,17 @@ public class LogTapClient(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) : ScopedCloseable(parentScope) {
+
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = parentScope,
+            entryPoint = "LogTapClient",
+            clockParameter = "clock",
+            clock = clock,
+            randomParameter = "random",
+            random = random,
+        )
+    }
 
     // When admission is not Open, wrap the joined seam in the pulling-side token gate,
     // running in this client's own [scope], so it answers the host's challenge with the

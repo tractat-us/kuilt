@@ -1,4 +1,5 @@
 @file:OptIn(
+    us.tractat.kuilt.quilter.QuilterInternalApi::class,
     kotlinx.serialization.ExperimentalSerializationApi::class,
     kotlin.ExperimentalStdlibApi::class,
     ExperimentalVersionOverloading::class,
@@ -25,6 +26,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.NodeId
 import kotlin.random.Random
 
@@ -103,6 +105,17 @@ public class GamePresence(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) {
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = presenceScope,
+            entryPoint = "GamePresence",
+            clockParameter = "clock",
+            clock = clock,
+            randomParameter = "random",
+            random = random,
+        )
+    }
+
     private val quilter: Quilter<EphemeralMap<String>> = Quilter(
         seam = seam,
         initial = EphemeralMap.empty(),

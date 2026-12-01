@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.demo
 
 import kotlinx.atomicfu.locks.reentrantLock
@@ -23,6 +25,7 @@ import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -120,6 +123,14 @@ class PatchworkSession(
      * @throws IllegalStateException if already connected (or connecting).
      */
     suspend fun connect(rendezvous: Rendezvous) {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = scope,
+            entryPoint = "PatchworkSession",
+            clockParameter = "replicationClock",
+            clock = replicationClock,
+            randomParameter = "replicationRandom",
+            random = replicationRandom,
+        )
         lock.withLock {
             check(!connecting && seam == null) { "already connected — disconnect() first" }
             connecting = true

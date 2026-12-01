@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -15,6 +15,7 @@ import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.tap.LogTapHost")
@@ -140,6 +141,14 @@ public suspend fun installLogTap(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): LogTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installLogTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
     admission.announceGatedTap()
     val seam = loom.host(config.pattern)
     return LogTapHost(seam, exporter, scope, config, admission, clock, random)
@@ -181,6 +190,14 @@ public suspend fun installLogTapJoining(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): LogTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installLogTapJoining",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
     admission.announceGatedTap()
     val seam = loom.join(tag)
     return LogTapHost(seam, exporter, scope, config, admission, clock, random)
