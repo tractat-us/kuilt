@@ -2217,9 +2217,15 @@ the pick all read.
 **What is built, and what is not yet.** The tree, `CandidateTree`, landed
 in #3824. The per-parent index over it, `ParentIndex`, and the carrier that keeps
 it in step with a ledger, `IndexedLedger`, landed in #3199's second slice, each
-checked against the scan it replaces. Nothing reads them yet: the allocator still
-scans. The wake offsets and the observed demand updating the index, and
-`LocalHeddle` reading it, are the third slice.
+checked against the scan it replaces.
+
+The third slice's first part wires the pick to the index. The allocator holds a
+carrier. `LocalHeddle` moves its ledger on through the allocator's `piece`, and
+`writeWakeOffset` and the step's observations re-place the child they wrote. A
+pick whose eligible set lifts to the waiting set reads the parent's index. The
+step before the pick still scans: it builds every child's `PolicyEdge` and
+observes each. Making the step read the index is the third slice's second part.
+The measured rows are under *What the indexed pick costs*.
 
 **In plain terms.** Each time a slot frees, the scheduler looks at every child
 of a busy group to choose who goes next. It adds up where they all stand, takes
@@ -2382,6 +2388,21 @@ is a stale one. Two rules turn a stale index into a slow pick, never a wrong one
 - The wake offsets and the observed demand already change through one writer
   each, `writeWakeOffset` and the step's observation loop, and those writers
   update the index too.
+
+**What the index counts as a candidate.** A child the allocator last saw asking,
+if it is seated. The step observes every child under the call's waiting demand,
+so after the step these are exactly the step's demanding children. The scan's
+pick counts a child whose trimmed quantum is positive. The two sets match only
+when the pick reads the waiting view itself. So the index answers only when the
+eligible set lifts to the waiting set, and the quantum, the grant and the
+holdings are positive. Two cases go to the scan instead, counted:
+
+- A per-child outstanding cap trims each child by its own outstanding.
+- A child within a grant of `Long.MAX_VALUE` outstanding is trimmed by its own
+  need. A single writer's ledger cannot reach this: the child's outstanding and
+  its parent's holdings come from one inflow, so the need is never below the
+  holdings. A ledger merged from several writers can reach it, and a fixed case
+  builds one.
 
 The type that carries a ledger with its index has a private constructor and that
 one advancing function, so no call site can pair the two by hand. On the twin
