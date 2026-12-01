@@ -246,7 +246,7 @@ public class OverlayServer internal constructor(
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the RNG the directory's replicator draws its anti-entropy peer from —
  *   forwarded to [attachmentDirectory]. Production leaves the default, [Random.Default]. Under a
- *   `TestDispatcher` that replicator throws at construction while this is still the default, so a
+ *   `TestDispatcher` this call throws while this is still the default, so a
  *   test must pass a seeded `Random(seed)`.
  */
 public fun overlayServer(

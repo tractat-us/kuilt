@@ -66,10 +66,10 @@ import kotlin.random.Random
  * @param replicationClock the monotonic clock each [Quilter] times eviction and
  *   its stale-digest skip on. Never [clock]: that one is a wall clock for stitch
  *   timestamps, and a wall-clock step would move the replicator's timing. Under a
- *   `TestDispatcher` each [Quilter] throws at construction while this is still the
+ *   `TestDispatcher` going online throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the source each [Quilter] draws its anti-entropy peer
- *   from. Under a `TestDispatcher` each [Quilter] throws at construction while this
+ *   from. Under a `TestDispatcher` going online throws while this
  *   is still the default, so a test must pass a seeded [Random].
  */
 class PatchworkSession(

@@ -90,8 +90,8 @@ internal sealed class FetchMessage {
  *   short-cadence config with [QuilterConfig.expectVirtualTime] `= true`.
  * @param replicationClock The monotonic time the manifest [Quilter] times peer eviction, the dominated-digest
  *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the manifest [Quilter] throws at
- *   construction while this is still the default, so a test must pass
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`. The manifest's peer-selection `Random` is
  *   seeded from this peer's id, so it needs no injection.
  *

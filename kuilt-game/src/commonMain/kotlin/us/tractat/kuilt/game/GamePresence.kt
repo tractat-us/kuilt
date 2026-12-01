@@ -92,11 +92,11 @@ private val VOTER_LIST_SERIALIZER = ListSerializer(String.serializer())
  *   excuse [clock] or [random]: see [random].
  * @param clock the monotonic time the presence [Quilter] times peer eviction and its
  *   stale-digest skip on. Production leaves the default, [MonotonicMillis.System]. Under a
- *   `TestDispatcher` the presence [Quilter] throws at construction while this is still the
+ *   `TestDispatcher` construction throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the presence [Quilter] draws its anti-entropy peer from. Production
- *   leaves the default, [Random.Default]. Under a `TestDispatcher` the presence [Quilter] throws
- *   at construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public class GamePresence(
     seam: Seam,

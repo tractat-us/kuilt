@@ -57,7 +57,7 @@ import kotlin.time.Instant
  *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
  *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
  *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
- *   `TestDispatcher` the ledger's Quilter throws at construction while this is still the default,
+ *   `TestDispatcher` this call throws while this is still the default,
  *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @throws IllegalArgumentException if [topology] is not a tree — two records share an
  *   [AttachmentId], a group has two parents ([LedgerConflict.DualActiveInbound]), or the records

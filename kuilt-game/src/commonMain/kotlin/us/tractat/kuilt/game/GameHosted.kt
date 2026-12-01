@@ -69,12 +69,12 @@ import kotlin.time.Instant
  * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
  *   its stale-digest skip on — forwarded to [gameHost]. Separate from [clock], which is wall time:
  *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]. Under
- *   a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
  *   forwarded to [gameHost]. Separate from [random], which drives the relay overlay, so the two
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   Under a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass a seeded `Random(seed)`.
  */
 public suspend fun CoroutineScope.gameHosted(

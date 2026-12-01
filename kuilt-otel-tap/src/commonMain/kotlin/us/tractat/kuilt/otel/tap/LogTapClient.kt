@@ -31,12 +31,12 @@ import kotlin.random.Random
  *
  * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
  *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
- *   default, [MonotonicMillis.System]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
- *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public class LogTapClient(
     seam: Seam,

@@ -49,10 +49,10 @@ import kotlin.random.Random
  * @param config optional tuning; defaults to [QuilterConfig] production defaults.
  * @param clock the monotonic time the [Quilter] times peer eviction, the dominated-digest
  *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the [Quilter] throws at construction while
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws while
  *   this is still the default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the [Quilter] draws its anti-entropy peer from. Production leaves the
- *   default, [Random.Default]. Under a `TestDispatcher` the [Quilter] throws at construction while
+ *   default, [Random.Default]. Under a `TestDispatcher` this call throws while
  *   this is still the default, so a test must pass a seeded `Random(seed)`.
  *
  * @return a fully wired [Quilter]`<S>` whose [Quilter.replica] is derived
