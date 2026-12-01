@@ -13,8 +13,12 @@ import kotlin.coroutines.ContinuationInterceptor
  * clear message. Calling this guard surfaces the misuse immediately, at the moment the
  * type is constructed.
  *
- * `TestDispatcher` is `internal` in the coroutines library, so detection is class-name-based:
- * "TestDispatcher" in the qualified name, or the package prefix `kotlinx.coroutines.test.`.
+ * This module's main source set does not depend on `kotlinx-coroutines-test`, so it cannot name
+ * `TestDispatcher` as a type, and detection is class-name-based: "TestDispatcher" in the
+ * qualified name, or the package prefix `kotlinx.coroutines.test.`. A test dispatcher wrapped by
+ * `limitedParallelism(n)` is not seen, since the wrapper's class is the coroutines library's own
+ * limited dispatcher, and a production dispatcher whose class name contains "TestDispatcher"
+ * would be taken for one.
  *
  * @param scope The scope to inspect.
  * @param typeName Short name of the calling type, used in the diagnostic message.
