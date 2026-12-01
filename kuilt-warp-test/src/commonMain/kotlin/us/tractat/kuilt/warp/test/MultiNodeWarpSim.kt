@@ -174,7 +174,7 @@ public class MultiNodeWarpSim internal constructor(
      * eviction and stale-digest timing run on the test's virtual timeline rather than wall time.
      * Pass it to any extra [WarpNode] a custom [nodeFactory] builds.
      */
-    public val virtualQuilterClock: MonotonicMillis = MonotonicMillis { scheduler.currentTime }
+    public val virtualReplicationClock: MonotonicMillis = MonotonicMillis { scheduler.currentTime }
 
     init {
         peerIds.forEach { id ->
@@ -192,7 +192,7 @@ public class MultiNodeWarpSim internal constructor(
                 strategy = strategy,
                 registry = registryFactory(this, id),
                 epoch = 0L,
-                replicationClock = virtualQuilterClock,
+                replicationClock = virtualReplicationClock,
             )
         }
     }
@@ -412,7 +412,7 @@ public class MultiNodeWarpSim internal constructor(
  *   sim's execution log. Ignored for nodes built by a custom [nodeFactory].
  * @param nodeFactory Override to wire a custom [WarpNode] (e.g. a `lazyFetch`-capable node).
  *   Parameters: `(sim, id, seam, childScope)`. Use `sim.virtualClock`,
- *   `sim.virtualQuilterClock`, `sim.quilterConfig`, and `seam.rosterSnapshot()` to stay on the
+ *   `sim.virtualReplicationClock`, `sim.quilterConfig`, and `seam.rosterSnapshot()` to stay on the
  *   harness's virtual timeline.
  */
 public suspend fun multiNodeWarpSim(

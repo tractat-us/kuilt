@@ -156,8 +156,8 @@ final class us.tractat.kuilt.warp.test/MultiNodeWarpSim { // us.tractat.kuilt.wa
         final fun <get-seams>(): kotlin.collections/Map<us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/Seam> // us.tractat.kuilt.warp.test/MultiNodeWarpSim.seams.<get-seams>|<get-seams>(){}[0]
     final val virtualClock // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualClock|{}virtualClock[0]
         final fun <get-virtualClock>(): kotlin/Function0<kotlin.time/Instant> // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualClock.<get-virtualClock>|<get-virtualClock>(){}[0]
-    final val virtualQuilterClock // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualQuilterClock|{}virtualQuilterClock[0]
-        final fun <get-virtualQuilterClock>(): us.tractat.kuilt.quilter/MonotonicMillis // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualQuilterClock.<get-virtualQuilterClock>|<get-virtualQuilterClock>(){}[0]
+    final val virtualReplicationClock // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualReplicationClock|{}virtualReplicationClock[0]
+        final fun <get-virtualReplicationClock>(): us.tractat.kuilt.quilter/MonotonicMillis // us.tractat.kuilt.warp.test/MultiNodeWarpSim.virtualReplicationClock.<get-virtualReplicationClock>|<get-virtualReplicationClock>(){}[0]
 
     final fun closeAll() // us.tractat.kuilt.warp.test/MultiNodeWarpSim.closeAll|closeAll(){}[0]
     final fun dumpState(kotlin/String): kotlin/String // us.tractat.kuilt.warp.test/MultiNodeWarpSim.dumpState|dumpState(kotlin.String){}[0]
