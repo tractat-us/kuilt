@@ -184,11 +184,9 @@ class IndexedLedgerPropertyTest {
     }
 
     private object View : ChildView {
-        override fun demand(id: AttachmentId): Demand = if (id.value.last().digitToInt() % 2 == 0) Demand(7L, 7L) else Demand.NONE
-
         override fun offsetTicks(id: AttachmentId): Int128 = Int128.of(id.value.last().digitToInt().toLong())
 
-        override fun clocked(id: AttachmentId): Boolean = id.value.endsWith("1")
+        override fun asking(id: AttachmentId): Boolean = id.value.last().digitToInt() % 2 == 0
     }
 
     private companion object {
