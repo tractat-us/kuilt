@@ -1575,22 +1575,56 @@ val verifyDocCitations by tasks.registering {
             return codeLines.indexOfFirst { pat.containsMatchIn(it) }
         }
 
-        // Last line of the declaration; -1 if a brace opened and never closed.
+        // Last line of the declaration; -1 if a bracket opened and never closed (#3891).
+        //
+        // A declaration ends at the first line where every `{`, `(` and `[` it opened is closed AND
+        // nothing says the expression goes on: the line does not end in `=` or a binary operator,
+        // and the next code line does not start with a token Kotlin lets lead a continuation line
+        // (`.`, `?.`, `?:`, `&&`, `||`, `as`, `else`, `catch`, `finally`, or the `{` of a body
+        // put on its own line). Counting only braces, as this did until #3891, ended
+        // `fun f() = g(\n  x = h { 1 },\n)` at the lambda's `}`, ended a brace-free expression
+        // body at its first line, and — the silent half — when such a body had no brace of its
+        // own, ran on to the first brace AFTER it, so a block spanning two declarations passed.
+        //
+        // Why this is safe as a lexical count: it runs over `codeOnly`'s projection, which has
+        // already blanked comments, string and char literals (so `'{'` and `"("` are gone), and
+        // brackets inside a quoted name are skipped below, since codeOnly keeps that text for
+        // `declStart`. What it does NOT parse, and which therefore ends a declaration early:
+        // a braceless `if`/`when` condition whose branch starts on the next line, a line ending
+        // in `,` or `:` at depth zero (a supertype list split across lines — refused because the
+        // same shape is a constructor property, `val a: Int,`, which must end there), and a
+        // property's `get()`/`set` on the line after it. Ending early is the deliberate bias:
+        // a region cut SHORT reds loudly at the citation, with relabelling as the way out, while
+        // a region run LONG passes silently and lets a block splice two declarations. `<` and
+        // `>` are not operators here, because a line can legitimately end on a generic's `>`.
         fun declEnd(codeLines: List<String>, start: Int): Int {
+            // `x++`/`x--` end a line without continuing it; every other operator here is binary.
+            val trailingOps = Regex("""(?:=|(?<!\+)\+|(?<!-)-|\*|/|%|&&|\|\||\?:|\.)$""")
+            val leadingOps = Regex("""^(?:\?\.|\?:|\.|&&|\|\||as\b|else\b|catch\b|finally\b|\{)""")
             var depth = 0
-            var opened = false
-            for (i in start until codeLines.size) {
+            var i = start
+            while (i < codeLines.size) {
+                var inTick = false
                 for (c in codeLines[i]) {
-                    if (c == '{') {
-                        depth++
-                        opened = true
-                    } else if (c == '}') {
-                        depth--
+                    when {
+                        c == '`' -> inTick = !inTick
+                        inTick -> {}
+                        c == '{' || c == '(' || c == '[' -> depth++
+                        c == '}' || c == ')' || c == ']' -> depth--
                     }
                 }
-                if (opened && depth <= 0) return i
+                // Below zero, this line closed a bracket the declaration did not open: it was the
+                // last thing in an enclosing scope (`val b: Int)` in a constructor), so it ends here.
+                if (depth < 0) return i
+                if (depth == 0) {
+                    val next = (i + 1 until codeLines.size).firstOrNull { codeLines[it].isNotBlank() }
+                    val continues = trailingOps.containsMatchIn(codeLines[i].trimEnd()) ||
+                        (next != null && leadingOps.containsMatchIn(codeLines[next].trimStart()))
+                    if (!continues) return i
+                }
+                i++
             }
-            return if (opened) -1 else start
+            return if (depth > 0) -1 else codeLines.lastIndex
         }
 
         fun annotationStart(codeLines: List<String>, start: Int): Int {
