@@ -1697,8 +1697,9 @@ val forbidSourcelessKmpTarget by tasks.registering {
 //   * External libraries (coroutines, serialization, Ktor). Out of scope per #3895: they reach
 //     consumers through `:kuilt-core`'s `api` today, and checking them needs a class index of the
 //     external jars rather than of sibling dumps.
-//   * A sibling type used only as a generic argument in a JVM- and Android-only module: those dumps
-//     erase generics and the module has no klib dump to fall back on.
+//   * A sibling type used only as a generic argument, or a sibling value class, in a JVM- and
+//     Android-only module: those dumps erase generics and `@JvmInline` value classes (a `ReplicaId`
+//     parameter is written as its underlying `String`), and the module has no klib dump to fall back on.
 //   * Anything a dump does not render, such as most annotations.
 //   * Modules with no committed dumps (`:kuilt-scale`, `:kuilt-otel-bench`, the demos): they publish
 //     no API to break.
@@ -1708,7 +1709,11 @@ val forbidSourcelessKmpTarget by tasks.registering {
 object ApiLeakScanner {
     private val jvmDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface) """)
     private val jvmDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface) ([\w/$]+/[\w$]+)(?: |$)""")
-    private val jvmReference = Regex("""[\w$]+(?:/[\w$]+)+""")
+    // A descriptor packs primitive codes and array brackets straight onto the next class reference
+    // (`(ILus/x/Seam;)V`, `([BLus/x/Seam;)`, `;JJJLus/…`), so the whole `[ZBCSIJFD]*L` prefix is
+    // skipped, not just an `L`. Packages are lower case, which is what keeps a primitive code and the
+    // first letter of a package apart.
+    private val jvmReference = Regex("""(?<![\w$/])[\[ZBCSIJFD]*L?([a-z][\w$]*(?:/[\w$]+)+)""")
     private val klibDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface|object) """)
     private val klibName = Regex("""^[\w.]+/\w+""")
     private val klibReference = Regex("""[\w.]+/\w+""")
@@ -1759,15 +1764,12 @@ object ApiLeakScanner {
             dump.lines().filter { jvmDeclarationKeyword.containsMatchIn(it) && jvmDeclaration.find(it) == null }
         }
 
-    /** Every class name [dump] mentions. A JVM descriptor's leading `L` is also stripped. */
+    /** Every class name [dump] mentions, with a JVM descriptor's primitive, array and `L` prefix removed. */
     fun referenced(dump: String, klib: Boolean): Set<String> =
         if (klib) {
             klibCode(dump).flatMap { line -> klibReference.findAll(line).map { it.value }.toList() }.toSet()
         } else {
-            jvmReference.findAll(dump).flatMap { m ->
-                val t = m.value
-                if (t.startsWith("L")) sequenceOf(t, t.drop(1)) else sequenceOf(t)
-            }.toSet()
+            jvmReference.findAll(dump).map { it.groupValues[1] }.toSet()
         }
 
     /** One row of `apiLeakEdges`: [module]'s [target] has [dependency] on its main compile classpath. */
@@ -1795,6 +1797,21 @@ object ApiLeakScanner {
         listOf(
             "jvm: an array return type",
             "public final class us/a/Host {\n\tpublic final fun f ()[Lus/x/Seam;\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive one",
+            "public final class us/a/Host {\n\tpublic final fun f (ILus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive array",
+            "public final class us/a/Host {\n\tpublic final fun f ([BLus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after several primitives",
+            "public final class us/a/Host {\n\tpublic final fun f (JJJLus/x/Seam;)V\n}\n",
             "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
         ),
         listOf(
@@ -1967,6 +1984,16 @@ val forbidImplementationTypeInPublicApi by tasks.registering {
             )
         }
         val all = edges.map(ApiLeakScanner::edge)
+        // The mirror below proves the matcher on EXPORTED edges, so it stays green if the split itself
+        // breaks and marks every edge exported, which would silence every leak. The tree has always
+        // had `implementation` siblings (48 target rows when this guard landed), so none is a broken read.
+        if (all.none { !it.exported }) {
+            error(
+                "forbidImplementationTypeInPublicApi read ${all.size} sibling edge(s) and every one as exported. " +
+                    "The tree has `implementation` siblings (`:kuilt-otel` → `:kuilt-core`, for one), so the " +
+                    "`*ApiElements` read is broken, and a guard that sees no unexported edge can see no leak (#3895).",
+            )
+        }
         fun dumpFile(path: String, kind: String): File {
             val name = path.removePrefix(":")
             val dir = rootPath.resolve(name.replace(':', '/')).resolve("api")
