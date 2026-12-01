@@ -87,7 +87,7 @@ internal sealed class FetchMessage {
  * @param scope Coroutine scope for all background jobs. Required — no default.
  * @param quilterConfig Tuning for the internal manifest [Quilter]. In tests pass a
  *   short-cadence config with [QuilterConfig.expectVirtualTime] `= true`.
- * @param clock The monotonic time the manifest [Quilter] times peer eviction, the dominated-digest
+ * @param replicationClock The monotonic time the manifest [Quilter] times peer eviction, the dominated-digest
  *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
  *   [MonotonicMillis.System]. Under a `TestDispatcher` the manifest [Quilter] throws at
  *   construction while this is still the default, so a test must pass
@@ -102,7 +102,7 @@ public class BobbinExchange(
     public val creel: Creel,
     private val scope: CoroutineScope,
     private val quilterConfig: QuilterConfig = QuilterConfig(),
-    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ) {
     private val replica = ReplicaId(seam.selfId.value)
 
@@ -125,7 +125,7 @@ public class BobbinExchange(
         scope = scope,
         replica = replica,
         config = quilterConfig,
-        clock = clock,
+        clock = replicationClock,
         random = kotlin.random.Random(seam.selfId.value.hashCode().toLong()),
     )
 
