@@ -6,14 +6,14 @@ import us.tractat.kuilt.math.Int128
  * One active child of a parent as its [ParentIndex] holds it: its weight, which names its class,
  * and its entry in that class's [CandidateTree].
  */
-internal class IndexedChild(val weight: Weight, val entry: CandidateEntry) {
+internal class IndexedChild(val weight: Weight, val entry: CandidateEntry, val nearTop: Boolean = false) {
     val id: AttachmentId get() = entry.key.id
 
-    override fun equals(other: Any?): Boolean = other is IndexedChild && weight == other.weight && entry == other.entry
+    override fun equals(other: Any?): Boolean = other is IndexedChild && weight == other.weight && entry == other.entry && nearTop == other.nearTop
 
-    override fun hashCode(): Int = 31 * weight.hashCode() + entry.hashCode()
+    override fun hashCode(): Int = 31 * (31 * weight.hashCode() + entry.hashCode()) + nearTop.hashCode()
 
-    override fun toString(): String = "IndexedChild($weight, $entry)"
+    override fun toString(): String = "IndexedChild($weight, $entry${if (nearTop) ", near the top" else ""})"
 
     companion object {
         /**
@@ -28,6 +28,22 @@ internal class IndexedChild(val weight: Weight, val entry: CandidateEntry) {
                 clocked = edge.gauge != null && clocked,
             ),
         )
+
+        /**
+         * [edge] as an allocator's carrier holds it: at its effective position, and a candidate and
+         * clocked both when it is seated and the allocator last observed it [asking] ([ChildView]).
+         * [nearTop] when its outstanding is within [LocalHeddle.MAX_RESERVATION] of `Long.MAX_VALUE`,
+         * where its own need can trim a grant below every sibling's (#3707), so a pick that assumes
+         * one grant for every candidate does not hold.
+         */
+        fun observed(edge: PolicyEdge, asking: Boolean): IndexedChild {
+            val counted = edge.gauge != null && asking
+            return IndexedChild(
+                edge.record.weight,
+                CandidateEntry(CandidateKey(HeddlePolicy.effectiveTicksWide(edge), edge.record.id), candidate = counted, clocked = counted),
+                nearTop = edge.summary.outstanding > Long.MAX_VALUE - LocalHeddle.MAX_RESERVATION,
+            )
+        }
     }
 }
 
@@ -55,13 +71,15 @@ internal sealed interface IndexRead<out T> {
  * an older index is never changed. Exact: no read here rounds, and each forms the value the scan
  * forms, on the same numbers.
  *
- * Kept in step with a ledger by [IndexedLedger]. The allocator does not read it yet: the step still
- * scans.
+ * Kept in step with a ledger by [IndexedLedger]. The allocator's pick reads it
+ * ([FairShareAllocator.pickChildStep]); the step before the pick still scans.
  */
 internal class ParentIndex private constructor(
     /** The classes, by weight, ascending; no class is empty. */
     val classes: List<WeightClass>,
     private val byId: IdMap<IndexedChild>,
+    /** How many children are [IndexedChild.nearTop]: while any is, [pick]'s one grant may not hold for all. */
+    val nearTop: Int,
 ) {
     /** The number of children. */
     val size: Int get() = byId.size
@@ -76,7 +94,7 @@ internal class ParentIndex private constructor(
     fun put(child: IndexedChild): ParentIndex {
         val old = byId[child.id]
         val without = if (old == null) classes else classes.without(old)
-        return ParentIndex(without.with(child), byId.put(child.id, child))
+        return ParentIndex(without.with(child), byId.put(child.id, child), nearTop - old.nearCount() + child.nearCount())
     }
 
     /**
@@ -94,6 +112,8 @@ internal class ParentIndex private constructor(
         addAll(byId.checkInvariants())
         val held = classes.sumOf { it.tree.size }
         if (held != byId.size) add("the classes hold $held children and the id map ${byId.size}")
+        val near = byId.values().count { it.nearTop }
+        if (near != nearTop) add("$near children are near the top and the count says $nearTop")
         for (child in byId.values()) {
             val tree = classes.firstOrNull { it.weight == child.weight }?.tree
             if (tree?.get(child.entry.key) != child.entry) add("${child.id.value} is in the id map and not in class ${child.weight}")
@@ -103,7 +123,7 @@ internal class ParentIndex private constructor(
     /** This index without the child [id]. Throws when it is not there. */
     fun remove(id: AttachmentId): ParentIndex {
         val old = requireNotNull(byId[id]) { "no child ${id.value} in the index" }
-        return ParentIndex(classes.without(old), byId.remove(id))
+        return ParentIndex(classes.without(old), byId.remove(id), nearTop - old.nearCount())
     }
 
     /**
@@ -199,7 +219,9 @@ internal class ParentIndex private constructor(
     }
 
     companion object {
-        val EMPTY: ParentIndex = ParentIndex(emptyList(), IdMap.empty())
+        val EMPTY: ParentIndex = ParentIndex(emptyList(), IdMap.empty(), nearTop = 0)
+
+        private fun IndexedChild?.nearCount(): Int = if (this?.nearTop == true) 1 else 0
 
         /** An index of [children], built in one sort per class. Throws when two share an id. */
         fun of(children: Collection<IndexedChild>): ParentIndex {
@@ -211,7 +233,7 @@ internal class ParentIndex private constructor(
             val classes = children.groupBy { it.weight }
                 .map { (w, members) -> WeightClass(w, CandidateTree.of(members.map { it.entry })) }
                 .sortedBy { it.weight }
-            return ParentIndex(classes, byId)
+            return ParentIndex(classes, byId, children.count { it.nearTop })
         }
 
         /**
