@@ -295,6 +295,12 @@ public final class us/tractat/kuilt/test/FlapSchedule {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/test/RealTimeCheckAssertionsKt {
+	public static final fun assertRealTimeCheckMessage (Ljava/lang/IllegalStateException;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public static final fun assertRealTimeCheckNames (Ljava/lang/String;[Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V
+	public static synthetic fun assertRealTimeCheckNames$default (Ljava/lang/String;[Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+}
+
 public abstract interface class us/tractat/kuilt/test/TeardownFault {
 }
 
