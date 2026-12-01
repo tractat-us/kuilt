@@ -238,11 +238,17 @@ class IndexedPickTwinTest {
 
     // ── generators ──────────────────────────────────────────────────────────────────────────────
 
-    /** A wide group of 6 to 24 lanes, in one weight class or several; a narrow group, two deep; and a lone lane. */
+    /**
+     * A wide group of 6 to 24 lanes, in one weight class or several; a narrow group, two deep; and a
+     * lone lane. Half the trees cap the narrow group at one lease, so a group held at its ceiling has
+     * its offset moved by the bound alone, with no observation to move it too (#3835): the one write
+     * of an offset nothing else re-places.
+     */
     private fun randomTree(r: Random): Topology {
         val weights = if (r.nextBoolean()) listOf(Weight.ONE) else WEIGHTS
         val wide = (0 until 6 + r.nextInt(19)).map { k -> Lane("l${k.toString().padStart(2, '0')}", weights[r.nextInt(weights.size)]) }
-        val deep = Group("d", Weight.of(1L + r.nextInt(3)), listOf(Lane("x", Weight.ONE), Group("y", Weight.of(2L), listOf(Lane("p", Weight.ONE), Lane("q", Weight.of(3L))))))
+        val inner = Group("y", Weight.of(2L), listOf(Lane("p", Weight.ONE), Lane("q", Weight.of(3L))))
+        val deep = Group("d", Weight.of(1L + r.nextInt(3)), listOf(Lane("x", Weight.ONE), inner), maxConcurrent = if (r.nextBoolean()) 1L else null)
         return Topology("root", listOf(Group("w", Weight.of(1L + r.nextInt(3)), wide), deep, Lane("solo", Weight.ONE)))
     }
 
