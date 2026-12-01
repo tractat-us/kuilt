@@ -132,6 +132,37 @@ subprojects {
 // gap: the task-level `timeout` above kills the whole task and produces no per-test result, so a
 // task timeout is out of a test listener's reach by construction.
 //
+// THE HOST SLEPT (#3901). When a Mac sleeps mid-run, every wall-clock budget that spans the sleep
+// trips, and `← slow box or wedge?` sends the reader after a defect that is not there: #3888 was an
+// open bug for a day before `pmset -g log` showed the host asleep for most of the run. So on macOS,
+// for a wall-clock budget, the block gains one line saying how long the host slept inside it:
+//
+//     host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here
+//
+// Why `pmset` and not two JVM clocks. On JDK 25 macOS, `System.nanoTime()` is `mach_absolute_time()`
+// (HotSpot `os_bsd.cpp`, `os::javaTimeNanos`), which Apple documents as not advancing during sleep,
+// while `currentTimeMillis()` is the wall clock. Measured without sleeping anything: a JDK 25.0.2
+// JVM 99,606 s old by the wall reported 48,511 s of `VM.uptime`, a 51,095 s gap, and `pmset` puts
+// 51,610 s of sleep in that span. So the clocks would work, but only over an interval the daemon
+// brackets itself, and the interval that matters can begin before Gradle hears of the test (next
+// paragraph). `pmset`'s events carry timestamps, so any window can be searched after the fact.
+//
+// The window is [recorded start, recorded end], widened back to `end - ceiling` when that is
+// earlier (`budgetStart`). Kotlin/Native's recorded times are when the Gradle daemon READ each
+// `##teamcity[testStarted …]`/`[testFinished …]` line: the runner's lines carry no `timestamp=`,
+// so KGP's `TCServiceMessagesClient` stamps them with `System.currentTimeMillis()` and ignores the
+// runner's `duration=`. That is a wall clock, so #3888's 1.007 s is not a sleep-stopped clock: the
+// two lines reached Gradle a second apart, and a sleep before the first is outside [start, end].
+//
+// A dark wake counts as awake. The CPU runs in one, and so do the build and its tests: the
+// clock gap above matches `pmset` to 1% with dark wakes counted awake and is 3,400–5,600 s off
+// counted asleep. So the 2026-11-30 run that #3888 came from slept 25m 2s, though the lid was shut
+// from 13:47:11 to 14:19:55 (32m 44s); the other 7m 42s were ten dark wakes of up to 132 s each.
+//
+// `pmset -g log` is read once per timeout-shaped failure, never per test, bounded at 10 s (it
+// takes ~2 s for ~8 MB here). Off macOS, or when it is missing, slow or fails, the block is
+// exactly what it was. `TimeoutShapeControls` replays the 2026-11-30 log through all of it.
+//
 // Declared as a top-level object/class rather than script-level functions for the same reason
 // `KotlinCodeScanner` is (see "Guard plumbing" below): a script-level `fun` referenced from a lazily
 // executed body captures the `Build_gradle` script instance, which the configuration cache cannot
@@ -199,18 +230,30 @@ object TimeoutShape {
         }
     }
 
-    /** The console block for one timeout-shaped failure, or null when [result] is not one. */
-    fun render(qualifiedName: String, result: TestResult, resultsDir: String): String? {
+    /**
+     * The console block for one timeout-shaped failure, or null when [result] is not one.
+     *
+     * [hostSleep] answers "how long was the host asleep between these two wall-clock instants?" and
+     * is asked at most once, only for a wall-clock budget; the default never asks, which is today's
+     * output exactly.
+     */
+    fun render(
+        qualifiedName: String,
+        result: TestResult,
+        resultsDir: String,
+        hostSleep: (fromMs: Long, toMs: Long) -> HostSleep? = { _, _ -> null },
+    ): String? {
         val failure = result.failures.firstOrNull { isTimeoutShaped(it.details.className, it.details.message) }
             ?: return null
         val elapsedMs = (result.endTime - result.startTime).coerceAtLeast(0)
         val elapsed = "%.3fs".format(java.util.Locale.ROOT, elapsedMs / 1000.0)
         val ceiling = ceilingText(failure.details.message)
         val ceilingMs = ceiling?.let(::ceilingMillis)
+        val virtual = failure.details.message.orEmpty().contains(VIRTUAL_MARKER)
         val budget = when {
             ceiling == null ->
                 "elapsed $elapsed, no ceiling in the message — compare it with the timeout in the test source"
-            failure.details.message.orEmpty().contains(VIRTUAL_MARKER) ->
+            virtual ->
                 "elapsed $elapsed wall-clock, ceiling $ceiling of VIRTUAL time — not comparable; " +
                     "the budget went on advancing the test clock, not on the box"
             ceilingMs == null -> "elapsed $elapsed vs ceiling $ceiling"
@@ -218,10 +261,146 @@ object TimeoutShape {
                 "elapsed $elapsed vs ceiling $ceiling (${Math.round(elapsedMs / ceilingMs * 100)}%)" +
                     "  ← slow box or wedge?"
         }
+        val slept = if (virtual) null else
+            hostSleep(budgetStart(result.startTime, result.endTime, ceilingMs), result.endTime)
         return buildString {
             appendLine("TIMEOUT-SHAPED FAILURE  $qualifiedName — $budget")
+            if (slept != null) appendLine(sleepNote(slept))
             appendLine("    ${describe(failure.details.className, failure.details.message)}")
             append("    full stack + per-test timings: $resultsDir")
+        }
+    }
+
+    // ── Host sleep (#3901) — see "The host slept" in the header above ──
+
+    /** Time the host spent asleep inside a window, and in how many separate spells. */
+    class HostSleep(val millis: Long, val spells: Int) {
+        override fun toString(): String = "HostSleep(${millis}ms, $spells spells)"
+        override fun equals(other: Any?): Boolean =
+            other is HostSleep && other.millis == millis && other.spells == spells
+        override fun hashCode(): Int = millis.hashCode() * 31 + spells
+    }
+
+    /**
+     * Where the window to search for sleep starts: the recorded start, or [ceilingMs] before the
+     * recorded end when that is earlier. A budget that tripped at `end` began at least its ceiling
+     * before, on any clock that runs no faster than the wall, so the widened window never reaches
+     * outside the budget. It matters on Kotlin/Native, whose recorded start can be the moment a line
+     * reached Gradle rather than the moment the test began.
+     */
+    fun budgetStart(startMs: Long, endMs: Long, ceilingMs: Double?): Long =
+        if (ceilingMs == null) startMs else minOf(startMs, endMs - ceilingMs.toLong())
+
+    /**
+     * One `pmset -g log` line: the timestamp with its UTC offset, the event-type column, then the
+     * details. The type is padded with spaces and ended by a tab; a copy off a terminal has only the
+     * spaces, so either ends it. The lazy type stops at the first gap, so `Wake Requests` stays one
+     * type instead of reading as a `Wake`.
+     */
+    private val PMSET_EVENT =
+        Regex("""^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [-+]\d{4}) (\S+(?: \S+)*?)(?: *\t| {2,})(.*)$""")
+
+    private val PMSET_TIME =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.ROOT)
+
+    /**
+     * How long the host slept between [fromMs] and [toMs] (epoch milliseconds), read from the lines
+     * of `pmset -g log`; null when under a second. A `Sleep` event starts a spell unless its details
+     * say `Entering DarkWake`; a `Wake` or `DarkWake` ends it. A dark wake counts as AWAKE: the CPU
+     * runs and so do the build and its tests. Every other event type is ignored. A spell still open
+     * at the end of the log is clipped at [toMs].
+     */
+    fun hostSleep(pmsetLog: Sequence<String>, fromMs: Long, toMs: Long): HostSleep? {
+        val events = pmsetLog.mapNotNull { line ->
+            val (time, type, details) = PMSET_EVENT.matchEntire(line)?.destructured ?: return@mapNotNull null
+            val asleep = when (type) {
+                "Sleep" -> !details.startsWith("Entering DarkWake")
+                "Wake", "DarkWake" -> false
+                else -> return@mapNotNull null
+            }
+            java.time.OffsetDateTime.parse(time, PMSET_TIME).toInstant().toEpochMilli() to asleep
+        }.sortedBy { it.first } // stable: events logged in the same second keep the log's order
+        var asleepSince: Long? = null
+        var total = 0L
+        var spells = 0
+        fun wake(at: Long) {
+            val since = asleepSince ?: return
+            val overlap = minOf(at, toMs) - maxOf(since, fromMs)
+            if (overlap > 0) {
+                total += overlap
+                spells++
+            }
+            asleepSince = null
+        }
+        for ((at, asleep) in events) {
+            if (!asleep) wake(at) else if (asleepSince == null) asleepSince = at
+        }
+        wake(toMs)
+        return if (total >= 1_000) HostSleep(total, spells) else null
+    }
+
+    /** `1h 2m 3s`, `25m 2s`, `29s` — whole seconds, largest unit first. */
+    fun formatDuration(millis: Long): String {
+        val seconds = millis / 1_000
+        val (h, m, s) = Triple(seconds / 3_600, seconds % 3_600 / 60, seconds % 60)
+        return when {
+            h > 0 -> "${h}h ${m}m ${s}s"
+            m > 0 -> "${m}m ${s}s"
+            else -> "${s}s"
+        }
+    }
+
+    /** The line [render] adds when the host slept during the budget. */
+    fun sleepNote(slept: HostSleep): String {
+        val spells = if (slept.spells > 1) ", ${slept.spells} spells" else ""
+        return "    host slept ${formatDuration(slept.millis)} during this test (pmset$spells): " +
+            "wall-clock budgets are not meaningful here"
+    }
+}
+
+/**
+ * Reads `pmset -g log` for [TimeoutShape.hostSleep], and only when a timeout-shaped failure is being
+ * rendered. Off macOS, or when `pmset` is missing, fails, or outlasts [TIMEOUT_SECONDS], the answer
+ * is null and the block prints as it always did; nothing here can fail the build or the test task.
+ * Runs at execution time from a test listener, so the configuration cache never sees the process.
+ */
+object PmsetHostSleep {
+    private const val PMSET = "/usr/bin/pmset"
+    private const val TIMEOUT_SECONDS = 10L
+    private val logger = Logging.getLogger("kuilt.timeout-shape")
+
+    fun during(fromMs: Long, toMs: Long): TimeoutShape.HostSleep? {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
+        if (!java.io.File(PMSET).canExecute()) return null
+        // To a file rather than a pipe: `pmset -g log` writes megabytes, and a pipe nobody drains
+        // while waiting would block it until the timeout.
+        var out: java.io.File? = null
+        return try {
+            val file = java.io.File.createTempFile("kuilt-pmset-", ".log").also { out = it }
+            val process = ProcessBuilder(PMSET, "-g", "log")
+                .redirectOutput(file)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            when {
+                !process.waitFor(TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS) -> {
+                    process.destroyForcibly()
+                    logger.info("pmset -g log took over ${TIMEOUT_SECONDS}s; no host-sleep note")
+                    null
+                }
+                process.exitValue() != 0 -> {
+                    logger.info("pmset -g log exited ${process.exitValue()}; no host-sleep note")
+                    null
+                }
+                else -> file.useLines { TimeoutShape.hostSleep(it, fromMs, toMs) }
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (e: Exception) {
+            logger.info("pmset -g log unreadable ($e); no host-sleep note")
+            null
+        } finally {
+            out?.delete()
         }
     }
 }
@@ -237,8 +416,128 @@ class TimeoutShapedFailureReporter(private val resultsDir: Provider<String>) : T
         val qualifiedName = listOfNotNull(testDescriptor.className, testDescriptor.name).joinToString(".")
         // The DIRECTORY, never a constructed file name: the results XML is `TEST-<class>.xml` on the
         // JVM but `TEST-<task>.<class>.xml` on Kotlin/Native, and a wrong path is worse than none.
-        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get()) ?: return
+        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get(), PmsetHostSleep::during) ?: return
         Logging.getLogger("kuilt.timeout-shape").lifecycle(block)
+    }
+}
+
+// The host-sleep note's POSITIVE CONTROL (#3901), run by `verifyTimeoutShapeHostSleep` below and so
+// by `rootGuards`. In the task rather than a test source set for the reason
+// `ConstructionLaunchControls` gives: nothing can compile against this script but the script.
+//
+// The fixture is `pmset -g log` from the run #3888 came from, 2026-11-30 13:41–14:29 -0500, copied
+// from `pmset -g log | grep -E '^2026-11-30 1[34]:'` keeping the `Sleep`, `Wake` and `DarkWake`
+// lines and two of its nine `Wake Requests` lines, the ones that land inside a sleep: misread as a
+// `Wake`, either would end that sleep early and cut the run's total. The tab after the type column
+// is shown as a space, as a terminal shows it, and trailing padding is trimmed; the `realTab` arm
+// puts the tab back.
+//
+// The expected values were computed outside this code, by a separate Python reading of the same
+// lines, not by hand and not by this parser.
+object TimeoutShapeControls {
+    private val log = """
+            2026-11-30 13:47:11 -0500 Sleep                Entering DarkWake state due to 'Clamshell Sleep':TCPKeepAlive=active Using AC (Charge:100%)
+            2026-11-30 13:47:16 -0500 Sleep                Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 383 secs
+            2026-11-30 13:47:16 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 15:47:16 info="upkeep wake"] [process=dasd request=SleepService deltaSecs=981 wakeAt=2026-11-30 14:03:38 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=316859 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=7254 wakeAt=2026-11-30 15:48:11] [*process=powerd request=UserWake deltaSecs=594 wakeAt=2026-11-30 13:57:11 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 13:53:39 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:54:24 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 167 secs
+            2026-11-30 13:57:11 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to NUB.SPMI0Sw3IRQ nub-spmi0.0x02 rtc/Maintenance Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:57:56 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 129 secs
+            2026-11-30 14:00:05 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:00:50 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 18 secs
+            2026-11-30 14:01:08 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:01:53 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 61 secs
+            2026-11-30 14:02:54 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:03:39 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 674 secs
+            2026-11-30 14:14:53 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 132 secs
+            2026-11-30 14:17:05 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 36 secs
+            2026-11-30 14:17:41 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:18:26 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 8 secs
+            2026-11-30 14:18:34 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:19:19 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 26 secs
+            2026-11-30 14:19:20 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 16:19:19 info="upkeep wake"] [*process=dasd request=SleepService deltaSecs=973 wakeAt=2026-11-30 14:35:33 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=314936 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=5331 wakeAt=2026-11-30 15:48:11] [process=powerd request=UserWake deltaSecs=1670 wakeAt=2026-11-30 14:47:10 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 14:19:45 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 10 secs
+            2026-11-30 14:19:55 -0500 Wake                 DarkWake to FullWake from Deep Idle [CDNVA] : due to HID Activity Using BATT (Charge:100%)
+    """.trimIndent()
+
+    /** The same lines as `pmset` writes them, the type column ended by a tab. */
+    private val realTab = log.lines().joinToString("\n") {
+        it.replaceFirst(Regex("""^(.{25} \S+(?: \S+)?) {2,}"""), "$1\t")
+    }
+
+    /** Epoch milliseconds for a time on 2026-11-30 at -0500, parsed as ISO rather than as pmset's. */
+    private fun at(hms: String): Long = java.time.OffsetDateTime.parse("2026-11-30T$hms-05:00").toInstant().toEpochMilli()
+
+    private fun slept(text: String, from: String, to: String) = TimeoutShape.hostSleep(text.lineSequence(), at(from), at(to))
+
+    private val identityEnd = at("14:19:47")
+    private val identityStart = identityEnd - 1_007
+
+    private val cases: List<Triple<String, Any?, Any?>> get() = listOf(
+        Triple("the #3888 run, 13:41:43–14:29:48", slept(log, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("the realTab rig put a tab on every line", realTab.count { it == '\t' }, log.lines().size),
+        Triple("the #3888 run with real tabs", slept(realTab, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("before the lid closed, 13:41:43–13:47:10", slept(log, "13:41:43", "13:47:10"), null),
+        Triple("wholly inside one sleep, 14:05:00–14:10:00", slept(log, "14:05:00", "14:10:00"), TimeoutShape.HostSleep(300_000, 1)),
+        Triple("wholly inside a dark wake, 14:15:00–14:17:00", slept(log, "14:15:00", "14:17:00"), null),
+        Triple("a Sleep line entering DarkWake is awake, 13:47:11–13:47:16", slept(log, "13:47:11", "13:47:16"), null),
+        Triple(
+            "a sleep still open at the end of the log is clipped at the window's end",
+            slept(log.lines().takeWhile { !it.startsWith("2026-11-30 14:19:45") }.joinToString("\n"), "14:19:00", "14:19:30"),
+            TimeoutShape.HostSleep(11_000, 1),
+        ),
+        Triple(
+            "a recorded 1.007 s that began after the wake, widened by its 30 s ceiling",
+            TimeoutShape.hostSleep(log.lineSequence(), TimeoutShape.budgetStart(identityStart, identityEnd, 30_000.0), identityEnd),
+            TimeoutShape.HostSleep(26_000, 1),
+        ),
+        Triple(
+            "the same recorded 1.007 s, not widened",
+            TimeoutShape.hostSleep(log.lineSequence(), identityStart, identityEnd),
+            null,
+        ),
+        Triple("budgetStart keeps a recorded start already earlier than end - ceiling", TimeoutShape.budgetStart(0, 383_100, 60_000.0), 0L),
+        Triple("budgetStart without a ceiling", TimeoutShape.budgetStart(5, 10, null), 5L),
+        Triple("text that is not a pmset log", TimeoutShape.hostSleep("BUILD FAILED in 48m 5s".lineSequence(), 0, Long.MAX_VALUE), null),
+        Triple(
+            "the note for the #3888 run",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(1_502_000, 9)),
+            "    host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here",
+        ),
+        Triple(
+            "the note for one spell over an hour",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(3_723_000, 1)),
+            "    host slept 1h 2m 3s during this test (pmset): wall-clock budgets are not meaningful here",
+        ),
+    )
+
+    fun failures(): List<String> = cases.mapNotNull { (name, actual, expected) ->
+        if (actual == expected) null else "$name — expected $expected, got $actual"
+    }
+
+    val arms: Int get() = cases.size
+}
+
+val verifyTimeoutShapeHostSleep by tasks.registering {
+    group = "verification"
+    description = "Replays the 2026-11-30 pmset log through the timeout reporter's host-sleep note (#3901)."
+    // No inputs: the fixture and the code under test are both this script, which Gradle already folds
+    // into the task's implementation hash. The stamp is what lets it be UP-TO-DATE (see "Guard plumbing").
+    val stamp = layout.buildDirectory.file("verification/verify-timeout-shape-host-sleep.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    doLast {
+        val failures = TimeoutShapeControls.failures()
+        if (failures.isNotEmpty()) {
+            error(
+                "The timeout reporter's host-sleep note does not agree with its positive control (#3901), " +
+                    "so a host that slept would read as a slow box or a wedge again:\n  " +
+                    failures.joinToString("\n  "),
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText("positive control agreed on all ${TimeoutShapeControls.arms} arms\n")
     }
 }
 
@@ -9220,6 +9519,7 @@ tasks.register("rootGuards") {
     group = "verification"
     description = "Run every root source-scan guard that `check` runs."
     dependsOn("verifyCapabilityProbeManifest")
+    dependsOn("verifyTimeoutShapeHostSleep")
     dependsOn("forbidBareSeamStateFlow")
     dependsOn("forbidBareLaunchIn")
     dependsOn("verifyTestResultParity")
