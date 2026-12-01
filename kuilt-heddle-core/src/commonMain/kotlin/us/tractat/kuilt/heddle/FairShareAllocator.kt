@@ -289,6 +289,9 @@ public class FairShareAllocator(
     /** How many parents [carrier] indexes: what [indexDrift] compares. */
     internal fun indexedParentCount(): Int = carrier.indexedParents().size
 
+    /** The carrier as it stands, for a probe that times one advance of it without moving this allocator. */
+    internal val indexCarrier: IndexedLedger get() = carrier
+
     /** Re-place [edge] in [carrier] after a write to its offset or its observation: the one hook both writers call. */
     private fun refresh(edge: AttachmentId) {
         carrier = try {
