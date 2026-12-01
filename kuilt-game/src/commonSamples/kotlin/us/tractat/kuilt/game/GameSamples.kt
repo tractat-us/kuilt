@@ -183,7 +183,7 @@ internal fun sampleGameHostQuorum() = runTest(StandardTestDispatcher(), timeout 
     val host = hostDeferred.await()
     val joiner = joinDeferred.await()
 
-    // The game starts with two of its three seats filled.
+    // Both peers hold seats; the third stays open for a latecomer.
     assertEquals(2, host.node.membership.value.voters.size)
 
     host.close()
