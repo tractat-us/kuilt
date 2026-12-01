@@ -90,6 +90,9 @@ internal class ParentIndex private constructor(
     /** The child [id], or `null` when it is not in the index. */
     operator fun get(id: AttachmentId): IndexedChild? = byId[id]
 
+    /** Every child, in id order. */
+    fun children(): List<IndexedChild> = byId.values()
+
     /** This index with [child] in it, replacing whatever was held under its id: a move, a change of flags or of class. */
     fun put(child: IndexedChild): ParentIndex {
         val old = byId[child.id]

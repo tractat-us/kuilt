@@ -266,6 +266,29 @@ public class FairShareAllocator(
         return carrier.ledger
     }
 
+    /**
+     * Each indexed parent's index set against one built from nothing over the same ledger and this
+     * memory, and what differs: the invariants of the kept one, then its children and its classes'
+     * sums, which a rebuilt tree has in another shape but must agree on. Empty when the two agree. A
+     * check for tests, as [ParentIndex.checkInvariants] is.
+     */
+    internal fun indexDrift(): List<String> = buildList {
+        val parents = carrier.indexedParents()
+        val fresh = parents.fold(IndexedLedger.of(carrier.ledger, view)) { c, p -> c.indexing(p) }
+        for (p in parents) {
+            val kept = checkNotNull(carrier.indexAt(p, carrier.ledger)) { "${p.value} is indexed and reads no index" }
+            val built = checkNotNull(fresh.indexAt(p, fresh.ledger)) { "${p.value} was rebuilt and reads no index" }
+            kept.checkInvariants().forEach { add("${p.value}: $it") }
+            if (kept.children() != built.children()) add("${p.value}: kept ${kept.children()}, rebuilt ${built.children()}")
+            val keptSums = kept.classes.map { it.weight to it.tree.sums }
+            val builtSums = built.classes.map { it.weight to it.tree.sums }
+            if (keptSums != builtSums) add("${p.value}: class sums kept $keptSums, rebuilt $builtSums")
+        }
+    }
+
+    /** How many parents [carrier] indexes: what [indexDrift] compares. */
+    internal fun indexedParentCount(): Int = carrier.indexedParents().size
+
     /** Re-place [edge] in [carrier] after a write to its offset or its observation: the one hook both writers call. */
     private fun refresh(edge: AttachmentId) {
         carrier = try {
