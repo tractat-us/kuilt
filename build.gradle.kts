@@ -1628,6 +1628,483 @@ val forbidSourcelessKmpTarget by tasks.registering {
     }
 }
 
+// Guard: a module's public API names no type from a sibling it does not export to its consumers (#3895).
+//
+// `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost` are each a `RoomHost`, a `:kuilt-session` type,
+// yet their modules depended on `:kuilt-session` as `implementation`. Each module compiled. Its
+// CONSUMER did not: an `implementation` edge stays off the consumer's compile classpath, so the first
+// app to call `KtorRoomHost` got "cannot access class RoomHost". #3870 and #3894 fixed ten of these by
+// hand, all found by one ad-hoc scan; this is that scan made permanent.
+//
+// THE PROPERTY, per published target of a module A: every class a sibling X declares that A's ABI dump
+// names must come from an X that A's consumer-facing compile variant (`*ApiElements`) carries.
+//
+// HOW EACH HALF IS READ — neither is a source scan.
+//   * Dependencies come from Gradle's own model, in `gradle.projectsEvaluated` (the same timing
+//     `forbidSourcelessKmpTarget` needs, for the same reason). For each target's main compilation —
+//     `release` for Android — "on A's compile classpath" is the project dependencies anywhere in the
+//     compile configuration's `hierarchy`, and "exported" is those in the target's `*ApiElements`
+//     hierarchy (AGP's `releaseApiElements` for Android). The verdict is what a consumer resolves,
+//     not what a build script says, so it covers a convention plugin's `add(…)`, a top-level
+//     `dependencies {}` block and every notation, with no configuration-name table to rot. One
+//     consequence is deliberate: KGP's native `*ApiElements` carry `implementation` dependencies too
+//     (a Kotlin/Native consumer needs every transitive klib), so an `implementation` edge that only
+//     native targets see is exported and is not a leak. The wasmJs, JVM and Android variants carry
+//     `api` only.
+//   * The public surface comes from the committed ABI dumps (`api/jvm`, `api/android`, `*.klib.api`),
+//     which `checkKotlinAbi` holds equal to the compiled code. All three are read: the JVM and Android
+//     dumps erase value classes and generic arguments (`ReplicaId` and `Flow<Seam>` appear only in the
+//     klib dump), while a JVM- and Android-only module has no klib dump at all. The only lexical step
+//     is reading those machine-written files, through `ApiLeakScanner` below.
+//
+// WHY THIS TIER (AGENTS.md § Remedy shape).
+//   * Not type-shaped. Kotlin's visibility has no notion of dependency scope: the compiler accepts a
+//     public signature naming an `implementation` dependency's type, and the failure lands in another
+//     build, the consumer's.
+//   * A type-resolving tool exists and was rejected: the dependency-analysis plugin reports exactly
+//     "should be api", but it does not configure on this KMP + AGP graph and reads JVM bytecode only,
+//     which is blind to the klib-only cases above.
+//   * The property itself — compile a synthetic consumer of every module against its published
+//     variants — would cost a compilation per module per target on every build. Two compiler- and
+//     Gradle-produced records compared offline cost milliseconds.
+//
+// A TRANSITIVE ROUTE DOES NOT EXCUSE A LEAK. If A exports B and B exports X, A's consumers can compile
+// against X even though A declares X `implementation`. This guard still reds, and says so in the
+// message. A's dump is A's promise; if B later stops exporting X, A's consumers break in a PR that
+// never touched A. The fix is one word in the module whose dump names the type.
+//
+// THE POSITIVE CONTROL, run on every execution before the verdict, has two halves.
+//   * `ApiLeakScanner.selfTestFailures()`: the dump reader must find a sibling type in each shape a
+//     dump writes it (descriptor, array, supertype list, value class, generic argument, generic
+//     declaration, nested reference) and must not find it in the near misses (a longer name, a
+//     signature comment).
+//   * A mirror on the real tree. Every EXPORTED edge is fed through the same matcher as if it were
+//     `implementation`, and for each dump kind (jvm, android, klib) at least one must come back
+//     naming types, so the guard would red. This proves on real data, every run, that the Gradle read
+//     returned edges and the dump reader recognises each format. A planted flip of `:kuilt-quilter`'s
+//     `api(project(":kuilt-crdt"))` to `implementation` reds in all three dumps: two classes in the
+//     JVM and Android dumps, nine in the klib dump, among them the value class `ReplicaId` and the
+//     generic classes `Rga` and `Fugue`, which only the klib dump shows (receipt in #3895's PR).
+//
+// THE FLOORS, each a red rather than a quiet skip: a module with committed dumps that is not a KMP
+// module, a target of an unknown platform type, a target whose main compilation or `*ApiElements`
+// configuration cannot be found, a dump file missing for a kind A or X publishes, and a dump line
+// that starts like a class declaration but yields no name (`unreadDeclarations`). That last one is
+// not hypothetical: this reader's first version, and the scan in #3895, missed all 124 generic klib
+// classes, because a klib dump writes the type parameters before the name, and nothing said so.
+//
+// WHAT IT DOES NOT SEE, stated rather than found later:
+//   * External libraries (coroutines, serialization, Ktor). Out of scope per #3895: they reach
+//     consumers through `:kuilt-core`'s `api` today, and checking them needs a class index of the
+//     external jars rather than of sibling dumps.
+//   * A sibling type used only as a generic argument, or a sibling value class, in a JVM- and
+//     Android-only module: those dumps erase generics and `@JvmInline` value classes (a `ReplicaId`
+//     parameter is written as its underlying `String`), and the module has no klib dump to fall back on.
+//   * Anything a dump does not render, such as most annotations.
+//   * Modules with no committed dumps (`:kuilt-scale`, `:kuilt-otel-bench`, the demos): they publish
+//     no API to break.
+//   * The klib dump merges native and wasm declarations. A sibling named only in an Apple-only
+//     declaration, through an edge that wasmJs does not export, is reported although no wasm consumer
+//     could hit it. That errs red, and the fix (`api`) is harmless.
+object ApiLeakScanner {
+    private val jvmDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface) """)
+    private val jvmDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface) ([\w/$]+/[\w$]+)(?: |$)""")
+    // A descriptor packs primitive codes and array brackets straight onto the next class reference
+    // (`(ILus/x/Seam;)V`, `([BLus/x/Seam;)`, `;JJJLus/…`), so the whole `[ZBCSIJFD]*L` prefix is
+    // skipped, not just an `L`. Packages are lower case, which is what keeps a primitive code and the
+    // first letter of a package apart.
+    private val jvmReference = Regex("""(?<![\w$/])[\[ZBCSIJFD]*L?([a-z][\w$]*(?:/[\w$]+)+)""")
+    private val klibDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface|object) """)
+    private val klibName = Regex("""^[\w.]+/\w+""")
+    private val klibReference = Regex("""[\w.]+/\w+""")
+
+    /**
+     * The top-level class a klib dump line declares, or null. A generic class writes its type
+     * parameters BEFORE its name (`abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted {`), so the
+     * balanced `<…>` is skipped rather than matched by a pattern: the bounds nest and hold spaces.
+     */
+    private fun klibDeclared(line: String): String? {
+        var i = klibDeclarationKeyword.find(line)?.range?.last?.plus(1) ?: return null
+        if (line.startsWith("<", i)) {
+            var depth = 0
+            while (i < line.length) {
+                when (line[i]) {
+                    '<' -> depth++
+                    '>' -> if (--depth == 0) break
+                }
+                i++
+            }
+            i += 2 // the closing `>` and the space after it
+        }
+        return if (i <= line.length) klibName.find(line.substring(i))?.value else null
+    }
+
+    /** A klib dump's lines with header comments dropped and each trailing `// signature` cut off. */
+    private fun klibCode(dump: String): List<String> =
+        dump.lines().filterNot { it.trimStart().startsWith("//") }.map { it.substringBefore(" // ") }
+
+    /** The classes [dump] declares. In a klib dump, top-level classes only; a nested reference resolves to them. */
+    fun declared(dump: String, klib: Boolean): Set<String> =
+        if (klib) {
+            klibCode(dump).mapNotNull(::klibDeclared).toSet()
+        } else {
+            dump.lines().mapNotNull { jvmDeclaration.find(it)?.groupValues?.get(1) }.toSet()
+        }
+
+    /**
+     * The floor under [declared]: lines that START like a class declaration but yield no name. The
+     * reader first shipped blind to every generic klib class (124 of them, `Quilted` among them),
+     * and the only symptom was a shorter list. Any line returned here is a reader that no longer
+     * understands the format.
+     */
+    fun unreadDeclarations(dump: String, klib: Boolean): List<String> =
+        if (klib) {
+            klibCode(dump).filter { klibDeclarationKeyword.containsMatchIn(it) && klibDeclared(it) == null }
+        } else {
+            dump.lines().filter { jvmDeclarationKeyword.containsMatchIn(it) && jvmDeclaration.find(it) == null }
+        }
+
+    /** Every class name [dump] mentions, with a JVM descriptor's primitive, array and `L` prefix removed. */
+    fun referenced(dump: String, klib: Boolean): Set<String> =
+        if (klib) {
+            klibCode(dump).flatMap { line -> klibReference.findAll(line).map { it.value }.toList() }.toSet()
+        } else {
+            jvmReference.findAll(dump).map { it.groupValues[1] }.toSet()
+        }
+
+    /** One row of `apiLeakEdges`: [module]'s [target] has [dependency] on its main compile classpath. */
+    data class Edge(
+        val module: String, val kind: String, val target: String,
+        val dependency: String, val exported: Boolean, val configs: List<String>,
+    )
+
+    fun edge(row: String): Edge {
+        val f = row.split('\t')
+        return Edge(f[0], f[1], f[2], f[3], f[4] == "exported", f[5].split(','))
+    }
+
+    /** The classes [dependency]'s dump declares that [dependent]'s dump names. */
+    fun named(dependent: String, dependency: String, klib: Boolean): Set<String> =
+        referenced(dependent, klib) intersect declared(dependency, klib)
+
+    // Each arm: (name, dependent dump, dependency dump, klib?, expected names).
+    private val cases: List<List<Any>> = listOf(
+        listOf(
+            "jvm: a parameter descriptor",
+            "public final class us/a/Host {\n\tpublic final fun f (Lus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: an array return type",
+            "public final class us/a/Host {\n\tpublic final fun f ()[Lus/x/Seam;\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive one",
+            "public final class us/a/Host {\n\tpublic final fun f (ILus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive array",
+            "public final class us/a/Host {\n\tpublic final fun f ([BLus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after several primitives",
+            "public final class us/a/Host {\n\tpublic final fun f (JJJLus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: both supertypes, the first one followed by a comma",
+            "public final class us/a/Hub : us/x/Roster, us/x/Seam {\n}\n",
+            "public abstract interface class us/x/Roster {\n}\n\npublic abstract interface class us/x/Seam {\n}\n",
+            false, setOf("us/x/Roster", "us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a nested class is its own name",
+            "public final class us/a/Host {\n\tpublic final fun f ()Lus/x/Seam\$State;\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n\npublic final class us/x/Seam\$State {\n}\n",
+            false, setOf("us/x/Seam\$State"),
+        ),
+        listOf(
+            "jvm: a longer name is not a mention",
+            "public final class us/a/Host {\n\tpublic final fun f (Lus/x/SeamState;Lus/x/Seam\$Companion;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, emptySet<String>(),
+        ),
+        listOf(
+            "klib: a value class the JVM dump would erase",
+            "final fun us.a/f(us.x/ReplicaId): kotlin/Unit // us.a/f|f(us.x.ReplicaId){}[0]\n",
+            "final value class us.x/ReplicaId { // us.x/ReplicaId|null[0]\n}\n", true, setOf("us.x/ReplicaId"),
+        ),
+        listOf(
+            "klib: a generic argument",
+            "final class us.a/Host { // us.a/Host|null[0]\n    final val incoming: kotlinx.coroutines.flow/Flow<us.x/Swatch> // us.a/Host.incoming|{}incoming[0]\n}\n",
+            "final class us.x/Swatch { // us.x/Swatch|null[0]\n}\n", true, setOf("us.x/Swatch"),
+        ),
+        listOf(
+            "klib: a generic class, whose type parameters come before its name",
+            "final class <#A: us.x/Quilted<#A>> us.a/Replicator { // us.a/Replicator|null[0]\n}\n",
+            "abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted { // us.x/Quilted|null[0]\n}\n",
+            true, setOf("us.x/Quilted"),
+        ),
+        listOf(
+            "klib: a nested reference names its top-level class",
+            "final fun us.a/f(): us.x/Clock.System // us.a/f|f(){}[0]\n",
+            "abstract fun interface us.x/Clock { // us.x/Clock|null[0]\n    final object System : us.x/Clock { // us.x/Clock.System|null[0]\n    }\n}\n",
+            true, setOf("us.x/Clock"),
+        ),
+        listOf(
+            "klib: a longer name is not a mention",
+            "final fun us.a/f(us.x/SeamState): kotlin/Unit // us.a/f|f(us.x.SeamState){}[0]\n",
+            "abstract interface us.x/Seam { // us.x/Seam|null[0]\n}\n", true, emptySet<String>(),
+        ),
+        listOf(
+            "klib: comments are not the API",
+            "// Library unique name: <us.x/Seam>\nfinal fun us.a/g(): kotlin/Unit // us.a/g|g(us.x/Seam){}[0]\n",
+            "abstract interface us.x/Seam { // us.x/Seam|null[0]\n}\n", true, emptySet<String>(),
+        ),
+    )
+
+    // The floor's own arms: (name, dump, klib?, expected unread line count).
+    private val floorCases: List<List<Any>> = listOf(
+        listOf("floor: a generic klib class is read", "final class <#A: us.x/Q<#A>> us.x/Q { // s\n}\n", true, 0),
+        listOf("floor: an unbalanced type-parameter list is reported", "final class <#A: us.x/Q<#A> us.x/Q {\n}\n", true, 1),
+        listOf("floor: a klib class with no package is reported", "final class Q {\n}\n", true, 1),
+        listOf("floor: a JVM class is read", "public final class us/x/Q\$R : us/x/P {\n}\n", false, 0),
+        listOf("floor: a JVM class with no package is reported", "public final class Q {\n}\n", false, 1),
+    )
+
+    fun selfTestFailures(): List<String> = cases.mapNotNull { arm ->
+        val actual = named(arm[1] as String, arm[2] as String, arm[3] as Boolean)
+        if (actual == arm[4]) null else "${arm[0]} — expected ${arm[4]}, got $actual"
+    } + floorCases.mapNotNull { arm ->
+        val actual = unreadDeclarations(arm[1] as String, arm[2] as Boolean).size
+        if (actual == arm[3]) null else "${arm[0]} — expected ${arm[3]} unread line(s), got $actual"
+    }
+
+    val arms: Int get() = cases.size + floorCases.size
+}
+
+// One tab-separated row per (module, target, sibling on that target's main compile classpath):
+// `module kind target dependency exported|internal declaring-configurations`. Plain strings so the
+// configuration cache can store them; the typed KGP objects cannot be.
+val apiLeakEdges = mutableListOf<String>()
+val apiLeakFloorFailures = mutableListOf<String>()
+gradle.projectsEvaluated {
+    rootProject.subprojects.sortedBy { it.path }.forEach { sub ->
+        val hasDumps = sub.projectDir.resolve("api").isDirectory
+        val kmp = sub.extensions.findByType(org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension::class.java)
+        if (kmp == null) {
+            if (hasDumps) {
+                apiLeakFloorFailures += "${sub.path} commits ABI dumps under api/ but is not a Kotlin " +
+                    "Multiplatform module, and this guard reads only KMP targets. Teach it this module's shape."
+            }
+            return@forEach
+        }
+        if (!hasDumps) return@forEach // publishes no API: :kuilt-scale-like harnesses, the demos
+        kmp.targets.sortedBy { it.targetName }.forEach { target ->
+            val platform = target.platformType
+            if (platform == org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.common) return@forEach
+            val kind = when (platform) {
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.jvm -> "jvm"
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm -> "android"
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.native,
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.wasm,
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.js,
+                -> "klib"
+                else -> null
+            }
+            val where = "${sub.path} target '${target.targetName}' ($platform)"
+            if (kind == null) {
+                apiLeakFloorFailures += "$where has a platform type this guard does not map to an ABI dump."
+                return@forEach
+            }
+            val android = kind == "android"
+            val compilation = target.compilations.findByName(if (android) "release" else "main")
+            if (compilation == null) {
+                apiLeakFloorFailures += "$where has no ${if (android) "release" else "main"} compilation, " +
+                    "so its compile classpath cannot be read. Its compilations are ${target.compilations.names}."
+                return@forEach
+            }
+            val elementsName = if (android) "${compilation.name}ApiElements" else target.apiElementsConfigurationName
+            val elements = sub.configurations.findByName(elementsName)
+            if (elements == null) {
+                apiLeakFloorFailures += "$where has no `$elementsName` configuration, so what its consumers " +
+                    "compile against cannot be read."
+                return@forEach
+            }
+            fun siblings(c: Configuration) = c.hierarchy.flatMap { cfg ->
+                cfg.dependencies.withType(ProjectDependency::class.java).map { it.path to cfg.name }
+            }
+            val exported = siblings(elements).map { it.first }.toSet()
+            siblings(sub.configurations.getByName(compilation.compileDependencyConfigurationName))
+                .groupBy({ it.first }, { it.second })
+                .toSortedMap()
+                .forEach { (dependency, configs) ->
+                    apiLeakEdges += listOf(
+                        sub.path, kind, target.targetName, dependency,
+                        if (dependency in exported) "exported" else "internal",
+                        configs.distinct().sorted().joinToString(","),
+                    ).joinToString("\t")
+                }
+        }
+    }
+    tasks.named("forbidImplementationTypeInPublicApi") {
+        inputs.property("edges", apiLeakEdges.toList())
+        inputs.property("floorFailures", apiLeakFloorFailures.toList())
+    }
+}
+
+val forbidImplementationTypeInPublicApi by tasks.registering {
+    group = "verification"
+    description = "Fails if a module's ABI dump names a class from a sibling its published variant does not export (#3895)."
+    val edges = apiLeakEdges
+    val floorFailures = apiLeakFloorFailures
+    // Every module's whole `api/` directory, present or not, so adding, removing or editing a dump
+    // invalidates the stamp. The edges and floor failures are registered above, once resolvable.
+    inputs.files(subprojects.map { it.projectDir.resolve("api") })
+        .withPropertyName("abiDumps")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    val stamp = layout.buildDirectory.file("verification/forbid-implementation-type-in-public-api.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    val rootPath = rootDir
+    doLast {
+        val selfTest = ApiLeakScanner.selfTestFailures()
+        if (selfTest.isNotEmpty()) {
+            error(
+                "The ABI-dump reader does not agree with its own positive control, so this guard's " +
+                    "verdict, in EITHER direction, means nothing:\n  " + selfTest.joinToString("\n  "),
+            )
+        }
+        if (floorFailures.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi cannot see part of the build, and a guard that " +
+                    "skips what it cannot read is green over it (#3895):\n  " + floorFailures.joinToString("\n  "),
+            )
+        }
+        val all = edges.map(ApiLeakScanner::edge)
+        // The mirror below proves the matcher on EXPORTED edges, so it stays green if the split itself
+        // breaks and marks every edge exported, which would silence every leak. The tree has always
+        // had `implementation` siblings (48 target rows when this guard landed), so none is a broken read.
+        if (all.none { !it.exported }) {
+            error(
+                "forbidImplementationTypeInPublicApi read ${all.size} sibling edge(s) and every one as exported. " +
+                    "The tree has `implementation` siblings (`:kuilt-otel` → `:kuilt-core`, for one), so the " +
+                    "`*ApiElements` read is broken, and a guard that sees no unexported edge can see no leak (#3895).",
+            )
+        }
+        fun dumpFile(path: String, kind: String): File {
+            val name = path.removePrefix(":")
+            val dir = rootPath.resolve(name.replace(':', '/')).resolve("api")
+            return when (kind) {
+                "klib" -> dir.resolve("$name.klib.api")
+                else -> dir.resolve(kind).resolve("$name.api")
+            }
+        }
+        val texts = mutableMapOf<Pair<String, String>, String>()
+        val missing = sortedSetOf<String>()
+        val unread = mutableListOf<String>()
+        fun dump(path: String, kind: String): String? = texts.getOrPut(path to kind) {
+            val file = dumpFile(path, kind)
+            if (!file.isFile) {
+                missing += "${file.relativeTo(rootPath)} (${if (path in all.map { it.module }) "dependent" else "dependency"} $path, $kind)"
+                return null
+            }
+            file.readText().also { text ->
+                ApiLeakScanner.unreadDeclarations(text, kind == "klib").forEach {
+                    unread += "${file.relativeTo(rootPath)}: ${it.trim()}"
+                }
+            }
+        }
+        // What each module exports per kind, for the transitive-route note in the message.
+        val exports = all.filter { it.exported }.groupBy({ it.module to it.kind }, { it.dependency })
+            .mapValues { it.value.toSet() }
+        fun reachable(module: String, kind: String): Set<String> {
+            val seen = mutableSetOf<String>()
+            val queue = ArrayDeque(exports[module to kind].orEmpty())
+            while (queue.isNotEmpty()) {
+                val next = queue.removeFirst()
+                if (seen.add(next)) queue += exports[next to kind].orEmpty()
+            }
+            return seen
+        }
+
+        val leaks = mutableListOf<String>()
+        val loadBearing = sortedMapOf("jvm" to 0, "android" to 0, "klib" to 0)
+        var judged = 0
+        all.groupBy { Triple(it.module, it.kind, it.dependency) }.toSortedMap(compareBy({ it.first }, { it.second }, { it.third }))
+            .forEach { (key, rows) ->
+                val (module, kind, dependency) = key
+                val dependentDump = dump(module, kind) ?: return@forEach
+                val dependencyDump = dump(dependency, kind) ?: return@forEach
+                judged++
+                val names = ApiLeakScanner.named(dependentDump, dependencyDump, kind == "klib")
+                val internal = rows.filterNot { it.exported }
+                if (internal.isEmpty()) {
+                    // The mirror: this exported edge, read as `implementation`, would it red?
+                    if (names.isNotEmpty()) loadBearing[kind] = loadBearing.getValue(kind) + 1
+                    return@forEach
+                }
+                if (names.isEmpty()) return@forEach
+                val others = all.filter { it.module == module && it.kind == kind && it.exported && it.dependency != dependency }
+                    .map { it.dependency }.distinct().filter { dependency in reachable(it, kind) }
+                val route = if (others.isEmpty()) "" else
+                    "\n      Consumers compile today only because ${others.sorted().joinToString(" and ")} " +
+                        (if (others.size == 1) "exports" else "export") +
+                        " it; that does not excuse the declaration, see the guard's header."
+                leaks += "$module → $dependency [$kind dump; not exported on " +
+                    internal.joinToString(", ") { it.target } + "; declared in " +
+                    internal.flatMap { it.configs }.distinct().sorted().joinToString(", ") + "]\n      " +
+                    names.sorted().take(8).joinToString(", ") + (if (names.size > 8) ", … (${names.size} in all)" else "") +
+                    route
+            }
+        if (missing.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi expected these ABI dumps and found none, so it " +
+                    "cannot judge the edges that need them (#3895). Run `./gradlew updateKotlinAbi` for " +
+                    "the module, or teach the guard where its dump lives:\n  " + missing.joinToString("\n  "),
+            )
+        }
+        if (unread.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi cannot read these class declarations, so the types " +
+                    "they declare would never count as named, and a leak of one would pass (#3895). Teach " +
+                    "`ApiLeakScanner` the shape and add a self-test arm for it:\n  " +
+                    unread.take(20).joinToString("\n  ") + if (unread.size > 20) "\n  … (${unread.size} in all)" else "",
+            )
+        }
+        val blind = loadBearing.filterValues { it == 0 }.keys
+        if (blind.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi's positive control failed: no exported sibling edge's " +
+                    "types appear in any $blind dump. Every real `api` edge read as `implementation` would " +
+                    "then pass, so a real leak would too. The Gradle read returned no exported edges, or " +
+                    "the dump reader no longer recognises that format (#3895). Census: $loadBearing.",
+            )
+        }
+        if (leaks.isNotEmpty()) {
+            error(
+                "A module's public API names a class from a sibling module its published variant does not " +
+                    "export, so that module's consumers cannot compile against it (#3895):\n  " +
+                    leaks.joinToString("\n  ") +
+                    "\n  THE FIX is `api(project(\"<dependency>\"))` in place of `implementation` (or " +
+                    "`compileOnly`) in the source set named, so the dependency travels with the API that " +
+                    "names it. If the type should not be public, make the declaration that names it " +
+                    "internal and run `./gradlew updateKotlinAbi`.",
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            "ok — ${all.size} sibling edge(s) across ${all.map { it.module }.distinct().size} module(s), " +
+                "$judged (module, dump, sibling) pair(s) judged, ${all.count { !it.exported }} unexported; " +
+                "load-bearing exported edges per dump $loadBearing; positive control agreed on all " +
+                "${ApiLeakScanner.arms} arms\n",
+        )
+    }
+}
+
 // Guard: keep `<!-- verbatim from <path>#<symbol> -->` doc citations true (#1792).
 //
 // Every fenced code block in `docs/`, `Writerside/` and any `<module>/module.md` that claims to be
@@ -9643,6 +10120,7 @@ tasks.register("rootGuards") {
     dependsOn("forbidLintFrontendSkew")
     dependsOn("forbidCleanGateMeasurementSkew")
     dependsOn("forbidSourcelessKmpTarget")
+    dependsOn("forbidImplementationTypeInPublicApi")
     dependsOn("forbidPortProbeRebind")
     dependsOn("forbidWildcardBoundTestServer")
     dependsOn("verifyDocCitations")
