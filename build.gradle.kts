@@ -1729,6 +1729,17 @@ object ApiLeakScanner {
             }.toSet()
         }
 
+    /** One row of `apiLeakEdges`: [module]'s [target] has [dependency] on its main compile classpath. */
+    data class Edge(
+        val module: String, val kind: String, val target: String,
+        val dependency: String, val exported: Boolean, val configs: List<String>,
+    )
+
+    fun edge(row: String): Edge {
+        val f = row.split('\t')
+        return Edge(f[0], f[1], f[2], f[3], f[4] == "exported", f[5].split(','))
+    }
+
     /** The classes [dependency]'s dump declares that [dependent]'s dump names. */
     fun named(dependent: String, dependency: String, klib: Boolean): Set<String> =
         referenced(dependent, klib) intersect declared(dependency, klib)
@@ -1896,14 +1907,7 @@ val forbidImplementationTypeInPublicApi by tasks.registering {
                     "skips what it cannot read is green over it (#3895):\n  " + floorFailures.joinToString("\n  "),
             )
         }
-        data class Edge(
-            val module: String, val kind: String, val target: String,
-            val dependency: String, val exported: Boolean, val configs: List<String>,
-        )
-        val all = edges.map { row ->
-            val f = row.split('\t')
-            Edge(f[0], f[1], f[2], f[3], f[4] == "exported", f[5].split(','))
-        }
+        val all = edges.map(ApiLeakScanner::edge)
         fun dumpFile(path: String, kind: String): File {
             val name = path.removePrefix(":")
             val dir = rootPath.resolve(name.replace(':', '/')).resolve("api")
