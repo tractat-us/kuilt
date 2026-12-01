@@ -202,28 +202,6 @@ public fun interface MonotonicMillis {
 }
 
 /**
- * The real-time sources a [Quilter] built with [clock] and [random] still reads, one sentence each,
- * naming what a test injects instead. Both are recognised by identity with [Quilter]'s own
- * defaults, so a wrapper that forwards those defaults is seen through, and one that builds its own
- * copy is not (#3623).
- */
-internal fun realTimeSources(clock: MonotonicMillis, random: Random): List<String> = buildList {
-    if (clock === MonotonicMillis.System) {
-        add(
-            "clock is MonotonicMillis.System, which reads real time, so peer eviction and the " +
-                "stale-digest skip follow the machine's speed: inject " +
-                "`clock = MonotonicMillis { testScheduler.currentTime }`.",
-        )
-    }
-    if (random === Random.Default) {
-        add(
-            "random is Random.Default, so the anti-entropy peer draw differs on every run: " +
-                "inject a seeded `random = Random(seed)`.",
-        )
-    }
-}
-
-/**
  * Runs any [Quilted] CRDT live over a [Seam], providing eventually-consistent
  * multi-peer replication via a simple delta-propagation protocol.
  *
