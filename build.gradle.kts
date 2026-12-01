@@ -151,8 +151,8 @@ subprojects {
 // earlier (`budgetStart`). Kotlin/Native's recorded times are when the Gradle daemon READ each
 // `##teamcity[testStarted …]`/`[testFinished …]` line: the runner's lines carry no `timestamp=`,
 // so KGP's `TCServiceMessagesClient` stamps them with `System.currentTimeMillis()` and ignores the
-// runner's `duration=`. That is a wall clock, so #3888's 1.007 s is not a sleep-stopped clock; it
-// is a start that reached Gradle a second before the end, which [start, end] alone would miss.
+// runner's `duration=`. That is a wall clock, so #3888's 1.007 s is not a sleep-stopped clock: the
+// two lines reached Gradle a second apart, and a sleep before the first is outside [start, end].
 //
 // A dark wake counts as awake. The CPU runs in one, and so do the build and its tests: the
 // clock gap above matches `pmset` to 1% with dark wakes counted awake and is 3,400–5,600 s off
