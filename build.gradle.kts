@@ -199,18 +199,30 @@ object TimeoutShape {
         }
     }
 
-    /** The console block for one timeout-shaped failure, or null when [result] is not one. */
-    fun render(qualifiedName: String, result: TestResult, resultsDir: String): String? {
+    /**
+     * The console block for one timeout-shaped failure, or null when [result] is not one.
+     *
+     * [hostSleep] answers "how long was the host asleep between these two wall-clock instants?" and
+     * is asked at most once, only for a wall-clock budget; the default never asks, which is today's
+     * output exactly.
+     */
+    fun render(
+        qualifiedName: String,
+        result: TestResult,
+        resultsDir: String,
+        hostSleep: (fromMs: Long, toMs: Long) -> HostSleep? = { _, _ -> null },
+    ): String? {
         val failure = result.failures.firstOrNull { isTimeoutShaped(it.details.className, it.details.message) }
             ?: return null
         val elapsedMs = (result.endTime - result.startTime).coerceAtLeast(0)
         val elapsed = "%.3fs".format(java.util.Locale.ROOT, elapsedMs / 1000.0)
         val ceiling = ceilingText(failure.details.message)
         val ceilingMs = ceiling?.let(::ceilingMillis)
+        val virtual = failure.details.message.orEmpty().contains(VIRTUAL_MARKER)
         val budget = when {
             ceiling == null ->
                 "elapsed $elapsed, no ceiling in the message — compare it with the timeout in the test source"
-            failure.details.message.orEmpty().contains(VIRTUAL_MARKER) ->
+            virtual ->
                 "elapsed $elapsed wall-clock, ceiling $ceiling of VIRTUAL time — not comparable; " +
                     "the budget went on advancing the test clock, not on the box"
             ceilingMs == null -> "elapsed $elapsed vs ceiling $ceiling"
@@ -218,10 +230,146 @@ object TimeoutShape {
                 "elapsed $elapsed vs ceiling $ceiling (${Math.round(elapsedMs / ceilingMs * 100)}%)" +
                     "  ← slow box or wedge?"
         }
+        val slept = if (virtual) null else
+            hostSleep(budgetStart(result.startTime, result.endTime, ceilingMs), result.endTime)
         return buildString {
             appendLine("TIMEOUT-SHAPED FAILURE  $qualifiedName — $budget")
+            if (slept != null) appendLine(sleepNote(slept))
             appendLine("    ${describe(failure.details.className, failure.details.message)}")
             append("    full stack + per-test timings: $resultsDir")
+        }
+    }
+
+    // ── Host sleep (#3901) — see "The host slept" in the header above ──
+
+    /** Time the host spent asleep inside a window, and in how many separate spells. */
+    class HostSleep(val millis: Long, val spells: Int) {
+        override fun toString(): String = "HostSleep(${millis}ms, $spells spells)"
+        override fun equals(other: Any?): Boolean =
+            other is HostSleep && other.millis == millis && other.spells == spells
+        override fun hashCode(): Int = millis.hashCode() * 31 + spells
+    }
+
+    /**
+     * Where the window to search for sleep starts: the recorded start, or [ceilingMs] before the
+     * recorded end when that is earlier. A budget that tripped at `end` began at least its ceiling
+     * before, on any clock that runs no faster than the wall, so the widened window never reaches
+     * outside the budget. It matters on Kotlin/Native, whose recorded start can be the moment a line
+     * reached Gradle rather than the moment the test began.
+     */
+    fun budgetStart(startMs: Long, endMs: Long, ceilingMs: Double?): Long =
+        if (ceilingMs == null) startMs else minOf(startMs, endMs - ceilingMs.toLong())
+
+    /**
+     * One `pmset -g log` line: the timestamp with its UTC offset, the event-type column, then the
+     * details. The type is padded with spaces and ended by a tab; a copy off a terminal has only the
+     * spaces, so either ends it. The lazy type stops at the first gap, so `Wake Requests` stays one
+     * type instead of reading as a `Wake`.
+     */
+    private val PMSET_EVENT =
+        Regex("""^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [-+]\d{4}) (\S+(?: \S+)*?)(?: *\t| {2,})(.*)$""")
+
+    private val PMSET_TIME =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.ROOT)
+
+    /**
+     * How long the host slept between [fromMs] and [toMs] (epoch milliseconds), read from the lines
+     * of `pmset -g log`; null when under a second. A `Sleep` event starts a spell unless its details
+     * say `Entering DarkWake`; a `Wake` or `DarkWake` ends it. A dark wake counts as AWAKE: the CPU
+     * runs and so do the build and its tests. Every other event type is ignored. A spell still open
+     * at the end of the log is clipped at [toMs].
+     */
+    fun hostSleep(pmsetLog: Sequence<String>, fromMs: Long, toMs: Long): HostSleep? {
+        val events = pmsetLog.mapNotNull { line ->
+            val (time, type, details) = PMSET_EVENT.matchEntire(line)?.destructured ?: return@mapNotNull null
+            val asleep = when (type) {
+                "Sleep" -> !details.startsWith("Entering DarkWake")
+                "Wake", "DarkWake" -> false
+                else -> return@mapNotNull null
+            }
+            java.time.OffsetDateTime.parse(time, PMSET_TIME).toInstant().toEpochMilli() to asleep
+        }.sortedBy { it.first } // stable: events logged in the same second keep the log's order
+        var asleepSince: Long? = null
+        var total = 0L
+        var spells = 0
+        fun wake(at: Long) {
+            val since = asleepSince ?: return
+            val overlap = minOf(at, toMs) - maxOf(since, fromMs)
+            if (overlap > 0) {
+                total += overlap
+                spells++
+            }
+            asleepSince = null
+        }
+        for ((at, asleep) in events) {
+            if (!asleep) wake(at) else if (asleepSince == null) asleepSince = at
+        }
+        wake(toMs)
+        return if (total >= 1_000) HostSleep(total, spells) else null
+    }
+
+    /** `1h 2m 3s`, `25m 2s`, `29s` — whole seconds, largest unit first. */
+    fun formatDuration(millis: Long): String {
+        val seconds = millis / 1_000
+        val (h, m, s) = Triple(seconds / 3_600, seconds % 3_600 / 60, seconds % 60)
+        return when {
+            h > 0 -> "${h}h ${m}m ${s}s"
+            m > 0 -> "${m}m ${s}s"
+            else -> "${s}s"
+        }
+    }
+
+    /** The line [render] adds when the host slept during the budget. */
+    fun sleepNote(slept: HostSleep): String {
+        val spells = if (slept.spells > 1) ", ${slept.spells} spells" else ""
+        return "    host slept ${formatDuration(slept.millis)} during this test (pmset$spells): " +
+            "wall-clock budgets are not meaningful here"
+    }
+}
+
+/**
+ * Reads `pmset -g log` for [TimeoutShape.hostSleep], and only when a timeout-shaped failure is being
+ * rendered. Off macOS, or when `pmset` is missing, fails, or outlasts [TIMEOUT_SECONDS], the answer
+ * is null and the block prints as it always did; nothing here can fail the build or the test task.
+ * Runs at execution time from a test listener, so the configuration cache never sees the process.
+ */
+object PmsetHostSleep {
+    private const val PMSET = "/usr/bin/pmset"
+    private const val TIMEOUT_SECONDS = 10L
+    private val logger = Logging.getLogger("kuilt.timeout-shape")
+
+    fun during(fromMs: Long, toMs: Long): TimeoutShape.HostSleep? {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
+        if (!java.io.File(PMSET).canExecute()) return null
+        // To a file rather than a pipe: `pmset -g log` writes megabytes, and a pipe nobody drains
+        // while waiting would block it until the timeout.
+        var out: java.io.File? = null
+        return try {
+            val file = java.io.File.createTempFile("kuilt-pmset-", ".log").also { out = it }
+            val process = ProcessBuilder(PMSET, "-g", "log")
+                .redirectOutput(file)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            when {
+                !process.waitFor(TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS) -> {
+                    process.destroyForcibly()
+                    logger.info("pmset -g log took over ${TIMEOUT_SECONDS}s; no host-sleep note")
+                    null
+                }
+                process.exitValue() != 0 -> {
+                    logger.info("pmset -g log exited ${process.exitValue()}; no host-sleep note")
+                    null
+                }
+                else -> file.useLines { TimeoutShape.hostSleep(it, fromMs, toMs) }
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (e: Exception) {
+            logger.info("pmset -g log unreadable ($e); no host-sleep note")
+            null
+        } finally {
+            out?.delete()
         }
     }
 }
