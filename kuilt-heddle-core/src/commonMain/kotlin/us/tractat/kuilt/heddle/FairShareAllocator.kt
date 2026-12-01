@@ -140,6 +140,30 @@ public class FairShareAllocator(
      */
     private var isTrial = false
 
+    /** This allocator's memory as an index reads a child ([ChildView]): its wake offset, and whether it was last seen asking. */
+    private val view: ChildView = object : ChildView {
+        override fun offsetTicks(id: AttachmentId): Int128 = wakeOffsets[id] ?: Int128.ZERO
+
+        override fun asking(id: AttachmentId): Boolean = demandingObserved[id] == true
+    }
+
+    /**
+     * The ledger value this allocator last pieced, with an index of each parent an indexed pick has
+     * read (heddle-design §7.3, #3199). A cache: [IndexedLedger.indexAt] answers only for the very
+     * value it carries, so a ledger that reached a pick some other way is read by the scan, never
+     * through a stale index. Persistent, so a [fork] or a [trial] shares it.
+     */
+    private var carrier: IndexedLedger = IndexedLedger.of(EntitlementLedger.ZERO, view)
+
+    /**
+     * Whether a pick may read [carrier]: `false` only in the scanning twin a test compares an
+     * indexed engine against. Carried to every [fork] and [trial].
+     */
+    internal var readsIndex: Boolean = true
+
+    /** What the index did for this allocator and every fork of it: shared, not copied, so a test reads it across `atomically`'s forks. */
+    internal var indexTally: IndexTally = IndexTally()
+
     /**
      * An allocator that resumes from [memory], as if it were the allocator [memory] was exported
      * from. Building one over a copy of a live allocator's [FairShareAllocator.memory] gives a
@@ -183,6 +207,14 @@ public class FairShareAllocator(
         it.departures = departures.copy()
         it.shiftRemainders = shiftRemainders.copy()
         it.observedUnder = observedUnder.copy()
+        it.adoptIndexOf(this)
+    }
+
+    /** Take [other]'s carrier, read through this allocator's own view, its switch and its tally. */
+    private fun adoptIndexOf(other: FairShareAllocator) {
+        carrier = other.carrier.over(view)
+        readsIndex = other.readsIndex
+        indexTally = other.indexTally
     }
 
     /**
@@ -201,6 +233,7 @@ public class FairShareAllocator(
         it.shiftRemainders = shiftRemainders.layer()
         it.observedUnder = observedUnder
         it.isTrial = true
+        it.adoptIndexOf(this)
     }
 
     /** Land [trial]'s writes, a step at [parent], on this allocator: every observation it made or dropped is of a child of [parent]. */
@@ -211,6 +244,36 @@ public class FairShareAllocator(
         trial.departures.commit()
         trial.shiftRemainders.commit()
         trial.demandingObserved.commit { edge, kept -> if (kept) observedUnder.place(parent, edge) else observedUnder.drop(parent, edge) }
+        // The trial refreshed its carrier at every write it made, so its index is this memory's now.
+        carrier = trial.carrier.over(view)
+    }
+
+    /**
+     * [delta] pieced into [ledger]: through [carrier] when [ledger] is the value it carries, so the
+     * index moves with it and the next pick on the result reads it, and as a plain
+     * [EntitlementLedger.piece] otherwise. The one way a ledger an indexed pick will read is moved
+     * on (#3199). A change that leaves 128 bits in the index drops the index, never the call: the
+     * next pick on the result builds it again or scans.
+     */
+    internal fun piece(ledger: EntitlementLedger, delta: EntitlementLedger): EntitlementLedger {
+        if (ledger !== carrier.ledger) return ledger.piece(delta)
+        carrier = try {
+            carrier.advance(delta)
+        } catch (_: ArithmeticException) {
+            indexTally.dropped++
+            IndexedLedger.of(ledger.piece(delta), view)
+        }
+        return carrier.ledger
+    }
+
+    /** Re-place [edge] in [carrier] after a write to its offset or its observation: the one hook both writers call. */
+    private fun refresh(edge: AttachmentId) {
+        carrier = try {
+            carrier.refresh(edge)
+        } catch (_: ArithmeticException) {
+            indexTally.dropped++
+            IndexedLedger.of(carrier.ledger, view)
+        }
     }
 
     /**
@@ -226,11 +289,15 @@ public class FairShareAllocator(
         departures.removeAll(edges)
         shiftRemainders.removeAll(edges)
         observedUnder.forget(edges)
+        for (edge in edges.sorted()) refresh(edge)
     }
 
     /** Record that [edge], a child of [parent], was last seen demanding or not; nothing is written when that is already so. */
     private fun observe(parent: GroupId, edge: AttachmentId, demanding: Boolean) {
-        if (demandingObserved[edge] != demanding) demandingObserved[edge] = demanding
+        if (demandingObserved[edge] != demanding) {
+            demandingObserved[edge] = demanding
+            refresh(edge)
+        }
         if (!isTrial) observedUnder.place(parent, edge)
     }
 
@@ -367,6 +434,7 @@ public class FairShareAllocator(
         departures = fork.departures
         shiftRemainders = fork.shiftRemainders
         observedUnder = fork.observedUnder
+        carrier = fork.carrier.over(view)
     }
 
     /**
@@ -401,7 +469,7 @@ public class FairShareAllocator(
         // Before the seat step, which already multiplies by a weight: a replicated ledger can hold a
         // set no single write would have admitted (#3353), and a pick over it throws.
         if (!fork.childWeightsFit(s, parent)) return FirstRound.OverBudget
-        val cell = ValueCell(s)
+        val cell = ValueCell(s, fork::piece)
         // A step past the position limit refuses the whole call, as a full lifetime counter does (design §7.1).
         // No engine on this path declares a ceiling, so no child is held ([boundHeld]).
         val landing = fork.settleJoiners(parent, cell, demand, held = NOT_HELD) as? Landing.Kept ?: return FirstRound.LifetimeExhausted
@@ -476,27 +544,128 @@ public class FairShareAllocator(
         ledger: EntitlementLedger,
         waiting: (AttachmentId) -> Demand,
         eligible: (AttachmentId) -> Demand,
-    ): ChildPick? = (pickChildStep(parent, ledger, waiting, eligible, held = NOT_HELD) as? ChildStep.Picked)?.pick
+    ): ChildPick? = (pickChildStep(parent, ledger, waiting, PickView.Each(eligible), held = NOT_HELD) as? ChildStep.Picked)?.pick
 
     /**
      * [pickChild], with the third answer it folds into `null`: the seat and wake step at [parent]
      * did not fit the [POSITION_LIMIT] (design §7.1), so nothing was seated, clamped or observed
      * there. [LocalHeddle] answers that as `LifetimeExhausted(parent)`.
+     *
+     * With [PickView.Waiting] the pick reads [parent]'s index (heddle-design §7.3, #3199): built at
+     * the first such pick on a ledger this allocator did not piece, and kept in step after that by
+     * [piece] and by the writers of the wake memory. Where the index cannot answer exactly, the pick
+     * scans, and [indexTally] counts why. The step before the pick scans either way.
      */
     internal fun pickChildStep(
         parent: GroupId,
         ledger: EntitlementLedger,
         waiting: (AttachmentId) -> Demand,
-        eligible: (AttachmentId) -> Demand,
+        pick: PickView,
         held: (AttachmentId) -> Boolean,
     ): ChildStep {
-        val cell = ValueCell(ledger)
+        if (pick is PickView.Waiting && readsIndex) indexAhead(parent, ledger)
+        val cell = ValueCell(ledger, ::piece)
         val landing = settleJoiners(parent, cell, waiting, held) as? Landing.Kept ?: return ChildStep.PastLimit
         val seated = cell.current
-        // The edges the step left, read with [eligible]'s demand: the one build of this level (#3199).
-        val grant = pickOne(seated, parent, earmarked = 0L) { landing.edges.map { it.withDemand(eligible(it.record.id)) } }
-            ?: return ChildStep.NoPick
+        val grant = when (pick) {
+            // The edges the step left, read with [eligible]'s demand: the one build of this level (#3199).
+            is PickView.Each -> pickOne(seated, parent, earmarked = 0L) { landing.edges.map { it.withDemand(pick.eligible(it.record.id)) } }
+            // The step's edges already carry the waiting view, which is the pick's.
+            is PickView.Waiting -> when (val read = indexedPick(seated, parent, pick.grant)) {
+                is IndexRead.Exact -> read.value
+                IndexRead.Scan -> pickOne(seated, parent, earmarked = 0L) { landing.edges }
+            }
+        } ?: return ChildStep.NoPick
         return ChildStep.Picked(ChildPick(seated, grant))
+    }
+
+    /**
+     * Make [carrier] carry [ledger] with [parent] indexed, before the step that leads to an indexed
+     * pick: a carrier holding some other value is replaced by one over [ledger], and an unindexed
+     * parent is indexed with one sort. Each is counted in [indexTally], since neither should happen
+     * on a warm engine's second pick. A build that leaves 128 bits leaves [parent] unindexed, and the
+     * pick scans.
+     */
+    private fun indexAhead(parent: GroupId, ledger: EntitlementLedger) {
+        if (ledger !== carrier.ledger) {
+            indexTally.reseeded++
+            carrier = IndexedLedger.of(ledger, view)
+        }
+        if (carrier.indexes(parent)) return
+        indexTally.built++
+        carrier = try {
+            carrier.indexing(parent)
+        } catch (_: ArithmeticException) {
+            indexTally.dropped++
+            carrier
+        }
+    }
+
+    /**
+     * The pick at [parent] read from its index on [seated], every candidate asking for [grant], or
+     * `null` when the index cannot answer exactly and the caller scans. A pick of nothing is not
+     * `null` here: it never reaches the caller, since a parent with no candidate has a mean of none
+     * and the scan then answers the same nothing.
+     *
+     * The scan's candidates are the seated children with a positive trimmed quantum
+     * ([HeddlePolicy.pick]); the index's are the seated children last seen asking. They are one set
+     * when the step just observed every child under the pick's own demand ([PickView.Waiting]) and no
+     * quantum trims to zero: the quantum and the cap are positive, and the holdings are checked
+     * here. And every candidate's quantum is one value, `min(quantum, grant, holdings,
+     * MAX_RESERVATION)`, unless a per-child cap or a child's own need trims it: a cap reads each
+     * child's outstanding, and a need trims only within a grant of `Long.MAX_VALUE`
+     * ([ParentIndex.nearTop]). Either one scans.
+     */
+    private fun indexedPick(seated: EntitlementLedger, parent: GroupId, grant: Long): IndexRead<Grant?> {
+        if (!readsIndex) return IndexRead.Scan
+        val index = carrier.indexAt(parent, seated)
+        val declined = when {
+            index == null -> "not indexed"
+            policy.perChildOutstandingCap != Long.MAX_VALUE -> "a per-child cap"
+            index.nearTop > 0 -> "a child near the top"
+            else -> null
+        }
+        if (index == null || declined != null) return scanned(declined ?: "not indexed")
+        val holdings = seated.holdings(parent, self)
+        val read = if (holdings <= 0L) {
+            IndexRead.Exact(null)
+        } else {
+            val quantum = minOf(policy.quantum, grant, holdings, LocalHeddle.MAX_RESERVATION)
+            when (val mean = index.mean()) {
+                IndexRead.Scan -> IndexRead.Scan
+                is IndexRead.Exact -> mean.value?.let { v ->
+                    when (val picked = index.pick(v, quantum)) {
+                        IndexRead.Scan -> IndexRead.Scan
+                        is IndexRead.Exact -> IndexRead.Exact(Grant(checkNotNull(picked.value) { "a mean over candidates picked none" }, quantum))
+                    }
+                } ?: IndexRead.Exact(null)
+            }
+        }
+        if (read is IndexRead.Scan) return scanned("past the guard")
+        indexTally.indexed++
+        return read
+    }
+
+    private fun scanned(why: String): IndexRead.Scan {
+        indexTally.scanned[why] = (indexTally.scanned[why] ?: 0) + 1
+        return IndexRead.Scan
+    }
+
+    /** What the pick at a parent reads besides the step's waiting view. */
+    internal sealed interface PickView {
+        /** Each child's appetite for this pick, which may be narrower than its waiting view: the scan. */
+        class Each(val eligible: (AttachmentId) -> Demand) : PickView
+
+        /**
+         * The waiting view itself, in which every child that asks wants [grant] in one go, toward a
+         * target the grant cannot reach unless its outstanding is within [grant] of `Long.MAX_VALUE`:
+         * `LocalHeddle.wanted`'s shape. The index may answer it.
+         */
+        class Waiting(val grant: Long) : PickView {
+            init {
+                require(grant > 0L) { "a pick's grant must be positive, was $grant" }
+            }
+        }
     }
 
     /** What [pickChildStep] found at a parent. */
@@ -525,7 +694,7 @@ public class FairShareAllocator(
         waiting: (AttachmentId) -> Demand,
         held: (AttachmentId) -> Boolean,
     ): EntitlementLedger {
-        val cell = ValueCell(ledger)
+        val cell = ValueCell(ledger, ::piece)
         settleJoiners(parent, cell, waiting, held)
         return cell.current
     }
@@ -552,7 +721,7 @@ public class FairShareAllocator(
     ): Placement {
         if (!childWeightsFit(ledger, parent)) return Placement.Refused
         val step = scopedTo(parent, ledger.activeChildren(parent).map { it.attachment })
-        val cell = ValueCell(ledger)
+        val cell = ValueCell(ledger, step::piece)
         // A line counts a group at its ceiling as not competing at all, so none is held here.
         val edges = (step.settleJoiners(parent, cell, waiting, held = NOT_HELD) as? Landing.Kept ?: return Placement.Refused).edges
         return Placement.Placed(
@@ -627,7 +796,7 @@ public class FairShareAllocator(
         val seats = seatPatch(ledger, unseated, front)
         if (seats !is Seats.Fit) return ledger
         val patch = seats.patch ?: return ledger
-        val seated = ledger.piece(patch.delta)
+        val seated = piece(ledger, patch.delta)
         // The seats are landings too: kept only if the parent's load still fits (design §7.1).
         return if (loadFitsAt(seated, parent, demand)) seated else ledger
     }
@@ -771,7 +940,7 @@ public class FairShareAllocator(
         demand: (AttachmentId) -> Demand,
     ): List<PolicyEdge> {
         return s.activeChildren(parent).mapNotNull { summary ->
-            policyEdgeOf(s, summary, demand(summary.attachment), wakeOffsets[summary.attachment] ?: Int128.ZERO)
+            policyEdgeOf(s, summary, demand, wakeOffsets[summary.attachment] ?: Int128.ZERO)
         }
     }
 
@@ -817,12 +986,13 @@ public class FairShareAllocator(
      */
     private fun settleJoiners(
         parent: GroupId,
-        ledger: LedgerCell,
+        ledger: ValueCell,
         demand: (AttachmentId) -> Demand,
         held: (AttachmentId) -> Boolean,
     ): Landing {
         val trial = trial()
-        val cell = ValueCell(ledger.current)
+        // The trial pieces the seats through its own carrier, so the value it lands is the one that carrier holds.
+        val cell = ValueCell(ledger.current, trial::piece)
         val edges = try {
             trial.landJoiners(parent, cell, demand, held)?.takeIf { trial.stepFits(parent, it) }
         } catch (_: ArithmeticException) {
@@ -830,7 +1000,7 @@ public class FairShareAllocator(
             null
         }
         if (edges == null) return Landing.PastLimit
-        cell.written?.let { delta -> ledger.mutateOrSkip { Patch(delta) } }
+        ledger.land(cell)
         commit(trial, parent)
         return Landing.Kept(edges)
     }
@@ -1139,6 +1309,7 @@ public class FairShareAllocator(
             served.remove(id)
             departures.remove(id)
             shiftRemainders.remove(id)
+            refresh(id)
         }
     }
 
@@ -1417,6 +1588,7 @@ public class FairShareAllocator(
     /** Store [offset] as [edge]'s wake offset, or drop the entry when it is zero, the value an absent one reads as. */
     private fun writeWakeOffset(edge: AttachmentId, offset: Int128) {
         if (offset == Int128.ZERO) wakeOffsets.remove(edge) else wakeOffsets[edge] = offset
+        refresh(edge)
     }
 
     /**
@@ -1424,15 +1596,26 @@ public class FairShareAllocator(
      * writer. [written] joins every delta it applied, `null` until the first, so the writes land
      * elsewhere as one patch.
      */
-    private class ValueCell(override var current: EntitlementLedger) : LedgerCell {
+    private class ValueCell(
+        override var current: EntitlementLedger,
+        /** How a delta is pieced in: an allocator's [FairShareAllocator.piece], so its index moves with the value. */
+        private val piece: (EntitlementLedger, EntitlementLedger) -> EntitlementLedger,
+    ) : LedgerCell {
         var written: EntitlementLedger? = null
             private set
 
         override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean {
             val patch = transform(current) ?: return false
-            current = current.piece(patch.delta)
+            current = piece(current, patch.delta)
             written = written?.piece(patch.delta) ?: patch.delta
             return true
+        }
+
+        /** Take [step]'s result as this cell's: its value as it stands, and what it wrote joined to what this cell has. */
+        fun land(step: ValueCell) {
+            val delta = step.written ?: return
+            current = step.current
+            written = written?.piece(delta) ?: delta
         }
     }
 
@@ -1686,17 +1869,37 @@ internal fun effectiveVirtualTimeOf(edge: PolicyEdge): VirtualTime = VirtualTime
  * The policy's view of one active child, [summary]'s edge in [s], with [demand] and [offsetTicks]:
  * the one place a [PolicyEdge] is built from a ledger, shared by the allocator's scan and the
  * [IndexedLedger] that keeps an index of the same children. `null` when the edge's record has
- * diverged, which the policy refuses rather than schedules against.
+ * diverged, which the policy refuses rather than schedules against; [demand] is asked only after
+ * that check, so a caller's view is never asked about an edge no pick reads.
  */
-internal fun policyEdgeOf(s: EntitlementLedger, summary: EdgeSummary, demand: Demand, offsetTicks: Int128): PolicyEdge? {
+internal fun policyEdgeOf(s: EntitlementLedger, summary: EdgeSummary, demand: (AttachmentId) -> Demand, offsetTicks: Int128): PolicyEdge? {
     val record = s.record(summary.attachment) ?: return null
     return PolicyEdge(
         record = record,
         summary = summary,
-        demand = demand,
+        demand = demand(summary.attachment),
         gauge = s.gauge(summary.attachment),
         baseIssued = s.baseIssuance(summary.attachment),
         offsetTicks = offsetTicks,
     )
+}
+
+/**
+ * What the index did for an allocator and every fork of it (#3199), for the twin and the warm-path
+ * tests. [reseeded] counts indexed picks that met a ledger the carrier did not hold, and [built] the
+ * parents indexed from nothing; on a warm engine neither moves after the first pick. [dropped]
+ * counts indexes a value past 128 bits threw away. [scanned] counts the indexed picks the index
+ * declined, by why.
+ */
+internal class IndexTally {
+    var indexed: Int = 0
+    var reseeded: Int = 0
+    var built: Int = 0
+    var dropped: Int = 0
+    val scanned: MutableMap<String, Int> = HashMap()
+
+    override fun toString(): String =
+        "indexed=$indexed reseeded=$reseeded built=$built dropped=$dropped " +
+            "scanned=${scanned.entries.sortedBy { it.key }.joinToString { "${it.key}:${it.value}" }}"
 }
 

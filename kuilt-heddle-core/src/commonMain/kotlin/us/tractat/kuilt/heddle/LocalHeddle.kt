@@ -786,7 +786,7 @@ public class LocalHeddle private constructor(
         val levels = ArrayList<Level>()
         var group = root
         while (group !in eligible || !local.isLeasable(group)) {
-            val pick = when (val step = allocator.pickChildStep(group, local, demands.waiting, demands.eligible, demands.held)) {
+            val pick = when (val step = allocator.pickChildStep(group, local, demands.waiting, demands.pick, demands.held)) {
                 is FairShareAllocator.ChildStep.Picked -> step.pick
                 FairShareAllocator.ChildStep.NoPick -> return Descent.Refused(group)
                 // The seat and wake step there would pass the position limit (design §7.1).
@@ -1955,7 +1955,7 @@ public class LocalHeddle private constructor(
                 if (local.gauge(edge) == null) return null
             }
             val patch = local.delegate(SELF, edge, amount) ?: return null
-            local = local.piece(patch.delta)
+            local = allocator.piece(local, patch.delta)
         }
         return local
     }
@@ -1966,7 +1966,7 @@ public class LocalHeddle private constructor(
         val spend = checkNotNull(start.spendCaptured(SELF, path, amount)) {
             "the spend of $amount on the captured path ${path.map { it.value }} was refused"
         }
-        return start.piece(spend.delta)
+        return allocator.piece(start, spend.delta)
     }
 
     /** Hand [amount] back up [path], leaf first. */
@@ -1975,7 +1975,7 @@ public class LocalHeddle private constructor(
         var local = start
         for (edge in path.asReversed()) {
             val patch = checkNotNull(local.release(SELF, edge, amount)) { "the release of $amount up ${edge.value} was refused" }
-            local = local.piece(patch.delta)
+            local = allocator.piece(local, patch.delta)
         }
         return local
     }
@@ -2049,7 +2049,7 @@ public class LocalHeddle private constructor(
      */
     private fun mintAt(start: EntitlementLedger, amount: Long): EntitlementLedger {
         val total = checkedAdd(start.mintRecord(epochMintId)?.amount ?: 0L, amount)
-        return start.piece(start.mint(epochMintId, root, SELF, total).delta)
+        return allocator.piece(start, start.mint(epochMintId, root, SELF, total).delta)
     }
 
     /** An open lease and the path it was delegated down, which every later charge follows. */
@@ -2058,12 +2058,15 @@ public class LocalHeddle private constructor(
     /**
      * The demand views one pick reads, [waiting] and [eligible], and the child edges it [held]:
      * waiting, with every waiting leaf beneath them beneath a group at its concurrency ceiling, so
-     * the allocator bounds how far they trail their siblings (#3835).
+     * the allocator bounds how far they trail their siblings (#3835). [pick] is what the pick reads:
+     * the waiting view itself when [eligible] lifts to the same groups, which lets it read the
+     * allocator's index (#3199), and [eligible] child by child otherwise.
      */
     internal class Demands(
         val waiting: (AttachmentId) -> Demand,
         val eligible: (AttachmentId) -> Demand,
         val held: (AttachmentId) -> Boolean,
+        val pick: FairShareAllocator.PickView,
     )
 
     /**
@@ -2083,7 +2086,14 @@ public class LocalHeddle private constructor(
         // eligible ⊆ waiting, so equal sizes mean equal sets, and the lift is shared.
         val eligibleGroups = if (eligible.size == waiting.size) waitingGroups else base.reachable(eligible)
         val held = if (!leasable.hasCeilings) NOT_HELD else heldOver(base, waitingGroups - base.reachable(uncapped))
-        return Demands(demandOver(base, waitingGroups, reservation), demandOver(base, eligibleGroups, reservation), held)
+        val eligibleDemand = demandOver(base, eligibleGroups, reservation)
+        // Both views are [wanted] over one lift at one grant, so the pick may read the waiting one ([FairShareAllocator.PickView.Waiting]).
+        val pick = if (eligibleGroups === waitingGroups && reservation > 0L) {
+            FairShareAllocator.PickView.Waiting(reservation)
+        } else {
+            FairShareAllocator.PickView.Each(eligibleDemand)
+        }
+        return Demands(demandOver(base, waitingGroups, reservation), eligibleDemand, held, pick)
     }
 
     /**
