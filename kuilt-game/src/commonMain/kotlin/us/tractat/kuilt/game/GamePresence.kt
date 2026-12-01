@@ -89,13 +89,12 @@ private val VOTER_LIST_SERIALIZER = ListSerializer(String.serializer())
  *   `true` in tests that run under [kotlinx.coroutines.test.UnconfinedTestDispatcher]. It does not
  *   excuse [clock] or [random]: see [random].
  * @param clock the monotonic time the presence [Quilter] times peer eviction and its
- *   stale-digest skip on. Production leaves the default, [MonotonicMillis.System]. A test on
- *   virtual time passes `MonotonicMillis { testScheduler.currentTime }`, or those decisions are
- *   made on wall time while everything else runs on the virtual clock.
+ *   stale-digest skip on. Production leaves the default, [MonotonicMillis.System]. Under a
+ *   `TestDispatcher` the presence [Quilter] throws at construction while this is still the
+ *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the presence [Quilter] draws its anti-entropy peer from. Production
- *   leaves the default, [Random.Default]; a test passes a seeded instance so the draw repeats.
- *   Under a `TestDispatcher` the presence [Quilter] throws at construction unless a test injects
- *   both this, seeded, and [clock], on virtual time.
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` the presence [Quilter] throws
+ *   at construction while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public class GamePresence(
     seam: Seam,

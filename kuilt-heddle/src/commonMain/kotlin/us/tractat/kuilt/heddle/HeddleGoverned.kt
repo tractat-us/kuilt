@@ -119,9 +119,9 @@ import kotlin.time.Instant
  * @param replicationClock the monotonic time the replicated ledger's Quilter times peer eviction, the
  *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
  *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
- *   those decisions. Production leaves the default, `MonotonicMillis.System`; a test on virtual time
- *   passes `MonotonicMillis { testScheduler.currentTime }`, or the ledger's replication timing runs
- *   on wall time while everything else runs on the virtual clock (#3623).
+ *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
+ *   `TestDispatcher` the ledger's Quilter throws at construction while this is still the default,
+ *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @sample us.tractat.kuilt.heddle.sampleHeddleGoverned
  */
 public fun CoroutineScope.heddleGoverned(

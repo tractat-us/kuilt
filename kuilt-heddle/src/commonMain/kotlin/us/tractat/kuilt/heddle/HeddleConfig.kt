@@ -28,8 +28,10 @@ import kotlin.time.Duration.Companion.seconds
  *   `antiEntropyInterval` is the partition-heal knob.
  * @property heartbeat the liveness detector timing ([HeartbeatConfig]); `timeout` marks
  *   a peer unresponsive (partition), `reconnectWindow` marks it lost (crash).
- * @property random injected RNG for the replicators' anti-entropy peer selection —
- *   seed it in tests for reproducibility. A node's ledger replicator is its only reader. Give each
+ * @property random injected RNG for the replicators' anti-entropy peer selection. Production
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` the ledger's Quilter throws at
+ *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   A node's ledger replicator is its only reader. Give each
  *   node in a process its own config: a seeded `Random` is not thread-safe, and two nodes sharing
  *   one would draw from it under two different locks.
  */

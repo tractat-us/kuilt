@@ -121,12 +121,13 @@ public class LogTapHost internal constructor(
  *   loopback-safe ungated behaviour; pass [LogTapAdmission.Verify] to require a join code
  *   before a peer can pull (see [installLogTapJoining] for the device-joins topology).
  * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
- *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
- *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
- *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
- *   wall-clock step would move eviction.
- * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
- *   one, so the draw repeats from run to run.
+ *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` the replicator throws at
+ *   construction while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` the replicator throws at
+ *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
  *
  * @sample us.tractat.kuilt.otel.tap.sampleLogTapHostAndPull
  */
@@ -162,12 +163,13 @@ public suspend fun installLogTap(
  * @param admission how the pulling peer is admitted — [LogTapAdmission.Verify] to require a
  *   join code, or [LogTapAdmission.Open] on a trusted link.
  * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
- *   on. Keep the default, [MonotonicMillis.System], in production. A test under a
- *   `TestDispatcher` passes `MonotonicMillis { testScheduler.currentTime }`, so the replicator
- *   runs on the test's virtual time rather than the machine's. Never pass a wall clock: a
- *   wall-clock step would move eviction.
- * @param random the RNG the replicator draws its anti-entropy peer from. A test passes a seeded
- *   one, so the draw repeats from run to run.
+ *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` the replicator throws at
+ *   construction while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` the replicator throws at
+ *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public suspend fun installLogTapJoining(
     loom: Loom,
