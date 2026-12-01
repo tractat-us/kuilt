@@ -44,5 +44,4 @@ class WarpRealTimeEntryPointTest {
                 BobbinExchange(seam, Creel(), backgroundScope)
             }
         }
-
 }
