@@ -101,10 +101,10 @@ private suspend fun TestScope.loneQuilterReads(): Int {
     return reads
 }
 
-class WarpQuilterClockForwardingTest {
+class WarpReplicationClockForwardingTest {
 
     private suspend fun TestScope.loneNode(clock: CountingClock, lazyFetch: WarpLazyFetch?): WarpNode {
-        val seam = InMemoryLoom().host(Pattern("warp-quilter-clock"))
+        val seam = InMemoryLoom().host(Pattern("warp-replication-clock"))
         return WarpNode(
             selfId = seam.selfId,
             seam = seam,
@@ -115,7 +115,7 @@ class WarpQuilterClockForwardingTest {
             registry = OpRegistry(),
             lazyFetch = lazyFetch,
             epoch = 0L,
-            quilterClock = clock,
+            replicationClock = clock,
         )
     }
 

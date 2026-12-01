@@ -172,7 +172,7 @@ class WarpEgressFlatnessTest {
         strategy = ClaimStrategy.Ring,
         registry = registry,
         epoch = 0L,
-        quilterClock = MonotonicMillis { testScheduler.currentTime },
+        replicationClock = MonotonicMillis { testScheduler.currentTime },
     )
 
     private companion object {

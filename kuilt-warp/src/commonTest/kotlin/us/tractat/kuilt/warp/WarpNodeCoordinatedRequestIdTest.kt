@@ -63,7 +63,7 @@ class WarpNodeCoordinatedRequestIdTest {
             },
             raftNode = leader,
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         warp.enqueue(first, CoordinationKind.Coordinated)

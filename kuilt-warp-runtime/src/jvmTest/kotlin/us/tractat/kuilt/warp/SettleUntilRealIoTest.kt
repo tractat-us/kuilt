@@ -68,14 +68,14 @@ class SettleUntilRealIoTest {
                 scope = backgroundScope, quilterConfig = REAL_IO_CONFIG,
                 clock = realIoClock(testScheduler), registry = reg(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = REAL_IO_CONFIG,
                 clock = realIoClock(testScheduler), registry = reg(),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val taskId = TaskId("square-5")

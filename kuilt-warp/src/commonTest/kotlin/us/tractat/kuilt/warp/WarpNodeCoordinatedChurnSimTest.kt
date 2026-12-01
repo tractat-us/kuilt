@@ -111,7 +111,7 @@ class WarpNodeCoordinatedChurnSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 

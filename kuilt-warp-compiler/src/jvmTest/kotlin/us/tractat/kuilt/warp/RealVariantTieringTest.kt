@@ -137,7 +137,7 @@ class RealVariantTieringTest {
                     quilterConfig = REAL_VARIANT_CONFIG, clock = realVariantClock(testScheduler),
                     strategy = ClaimStrategy.Ring, registry = OpRegistry(), lazyFetch = lfC, target = Target.Jvm,
                     epoch = 0L,
-                    quilterClock = MonotonicMillis { testScheduler.currentTime },
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
                 compilerNode.registerBinaryenCompiler(optimizer)
                 val weakNode = WarpNode(
@@ -145,7 +145,7 @@ class RealVariantTieringTest {
                     quilterConfig = REAL_VARIANT_CONFIG, clock = realVariantClock(testScheduler),
                     strategy = ClaimStrategy.Ring, registry = OpRegistry(), lazyFetch = lfW, target = Target.Jvm,
                     epoch = 0L,
-                    quilterClock = MonotonicMillis { testScheduler.currentTime },
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
 
                 // Phase 1 — interpret: the weak node runs a reverse task on the raw bobbin.

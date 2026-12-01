@@ -90,7 +90,7 @@ class BoundedLazyFetchTest {
                     Creel(), neverLoadsRuntime, opToBobbin, fetchTimeout = 200.milliseconds,
                 ),
                 epoch = 0L,
-                quilterClock = MonotonicMillis { testScheduler.currentTime },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val task = TaskId("stuck")

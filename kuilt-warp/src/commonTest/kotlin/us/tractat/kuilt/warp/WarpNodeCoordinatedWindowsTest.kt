@@ -84,7 +84,7 @@ class WarpNodeCoordinatedWindowsTest {
         coordinatedExecutor = coordinatedExecutor,
         raftNode = fakeRaft,
         epoch = 0L,
-        quilterClock = MonotonicMillis { testScheduler.currentTime },
+        replicationClock = MonotonicMillis { testScheduler.currentTime },
     )
 
     /**

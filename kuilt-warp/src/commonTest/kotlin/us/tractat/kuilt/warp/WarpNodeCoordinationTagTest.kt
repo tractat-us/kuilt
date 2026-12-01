@@ -94,7 +94,7 @@ class WarpNodeCoordinationTagTest {
                 "coord-${taskId.value}"
             },
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val nodeA = makeNode(seamA)
@@ -148,7 +148,7 @@ class WarpNodeCoordinationTagTest {
             },
             raftNode = FakeRaftNode(initialRole = RaftRole.Leader),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val nodeA = makeNode(seamA)
@@ -202,7 +202,7 @@ class WarpNodeCoordinationTagTest {
             },
             raftNode = FakeRaftNode(initialRole = RaftRole.Leader),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val nodeA = makeNode(seamA)

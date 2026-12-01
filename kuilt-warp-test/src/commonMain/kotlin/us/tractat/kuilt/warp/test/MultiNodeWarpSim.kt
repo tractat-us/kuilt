@@ -170,7 +170,7 @@ public class MultiNodeWarpSim internal constructor(
 
     /**
      * The monotonic counterpart of [virtualClock]: the test scheduler's current time, for
-     * [WarpNode]'s `quilterClock`. Every default node's internal Quilters read it, so their peer
+     * [WarpNode]'s `replicationClock`. Every default node's internal Quilters read it, so their peer
      * eviction and stale-digest timing run on the test's virtual timeline rather than wall time.
      * Pass it to any extra [WarpNode] a custom [nodeFactory] builds.
      */
@@ -192,7 +192,7 @@ public class MultiNodeWarpSim internal constructor(
                 strategy = strategy,
                 registry = registryFactory(this, id),
                 epoch = 0L,
-                quilterClock = virtualQuilterClock,
+                replicationClock = virtualQuilterClock,
             )
         }
     }

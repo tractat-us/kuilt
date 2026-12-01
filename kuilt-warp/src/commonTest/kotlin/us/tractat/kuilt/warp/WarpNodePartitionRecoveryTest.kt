@@ -138,7 +138,7 @@ class WarpNodePartitionRecoveryTest {
             heartbeatConfig = RECOVERY_TEST_HEARTBEAT,
             registry = registry(self),
             epoch = 0L,
-            quilterClock = MonotonicMillis { testScheduler.currentTime },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val nodeA = node(a, seamA)
         val nodeB = node(b, seamB)
