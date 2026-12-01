@@ -49,6 +49,9 @@ class GameSamplesRunTest {
     fun gameHostJoinHolds(): TestResult = sampleGameHostJoin()
 
     @Test
+    fun gameHostQuorumHolds(): TestResult = sampleGameHostQuorum()
+
+    @Test
     fun serverCorePlacementHolds(): TestResult = sampleServerCorePlacement()
 
     @Test
