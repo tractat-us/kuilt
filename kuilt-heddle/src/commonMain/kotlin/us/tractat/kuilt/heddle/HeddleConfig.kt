@@ -29,8 +29,9 @@ import kotlin.time.Duration.Companion.seconds
  * @property heartbeat the liveness detector timing ([HeartbeatConfig]); `timeout` marks
  *   a peer unresponsive (partition), `reconnectWindow` marks it lost (crash).
  * @property random injected RNG for the ledger replicator's anti-entropy peer selection. Production
- *   leaves the default, [Random.Default]. Under a `TestDispatcher` heddleStatic and heddleGoverned throw
- *   while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` [heddleStatic] and
+ *   [heddleGoverned] throw while this is still the default, so a test must pass a seeded
+ *   `Random(seed)`.
  *   A node's ledger replicator is its only reader. Give each
  *   node in a process its own config: a seeded `Random` is not thread-safe, and two nodes sharing
  *   one would draw from it under two different locks.

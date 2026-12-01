@@ -30,8 +30,8 @@ learner → voter until the cluster reaches `peerCount` voters.
 
 `gameHost` requires a wall `clock`, read only for heartbeat liveness. Both entry points take
 the lobby presence replicator's `presenceClock` and `presenceRandom`. Production leaves those two
-at their defaults; under `runTest` the replicator throws at construction while either is still
-the default, so a test passes virtual time and a seeded random, as here:
+at their defaults; under `runTest` the entry point throws while either is still the default,
+naming that parameter, so a test passes virtual time and a seeded random, as here:
 
 <!-- verbatim from kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt#sampleGameHostJoin -->
 ```kotlin
@@ -45,9 +45,9 @@ val hostDeferred = async {
         // reads the real clock, so it passes a fixed or virtual instant.
         clock = { Instant.fromEpochMilliseconds(0) },
         // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
-        // random. Production leaves both defaults. Under runTest the presence Quilter throws at
-        // construction while either is still the default, so a test passes virtual time and a
-        // seeded random. Never pass a wall clock as presenceClock.
+        // random. Production leaves both defaults. Under runTest gameHost throws while either
+        // is still the default, naming the parameter, so a test passes virtual time and a seeded
+        // random. Never pass a wall clock as presenceClock.
         presenceClock = MonotonicMillis { testScheduler.currentTime },
         presenceRandom = Random(seed = 1),
     )
