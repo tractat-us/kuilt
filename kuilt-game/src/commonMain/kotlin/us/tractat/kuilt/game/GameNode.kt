@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.game
 
@@ -28,6 +28,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -456,12 +457,12 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Separate from [clock], which is wall time for heartbeat
  *   liveness: never pass a wall clock here. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
- *   construction while this is still the default, so a test must pass
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
- *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app). When
  *   `null` (the default), presence, app, Raft, and heartbeat all ride one flat mux over [seam].
@@ -496,6 +497,14 @@ public suspend fun CoroutineScope.gameHost(
     require(peerCount >= 1) { "peerCount must be >= 1" }
     require(maxSpectators >= 0) { "maxSpectators must be >= 0" }
     requireSessionPeerSeating(placement, entryPoint = "gameHost")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHost",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
 
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
@@ -586,12 +595,12 @@ public suspend fun CoroutineScope.gameHost(
  *   [AuthoritySeating.SessionPeers] — see [gameHost].
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
- *   construction while this is still the default, so a test must pass
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
- *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay so both sides speak
@@ -616,6 +625,14 @@ public suspend fun CoroutineScope.gameJoin(
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameJoin",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -685,12 +702,12 @@ public suspend fun CoroutineScope.gameJoin(
  *   Must seat [AuthoritySeating.SessionPeers] — see [gameHost].
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
- *   construction while this is still the default, so a test must pass
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
- *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay; Raft/heartbeat stay
@@ -712,6 +729,14 @@ public suspend fun CoroutineScope.gameSpectate(
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameSpectate",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)

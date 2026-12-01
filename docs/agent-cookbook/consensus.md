@@ -34,9 +34,9 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             // reads the real clock, so it passes a fixed or virtual instant.
             clock = { Instant.fromEpochMilliseconds(0) },
             // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
-            // random. Production leaves both defaults. Under runTest the presence Quilter throws at
-            // construction while either is still the default, so a test passes virtual time and a
-            // seeded random. Never pass a wall clock as presenceClock.
+            // random. Production leaves both defaults. Under runTest gameHost throws while either
+            // is still the default, naming the parameter, so a test passes virtual time and a seeded
+            // random. Never pass a wall clock as presenceClock.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
             presenceRandom = Random(seed = 1),
         )

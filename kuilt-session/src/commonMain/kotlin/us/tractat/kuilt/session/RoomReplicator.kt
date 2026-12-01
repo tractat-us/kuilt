@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -10,6 +10,7 @@ import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -48,10 +49,10 @@ import kotlin.random.Random
  * @param config optional tuning; defaults to [QuilterConfig] production defaults.
  * @param clock the monotonic time the [Quilter] times peer eviction, the dominated-digest
  *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` the [Quilter] throws at construction while
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws while
  *   this is still the default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the [Quilter] draws its anti-entropy peer from. Production leaves the
- *   default, [Random.Default]. Under a `TestDispatcher` the [Quilter] throws at construction while
+ *   default, [Random.Default]. Under a `TestDispatcher` this call throws while
  *   this is still the default, so a test must pass a seeded `Random(seed)`.
  *
  * @return a fully wired [Quilter]`<S>` whose [Quilter.replica] is derived
@@ -66,13 +67,23 @@ public fun <S : Quilted<S>> RoomReplicator(
     config: QuilterConfig = QuilterConfig(),
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
-): Quilter<S> = Quilter(
-    replica = ReplicaId(room.selfId.value),
-    seam = room.channel(id),
-    initial = initial,
-    messageSerializer = QuiltMessage.serializer(stateSerializer),
-    scope = scope,
-    config = config,
-    clock = clock,
-    random = random,
-)
+): Quilter<S> {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "RoomReplicator",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
+    return Quilter(
+        replica = ReplicaId(room.selfId.value),
+        seam = room.channel(id),
+        initial = initial,
+        messageSerializer = QuiltMessage.serializer(stateSerializer),
+        scope = scope,
+        config = config,
+        clock = clock,
+        random = random,
+    )
+}

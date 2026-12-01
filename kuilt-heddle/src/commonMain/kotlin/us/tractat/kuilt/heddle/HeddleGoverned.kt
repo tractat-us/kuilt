@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.heddle
 
@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.raft.RaftNode
 import kotlin.time.Duration
@@ -120,7 +121,7 @@ import kotlin.time.Instant
  *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
  *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
  *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
- *   `TestDispatcher` the ledger's Quilter throws at construction while this is still the default,
+ *   `TestDispatcher` this call throws while this is still the default,
  *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @sample us.tractat.kuilt.heddle.sampleHeddleGoverned
  */
@@ -136,6 +137,14 @@ public fun CoroutineScope.heddleGoverned(
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ): GovernedHeddleNode {
     val initialLedger = EntitlementLedger.bootstrap(root, emptyMap(), nonce = GOVERNED_GENESIS_NONCE)
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "heddleGoverned",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "HeddleConfig.random",
+        random = config.random,
+    )
     val node = HeddleNode(
         scope = this,
         seam = seam,

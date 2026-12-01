@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -240,12 +241,12 @@ public class OverlayServer internal constructor(
  *   [us.tractat.kuilt.quilter.Quilter] times peer eviction and its stale-digest skip on —
  *   forwarded to [attachmentDirectory]. Separate from [clock], which is wall time for tagging
  *   writes: never pass a wall clock here. Production leaves the default,
- *   [MonotonicMillis.System]. Under a `TestDispatcher` that replicator throws at construction
- *   while this is still the default, so a test must pass
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws while this is still
+ *   the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the RNG the directory's replicator draws its anti-entropy peer from —
  *   forwarded to [attachmentDirectory]. Production leaves the default, [Random.Default]. Under a
- *   `TestDispatcher` that replicator throws at construction while this is still the default, so a
+ *   `TestDispatcher` this call throws while this is still the default, so a
  *   test must pass a seeded `Random(seed)`.
  */
 public fun overlayServer(
@@ -259,6 +260,14 @@ public fun overlayServer(
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
 ): OverlayServer {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "overlayServer",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val directory = attachmentDirectory(
         self = self,
         interServerSeam = directorySeam,

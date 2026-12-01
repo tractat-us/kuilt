@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -12,6 +12,7 @@ import us.tractat.kuilt.gossip.TwoTier
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 /**
@@ -163,11 +164,11 @@ public class AttachmentDirectory internal constructor(
  * @param replicationClock the monotonic time the directory's [Quilter] times peer eviction and its
  *   stale-digest skip on. Separate from [clock], which is wall time for tagging writes: never pass
  *   a wall clock here. Production leaves the default, [MonotonicMillis.System]. Under a
- *   `TestDispatcher` the directory's [Quilter] throws at construction while this is still the
+ *   `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the RNG the directory's [Quilter] draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the directory's
- *   [Quilter] throws at construction while this is still the default, so a test must pass a
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
  */
 public fun attachmentDirectory(
@@ -180,6 +181,14 @@ public fun attachmentDirectory(
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") replicationRandom: Random = Random.Default,
 ): AttachmentDirectory {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "attachmentDirectory",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val quilter = Quilter(
         seam = interServerSeam,
         initial = LWWMap.empty<PeerId, PeerId>(),

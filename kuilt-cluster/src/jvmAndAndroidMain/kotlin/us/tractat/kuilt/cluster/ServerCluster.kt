@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -264,12 +265,12 @@ public class ServerCluster internal constructor(
  * @param storageFactory Per-voter [RaftStorage] factory. Defaults to [InMemoryRaftStorage].
  * @param replicationClock The monotonic time the local overlay's directory replicator times peer
  *   eviction and its stale-digest skip on. Never pass a wall clock here. Production leaves the
- *   default, [MonotonicMillis.System]. Under a `TestDispatcher` that replicator throws at
- *   construction while this is still the default, so a test must pass
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom The RNG that replicator draws its anti-entropy peer from. Production
- *   leaves the default, [Random.Default]. Under a `TestDispatcher` that replicator throws at
- *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public fun CoroutineScope.serverCluster(
     host: RoomHost,
@@ -326,6 +327,14 @@ private fun CoroutineScope.localServerCluster(
     replicationRandom: Random,
 ): ServerCluster {
     require(voterIds.isNotEmpty()) { "voterIds must be non-empty" }
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "serverCluster",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "replicationRandom",
+        random = replicationRandom,
+    )
     val serverScope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
     val serverPeerId = PeerId(voterIds.first().value)
     // A single-server deployment replicates nothing, so the overlay rides two peerless

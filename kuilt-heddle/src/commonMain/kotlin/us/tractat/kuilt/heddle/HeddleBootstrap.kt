@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.heddle
 
@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.crdt.piece
 import kotlin.time.Instant
 
@@ -56,7 +57,7 @@ import kotlin.time.Instant
  *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
  *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
  *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
- *   `TestDispatcher` the ledger's Quilter throws at construction while this is still the default,
+ *   `TestDispatcher` this call throws while this is still the default,
  *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @throws IllegalArgumentException if [topology] is not a tree — two records share an
  *   [AttachmentId], a group has two parents ([LedgerConflict.DualActiveInbound]), or the records
@@ -74,16 +75,28 @@ public fun CoroutineScope.heddleStatic(
     config: HeddleConfig,
     epoch: Long,
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
-): HeddleNode = HeddleNode(
-    scope = this,
-    seam = seam,
-    self = self,
-    initialLedger = buildInitialLedger(root, mint, topology),
-    clock = clock,
-    replicationClock = replicationClock,
-    config = config,
-    epoch = epoch,
-)
+): HeddleNode {
+    // The topology is checked first, so a bad tree is an IllegalArgumentException whatever the clock.
+    val initialLedger = buildInitialLedger(root, mint, topology)
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "heddleStatic",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "HeddleConfig.random",
+        random = config.random,
+    )
+    return HeddleNode(
+        scope = this,
+        seam = seam,
+        self = self,
+        initialLedger = initialLedger,
+        clock = clock,
+        replicationClock = replicationClock,
+        config = config,
+        epoch = epoch,
+    )
+}
 
 /**
  * Deterministically assemble the bootstrap ledger: seed the root supply, then prepare and

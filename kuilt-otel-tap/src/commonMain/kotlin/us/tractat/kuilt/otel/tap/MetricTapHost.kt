@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -16,6 +16,7 @@ import us.tractat.kuilt.otel.MetricCatalog
 import us.tractat.kuilt.otel.WarpMetricExporter
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import kotlin.random.Random
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.tap.MetricTapHost")
@@ -127,12 +128,12 @@ public class MetricTapHost internal constructor(
  *   The same [LogTapAdmission] type gates both the log and metric taps.
  * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
  *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
- *   default, [MonotonicMillis.System]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
- *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  *
  * @sample us.tractat.kuilt.otel.tap.sampleMetricTapHostAndPull
  * @sample us.tractat.kuilt.otel.tap.sampleGatedMetricTap
@@ -146,6 +147,14 @@ public suspend fun installMetricTap(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): MetricTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMetricTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
     admission.announceGatedTap()
     val seam = loom.host(config.pattern)
     return MetricTapHost(seam, exporter, scope, config, admission, clock, random)
@@ -170,12 +179,12 @@ public suspend fun installMetricTap(
  *   join code, or [LogTapAdmission.Open] on a trusted link.
  * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
  *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
- *   default, [MonotonicMillis.System]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
- *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` the replicator throws at
- *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public suspend fun installMetricTapJoining(
     loom: Loom,
@@ -187,6 +196,14 @@ public suspend fun installMetricTapJoining(
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
 ): MetricTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMetricTapJoining",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
     admission.announceGatedTap()
     val seam = loom.join(tag)
     return MetricTapHost(seam, exporter, scope, config, admission, clock, random)

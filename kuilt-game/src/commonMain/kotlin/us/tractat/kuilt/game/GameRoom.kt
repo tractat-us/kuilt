@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalVersionOverloading::class)
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.game
 
@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -80,12 +81,12 @@ private class RoomChannelTag(override val sessionName: String) : Tag {
  * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
  *   its stale-digest skip on — forwarded to [gameHost]. Separate from [clock], which is wall time:
  *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]. Under
- *   a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
  *   forwarded to [gameHost]. Separate from [random], which drives the relay overlay, so the two
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   Under a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass a seeded `Random(seed)`.
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
@@ -104,6 +105,14 @@ public suspend fun CoroutineScope.gameHostedRoom(
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHostedRoom",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     return gameHost(
         seam = rooms.host(Pattern(gameId)),
         peerCount = peerCount,
@@ -137,12 +146,12 @@ public suspend fun CoroutineScope.gameHostedRoom(
  * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and
  *   its stale-digest skip on — forwarded to [gameJoin]. Separate from [clock], which is wall time:
  *   never pass a wall clock here. Production leaves the default, [MonotonicMillis.System]. Under
- *   a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from —
  *   forwarded to [gameJoin]. Separate from [random], which drives the relay overlay, so the two
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction while this is still the
+ *   Under a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass a seeded `Random(seed)`.
  * @sample us.tractat.kuilt.game.sampleGameRooms
  */
@@ -159,6 +168,14 @@ public suspend fun CoroutineScope.gameJoinRoom(
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
 ): GameSession {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameJoinRoom",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     return gameJoin(
         seam = rooms.join(RoomChannelTag(gameId)),
         storage = storage,
