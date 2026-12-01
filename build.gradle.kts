@@ -1701,10 +1701,33 @@ val forbidSourcelessKmpTarget by tasks.registering {
 //     declaration, through an edge that wasmJs does not export, is reported although no wasm consumer
 //     could hit it. That errs red, and the fix (`api`) is harmless.
 object ApiLeakScanner {
-    private val jvmDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface) ([\w/$]+)""")
+    private val jvmDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface) """)
+    private val jvmDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface) ([\w/$]+/[\w$]+)(?: |$)""")
     private val jvmReference = Regex("""[\w$]+(?:/[\w$]+)+""")
-    private val klibDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface|object) ([\w.]+/\w+)""")
+    private val klibDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface|object) """)
+    private val klibName = Regex("""^[\w.]+/\w+""")
     private val klibReference = Regex("""[\w.]+/\w+""")
+
+    /**
+     * The top-level class a klib dump line declares, or null. A generic class writes its type
+     * parameters BEFORE its name (`abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted {`), so the
+     * balanced `<…>` is skipped rather than matched by a pattern: the bounds nest and hold spaces.
+     */
+    private fun klibDeclared(line: String): String? {
+        var i = klibDeclarationKeyword.find(line)?.range?.last?.plus(1) ?: return null
+        if (line.startsWith("<", i)) {
+            var depth = 0
+            while (i < line.length) {
+                when (line[i]) {
+                    '<' -> depth++
+                    '>' -> if (--depth == 0) break
+                }
+                i++
+            }
+            i += 2 // the closing `>` and the space after it
+        }
+        return if (i <= line.length) klibName.find(line.substring(i))?.value else null
+    }
 
     /** A klib dump's lines with header comments dropped and each trailing `// signature` cut off. */
     private fun klibCode(dump: String): List<String> =
@@ -1713,9 +1736,22 @@ object ApiLeakScanner {
     /** The classes [dump] declares. In a klib dump, top-level classes only; a nested reference resolves to them. */
     fun declared(dump: String, klib: Boolean): Set<String> =
         if (klib) {
-            klibCode(dump).mapNotNull { klibDeclaration.find(it)?.groupValues?.get(1) }.toSet()
+            klibCode(dump).mapNotNull(::klibDeclared).toSet()
         } else {
             dump.lines().mapNotNull { jvmDeclaration.find(it)?.groupValues?.get(1) }.toSet()
+        }
+
+    /**
+     * The floor under [declared]: lines that START like a class declaration but yield no name. The
+     * reader first shipped blind to every generic klib class (124 of them, `Quilted` among them),
+     * and the only symptom was a shorter list. Any line returned here is a reader that no longer
+     * understands the format.
+     */
+    fun unreadDeclarations(dump: String, klib: Boolean): List<String> =
+        if (klib) {
+            klibCode(dump).filter { klibDeclarationKeyword.containsMatchIn(it) && klibDeclared(it) == null }
+        } else {
+            dump.lines().filter { jvmDeclarationKeyword.containsMatchIn(it) && jvmDeclaration.find(it) == null }
         }
 
     /** Every class name [dump] mentions. A JVM descriptor's leading `L` is also stripped. */
@@ -1784,6 +1820,12 @@ object ApiLeakScanner {
             "final class us.x/Swatch { // us.x/Swatch|null[0]\n}\n", true, setOf("us.x/Swatch"),
         ),
         listOf(
+            "klib: a generic class, whose type parameters come before its name",
+            "final class <#A: us.x/Quilted<#A>> us.a/Replicator { // us.a/Replicator|null[0]\n}\n",
+            "abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted { // us.x/Quilted|null[0]\n}\n",
+            true, setOf("us.x/Quilted"),
+        ),
+        listOf(
             "klib: a nested reference names its top-level class",
             "final fun us.a/f(): us.x/Clock.System // us.a/f|f(){}[0]\n",
             "abstract fun interface us.x/Clock { // us.x/Clock|null[0]\n    final object System : us.x/Clock { // us.x/Clock.System|null[0]\n    }\n}\n",
@@ -1801,12 +1843,24 @@ object ApiLeakScanner {
         ),
     )
 
+    // The floor's own arms: (name, dump, klib?, expected unread line count).
+    private val floorCases: List<List<Any>> = listOf(
+        listOf("floor: a generic klib class is read", "final class <#A: us.x/Q<#A>> us.x/Q { // s\n}\n", true, 0),
+        listOf("floor: an unbalanced type-parameter list is reported", "final class <#A: us.x/Q<#A> us.x/Q {\n}\n", true, 1),
+        listOf("floor: a klib class with no package is reported", "final class Q {\n}\n", true, 1),
+        listOf("floor: a JVM class is read", "public final class us/x/Q\$R : us/x/P {\n}\n", false, 0),
+        listOf("floor: a JVM class with no package is reported", "public final class Q {\n}\n", false, 1),
+    )
+
     fun selfTestFailures(): List<String> = cases.mapNotNull { arm ->
         val actual = named(arm[1] as String, arm[2] as String, arm[3] as Boolean)
         if (actual == arm[4]) null else "${arm[0]} — expected ${arm[4]}, got $actual"
+    } + floorCases.mapNotNull { arm ->
+        val actual = unreadDeclarations(arm[1] as String, arm[2] as Boolean).size
+        if (actual == arm[3]) null else "${arm[0]} — expected ${arm[3]} unread line(s), got $actual"
     }
 
-    val arms: Int get() = cases.size
+    val arms: Int get() = cases.size + floorCases.size
 }
 
 // One tab-separated row per (module, target, sibling on that target's main compile classpath):
@@ -1918,13 +1972,18 @@ val forbidImplementationTypeInPublicApi by tasks.registering {
         }
         val texts = mutableMapOf<Pair<String, String>, String>()
         val missing = sortedSetOf<String>()
+        val unread = mutableListOf<String>()
         fun dump(path: String, kind: String): String? = texts.getOrPut(path to kind) {
             val file = dumpFile(path, kind)
             if (!file.isFile) {
                 missing += "${file.relativeTo(rootPath)} (${if (path in all.map { it.module }) "dependent" else "dependency"} $path, $kind)"
                 return null
             }
-            file.readText()
+            file.readText().also { text ->
+                ApiLeakScanner.unreadDeclarations(text, kind == "klib").forEach {
+                    unread += "${file.relativeTo(rootPath)}: ${it.trim()}"
+                }
+            }
         }
         // What each module exports per kind, for the transitive-route note in the message.
         val exports = all.filter { it.exported }.groupBy({ it.module to it.kind }, { it.dependency })
@@ -1972,6 +2031,14 @@ val forbidImplementationTypeInPublicApi by tasks.registering {
                 "forbidImplementationTypeInPublicApi expected these ABI dumps and found none, so it " +
                     "cannot judge the edges that need them (#3895). Run `./gradlew updateKotlinAbi` for " +
                     "the module, or teach the guard where its dump lives:\n  " + missing.joinToString("\n  "),
+            )
+        }
+        if (unread.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi cannot read these class declarations, so the types " +
+                    "they declare would never count as named, and a leak of one would pass (#3895). Teach " +
+                    "`ApiLeakScanner` the shape and add a self-test arm for it:\n  " +
+                    unread.take(20).joinToString("\n  ") + if (unread.size > 20) "\n  … (${unread.size} in all)" else "",
             )
         }
         val blind = loadBearing.filterValues { it == 0 }.keys
