@@ -132,6 +132,37 @@ subprojects {
 // gap: the task-level `timeout` above kills the whole task and produces no per-test result, so a
 // task timeout is out of a test listener's reach by construction.
 //
+// THE HOST SLEPT (#3901). When a Mac sleeps mid-run, every wall-clock budget that spans the sleep
+// trips, and `← slow box or wedge?` sends the reader after a defect that is not there: #3888 was an
+// open bug for a day before `pmset -g log` showed the host asleep for most of the run. So on macOS,
+// for a wall-clock budget, the block gains one line saying how long the host slept inside it:
+//
+//     host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here
+//
+// Why `pmset` and not two JVM clocks. On JDK 25 macOS, `System.nanoTime()` is `mach_absolute_time()`
+// (HotSpot `os_bsd.cpp`, `os::javaTimeNanos`), which Apple documents as not advancing during sleep,
+// while `currentTimeMillis()` is the wall clock. Measured without sleeping anything: a JDK 25.0.2
+// JVM 99,606 s old by the wall reported 48,511 s of `VM.uptime`, a 51,095 s gap, and `pmset` puts
+// 51,610 s of sleep in that span. So the clocks would work, but only over an interval the daemon
+// brackets itself, and the interval that matters can begin before Gradle hears of the test (next
+// paragraph). `pmset`'s events carry timestamps, so any window can be searched after the fact.
+//
+// The window is [recorded start, recorded end], widened back to `end - ceiling` when that is
+// earlier (`budgetStart`). Kotlin/Native's recorded times are when the Gradle daemon READ each
+// `##teamcity[testStarted …]`/`[testFinished …]` line: the runner's lines carry no `timestamp=`,
+// so KGP's `TCServiceMessagesClient` stamps them with `System.currentTimeMillis()` and ignores the
+// runner's `duration=`. That is a wall clock, so #3888's 1.007 s is not a sleep-stopped clock; it
+// is a start that reached Gradle a second before the end, which [start, end] alone would miss.
+//
+// A dark wake counts as awake. The CPU runs in one, and so do the build and its tests: the
+// clock gap above matches `pmset` to 1% with dark wakes counted awake and is 3,400–5,600 s off
+// counted asleep. So the 2026-11-30 run that #3888 came from slept 25m 2s, though the lid was shut
+// from 13:47:11 to 14:19:55 (32m 44s); the other 7m 42s were ten dark wakes of up to 132 s each.
+//
+// `pmset -g log` is read once per timeout-shaped failure, never per test, bounded at 10 s (it
+// takes ~2 s for ~8 MB here). Off macOS, or when it is missing, slow or fails, the block is
+// exactly what it was. `TimeoutShapeControls` replays the 2026-11-30 log through all of it.
+//
 // Declared as a top-level object/class rather than script-level functions for the same reason
 // `KotlinCodeScanner` is (see "Guard plumbing" below): a script-level `fun` referenced from a lazily
 // executed body captures the `Build_gradle` script instance, which the configuration cache cannot
@@ -385,7 +416,7 @@ class TimeoutShapedFailureReporter(private val resultsDir: Provider<String>) : T
         val qualifiedName = listOfNotNull(testDescriptor.className, testDescriptor.name).joinToString(".")
         // The DIRECTORY, never a constructed file name: the results XML is `TEST-<class>.xml` on the
         // JVM but `TEST-<task>.<class>.xml` on Kotlin/Native, and a wrong path is worse than none.
-        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get()) ?: return
+        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get(), PmsetHostSleep::during) ?: return
         Logging.getLogger("kuilt.timeout-shape").lifecycle(block)
     }
 }
