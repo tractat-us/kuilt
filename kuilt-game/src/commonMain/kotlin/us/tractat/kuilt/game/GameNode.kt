@@ -456,12 +456,13 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Separate from [clock], which is wall time for heartbeat
  *   liveness: never pass a wall clock here. Production leaves the default,
- *   [MonotonicMillis.System]; a test on virtual time passes
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
+ *   construction while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]; a test passes a seeded instance.
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction unless a test injects
- *   both this, seeded, and [presenceClock], on virtual time.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
+ *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app). When
  *   `null` (the default), presence, app, Raft, and heartbeat all ride one flat mux over [seam].
  *   When non-null, only presence and the app [NamedMux] ride the flood ([BROADCAST_CHANNEL]); Raft
@@ -585,12 +586,13 @@ public suspend fun CoroutineScope.gameHost(
  *   [AuthoritySeating.SessionPeers] — see [gameHost].
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Production leaves the default,
- *   [MonotonicMillis.System]; a test on virtual time passes
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
+ *   construction while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]; a test passes a seeded instance.
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction unless a test injects
- *   both this, seeded, and [presenceClock], on virtual time.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
+ *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay so both sides speak
  *   the same broadcast envelope; Raft/heartbeat stay below the flood (#1370). See [gameNode].
@@ -683,12 +685,13 @@ public suspend fun CoroutineScope.gameJoin(
  *   Must seat [AuthoritySeating.SessionPeers] — see [gameHost].
  * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
  *   eviction and its stale-digest skip on. Production leaves the default,
- *   [MonotonicMillis.System]; a test on virtual time passes
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` the presence `Quilter` throws at
+ *   construction while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
  * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]; a test passes a seeded instance.
- *   Under a `TestDispatcher` the presence `Quilter` throws at construction unless a test injects
- *   both this, seeded, and [presenceClock], on virtual time.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the presence
+ *   `Quilter` throws at construction while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay; Raft/heartbeat stay
  *   below the flood (#1370). See [gameNode].

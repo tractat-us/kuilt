@@ -62,10 +62,12 @@ import kotlin.random.Random
  *   Tests set `expectVirtualTime = true`.
  * @param replicationClock the monotonic clock each [Quilter] times eviction and
  *   its stale-digest skip on. Never [clock]: that one is a wall clock for stitch
- *   timestamps, and a wall-clock step would move the replicator's timing. Tests
- *   pass `MonotonicMillis { testScheduler.currentTime }`.
+ *   timestamps, and a wall-clock step would move the replicator's timing. Under a
+ *   `TestDispatcher` each [Quilter] throws at construction while this is still the
+ *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the source each [Quilter] draws its anti-entropy peer
- *   from. Tests pass a seeded [Random] so the draw repeats run to run.
+ *   from. Under a `TestDispatcher` each [Quilter] throws at construction while this
+ *   is still the default, so a test must pass a seeded [Random].
  */
 class PatchworkSession(
     private val loom: Loom,

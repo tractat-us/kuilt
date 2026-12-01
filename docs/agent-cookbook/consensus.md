@@ -29,13 +29,15 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default); production callers pass the system clock.
-            clock = { Clock.System.now() },
-            // Presence times eviction on a monotonic clock: virtual time in a test; production
-            // leaves the default, MonotonicMillis.System. Never pass a wall clock here.
+            // clock is required (no wall-clock default) and read only for heartbeat liveness,
+            // which this game leaves off. Production passes { Clock.System.now() }; a test never
+            // reads the real clock, so it passes a fixed or virtual instant.
+            clock = { Instant.fromEpochMilliseconds(0) },
+            // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
+            // random. Production leaves both defaults. Under runTest the presence Quilter throws at
+            // construction while either is still the default, so a test passes virtual time and a
+            // seeded random. Never pass a wall clock as presenceClock.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
-            // …and draws its anti-entropy peer from this: a seeded one in a test, so a run
-            // repeats; production leaves the default, Random.Default.
             presenceRandom = Random(seed = 1),
         )
     }

@@ -43,7 +43,6 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.random.Random
 import kotlin.test.assertEquals
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -85,13 +84,15 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default); production callers pass the system clock.
-            clock = { Clock.System.now() },
-            // Presence times eviction on a monotonic clock: virtual time in a test; production
-            // leaves the default, MonotonicMillis.System. Never pass a wall clock here.
+            // clock is required (no wall-clock default) and read only for heartbeat liveness,
+            // which this game leaves off. Production passes { Clock.System.now() }; a test never
+            // reads the real clock, so it passes a fixed or virtual instant.
+            clock = { Instant.fromEpochMilliseconds(0) },
+            // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
+            // random. Production leaves both defaults. Under runTest the presence Quilter throws at
+            // construction while either is still the default, so a test passes virtual time and a
+            // seeded random. Never pass a wall clock as presenceClock.
             presenceClock = MonotonicMillis { testScheduler.currentTime },
-            // …and draws its anti-entropy peer from this: a seeded one in a test, so a run
-            // repeats; production leaves the default, Random.Default.
             presenceRandom = Random(seed = 1),
         )
     }
@@ -138,6 +139,53 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
     // }
 
     // Tear the session down when done (stops the node, then closes the fabric).
+    host.close()
+    joiner.close()
+}
+
+// ── gameHost with ReturnPolicy.Quorum ─────────────────────────────────────────
+
+/**
+ * [gameHost] with [ReturnPolicy.Quorum]: start the game once a majority has joined.
+ *
+ * The host asks for three players and returns as soon as two are seated (itself and one joiner)
+ * instead of waiting for the third. Under [ReturnPolicy.FullMembership] this sample would never
+ * return, since only two peers ever connect. Admission carries on in the background on the
+ * caller's scope, so a latecomer is seated whenever it connects.
+ */
+@Suppress("unused")
+internal fun sampleGameHostQuorum() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    val loom = InMemoryLoom()
+    val hostSeam = loom.host(Pattern("three-player"))
+    val joinSeam = loom.join(InMemoryTag("player-2"))
+
+    // Start with a majority (peerCount / 2 + 1 = 2 of 3); latecomers join in the background.
+    val hostDeferred = async {
+        backgroundScope.gameHost(
+            hostSeam,
+            peerCount = 3,
+            returnAt = ReturnPolicy.Quorum,
+            raftConfig = RaftConfig(expectVirtualTime = true),
+            clock = { Instant.fromEpochMilliseconds(0) },
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 1),
+        )
+    }
+    val joinDeferred = async {
+        backgroundScope.gameJoin(
+            joinSeam,
+            raftConfig = RaftConfig(expectVirtualTime = true),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
+        )
+    }
+
+    val host = hostDeferred.await()
+    val joiner = joinDeferred.await()
+
+    // Both peers hold seats; the third stays open for a latecomer.
+    assertEquals(2, host.node.membership.value.voters.size)
+
     host.close()
     joiner.close()
 }

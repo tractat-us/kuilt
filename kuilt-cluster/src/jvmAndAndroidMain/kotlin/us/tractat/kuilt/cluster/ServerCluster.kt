@@ -264,10 +264,12 @@ public class ServerCluster internal constructor(
  * @param storageFactory Per-voter [RaftStorage] factory. Defaults to [InMemoryRaftStorage].
  * @param replicationClock The monotonic time the local overlay's directory replicator times peer
  *   eviction and its stale-digest skip on. Never pass a wall clock here. Production leaves the
- *   default, [MonotonicMillis.System]; a test on virtual time passes
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` that replicator throws at
+ *   construction while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom The RNG that replicator draws its anti-entropy peer from. Production
- *   leaves the default, [Random.Default]; a test passes a seeded instance.
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` that replicator throws at
+ *   construction while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public fun CoroutineScope.serverCluster(
     host: RoomHost,

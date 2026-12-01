@@ -227,9 +227,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.WarpNode")
  *   coordinated-queue replicators, and the [BobbinExchange] manifest when [lazyFetch] is present —
  *   times peer eviction, the dominated-digest backstop and its stale-digest skip on. Separate from
  *   [clock], which is wall time for heartbeat liveness and the capability board: **never pass a wall
- *   clock here**. Production leaves the default, [MonotonicMillis.System]; a test on virtual time
- *   passes `MonotonicMillis { testScheduler.currentTime }`, or those decisions are made on wall time
- *   while everything else runs on the virtual clock. One clock feeds all five replicators: a
+ *   clock here**. Production leaves the default, [MonotonicMillis.System]. Under a `TestDispatcher`
+ *   each of those [Quilter]s throws at construction while this is still the default, so a test
+ *   must pass `MonotonicMillis { testScheduler.currentTime }`. One clock feeds all five replicators: a
  *   [MonotonicMillis] is a read, so sharing it across their separately locked sections is safe.
  *   Each replicator keeps its own seeded peer-selection [kotlin.random.Random], derived from
  *   [selfId], because a seeded `Random` is not thread-safe and the five draw under different locks.

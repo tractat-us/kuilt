@@ -240,10 +240,13 @@ public class OverlayServer internal constructor(
  *   [us.tractat.kuilt.quilter.Quilter] times peer eviction and its stale-digest skip on —
  *   forwarded to [attachmentDirectory]. Separate from [clock], which is wall time for tagging
  *   writes: never pass a wall clock here. Production leaves the default,
- *   [MonotonicMillis.System]; a test on virtual time passes
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` that replicator throws at construction
+ *   while this is still the default, so a test must pass
  *   `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the RNG the directory's replicator draws its anti-entropy peer from —
- *   forwarded to [attachmentDirectory]. Production leaves the default, [Random.Default].
+ *   forwarded to [attachmentDirectory]. Production leaves the default, [Random.Default]. Under a
+ *   `TestDispatcher` that replicator throws at construction while this is still the default, so a
+ *   test must pass a seeded `Random(seed)`.
  */
 public fun overlayServer(
     self: PeerId,

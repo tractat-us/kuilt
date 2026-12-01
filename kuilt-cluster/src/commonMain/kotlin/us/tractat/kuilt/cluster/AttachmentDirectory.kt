@@ -162,11 +162,13 @@ public class AttachmentDirectory internal constructor(
  *   in tests that run the real [Quilter] under `UnconfinedTestDispatcher`.
  * @param replicationClock the monotonic time the directory's [Quilter] times peer eviction and its
  *   stale-digest skip on. Separate from [clock], which is wall time for tagging writes: never pass
- *   a wall clock here. Production leaves the default, [MonotonicMillis.System]; a test on virtual
- *   time passes `MonotonicMillis { testScheduler.currentTime }`.
+ *   a wall clock here. Production leaves the default, [MonotonicMillis.System]. Under a
+ *   `TestDispatcher` the directory's [Quilter] throws at construction while this is still the
+ *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @param replicationRandom the RNG the directory's [Quilter] draws its anti-entropy peer from.
- *   Production leaves the default, [Random.Default]; a test passes a seeded instance so the draw
- *   repeats.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` the directory's
+ *   [Quilter] throws at construction while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  */
 public fun attachmentDirectory(
     self: PeerId,
