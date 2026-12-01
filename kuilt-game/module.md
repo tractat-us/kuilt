@@ -226,7 +226,8 @@ supported path to virtual-time execution — the production overloads default to
 (`HarnessSmokeTest.kt`) for a ready-made short-timeout configuration.
 
 `gameHost`, `gameJoin` and `gameSpectate` (and the `gameHosted`/`gameHostedRoom`/`gameJoinRoom`
-wrappers over them) also build a lobby-presence `Quilter`, and under a `TestDispatcher` it throws
-at construction unless the test passes both `presenceClock = MonotonicMillis { testScheduler.currentTime }`
-and a seeded `presenceRandom = Random(seed)`. `expectVirtualTime` does not excuse either: a peer
+wrappers over them) also build a lobby-presence `Quilter`, and under a `TestDispatcher` each of
+them throws, naming itself, unless the test passes both
+`presenceClock = MonotonicMillis { testScheduler.currentTime }` and a seeded
+`presenceRandom = Random(seed)`. `expectVirtualTime` does not excuse either: a peer
 that runs on virtual time but reads the real clock or an unseeded random is not repeatable.
