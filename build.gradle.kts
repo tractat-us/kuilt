@@ -1615,6 +1615,39 @@ val verifyDocCitations by tasks.registering {
             }
         }
 
+        // Per cited symbol: the declaration region and (if any) its body, each with the 0-based
+        // absolute line where it starts, so the failure diff can name a real line. `unbalanced` is
+        // the first symbol whose extent could not be found. No symbols means the whole file.
+        // Factored out of the main loop so the positive control below drives the same path.
+        data class Regions(
+            val decl: List<Pair<List<String>, Int>>,
+            val body: List<Pair<List<String>, Int>>,
+            val unbalanced: String?,
+        )
+
+        fun regionsOf(srcLines: List<String>, srcCode: List<String>, symbols: List<String>): Regions {
+            if (symbols.isEmpty()) return Regions(listOf(srcLines to 0), emptyList(), null)
+            val declRegions = mutableListOf<Pair<List<String>, Int>>()
+            val bodyRegions = mutableListOf<Pair<List<String>, Int>>()
+            for (symbol in symbols) {
+                val s = declStart(srcCode, symbol)
+                val e = declEnd(srcCode, s)
+                if (e < 0) return Regions(declRegions, bodyRegions, symbol)
+                val a = annotationStart(srcCode, s)
+                declRegions += srcLines.subList(a, e + 1) to a
+                val b = bodyStart(srcCode, s, e)
+                if (b >= 0) bodyRegions += srcLines.subList(b, e) to b
+            }
+            return Regions(declRegions, bodyRegions, null)
+        }
+
+        // The four contiguous modes (full, body, bodySlice, fullSlice) over every region. A body
+        // region is a sub-list of its own declaration region, so testing every body against the
+        // block is the same verdict as pairing each body with its declaration.
+        fun matchesContiguously(block: List<String>, regions: Regions): Boolean =
+            regions.decl.any { (decl, _) -> canon(decl) == block || isSliceOf(block, decl) } ||
+                regions.body.any { (body, _) -> body.isNotEmpty() && (canon(body) == block || isSliceOf(block, body)) }
+
         // The earliest index at or after `from` where `part` sits as a contiguous, canonicalised
         // run of `haystack`; -1 if there is none. Earliest-first is optimal for the ordered walk
         // below: placing a part as early as possible leaves the most room for the parts after it.
@@ -1736,6 +1769,69 @@ val verifyDocCitations by tasks.registering {
         fun exempt(f: java.io.File): Boolean {
             val rel = f.relativeTo(rootPath).invariantSeparatorsPath
             return citationExempt.any(rel::startsWith)
+        }
+
+        // ── Positive control for a declaration's extent (#3891), run before the tree is read ───
+        // Each arm is a source, a cited symbol, a block, and whether a `verbatim` citation of that
+        // block must pass. It runs through `codeOnly` → `declStart` → `declEnd` → `regionsOf` →
+        // `matchesContiguously`, the path every real citation takes. The arms are two-sided on
+        // purpose: a `declEnd` that ran to the end of the file would pass every "must pass" arm,
+        // and one that returned the first line would pass every "must red" arm. A "must red" arm is
+        // a block that runs on into the NEXT declaration — the silent failure, since a region cut
+        // too SHORT reds loudly at its citation while one that runs too LONG lets a block splice
+        // two declarations together and pass.
+        val nextDecl = "\n\nfun next() {\n    println(\"next\")\n}\n"
+        val blockBodied = "fun blockBodied(x: Int): Int {\n    val y = x + 1\n    return y * 2\n}"
+        val multiLineSignature = "fun multiLineSignature(\n    a: Int,\n    b: Int,\n): Int {\n    return a + b\n}"
+        // #3891's two probes, verbatim: a lambda inside a multi-line call, and no braces at all.
+        val lambdaInCall = "fun probeReplicator(): Quilter = Quilter(\n    clock = MonotonicMillis { 1L },\n" +
+            "    random = Random(0),\n)"
+        val braceFree = "fun probeReplicator(): Quilter = Quilter(\n    clock = clock,\n    random = Random(0),\n)"
+        val chained = "fun chained(): List<Int> = listOf(1, 2, 3)\n    .map { it * 2 }\n    .filter { it > 2 }"
+        val trailingEquals = "fun trailingEquals(): Int =\n    42"
+        val elvis = "fun elvis(x: Int?): Int = x\n    ?: 0"
+        // Brackets that are not code: codeOnly blanks literals, so none of these may count.
+        val bracketLiterals = "fun bracketLiterals(): List<Any> = listOf(\n    \"(\",\n    '[',\n    \"}\",\n    '{',\n)"
+        // A quoted identifier keeps its text (declStart matches on it), so its brackets must not count.
+        val tickedName = "fun `closes ( early`() = 1"
+        data class ExtentArm(val name: String, val source: String, val symbol: String, val block: String, val passes: Boolean)
+        val extentArms = listOf(
+            ExtentArm("block body", blockBodied + nextDecl, "blockBodied", blockBodied, true),
+            ExtentArm("block body, into the next declaration", blockBodied + nextDecl, "blockBodied", blockBodied + nextDecl, false),
+            ExtentArm("multi-line signature, block body", multiLineSignature + nextDecl, "multiLineSignature", multiLineSignature, true),
+            ExtentArm("lambda inside a multi-line call", lambdaInCall + nextDecl, "probeReplicator", lambdaInCall, true),
+            ExtentArm("lambda inside a multi-line call, into the next declaration", lambdaInCall + nextDecl, "probeReplicator", lambdaInCall + nextDecl, false),
+            ExtentArm("brace-free expression body, last in the file", braceFree + "\n", "probeReplicator", braceFree, true),
+            ExtentArm("brace-free expression body, into the next declaration", braceFree + nextDecl, "probeReplicator", braceFree + nextDecl, false),
+            ExtentArm("a `.` chain on the following lines", chained + nextDecl, "chained", chained, true),
+            ExtentArm("a `.` chain, into the next declaration", chained + nextDecl, "chained", chained + nextDecl, false),
+            ExtentArm("a line ending in `=`", trailingEquals + "\n\nval after = 1\n", "trailingEquals", trailingEquals, true),
+            ExtentArm("an `?:` leading the next line", elvis + nextDecl, "elvis", elvis, true),
+            ExtentArm("brackets inside string and char literals", bracketLiterals + nextDecl, "bracketLiterals", bracketLiterals, true),
+            ExtentArm("brackets inside literals, into the next declaration", bracketLiterals + nextDecl, "bracketLiterals", bracketLiterals + nextDecl, false),
+            ExtentArm("a bracket inside a quoted name", tickedName + nextDecl, "`closes ( early`", tickedName, true),
+            ExtentArm("a bracket inside a quoted name, into the next declaration", tickedName + nextDecl, "`closes ( early`", tickedName + nextDecl, false),
+        )
+        val extentDisagreements = extentArms.mapNotNull { arm ->
+            val srcLines = arm.source.lines()
+            val srcCode = codeOnly(srcLines)
+            if (declStart(srcCode, arm.symbol) < 0) return@mapNotNull "${arm.name} — symbol not found"
+            val regions = regionsOf(srcLines, srcCode, listOf(arm.symbol))
+            val verdict = regions.unbalanced == null && matchesContiguously(canon(arm.block.lines()), regions)
+            if (verdict == arm.passes) {
+                null
+            } else {
+                val extent = regions.decl.firstOrNull()?.first?.size ?: -1
+                "${arm.name} — expected ${if (arm.passes) "pass" else "red"}, got " +
+                    "${if (verdict) "pass" else "red"} (declaration extent: $extent lines)"
+            }
+        }
+        if (extentDisagreements.isNotEmpty()) {
+            error(
+                "verifyDocCitations' declaration-extent logic (`declEnd`) disagrees with its own " +
+                    "positive control (#3891), so its verdict on every cited declaration means " +
+                    "nothing:\n  " + extentDisagreements.joinToString("\n  "),
+            )
         }
 
         val mdFiles = (
@@ -1996,27 +2092,10 @@ val verifyDocCitations by tasks.registering {
                     continue
                 }
 
-                // Per cited symbol: the declaration region and (if any) its body, each with the
-                // 0-based absolute line where it starts, so the failure diff can name a real line.
-                var unbalanced: String? = null
-                val declRegions = mutableListOf<Pair<List<String>, Int>>()
-                val bodyRegions = mutableListOf<Pair<List<String>, Int>>()
-                if (symbols.isEmpty()) {
-                    declRegions += srcLines to 0
-                } else {
-                    for (symbol in symbols) {
-                        val s = declStart(srcCode, symbol)
-                        val e = declEnd(srcCode, s)
-                        if (e < 0) {
-                            unbalanced = symbol
-                            break
-                        }
-                        val a = annotationStart(srcCode, s)
-                        declRegions += srcLines.subList(a, e + 1) to a
-                        val b = bodyStart(srcCode, s, e)
-                        if (b >= 0) bodyRegions += srcLines.subList(b, e) to b
-                    }
-                }
+                val regions = regionsOf(srcLines, srcCode, symbols)
+                val declRegions = regions.decl
+                val bodyRegions = regions.body
+                val unbalanced = regions.unbalanced
                 if (unbalanced != null) {
                     failures += "$where\n      $label\n      could not delimit `$unbalanced` in $path: " +
                         "its braces do not balance, so the citation cannot be verified. This is a limit " +
@@ -2026,14 +2105,7 @@ val verifyDocCitations by tasks.registering {
                     continue
                 }
 
-                val matched = declRegions.indices.any { r ->
-                    val decl = declRegions[r].first
-                    val body = bodyRegions.getOrNull(r)?.first ?: emptyList()
-                    canon(decl) == block ||
-                        (body.isNotEmpty() && canon(body) == block) ||
-                        (body.isNotEmpty() && isSliceOf(block, body)) ||
-                        isSliceOf(block, decl)
-                }
+                val matched = matchesContiguously(block, regions)
                 val candidates = declRegions + bodyRegions
                 // Elision fallback (#1825). Reached ONLY after every contiguous mode above has
                 // failed, which makes it strictly additive: no citation that passes today can start
@@ -2118,7 +2190,10 @@ val verifyDocCitations by tasks.registering {
             )
         }
         stampFile.parentFile.mkdirs()
-        stampFile.writeText("verified $checked citations across ${mdFiles.size} markdown files\n")
+        stampFile.writeText(
+            "verified $checked citations across ${mdFiles.size} markdown files; " +
+                "declaration-extent positive control agreed on all ${extentArms.size} arms\n",
+        )
         logger.info("verifyDocCitations: $checked citations across ${mdFiles.size} markdown files")
     }
 }
