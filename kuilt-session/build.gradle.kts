@@ -67,8 +67,10 @@ kotlin {
             // `api`: `RoomReplicator` returns a `Quilter` and takes its `QuilterConfig` and its
             // `MonotonicMillis` clock (#3623), so a consumer calling it must name those types.
             api(project(":kuilt-quilter"))
-            implementation(project(":kuilt-liveness"))
-            implementation(project(":kuilt-crdt"))
+            // `api`: `LoomRoomHost`, `SeamRoomFactory` and `SeamHostRoomFactory` take a `HeartbeatConfig`.
+            api(project(":kuilt-liveness"))
+            // `api`: `RoomReplicator` takes a `Quilted`, and `MemberMetadata.set` a `ReplicaId`.
+            api(project(":kuilt-crdt"))
             implementation(libs.kotlin.logging)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlinx.coroutines.core)

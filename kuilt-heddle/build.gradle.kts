@@ -42,7 +42,9 @@ kotlin {
             // (HeddleConfig.quilter) are on the public surface, so kuilt-quilter is an api dep.
             api(project(":kuilt-quilter"))
             implementation(project(":kuilt-math"))
-            implementation(project(":kuilt-liveness"))
+            // `api`: HeddleConfig.heartbeat is a HeartbeatConfig, and HeddleNode.partitionEvents a
+            // Flow<PartitionEvent>.
+            api(project(":kuilt-liveness"))
             implementation(libs.kotlinx.serialization.core)
             implementation(libs.kotlinx.serialization.cbor)
             implementation(libs.kotlinx.coroutines.core)

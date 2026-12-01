@@ -23,8 +23,10 @@ kotlin {
             // edge.
             implementation(project(":kuilt-cluster"))
             implementation(project(":kuilt-gossip"))
-            implementation(project(":kuilt-liveness"))
-            implementation(project(":kuilt-crdt"))
+            // `api`: `gameHost`, `gameHosted` and `gameHostedRoom` take a `HeartbeatConfig`.
+            api(project(":kuilt-liveness"))
+            // `api`: `GamePresence` names its peers by `ReplicaId`.
+            api(project(":kuilt-crdt"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlin.logging)
