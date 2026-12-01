@@ -77,6 +77,28 @@ class IndexedLedgerPropertyTest {
         )
     }
 
+    /**
+     * A record that diverges takes its edge out of the index it was in. The ledger then names no
+     * parent for it, so the advance finds that index through the record the ledger held before the
+     * delta. No random history here merges two records for one id, so this case is what pins it.
+     */
+    @Test
+    fun aRecordThatDivergesLeavesTheIndexItWasIn() {
+        val record = AttachmentRecord(AttachmentId("e1"), ROOT, GroupId("root/g0"), Weight.ONE)
+        val prepared = EntitlementLedger.ZERO.piece(checkNotNull(EntitlementLedger.ZERO.prepare(record)).delta)
+        val active = prepared.piece(checkNotNull(prepared.activate(record.id)).delta)
+        val carrier = IndexedLedger.of(active, VIEW).indexing(ROOT)
+        val rival = checkNotNull(EntitlementLedger.ZERO.prepare(record.copy(weight = Weight.of(2L)))).delta
+        val next = carrier.advance(rival)
+        val rebuilt = IndexedLedger.of(next.ledger, VIEW).indexing(ROOT)
+        assertAll(
+            { assertTrue(carrier.indexAt(ROOT, carrier.ledger)?.get(record.id) != null, "the rig: the edge was indexed") },
+            { assertNull(next.ledger.record(record.id), "the rig: two records for one id diverge") },
+            { assertNull(next.indexAt(ROOT, next.ledger)?.get(record.id), "a diverged edge stayed in its index") },
+            { assertEquals(rebuilt.indexAt(ROOT, rebuilt.ledger)?.children(), next.indexAt(ROOT, next.ledger)?.children(), "against a rebuild") },
+        )
+    }
+
     private fun assertMatchesRebuild(carrier: IndexedLedger, tally: Tally, context: String) {
         val rebuilt = GROUPS.fold(IndexedLedger.of(carrier.ledger, VIEW)) { c, g -> c.indexing(g) }
         for (g in GROUPS) {
