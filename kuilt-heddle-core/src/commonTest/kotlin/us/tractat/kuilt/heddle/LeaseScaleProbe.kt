@@ -100,6 +100,12 @@ class LeaseScaleProbe {
         val someChild = children.first().child
         val warm = heddle.allocator.fork()
         val funded = probe.piece(checkNotNull(probe.delegate(self, laneEdge.id, 3L)).delta)
+        // A fork of the engine's allocator carries the engine's ledger and the lane's index; piecing
+        // the reservation through it keeps the two together.
+        val indexedWarm = heddle.allocator.fork()
+        val indexTally = IndexTally().also { indexedWarm.indexTally = it }
+        val indexedFunded = indexedWarm.piece(probe, checkNotNull(probe.delegate(self, laneEdge.id, 3L)).delta)
+        val childDelegation = checkNotNull(indexedFunded.delegate(self, children.first().id, 3L)).delta
         val primitives = listOf(
             "activeChildren" to { probe.activeChildren(lane).size.toLong() },
             "holdings" to { probe.holdings(lane, self) },
@@ -120,6 +126,17 @@ class LeaseScaleProbe {
                 val wants = Demand(targetOutstanding = 1L shl 40, maximumUsefulGrant = 3L)
                 checkNotNull(warm.pickChild(lane, funded, { wants }, { wants })) { "the warm pick at a funded lane picked no child" }.grant.amount
             },
+            // The same pick through the index (#3199): the step still scans, the pick reads the lane's
+            // index, kept on the engine's own ledger since the timed acquires. Counted below, so a
+            // row that scanned instead reds rather than reporting the scan's time under this name.
+            "warmIndexedPick" to {
+                val wants = Demand(targetOutstanding = 1L shl 40, maximumUsefulGrant = 3L)
+                val step = indexedWarm.pickChildStep(lane, indexedFunded, { wants }, FairShareAllocator.PickView.Waiting(3L), NOT_HELD)
+                checkNotNull(step as? FairShareAllocator.ChildStep.Picked) { "the indexed pick at a funded lane picked no child: $step" }.pick.grant.amount
+            },
+            // What keeping the index costs a call: one delegation down a child of the lane, pieced
+            // through the carrier, which replaces that child under its own id.
+            "indexAdvance" to { indexedWarm.fork().piece(indexedFunded, childDelegation).baseIssuance(children.first().id) },
             "liftLineages" to { probe.withDelegableLineages(everyone, ROOT).size.toLong() },
             "liftLive" to { probe.withLiveLineages(everyone).size.toLong() },
             "delegatePiece" to {
@@ -146,6 +163,9 @@ class LeaseScaleProbe {
             { assertEquals(served, servedRecords.count { after.edge(it.id)?.spent == SERVED_COST }, "served retired edges carry their spend") },
             { assertEquals(active, children.count { after.gauge(it.id) != null }, "the first acquire seated every newborn") },
             { assertEquals(TIMED, acquireTimes.size, "timed acquires") },
+            // Every repetition of the indexed row read the index, on a ledger it already carried.
+            { assertEquals(PRIMITIVE_REPS, indexTally.indexed, "indexed picks timed: $indexTally") },
+            { assertEquals(0, indexTally.reseeded + indexTally.built, "the indexed row rebuilt its index: $indexTally") },
             { assertEquals(leases, completeTimes.size, "every lease completed") },
             { assertEquals(served * SERVED_COST + leases * 2L, after.leafSpentTotal(), "history plus each lease's 2 units") },
             // The retired children's spend is still subtracted at the lane, or this would read `served × cost`.
