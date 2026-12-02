@@ -335,10 +335,10 @@ public final class us/tractat/kuilt/identity/Grant {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getId ()[B
 	public final fun getIssuedAt ()J
-	public final fun getIssuer-UjzFoJQ ()Ljava/lang/String;
+	public final fun getIssuer ()Lus/tractat/kuilt/identity/GrantAuthority;
 	public final fun getNotAfter ()J
 	public final fun getScope ()Lus/tractat/kuilt/identity/GrantScope;
-	public final fun getSubject-UjzFoJQ ()Ljava/lang/String;
+	public final fun getSubject ()Lus/tractat/kuilt/identity/GrantSubject;
 	public final fun getWire ()[B
 	public fun hashCode ()I
 	public final fun isSignedByIssuer (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -348,7 +348,36 @@ public final class us/tractat/kuilt/identity/Grant {
 
 public final class us/tractat/kuilt/identity/Grant$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Grant;
+	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun issue-Q3QKj_8 (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/GrantAuthority {
+	public abstract fun getSigner-UjzFoJQ ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantAuthority$Key : us/tractat/kuilt/identity/GrantAuthority {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UjzFoJQ ()Ljava/lang/String;
+	public final fun copy-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/GrantAuthority$Key;
+	public static synthetic fun copy-gv087Q4$default (Lus/tractat/kuilt/identity/GrantAuthority$Key;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantAuthority$Key;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getSigner-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantAuthority$Persona : us/tractat/kuilt/identity/GrantAuthority {
+	public synthetic fun <init> (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun component2-UjzFoJQ ()Ljava/lang/String;
+	public final fun copy-mb8Vcp0 (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;)Lus/tractat/kuilt/identity/GrantAuthority$Persona;
+	public static synthetic fun copy-mb8Vcp0$default (Lus/tractat/kuilt/identity/GrantAuthority$Persona;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantAuthority$Persona;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getSigner-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/identity/GrantScope {
@@ -368,6 +397,31 @@ public final class us/tractat/kuilt/identity/GrantScope$Room : us/tractat/kuilt/
 	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/GrantScope$Room;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantScope$Room;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRoomId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/identity/GrantSubject {
+}
+
+public final class us/tractat/kuilt/identity/GrantSubject$Key : us/tractat/kuilt/identity/GrantSubject {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UjzFoJQ ()Ljava/lang/String;
+	public final fun copy-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/GrantSubject$Key;
+	public static synthetic fun copy-gv087Q4$default (Lus/tractat/kuilt/identity/GrantSubject$Key;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantSubject$Key;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantSubject$Persona : us/tractat/kuilt/identity/GrantSubject {
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaId;)V
+	public final fun component1 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/GrantSubject$Persona;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/GrantSubject$Persona;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantSubject$Persona;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

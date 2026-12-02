@@ -190,6 +190,40 @@ sealed interface us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.ku
     }
 }
 
+sealed interface us.tractat.kuilt.identity/GrantAuthority { // us.tractat.kuilt.identity/GrantAuthority|null[0]
+    abstract val signer // us.tractat.kuilt.identity/GrantAuthority.signer|{}signer[0]
+        abstract fun <get-signer>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantAuthority.signer.<get-signer>|<get-signer>(){}[0]
+
+    final class Key : us.tractat.kuilt.identity/GrantAuthority { // us.tractat.kuilt.identity/GrantAuthority.Key|null[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.identity/GrantAuthority.Key.<init>|<init>(us.tractat.kuilt.identity.DidKey){}[0]
+
+        final val signer // us.tractat.kuilt.identity/GrantAuthority.Key.signer|{}signer[0]
+            final fun <get-signer>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantAuthority.Key.signer.<get-signer>|<get-signer>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantAuthority.Key.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.identity/DidKey = ...): us.tractat.kuilt.identity/GrantAuthority.Key // us.tractat.kuilt.identity/GrantAuthority.Key.copy|copy(us.tractat.kuilt.identity.DidKey){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantAuthority.Key.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantAuthority.Key.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantAuthority.Key.toString|toString(){}[0]
+    }
+
+    final class Persona : us.tractat.kuilt.identity/GrantAuthority { // us.tractat.kuilt.identity/GrantAuthority.Persona|null[0]
+        constructor <init>(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.identity/GrantAuthority.Persona.<init>|<init>(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey){}[0]
+
+        final val persona // us.tractat.kuilt.identity/GrantAuthority.Persona.persona|{}persona[0]
+            final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/GrantAuthority.Persona.persona.<get-persona>|<get-persona>(){}[0]
+        final val signer // us.tractat.kuilt.identity/GrantAuthority.Persona.signer|{}signer[0]
+            final fun <get-signer>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantAuthority.Persona.signer.<get-signer>|<get-signer>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/GrantAuthority.Persona.component1|component1(){}[0]
+        final fun component2(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantAuthority.Persona.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.identity/PersonaId = ..., us.tractat.kuilt.identity/DidKey = ...): us.tractat.kuilt.identity/GrantAuthority.Persona // us.tractat.kuilt.identity/GrantAuthority.Persona.copy|copy(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantAuthority.Persona.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantAuthority.Persona.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantAuthority.Persona.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.identity/GrantScope { // us.tractat.kuilt.identity/GrantScope|null[0]
     final class Room : us.tractat.kuilt.identity/GrantScope { // us.tractat.kuilt.identity/GrantScope.Room|null[0]
         constructor <init>(kotlin/String) // us.tractat.kuilt.identity/GrantScope.Room.<init>|<init>(kotlin.String){}[0]
@@ -208,6 +242,34 @@ sealed interface us.tractat.kuilt.identity/GrantScope { // us.tractat.kuilt.iden
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantScope.AnyRoomOfIssuer.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantScope.AnyRoomOfIssuer.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantScope.AnyRoomOfIssuer.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.identity/GrantSubject { // us.tractat.kuilt.identity/GrantSubject|null[0]
+    final class Key : us.tractat.kuilt.identity/GrantSubject { // us.tractat.kuilt.identity/GrantSubject.Key|null[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.identity/GrantSubject.Key.<init>|<init>(us.tractat.kuilt.identity.DidKey){}[0]
+
+        final val key // us.tractat.kuilt.identity/GrantSubject.Key.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantSubject.Key.key.<get-key>|<get-key>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/GrantSubject.Key.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.identity/DidKey = ...): us.tractat.kuilt.identity/GrantSubject.Key // us.tractat.kuilt.identity/GrantSubject.Key.copy|copy(us.tractat.kuilt.identity.DidKey){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantSubject.Key.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantSubject.Key.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantSubject.Key.toString|toString(){}[0]
+    }
+
+    final class Persona : us.tractat.kuilt.identity/GrantSubject { // us.tractat.kuilt.identity/GrantSubject.Persona|null[0]
+        constructor <init>(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/GrantSubject.Persona.<init>|<init>(us.tractat.kuilt.identity.PersonaId){}[0]
+
+        final val persona // us.tractat.kuilt.identity/GrantSubject.Persona.persona|{}persona[0]
+            final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/GrantSubject.Persona.persona.<get-persona>|<get-persona>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/GrantSubject.Persona.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.identity/PersonaId = ...): us.tractat.kuilt.identity/GrantSubject.Persona // us.tractat.kuilt.identity/GrantSubject.Persona.copy|copy(us.tractat.kuilt.identity.PersonaId){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantSubject.Persona.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantSubject.Persona.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantSubject.Persona.toString|toString(){}[0]
     }
 }
 
@@ -569,13 +631,13 @@ final class us.tractat.kuilt.identity/Grant { // us.tractat.kuilt.identity/Grant
     final val issuedAt // us.tractat.kuilt.identity/Grant.issuedAt|{}issuedAt[0]
         final fun <get-issuedAt>(): kotlin/Long // us.tractat.kuilt.identity/Grant.issuedAt.<get-issuedAt>|<get-issuedAt>(){}[0]
     final val issuer // us.tractat.kuilt.identity/Grant.issuer|{}issuer[0]
-        final fun <get-issuer>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/Grant.issuer.<get-issuer>|<get-issuer>(){}[0]
+        final fun <get-issuer>(): us.tractat.kuilt.identity/GrantAuthority // us.tractat.kuilt.identity/Grant.issuer.<get-issuer>|<get-issuer>(){}[0]
     final val notAfter // us.tractat.kuilt.identity/Grant.notAfter|{}notAfter[0]
         final fun <get-notAfter>(): kotlin/Long // us.tractat.kuilt.identity/Grant.notAfter.<get-notAfter>|<get-notAfter>(){}[0]
     final val scope // us.tractat.kuilt.identity/Grant.scope|{}scope[0]
         final fun <get-scope>(): us.tractat.kuilt.identity/GrantScope // us.tractat.kuilt.identity/Grant.scope.<get-scope>|<get-scope>(){}[0]
     final val subject // us.tractat.kuilt.identity/Grant.subject|{}subject[0]
-        final fun <get-subject>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/Grant.subject.<get-subject>|<get-subject>(){}[0]
+        final fun <get-subject>(): us.tractat.kuilt.identity/GrantSubject // us.tractat.kuilt.identity/Grant.subject.<get-subject>|<get-subject>(){}[0]
     final val wire // us.tractat.kuilt.identity/Grant.wire|{}wire[0]
         final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/Grant.wire.<get-wire>|<get-wire>(){}[0]
 
@@ -593,6 +655,7 @@ final class us.tractat.kuilt.identity/Grant { // us.tractat.kuilt.identity/Grant
 
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/Grant? // us.tractat.kuilt.identity/Grant.Companion.decode|decode(kotlin.ByteArray){}[0]
         final suspend fun issue(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/GrantScope, kotlin/Long, kotlin/Long): us.tractat.kuilt.identity/Grant // us.tractat.kuilt.identity/Grant.Companion.issue|issue(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.GrantScope;kotlin.Long;kotlin.Long){}[0]
+        final suspend fun issue(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/GrantAuthority, us.tractat.kuilt.identity/GrantSubject, us.tractat.kuilt.identity/GrantScope, kotlin/Long, kotlin/Long): us.tractat.kuilt.identity/Grant // us.tractat.kuilt.identity/Grant.Companion.issue|issue(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.GrantAuthority;us.tractat.kuilt.identity.GrantSubject;us.tractat.kuilt.identity.GrantScope;kotlin.Long;kotlin.Long){}[0]
     }
 }
 
