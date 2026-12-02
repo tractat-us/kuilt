@@ -157,6 +157,7 @@ class PersonaGraphPropertyTest {
             val trusted = latest.validKeys.filter { it.value == DeviceRank.Trusted }.keys
                 .map { k -> keys.entries.single { it.value == k }.key }.sorted()
             val writers = trusted + (if (hasRecovery) listOf(RM) else emptyList())
+            if (writers.isEmpty()) return@repeat
             val writer = writers[random.nextInt(writers.size)]
             val from = lastView[writer] ?: 0
             val view = if (sequential) latest else views[from + random.nextInt(views.size - from)]

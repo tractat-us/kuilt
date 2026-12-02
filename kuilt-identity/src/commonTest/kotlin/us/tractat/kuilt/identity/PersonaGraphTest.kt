@@ -350,6 +350,40 @@ class PersonaGraphTest {
     }
 
     @Test
+    fun deviceCannotRetireAPersonaWhoseRecoveryMethodIsStillBlinded() = runTest {
+        val recoveryKey = key(70)
+        val blinded = incept(1, recovery = listOf(CommittedKey(recoveryKey.id, SignatureKind.P256, "")))
+        val open = incept(1)
+        val byDevice = retire(blinded.persona, o, device(o, blinded))
+        val control = retire(open.persona, o, device(o, open))
+        val byRecovery = retire(blinded.persona, recoveryKey, CausalFields.Recovery(recoveryKey.id, listOf(entryOf(blinded))))
+        val deviceRetired = graphOf(blinded).with(byDevice)
+        val controlRetired = graphOf(open).with(control)
+        val recoveryRetired = graphOf(blinded).with(byRecovery)
+        assertAll(
+            { assertFalse(deviceRetired.isRetired, "no statement has revealed the recovery method, and it still counts as one") },
+            { assertTrue(deviceRetired.isValid(o.id)) },
+            { assertTrue(controlRetired.isRetired, "the control: with no recovery method a device retires") },
+            { assertTrue(recoveryRetired.isRetired, "the recovery method itself retires") },
+        )
+    }
+
+    @Test
+    fun anEndorsementOfACommittedRecoveryKeyDoesNotCount() = runTest {
+        val recoveryKey = key(70)
+        val inception = incept(1, recovery = listOf(CommittedKey(recoveryKey.id, SignatureKind.P256, "")))
+        val p = inception.persona
+        val ofRecovery = endorse(p, o, device(o, inception), recoveryKey.id)
+        val control = endorse(p, o, device(o, inception), a.id)
+        val endorsedRecovery = graphOf(inception).with(ofRecovery)
+        val endorsedDevice = graphOf(inception).with(control)
+        assertAll(
+            { assertFalse(endorsedRecovery.isValid(recoveryKey.id), "nothing endorses a recovery method (rule 2), blinded or not") },
+            { assertTrue(endorsedDevice.isValid(a.id)) },
+        )
+    }
+
+    @Test
     fun lastOfAndAuthorityContextFollowTheHonestWrite() = runTest {
         val inception = incept(1)
         val p = inception.persona
