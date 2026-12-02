@@ -23,13 +23,15 @@ public sealed interface GrantScope {
 }
 
 /**
- * A host's signed pass that lets one device back in without being vetted again.
+ * A host's signed pass that lets a device back in without being vetted again.
  *
- * When a host admits a device, it can hand the device a grant: "the device with key [subject] may
- * come back to [scope] until [notAfter]", signed with the host's own key, [issuer]. The device keeps
- * it, and presents it when it returns. A grant is not a secret: it names the device's key, so it is
- * useless to anyone who cannot sign with that key. Nor is it an invite: its subject is a key the host
- * has already seen, so only a device that was admitted once can hold one.
+ * When a host admits a device, it can hand the device a grant: "[subject] may come back to [scope]
+ * until [notAfter]", signed by [issuer]. The subject is one key ([GrantSubject.Key]) or every device
+ * of one persona ([GrantSubject.Persona]). The issuer is the host's own key ([GrantAuthority.Key]),
+ * or the host's persona with the device key that signed for it ([GrantAuthority.Persona]). The device
+ * keeps the grant, and presents it when it returns. A grant is not a secret: it names a key or a
+ * persona, so it is useless to anyone who cannot sign as one. Nor is it an invite: its subject is one
+ * the host has already seen, so only a device that was admitted once can hold one.
  *
  * This type is the statement and its signature, and nothing more. Deciding whether a grant is good
  * *here, now, for this device* — the right issuer, subject and room, not expired, not revoked — is
@@ -43,17 +45,22 @@ public sealed interface GrantScope {
  * with the same [id] and the same terms can both verify and still be unequal. To deduplicate grants,
  * key on [id] and [issuer], never on `==`.
  *
- * The layout, after the `kuilt/grant` tag and version `1`:
+ * [issue] writes version `2` of the layout. [decode] reads version `2`, and the version `1` grants
+ * issued before it, so a device that upgrades keeps the passes it stored. After the `kuilt/grant` tag
+ * and version `2`:
  *
  * | Field | Bytes |
  * |---|---|
- * | issuer | its 33-byte compressed point |
- * | subject | its 33-byte compressed point |
+ * | issuer | `0x01` then the signer's 33-byte compressed point, for [GrantAuthority.Key]; `0x02`, the signer's point, then the persona's 32-byte inception hash, for [GrantAuthority.Persona] |
+ * | subject | `0x01` then the key's 33-byte compressed point, for [GrantSubject.Key]; `0x02` then the persona's 32-byte inception hash, for [GrantSubject.Persona] |
  * | scope | `0x01` then the room id's UTF-8 for [GrantScope.Room]; `0x02` alone for [GrantScope.AnyRoomOfIssuer] |
  * | [issuedAt] | 8 bytes, big-endian epoch milliseconds |
  * | [notAfter] | 8 bytes, big-endian epoch milliseconds; [NO_EXPIRY] for none |
  * | [id] | [ID_SIZE] random bytes |
- * | parent grant id | empty: reserved for a grant issued on the strength of another |
+ * | parent grant | empty: a variable-length field reserved for a grant issued on the strength of another |
+ *
+ * Version `1` has the same seven fields, with a bare 33-byte point as the issuer and as the subject.
+ * It decodes as a [GrantAuthority.Key] issuing to a [GrantSubject.Key].
  *
  * Times are the issuer's to supply; nothing here reads a clock. Every grant satisfies
  * `notAfter > issuedAt`.
@@ -61,10 +68,10 @@ public sealed interface GrantScope {
  * @sample us.tractat.kuilt.identity.sampleIssueGrant
  */
 public class Grant private constructor(
-    /** The key that signed this grant: the host that issued it. */
-    public val issuer: DidKey,
-    /** The key of the device this grant lets back in. */
-    public val subject: DidKey,
+    /** Who issued this grant, and the key that signed it. */
+    public val issuer: GrantAuthority,
+    /** Who this grant lets back in. */
+    public val subject: GrantSubject,
     /** Where it is good. */
     public val scope: GrantScope,
     /** When the issuer issued it, in epoch milliseconds. */
@@ -86,10 +93,10 @@ public class Grant private constructor(
     public val wire: ByteArray get() = wireBytes.copyOf()
 
     /**
-     * Whether the signature on this grant is [issuer]'s, over exactly these terms. A grant whose
-     * terms — any byte of the signed layout: its subject, its scope, its expiry — changed after
-     * signing answers `false`. The signature bytes themselves are another matter: see the note on
-     * malleability above.
+     * Whether the signature on this grant is its [issuer]'s [signer][GrantAuthority.signer]'s, over
+     * exactly these terms. A grant whose terms — any byte of the signed layout: its subject, its
+     * scope, its expiry — changed after signing answers `false`. The signature bytes themselves are
+     * another matter: see the note on malleability above.
      *
      * Never throws on a bad grant. It throws [IllegalStateException] only when this platform's
      * cryptographic provider cannot run at all.
@@ -101,14 +108,14 @@ public class Grant private constructor(
      * [GrantTrust] passes the room's own [DeviceKeyStore.keyScheme].
      */
     @IdentityInternalApi
-    public suspend fun isSignedByIssuer(scheme: KeyScheme): Boolean = StatementCodec.isSignedBy(wireBytes, issuer, scheme)
+    public suspend fun isSignedByIssuer(scheme: KeyScheme): Boolean = StatementCodec.isSignedBy(wireBytes, issuer.signer, scheme)
 
     override fun equals(other: Any?): Boolean = other is Grant && wireBytes.contentEquals(other.wireBytes)
 
     override fun hashCode(): Int = wireBytes.contentHashCode()
 
     override fun toString(): String =
-        "Grant(issuer=${issuer.value}, subject=${subject.value}, scope=$scope, issuedAt=$issuedAt, " +
+        "Grant(issuer=$issuer, subject=$subject, scope=$scope, issuedAt=$issuedAt, " +
             "notAfter=$notAfter, id=${idBytes.toHexString()})"
 
     public companion object {
@@ -119,8 +126,30 @@ public class Grant private constructor(
         public const val ID_SIZE: Int = 16
 
         /**
-         * [issuer]'s grant letting [subject] back into [scope] from [issuedAt] until [notAfter], with
-         * a fresh random [id] from the platform's cryptographically secure source.
+         * [issuer]'s grant, in the name of [authority], letting [subject] back into [scope] from
+         * [issuedAt] until [notAfter], with a fresh random [id] from the platform's cryptographically
+         * secure source. [issuer] signs it, so its key must be [authority]'s
+         * [signer][GrantAuthority.signer].
+         *
+         * @throws IllegalArgumentException when [issuer]'s key is not [authority]'s signer, [notAfter]
+         *   is not after [issuedAt], or a [GrantScope.Room] id holds an unpaired surrogate or is longer
+         *   than 65 534 UTF-8 bytes.
+         * @throws IllegalStateException when [issuer] returns a signature that is not 64 bytes, or
+         *   this platform's cryptographic provider cannot sign here.
+         * @sample us.tractat.kuilt.identity.sampleIssuePersonaGrant
+         */
+        public suspend fun issue(
+            issuer: DeviceKey,
+            authority: GrantAuthority,
+            subject: GrantSubject,
+            scope: GrantScope,
+            issuedAt: Long,
+            notAfter: Long,
+        ): Grant = issue(issuer, authority, subject, scope, issuedAt, notAfter, CryptographyRandom.Default.nextBytes(ID_SIZE))
+
+        /**
+         * [issuer]'s grant, as itself, letting the device with key [subject] back into [scope]: [issue]
+         * with [GrantAuthority.Key] of [issuer]'s key and [GrantSubject.Key] of [subject].
          *
          * @throws IllegalArgumentException when [notAfter] is not after [issuedAt], or a
          *   [GrantScope.Room] id holds an unpaired surrogate or is longer than 65 534 UTF-8 bytes.
@@ -128,12 +157,13 @@ public class Grant private constructor(
          *   this platform's cryptographic provider cannot sign here.
          */
         public suspend fun issue(issuer: DeviceKey, subject: DidKey, scope: GrantScope, issuedAt: Long, notAfter: Long): Grant =
-            issue(issuer, subject, scope, issuedAt, notAfter, CryptographyRandom.Default.nextBytes(ID_SIZE))
+            issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(subject), scope, issuedAt, notAfter)
 
         /** [issue] with a fixed [id], so a test can pin the layout. */
         internal suspend fun issue(
             issuer: DeviceKey,
-            subject: DidKey,
+            authority: GrantAuthority,
+            subject: GrantSubject,
             scope: GrantScope,
             issuedAt: Long,
             notAfter: Long,
@@ -141,13 +171,15 @@ public class Grant private constructor(
         ): Grant {
             require(id.size == ID_SIZE) { "a grant id is $ID_SIZE bytes, not ${id.size}" }
             require(notAfter > issuedAt) { "notAfter ($notAfter) must be after issuedAt ($issuedAt)" }
-            val issuerId = issuer.id
+            require(issuer.id == authority.signer) {
+                "the key that signs a grant must be its authority's signer: ${issuer.id.value} is not ${authority.signer.value}"
+            }
             val layout = Layout.encode(
                 TAG,
                 VERSION,
                 listOf(
-                    StatementCodec.key(issuerId),
-                    StatementCodec.key(subject),
+                    authority.encode(),
+                    subject.encode(),
                     scope.encode(),
                     StatementCodec.time(issuedAt),
                     StatementCodec.time(notAfter),
@@ -155,14 +187,14 @@ public class Grant private constructor(
                     NO_PARENT,
                 ),
             )
-            return Grant(issuerId, subject, scope, issuedAt, notAfter, id.copyOf(), StatementCodec.signed(issuer, layout))
+            return Grant(authority, subject, scope, issuedAt, notAfter, id.copyOf(), StatementCodec.signed(issuer, layout))
         }
 
         /**
-         * The grant [wire] holds, or `null` when it is not exactly a `kuilt/grant` v1 layout followed
-         * by a 64-byte signature: another tag or version, a field of the wrong size, a point that is
-         * not compressed, an unknown scope tag, a room id that is not UTF-8, a non-empty parent, or
-         * `notAfter` not after `issuedAt`.
+         * The grant [wire] holds, or `null` when it is not exactly a `kuilt/grant` v2 or v1 layout
+         * followed by a 64-byte signature: another tag or version, a field of the wrong size, a point
+         * that is not compressed, an unknown issuer, subject or scope tag, a room id that is not UTF-8,
+         * a non-empty parent, or `notAfter` not after `issuedAt`.
          *
          * Checks the layout only. Whether the signature is good is [isSignedByIssuer]'s question.
          */
@@ -170,28 +202,81 @@ public class Grant private constructor(
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
             val (layout, _) = Layout.split(bytes) ?: return null
-            val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
-            val issuer = StatementCodec.keyOrNull(fields[0]) ?: return null
-            val subject = StatementCodec.keyOrNull(fields[1]) ?: return null
+            val current = Layout.decode(layout, TAG, VERSION, FIELD_COUNT)
+            if (current != null) {
+                val issuer = authorityOf(current[0]) ?: return null
+                val subject = subjectOf(current[1]) ?: return null
+                return withTerms(issuer, subject, current, bytes)
+            }
+            val v1 = Layout.decode(layout, TAG, VERSION_1, FIELD_COUNT) ?: return null
+            val issuer = StatementCodec.keyOrNull(v1[0]) ?: return null
+            val subject = StatementCodec.keyOrNull(v1[1]) ?: return null
+            return withTerms(GrantAuthority.Key(issuer), GrantSubject.Key(subject), v1, bytes)
+        }
+
+        /** The grant by [issuer] to [subject] whose other terms are [fields] 2 to 6, read from [wire], or `null`. */
+        private fun withTerms(issuer: GrantAuthority, subject: GrantSubject, fields: List<ByteArray>, wire: ByteArray): Grant? {
             val scope = scopeOf(fields[2]) ?: return null
             val issuedAt = StatementCodec.timeOrNull(fields[3]) ?: return null
             val notAfter = StatementCodec.timeOrNull(fields[4]) ?: return null
             val id = fields[5]
             if (id.size != ID_SIZE || fields[6].isNotEmpty() || notAfter <= issuedAt) return null
-            return Grant(issuer, subject, scope, issuedAt, notAfter, id, bytes)
+            return Grant(issuer, subject, scope, issuedAt, notAfter, id, wire)
         }
 
         private const val TAG = "kuilt/grant"
-        private const val VERSION = 1
+
+        /** The version [issue] writes. */
+        private const val VERSION = 2
+
+        /** The version before personas: a key issuing to a key. [decode] still reads it. */
+        private const val VERSION_1 = 1
         private const val FIELD_COUNT = 7
         private const val SCOPE_ROOM: Byte = 0x01
         private const val SCOPE_ANY_ROOM_OF_ISSUER: Byte = 0x02
+        private const val BY_KEY: Byte = 0x01
+        private const val BY_PERSONA: Byte = 0x02
+        private const val POINT_SIZE = 33
         private val NO_PARENT = ByteArray(0)
+
+        private fun GrantAuthority.encode(): ByteArray = when (this) {
+            is GrantAuthority.Key -> byteArrayOf(BY_KEY) + StatementCodec.key(signer)
+            is GrantAuthority.Persona -> byteArrayOf(BY_PERSONA) + StatementCodec.key(signer) + persona.hashBytes()
+        }
+
+        private fun GrantSubject.encode(): ByteArray = when (this) {
+            is GrantSubject.Key -> byteArrayOf(BY_KEY) + StatementCodec.key(key)
+            is GrantSubject.Persona -> byteArrayOf(BY_PERSONA) + persona.hashBytes()
+        }
 
         private fun GrantScope.encode(): ByteArray = when (this) {
             is GrantScope.Room -> byteArrayOf(SCOPE_ROOM) + StatementCodec.text(roomId)
             GrantScope.AnyRoomOfIssuer -> byteArrayOf(SCOPE_ANY_ROOM_OF_ISSUER)
         }
+
+        private fun authorityOf(field: ByteArray): GrantAuthority? = when (field.firstOrNull()) {
+            BY_KEY -> keyIn(field, end = field.size)?.let(GrantAuthority::Key)
+            BY_PERSONA -> {
+                val signer = keyIn(field, end = 1 + POINT_SIZE)
+                val persona = personaIn(field, start = 1 + POINT_SIZE)
+                if (signer != null && persona != null) GrantAuthority.Persona(persona, signer) else null
+            }
+            else -> null
+        }
+
+        private fun subjectOf(field: ByteArray): GrantSubject? = when (field.firstOrNull()) {
+            BY_KEY -> keyIn(field, end = field.size)?.let(GrantSubject::Key)
+            BY_PERSONA -> personaIn(field, start = 1)?.let(GrantSubject::Persona)
+            else -> null
+        }
+
+        /** The key whose point is [field] from just after its tag byte up to [end], or `null` unless that is one. */
+        private fun keyIn(field: ByteArray, end: Int): DidKey? =
+            if (end > field.size) null else StatementCodec.keyOrNull(field.copyOfRange(1, end))
+
+        /** The persona whose inception hash is [field] from [start] to its end, or `null` unless that is exactly one hash. */
+        private fun personaIn(field: ByteArray, start: Int): PersonaId? =
+            if (field.size - start != StatementHash.SIZE) null else PersonaId.of(StatementHash(field.copyOfRange(start, field.size)))
 
         private fun scopeOf(field: ByteArray): GrantScope? = when {
             field.isEmpty() -> null
