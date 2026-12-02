@@ -76,11 +76,11 @@ public class MultiNodeRaftNetwork(
     }
 
     /**
-     * Take [id] off the network, as a crash does (#3910). Its inbox is cancelled rather than
-     * closed: a close lets a sender already parked on a full inbox wait for a receiver that will
-     * never come, which froze a leader's whole loop, while a cancel wakes it to drop its message.
-     * Later sends to [id] are dropped as a partition drops them, until [transport] registers it
-     * afresh.
+     * Take [id] off the network, as a crash does (#3910). Later sends to [id] are dropped as a
+     * partition drops them, until [transport] registers it afresh; left registered, its undrained
+     * inbox filled and parked the leader's send to it, which froze the leader's whole loop. The
+     * inbox is cancelled rather than closed because a close resumes waiting receivers, not waiting
+     * senders: a sender already parked on a full inbox would wait for a receiver that never comes.
      */
     internal fun unregister(id: NodeId) {
         channels.remove(id)?.cancel(CancellationException("$id is down"))
