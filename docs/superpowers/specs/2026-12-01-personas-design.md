@@ -62,17 +62,20 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 13. **Each device holds its own key for each persona** (*my call*, follows from 2 and 3). A device
     key is never shown in a room once a persona is used. A per-persona device key differs per
     persona, so it links nothing.
-14. **The persona's identifier is the digest of its first statement** (*my call*). It is
+14. **The persona's identifier is the digest of its first statement's signed layout** (*my call*). It is
     self-certifying, needs no server, and does not change when keys come and go. It is not a
     `DidKey`, because no single key is the persona.
-15. **A persona's history is a set of signed statements, and its state is a pure function of that
-    set** (*my call*). Order of arrival does not matter, so the set replicates like a `GSet`, with no
-    server ordering it.
+15. **A persona's history is a causal graph of signed statements, and its state is a pure function
+    of that graph** (*my call*, revised after the Fable review). Each statement names the statements
+    its signer had seen when it signed. Order of arrival does not matter, so the set replicates like a
+    `GSet`, with no server ordering it, and every statement's authority is judged against what its
+    signer had seen.
 16. **`deviceId` is per persona** (*my call*). The admission proof signs the app's `deviceId`, and
     the host records it in `MemberIdentity.deviceId`. One id sent under two personas links them, so
     under a persona the provider is asked for the id *of this persona on this device*.
-17. **A device with no persona joins as itself (*my call*)**, exactly as today. Nothing existing
-    changes for an app that never mints a persona.
+17. **A device with no persona joins as itself (*my call*).** Its behaviour is today's. Its source
+    is not: choosing who to act as becomes a required argument (§ Rooms), and the wire change means
+    every peer upgrades together, as admission spec Decided 10 already requires.
 18. **Ephemeral personas for one-off use (Iain, bee).** "Set up a whiteboard and go": people open a
     link and are in, anonymously, with nothing saved anywhere. An ephemeral persona is minted in
     memory, is never written to any store, cannot be paired, endorsed or recovered, and is gone when
@@ -105,7 +108,20 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     Decided 21 is met trivially. Ending the scope **retires** the persona: a retirement statement
     voids every key and every pass the persona issued or holds, wherever it is heard, and kuilt
     hands the app the recovery methods that served only this persona, so the app can offer to
-    remove them.
+    remove them. A persona with a recovery method can be retired only by a recovery method, so a
+    thief cannot retire it; deleting the board already asks for the passkey (Fable review; *my
+    call*).
+24. **Peer ids are per persona too (*my call*, Fable review).** A peer id is signed into the
+    admission exchange and kept across reconnects, so one peer id under two personas links them as
+    surely as one `deviceId` would. A device mints a peer id per (persona, room), and a keyed hub id
+    is built from the persona device key.
+25. **Persona statements carry no timestamps (*my call*, Fable review).** Causal order replaces
+    them, and a millisecond stamp shared by statements of two personas, from one pairing or one theft,
+    links them. Passes keep their `issuedAt` and `notAfter`, since expiry needs a clock.
+26. **Recovery methods and witnesses are listed blinded (*my call*, Fable review).** A persona
+    names each by a commitment salted with its own random bytes, and reveals the key the first time
+    it signs. One recovery code protects every persona without linking them: each persona's key is
+    derived from the code and that persona's salt.
 
 ## Goals
 
@@ -140,9 +156,18 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 - **Protected:** a room, or rooms comparing notes, cannot link two personas from kuilt's frames
   alone. A stolen **ordinary** device can do nothing to the persona, and once revoked cannot act as
   it in any room that has heard the revocation. A thief cannot keep a persona.
-- **Protected only with a recovery method or a witness:** a stolen **trusted** device. Without
-  either, its holder can at any later time revoke the owner's trusted devices as if in a race, which
-  leaves the persona with no valid device: destroyed, not kept (Decided 20, § Revocation).
+- **Protected by a recovery method in the inception, or by a witness:** a stolen **trusted** device.
+  Without either, its holder can at any later time revoke the owner's trusted devices as if in a
+  race, which leaves the persona with no valid device: destroyed, not kept (Decided 20). A recovery
+  method **added later** protects against devices stolen after it was added; against a device
+  stolen earlier it needs a witness too, since a forged race can still void the amendment that
+  added it (§ Persona graph, property P6).
+- **With a witness, a race inside the grace window is still mutual.** A thief who revokes first and
+  is revoked within the window destroys the persona; past the window, its statements count against
+  nobody.
+- **Not protected:** a retirement reaches only the hosts that hear it. A copied persona device key
+  with an unexpired pass is admitted by a host that never heard. The owner's devices keep the
+  retirement and push it to every host they hold a pass from, and scoped personas get short passes.
 - **Not protected:** a room that has not heard a revocation still admits the revoked device, until
   it hears it or the pass expires. The person's other devices carry revocations to every host they
   meet (§ Rooms), but an offline room hears nothing. Short pass lifetimes bound the window.
@@ -160,134 +185,175 @@ The rest of this document is for the builder.
 |---|---|---|
 | **Device key** | Today's `DeviceKey`, one per device. | The person's own devices only (pairing, sealing). Rooms, only when a device joins as itself (Decided 17). |
 | **Persona** | A face, named by a `PersonaId` (Decided 14). | Every room it joins. |
-| **Persona device key** | One P-256 key per (persona, device), made on that device and never exported, with a rank: trusted or ordinary (Decided 19). | Rooms the device joins as that persona: it is `Member.key` there. |
-| **Persona log** | The signed statements about one persona (Decided 15). | The persona's devices hold all of it; a room sees the subset a member presents. |
-| **Recovery method** | A key the persona's log trusts above any device (phase 4). | Its statements appear in the log. |
-| **Witness** | A server or host key whose receipts order the persona's statements (Decided 20, phase 4). | Its receipts travel with the statements. |
+| **Persona device key** | One P-256 signing key per (persona, device, generation), made on that device and never exported, with a rank, trusted or ordinary (Decided 19), and a separate P-256 sealing key for phase 5. | Rooms the device joins as that persona: it is `Member.key` there. |
+| **Persona graph** | The signed statements about one persona (Decided 15). | The persona's devices hold all of it; a room sees the part a member presents. |
+| **Recovery method** | A key the persona trusts above any device, listed blinded (Decided 26). | Revealed in the first statement it signs. |
+| **Witness** | A server or host key whose receipts order the persona's statements (Decided 20). | Its receipts travel with the statements. |
 
 ## Statements
 
-Same conventions as the admission spec's *Signed statements*: layout bytes then a raw 64-byte
-ECDSA P-256 signature, a length-prefixed ASCII tag, a version byte, `u16`-length-prefixed fields.
-Every statement's **hash** is SHA-256 of its whole wire form.
+Same conventions as the admission spec's *Signed statements*: a length-prefixed ASCII tag, a
+version byte, `u16`-length-prefixed fields. Three changes, all from the Fable review:
+
+- **Signatures are listed, with their signers.** A statement's wire form is its layout followed by
+  a list of `(signer key, signature kind, signature)`, so a verifier never tries every key in turn,
+  and a statement can carry several signatures. The kinds are raw P-256 and WebAuthn, whose
+  signature is over `authenticatorData ‖ SHA-256(clientDataJSON)` with the layout's hash as the
+  challenge.
+- **A statement's hash is SHA-256 of its layout only**, never of its signatures. ECDSA signatures
+  are malleable, so a hash over them would give one inception two `PersonaId`s.
+- **Every statement but the inception names its parents**: the hashes of the statements its signer
+  had seen and not yet built on, at least one.
 
 | Statement | Tag | Fields | Signed by |
 |---|---|---|---|
-| Inception | `kuilt/persona` v1 | first persona device key (trusted), recovery method keys, witness keys (both may be empty), 16 random bytes, `createdAt` | the first persona device key |
-| Endorsement | `kuilt/persona-endorse` v1 | persona id, endorsed key, rank, `issuedAt` | a valid trusted key, or a recovery method |
-| Revocation | `kuilt/persona-revoke` v1 | persona id, revoked key, `keep` (the revoked key's descendants the signer vouches for), `issuedAt` | a valid trusted key, or a recovery method |
-| Amendment | `kuilt/persona-amend` v1 | persona id, recovery method keys and witness keys added, `issuedAt` | every key valid when it is made (Decided 21), or a recovery method |
-| Retirement | `kuilt/persona-retire` v1 | persona id, `issuedAt` | a valid trusted key, or a recovery method |
+| Inception | `kuilt/persona` v1 | first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes | the first key |
+| Endorsement | `kuilt/persona-endorse` v1 | persona id, parents, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
+| Revocation | `kuilt/persona-revoke` v1 | persona id, parents, revoked key, `keep` (keys this revocation re-roots) | a valid trusted key, or a recovery method |
+| Amendment | `kuilt/persona-amend` v1 | persona id, parents, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method |
+| Retirement | `kuilt/persona-retire` v1 | persona id, parents | a recovery method when the persona has one; otherwise a valid trusted key |
 | Receipt (phase 4) | `kuilt/persona-receipt` v1 | statement hash, witness sequence number, witness time | a listed witness |
-| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, `issuedAt` | one key of each persona (two signatures) |
+| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, the parents in each graph | one key of each persona |
 
-`PersonaId` is `persona:z` + base58btc of the inception hash (Decided 14). The random bytes stop
-two personas minted from similar inputs colliding. Anyone holding the inception statement can
-check that it hashes to the id and is signed by the key it names.
+`PersonaId` is `persona:z` + base58btc of the inception's hash. A commitment is
+`SHA-256(key ‖ the inception's random bytes)`.
 
-## Revocation, with no server ordering it
+## Persona graph
 
-The rule has to give one answer from any set of statements, in any order. Timestamps decide
-nothing, since clocks are the attacker's. The builder check found three defects in the first draft
-of this rule; the version below closes them, and § Rejected says what changed.
+**Status:** the rules below are the candidate. The properties after them are normative. Phase 1's
+first slice is a model checker that runs the rules against the properties over every graph within
+a bound, and no statement format is frozen (no golden vector) until it passes. Two reviews broke
+two earlier versions of these rules, which is why.
 
-Endorsements form a graph: each endorsed key points at the key that signed its endorsement. A key's
-**descendants** are the keys whose every endorsement path back to the inception key passes through
-it. A key endorsed twice, along two paths, is a descendant of neither endorser alone.
+The **context** of a statement is everything it names as parents, and their parents, and so on.
+Every rule judges a statement against its context, never against the whole graph, so "valid when
+it was made" has one meaning with no clock. A statement whose ancestors have not all arrived is held,
+not judged. For a set `X` closed under parents, `valid(X)` is computed as follows. The recursion is
+well founded, since every context is smaller than the set it sits in.
 
-1. **Ever-endorsed keys** `E`: the inception key, plus every key named in an endorsement signed by a
-   **trusted** key in `E` or by a recovery method.
-2. **A revocation counts** when its signer is a trusted key in `E` or a recovery method. A revocation
-   signed by an ordinary key never counts.
-3. **What a counted revocation removes:** the revoked key and its descendants, except the
-   descendants named in `keep`. Nothing else. Revoking a lost tablet cannot touch a phone endorsed
-   concurrently by the laptop. Replacing the first device names the others in `keep`, so they
-   survive it.
-4. **A revoked key's own revocations still count**, unless witness order (rule 6) says they came
-   after it was revoked. So two trusted devices revoking each other both fall, which is the race
-   Decided 20 accepts for a persona with no recovery method and no witness.
-5. **A recovery method outranks every device.** A key a recovery method revokes, and its descendants
-   outside that revocation's `keep`, lose all authority: none of their statements count, past or
-   future, against any key. Two recovery methods' conflicting revocations both count, so that
-   conflict leaves fewer keys valid, never more.
-6. **Witness order (phase 4, Decided 20).** When the persona lists witnesses, a statement's position
-   is its earliest receipt from any of them. A revocation whose signer was already revoked by an
-   earlier-receipted revocation does not count. A statement with no receipt yet counts as a
-   revocation, which is the safe direction, but never against a key whose earlier-receipted
-   revocation of its signer already exists.
-7. **Retirement is final.** Once a counted retirement is in the set, no key of the persona is valid
-   and no pass naming it is honoured. A trusted key can retire, which a thief holding one could
-   already achieve by revoking (Decided 20), so this adds no power.
-8. **A fallen key never comes back.** A device whose key fell makes a new one and is endorsed afresh,
-   so a device's key store holds keys per persona **and generation**.
+1. **Roots:** the inception key, and each recovery method that is committed in `X` and revealed.
+2. **A statement counts in `X`** when its signers meet its row's requirement in `valid(context)`,
+   when every key it revokes or keeps appears in its context, and when it is not voided by rules 6,
+   7 or 8.
+3. **Removed keys:** every key that a counted revocation in `X` revokes. Removal is permanent. No
+   later statement brings a removed key back; a device whose key was removed makes a new generation.
+4. **Re-rooting:** each key in a counted revocation's `keep` becomes a root, unless it is itself
+   removed. Replacing the first device keeps the others, so their endorsements survive it.
+5. **Valid keys:** those reachable from a root through counted endorsements, along a path that
+   passes no removed key, where every endorser on the path is trusted. A key's rank is the highest
+   rank on any such path. Keys endorsed by a revoked key fall with it unless another path reaches
+   them.
+6. **Amendments stand or fall with their signers.** An amendment stops counting when one of its
+   signers is removed by a key that was in its context and did not sign it. A forged race cannot
+   keep the recovery method it added: the owner's revocation of the forger voids it.
+7. **Recovery outranks devices.** A key that a recovery method revokes loses all authority over any
+   key whose path runs from a recovery-method root. A recovery method's endorsement makes such a
+   path, so devices restored by recovery cannot be revoked by the key recovery removed.
+8. **Witness order (phase 4).** Each witness orders what it receipted, and witnesses are never
+   compared with each other. A statement counts against nobody when some witness receipted a
+   revocation of its signer more than the **grace window** before the statement, or receipted that
+   revocation while the statement has no receipt from that witness at all. A race inside the window
+   stays mutual.
+9. **Retirement is final.** A counted retirement leaves no key valid and voids every pass the
+   persona issued or holds. Because it is judged against its context, a later revocation of its
+   signer cannot uncount it.
 
-What this leaves, stated plainly. A stolen ordinary device can do nothing. A stolen trusted device,
-against a persona with neither a recovery method nor a witness, can destroy the persona at any time,
-now or years later, since a later forgery looks exactly like a race. With a witness the forgery is
-late and does not count; with a recovery method the owner restores the persona and the thief's key
-loses all authority.
+**Properties the model checker proves** (each phrased so a failure prints the graph that broke it):
 
-**Unknown devices (Decided 4):** every endorsement reaches all of the persona's devices as the log
-syncs (phase 2). A device seeing an endorsement it did not make tells the app, which says
+- **P1, order:** `valid(X)` depends only on `X`.
+- **P2, ordinary devices:** no statement signed by an ordinary key changes `valid(X)`.
+- **P3, never kept:** if the owner's devices revoke a key `T`, no graph `T` can add, with any
+  parents, leaves a key `T` controls valid. The owner may lose the persona, but `T` never keeps it.
+- **P4, removal sticks:** a key removed in `X` is removed in every superset of `X`.
+- **P5, recovery:** with a recovery method in the inception, after it revokes `T` and endorses a new
+  key `N`, `N` stays valid in every superset `T` can add to.
+- **P6, late amendment:** a recovery method added by a counted amendment satisfies P5 against any
+  key stolen after the amendment. Against a key stolen before it, it satisfies P3 only.
+- **P7, witness:** with a witness, a statement by `T` receipted more than the grace window after a
+  receipted revocation of `T` changes nothing.
+- **P8, retirement:** once a retirement counts, `valid(X)` is empty in every superset. With a
+  recovery method in the persona, no key-signed retirement counts.
+
+**Unknown devices (Decided 4):** every endorsement reaches all of the persona's devices as the
+graph syncs (phase 2). A device seeing an endorsement it did not make tells the app, which says
 "*a new device was added to <persona>*" in its own words.
 
 ## Rooms
 
-- **Wire.** A joiner acting as a persona adds to its proof: the `PersonaId`, and the **minimal
-  subset** of its log that shows its key is valid. That is the inception, its endorsement path,
-  every revocation and amendment it knows, and the endorsement path of every revocation's signer,
-  since a host cannot tell whether a revocation counts without it. The proof is still signed by the key in `Member.key`. This is a wire
-  change, so `ProtocolVersion` goes up by one in the PR that makes it.
-- **The host keeps what it learns.** A host merges every persona-log subset it is shown into a
-  per-persona cache, whether or not it admits the joiner who showed it, since every statement is
-  checked on its own signatures and anchored to its inception. It keeps them so a revocation carried by your laptop also binds your phone's next visit. The
-  cache is bounded, held in the host's `DurableStore` beside its `RevocationList`. Eviction is the
-  builder's call; evicting must never forget a revocation while it still holds that persona's
-  passes.
-- **Every device of the persona carries its revocations.** It presents the persona's full
-  revocation set on every admission, so a host hears of a stolen device at the next contact from any
-  of the owner's devices.
-- **`Member`** gains `persona: PersonaId?` (null when joining as itself). `Member.key` is the
-  persona device key: still how a room recognises a seat, still never unique (admission spec,
-  Decided 30). An app recognises a *person* by `Member.persona`.
-- **`AdmissionRequest`** gains `persona: PersonaId?`, so an `AdmissionPolicy` can decide on it.
-- **Passes.** `Grant.subject` may name a `PersonaId` as well as a `DidKey`. `GrantTrust` accepts a
-  persona pass from any key the host's merged log holds valid for that persona. #3872's rule
-  generalises: a device presents only passes naming its own key or its own current persona.
-- **A persona hosts (Decided 22).** `Grant.issuer` may name a `PersonaId`, and `AnyRoomOfIssuer`
-  then means any room that persona hosts. `GrantTrust` trusts a pass whose issuer is the hosting
-  device's persona when the issuing key was valid for it. The host proves its persona the way a
-  joiner does: the `Challenge` carries the host's `PersonaId` and log subset, signed by the host's
-  persona device key, and the `Welcome` carries the host's persona to every member. The host's
-  `RevocationList` for a persona must reach every device that may host as it; until pairing
-  (phase 2) syncs it, a persona hosts from one device. A server pool, such as fireworks-compose's,
-  can be one persona whose devices are the servers (*my call*: one way to serve #3862, not a
-  requirement).
-- **Hub links.** `DeviceProofDialer` proves `keyStore.deviceKey()` to a hub, and `KeyedPeerId`
-  shows `<did:key>/<label>` to every member, so two personas behind one hub would share a visible
-  device key. Under a persona, the dialer proves the persona device key, the keyed peer id is built
-  from it, and each persona gets its own link (builder check; *my call*, follows from Decided 2).
-- **`deviceId` (Decided 16).** The factory's provider takes the persona being joined as, or null
-  when joining as itself. kuilt cannot check that the app's ids differ per persona; the KDoc says
-  that a shared id links personas.
-- **Choosing a persona** is per room. Which persona to act as is a **required** argument wherever
-  a room is made or joined, never a default (admission spec, Decided 8: optional is not tuning).
-  The exact shape (a parameter on `join`/`host`, or a factory per persona) is the builder's call.
+- **New statement versions.** The admission `Challenge` and proof are fixed-count signed layouts,
+  so carrying a persona means `kuilt/challenge` v2 and `kuilt/admit-proof` v2, with the persona id
+  **inside** the signed proof, plus `ProtocolVersion` + 1.
+- **What a joiner presents:** its `PersonaId` and the part of its graph that shows its key is valid.
+  That is the inception, its endorsement paths, every revocation, amendment and retirement it knows,
+  and the endorsement paths of their signers, closed under parents.
+- **The host proves its persona without amplifying.** The `Challenge` carries only the host's
+  `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
+  joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
+  checks it there, and the `Welcome` carries the host's persona to every member.
+- **The host keeps what it learns, within limits.** It merges presented statements into a cache
+  per persona, but only for personas it has admitted or issued passes to, so a flood of throwaway
+  inceptions buys no space. A revocation or retirement for a cached persona is merged even from a
+  joiner the host refuses. A **retirement tombstone** (the statement and its signer's path) is never
+  evicted, and replaces the rest of that persona's entry. A bee server deleting many boards grows by
+  one tombstone each; that is stated, not hidden. The host records which personas it issued passes
+  to, a set of ids, since it keeps no grants (`RevocationList.kt:28`), so the never-evict rule has
+  something to read.
+- **The persona's devices carry its news.** Each presents the persona's revocations and retirement
+  on every admission. After a retirement, the owner's devices keep the tombstone instead of
+  forgetting it, and the app gets a call that pushes it to every host the persona holds a pass from.
+- **`Member`** gains `persona: PersonaId?` (null when joining as itself). `Member.key` is the persona
+  device key: still how a room recognises a seat, still never unique (admission spec, Decided 30).
+  An app recognises a *person* by `Member.persona`. **`AdmissionRequest`** gains `persona` too.
+- **Grant v2, designed once.** Today issuer and subject are both `DidKey`s (`Grant.kt:50–51`) and
+  `decode` refuses a parent (`Grant.kt:180`). v2 has a subject tagged key-or-persona, an issuer that
+  is a key, or a persona plus the key that signed for it, and the parent slot phase 3 needs. It is
+  one ABI break, not two.
+- **A persona pass counts only while its signing key is valid now** (Fable review). A stolen phone
+  could otherwise sign a backdated pass that outlives its revocation. Revoking a hosting device
+  therefore voids the passes it signed. That is the safe direction, and phase 2 lets the surviving
+  devices re-sign them.
+- **A persona hosts (Decided 22).** `GrantTrust` trusts a pass whose issuer is the hosting device's
+  persona, signed by a key valid for it now. Today it trusts one key (`GrantTrust.kt:113`), and the
+  host's tables are keyed by one `DidKey` (`SeamRoom.kt:1158`, `RevocationList.kt:58`,
+  `DepartedMembers.kt:54`, `RoomDevice.kt:30`). Each becomes keyed by persona when hosting as one.
+  Pass expiry and revocation cutoffs then compare two devices' clocks, which the existing
+  future-dating allowance (admission spec, Decided 24) must cover. The `RevocationList` reaches every
+  device that hosts as the persona only once phase 2 syncs it, so until then a persona hosts from
+  one device. A server pool, such as fireworks-compose's, can be one persona whose devices are the
+  servers (*my call*: one way to serve #3862, not a requirement).
+- **Hub links.** `DeviceProof` gains a v2 with the persona and its graph part, and the hub's
+  principal becomes the persona (`KtorDeviceProof.kt:70`). `DeviceProofDialer` proves the persona
+  device key, the keyed peer id is built from it (Decided 24), and each persona gets its own link.
+- **`deviceId` (Decided 16) and peer ids (Decided 24)** are per persona. kuilt cannot check that an
+  app's ids differ per persona; the KDoc says a shared id links personas.
+- **Choosing a persona** is per room, and a **required** argument wherever a room is made or joined,
+  never a default (admission spec, Decided 8). The exact shape is the builder's call.
 
 ## Storage
 
-`DeviceKeyStore` holds one key today. Phase 1 needs one key per persona on every platform store:
-a key **per label**, the label derived from the `PersonaId` and a generation number (rule 7). Every platform store, and the
-`DeviceKeyStoreConformanceSuite`, gains this. Expect one slice per platform, as the admission spec
-had. The persona logs and the list of this device's personas live in a `DurableStore`.
-
-**Ephemeral personas (Decided 18)** use an in-memory key and an in-memory log, and are a distinct
-kind, not a persona whose store happens to be in memory, so that pairing, endorsement and passes
-refuse them by type. Two browser tabs each mint their own, so in a one-off room two tabs are two
-strangers, unlike a stored persona, which every tab of an origin shares.
-
-**Forgetting (#3863)** gains a per-persona form: forgetting a persona on this device drops its key
-and its log copy, and publishes nothing. Revoking is the separate, deliberate act.
+- **Keys per persona and generation**, in every platform store and its conformance suite. The label
+  is a **random local handle**, never derived from the `PersonaId`. The id is the hash of a
+  statement the key must sign first, and an Android Keystore alias cannot be renamed. A
+  `DurableStore` maps handles to persona ids, and holds the graphs and this device's personas.
+- **Passes per persona.** `keeping` is keyed by issuer and scope (`DeviceKeyStore.kt:128`), so two
+  personas' passes from one host would overwrite each other. It becomes keyed by issuer, scope and
+  subject. `passesFrom` and the dialer's `subject == signer` filters (`SeamRoom.kt:3703`,
+  `DeviceProofDialer.kt:100`) learn about persona subjects. A retirement prunes passes naming the
+  retired persona.
+- **A local recovery index**, on the person's devices only, records which recovery methods serve
+  which personas. It is how kuilt answers "the recovery methods that served only this persona"
+  (Decided 23) without a shared key appearing in any inception (Decided 26).
+- **Ephemeral personas (Decided 18)** use an in-memory key and graph, and are a distinct type, so
+  pairing, endorsement and passes refuse them by type. Two browser tabs each mint their own, so in a
+  one-off room two tabs are two strangers, unlike a stored persona, which every tab of an origin
+  shares.
+- **Forgetting (#3863)** gains a per-persona form that drops the persona's keys and graph and
+  publishes nothing, except that a retired persona keeps its tombstone. Today's `forget()` erases
+  everything (`DeviceKeyStore.kt:68`).
+- **The graph only grows.** A persona with a long life gathers revocations. The 64 KiB field cap
+  (`Layout.kt:30`) bounds what one admission can carry, so a compaction statement, signed by a
+  recovery method or by every valid key, is reserved now and designed when a persona first nears
+  the cap.
 
 ## Phases 2–5: shape only
 
@@ -297,17 +363,20 @@ These constrain phase 1; each gets its own design pass before building.
   and a way to reach it (a kuilt `Tag`). The new device dials, both sides derive the channel key from
   ECDH plus the secret, and the old device endorses the new device's freshly made persona device
   keys, one per persona the person chooses to bring. The person's devices then share a private room
-  among themselves that replicates the persona logs (a `GSet` under `Quilter`). The server path
-  relays the same exchange and sees only sealed bytes.
+  among themselves that replicates the persona graphs (a `GSet` under `Quilter`), the hosting
+  `RevocationList`s, and passes. The server path relays the same exchange and sees only sealed
+  bytes. Endorsements across personas made in one pairing must not share anything a room can
+  compare: no timestamps (Decided 25), and parents from each persona's own graph.
 - **3. Delegation and agents.** An agent persona is its own persona. The person's persona signs a
   delegation naming it, a list of opaque scopes, and a `notAfter`, in `Grant`'s reserved
   parent-grant-id slot (the capability chain). The agent's key stays on its machine; the delegation
   renews silently. Approval is a hook the app answers; auto mode answers yes for agents attested as
   local, through a local-only channel or a SPIFFE/SPIRE workload attestation plug-in. The linked
   view ("Iain's agent") is the link statement, published where the person chooses.
-- **4. Recovery methods and witnesses.** A recovery method or a witness is a public key in the
-  inception, or one added by an amendment that every valid key signs (Decided 21) or a recovery
-  method signs. A witness signs a receipt for each statement it is shown, with its own sequence
+- **4. Recovery methods and witnesses.** A recovery method or a witness is committed in the
+  inception, or added (or removed) by an amendment that every valid key signs (Decided 21) or a
+  recovery method signs. A WebAuthn credential is per persona, so a scoped persona per board means a
+  passkey per board; that is why Decided 23's clean-up matters. A witness signs a receipt for each statement it is shown, with its own sequence
   number; a bee host or a fireworks-compose server is the natural witness, and kuilt ships the
   receipt check, not a witness service. A **recovery code** is the seed of a P-256 key, so
   writing it down is writing down a private key and any room can check its signature offline.
@@ -318,7 +387,9 @@ These constrain phase 1; each gets its own design pass before building.
 - **5. Identity card and private store.** The card is a statement signed by a persona device key,
   presented on admission or on an app channel. The private store is a CRDT document per persona,
   replicated in the person's private device room (phase 2) and sealed with `:kuilt-seal` to the
-  persona's valid keys, so it never leaves the person's devices readable.
+  sealing keys of the persona's valid devices, so it never leaves the person's devices readable.
+  Phase 3's delegated passes chain to a persona, so a verifier of one must also hear that
+  persona's retirement.
 
 ## Rejected
 
@@ -333,6 +404,15 @@ These constrain phase 1; each gets its own design pass before building.
   secret or calling Yubico, so they are server-bound plug-ins. WebAuthn takes the YubiKey's place
   offline.
 - **The name *anchor*** (Decided 11).
+- **Second-draft revocation rule, judged over an unordered set** (Fable review). Amendments had no
+  single answer, a witness let the first mover keep the persona, revoked keys could jointly mint a
+  live trusted key, and recovery-endorsed keys counted as everybody's descendants. Replaced by the
+  causal graph, rules 1–9 and the model checker.
+- **Retirement by any trusted key, judged over the whole set** (Fable review). It either looped or
+  let a thief retire a persona protected by a recovery method.
+- **A pass honoured because its signer was once valid** (Fable review). Backdatable by a stolen
+  phone.
+- **Statement hashes over the signature** (Fable review). ECDSA malleability gives two ids.
 - **First-draft revocation rule** (builder check). A revocation removed every key outside its `keep`,
   so an unrelated revocation killed a device endorsed concurrently; a key removed by recovery kept
   its power over devices added afterwards; and nothing let an anonymous persona gain a recovery
@@ -344,31 +424,34 @@ These constrain phase 1; each gets its own design pass before building.
 
 ## Testing
 
-- Golden vectors for every new statement, as the admission spec has.
-- A property suite over the persona log: one result for every arrival order of one statement set
-  (sort before drawing; see AGENTS.md on hash-ordered draws), including the mutual-revocation and
-  thief-endorsement cases. Run it on JVM, a native target and wasmJs, since cross-target coverage is
-  the union.
-- Room conformance: two personas on one device present no common field, checked by comparing the
-  bytes each sends, not by listing fields; a revoked persona device key is refused once any device of
-  the persona has carried the revocation; a persona pass admits a second device of that persona.
+- **The model checker first** (§ Persona graph): every graph within a bound of keys and statements,
+  every property, before any golden vector. A failing property prints its graph. Its positive
+  control is the two earlier rule sets, which it must reject with the counterexamples the reviews
+  found.
+- Golden vectors for every new statement once the checker passes.
+- A property suite over the real implementation, drawing graphs the checker's bound cannot reach,
+  sorted before every draw (AGENTS.md on hash-ordered draws), on JVM, a native target and wasmJs,
+  since cross-target coverage is the union.
+- Room conformance: two personas on one device send nothing in common, checked by comparing the
+  bytes each sends, not by listing fields; a revoked persona device key is refused once any device
+  of the persona has carried the revocation; a persona pass admits a second device of that persona.
 
 ## Phase 1 slices (indicative)
 
-1. Statements and `PersonaId`, with golden vectors (`:kuilt-identity`).
-2. The persona log and its validity rule, with the order-independence property suite, and public
-   `endorse`, `revoke`, `amend` and `merge` calls whose bytes the app moves itself. Phase 1 has no
-   transport between a person's devices (that is pairing, phase 2), so multi-device behaviour is
-   tested with fixtures (builder check; *my call*). Rule 6's receipts are a format only, until
-   phase 4.
-3. Keys per label in `DeviceKeyStore`, one slice per platform plus the conformance suite.
-4. The wire: persona on the proof and on the `Challenge`/`Welcome`, the host's merged cache,
-   `Member.persona`, `AdmissionRequest.persona`, `ProtocolVersion` + 1.
-5. Persona passes in `Grant` and `GrantTrust`, as subject and as issuer.
-6. `deviceId` per persona, and the required persona choice on join and host.
-7. Hub links under a persona: `DeviceProofDialer` and `KeyedPeerId`.
-8. Ephemeral personas (Decided 18), and retirement with its "recovery methods only this persona
-   used" answer (Decided 23).
+0. The model checker and the validity rules it settles (`:kuilt-identity`, test-only first).
+1. Statements, `PersonaId`, signer lists and WebAuthn's signature kind, with golden vectors.
+2. The persona graph: `valid`, and public `endorse`, `revoke`, `amend`, `retire` and `merge` calls
+   whose bytes the app moves itself. Phase 1 has no transport between a person's devices (that is
+   pairing, phase 2), so multi-device behaviour is tested with fixtures, and a second device gets a
+   persona pass only through the app (builder check; *my call*).
+3. Keys per persona and generation in `DeviceKeyStore`, one slice per platform plus the
+   conformance suite; passes per persona; the local recovery index; per-persona forgetting.
+4. Grant v2 and `GrantTrust` for persona subjects and persona issuers.
+5. The wire: Challenge v2, proof v2, the `Welcome`'s host graph, the host's cache and tombstones,
+   `Member.persona`, `AdmissionRequest.persona`, persona-keyed host tables, `ProtocolVersion` + 1.
+6. Per-persona `deviceId` and peer ids, and the required persona choice on join and host.
+7. Hub links: `DeviceProof` v2, the dialer and keyed peer ids.
+8. Ephemeral personas, and retirement with its tombstone push and recovery-method answer.
 9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
 
@@ -384,7 +467,10 @@ These constrain phase 1; each gets its own design pass before building.
 
 - The exact API for choosing a persona per room (§ Rooms), within the "required, never a default"
   rule.
-- The host cache's bound and eviction, within the never-forget-a-revocation rule.
+- The host cache's bound and eviction, within the never-evict-a-tombstone and
+  never-forget-a-revocation-for-a-persona-it-issued-passes-to rules.
+- The model checker's bound, as long as it covers every counterexample the two reviews found.
+- The grace window's default (phase 4).
 - Encoding details beyond the field lists above.
-- Whether a persona-log subset rides in the proof itself or in a frame beside it, if the proof's
+- Whether the presented graph part rides in the proof itself or in a frame beside it, if the proof's
   size limits force it.
