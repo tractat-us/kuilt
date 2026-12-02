@@ -599,6 +599,30 @@ class PersonaRulesTest {
     }
 
     @Test
+    fun copyByAKeyNeverCommittedAsRecoveryIsDropped() {
+        // O endorses then revokes D, so D appears in every later context. O and T amend twice: the
+        // first adds W, the second adds RM; RM then revokes T. D, never a recovery method anywhere,
+        // signs a copy of that revocation. Kept, D would be a rule-6 revoker the first amendment's
+        // context mentions, and that amendment would fall.
+        val g = RuleGraph()
+        val inc = g.incept(O)
+        val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+        val od = g.endorse(by = O, key = D, ctx = listOf(ot))
+        val oRevD = g.revoke(by = O, key = D, ctx = listOf(od))
+        val first = g.amend(by = O, coSigners = setOf(T), added = setOf(witness(W)), ctx = listOf(oRevD))
+        val second = g.amend(by = O, coSigners = setOf(T), added = setOf(recovery(RM)), ctx = listOf(first))
+        val rmRevT = g.revokeAsRecovery(rm = RM, key = T, ctx = listOf(second))
+        g.add((rmRevT as RuleStatement.Revoke<Int, Int>).copy(proposer = D))
+        val v = g.valid()
+        assertAll(
+            { assertTrue(rmRevT.hash in v.counted, "rig: RM's revocation of T counts") },
+            { assertTrue(first.hash in v.counted, "D's copy is dropped, so D revokes nothing") },
+            { assertTrue(second.hash in v.counted) },
+            { assertEquals(mapOf(O to Trusted), v.keys) },
+        )
+    }
+
+    @Test
     fun recoverySignedStatementsHaveNoDotAndNeverFork() {
         val g = RuleGraph()
         val inc = g.incept(O, committed = setOf(recovery(RM)))
