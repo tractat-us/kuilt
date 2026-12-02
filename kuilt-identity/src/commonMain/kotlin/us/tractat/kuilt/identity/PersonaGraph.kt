@@ -49,6 +49,12 @@ public class PersonaGraph private constructor(
     /** The hashes handed to the rules: exactly [statements]'. A test reads it to show no held statement was. */
     internal val judged: Set<StatementHash> get() = translation.judged
 
+    /** The statements that count (rules 1 and 2), for the property tests' P4. */
+    internal val counted: Set<StatementHash> get() = validity.counted
+
+    /** Rule 3's killed endorsements, for the property tests' P4. */
+    internal fun killed(): Set<StatementHash> = PersonaEngine(translation.rules, mutant = null).killed()
+
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.mapNotNull { fork ->
         // A fork's first side is always held here: a statement at seq 2 or later names a prev (its
