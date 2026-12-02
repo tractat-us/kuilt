@@ -206,8 +206,8 @@ class PersonaModelCheckerTest {
             CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
             RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false),
         )
-        val graphs = listOf(Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner)
-        fun cell(r: RuleSet, c: Counterexample) = PersonaModelChecker.checkGraph(r, c.statements, c.cast).violations.keys.sorted().joinToString(",").ifEmpty { "-" }
+        val graphs = listOf(Cx.fd, Cx.h2, Cx.c3, Cx.c3Returns, Cx.c4, Cx.c4Second, Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner)
+        fun cell(r: RuleSet, c: Counterexample) = PersonaModelChecker.checkGraph(r, c.statements, c.cast, c.run).violations.keys.sorted().joinToString(",").ifEmpty { "-" }
         appendLine("MATRIX graph | " + sets.joinToString(" | "))
         for (c in graphs) appendLine("MATRIX ${c.label} | " + sets.joinToString(" | ") { cell(it, c) })
         appendLine("MATRIX N5 (own write) | " + sets.joinToString(" | ") { cell(it, Cx.n5(it)) })
