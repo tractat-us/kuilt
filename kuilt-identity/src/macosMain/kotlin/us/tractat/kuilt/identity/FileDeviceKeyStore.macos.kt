@@ -54,17 +54,22 @@ internal fun macosDeviceKeyStore(
 }
 
 /** A store keeping its key file and grants in [directory]. [beforeKeyIsMade] is the conformance suite's gate. */
-internal fun fileDeviceKeyStore(directory: String, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore =
+internal fun fileDeviceKeyStore(directory: String, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
     fileDeviceKeyStore(directory, SelfTestVerifier.Provider, beforeKeyIsMade)
 
-/** [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
+/**
+ * [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier], and the persona key
+ * writes faulted through [beforePersonaKeyRename] and [personaDirectoryFlushFault]: a test's ways in.
+ */
 internal fun fileDeviceKeyStore(
     directory: String,
     selfTestVerifier: SelfTestVerifier,
     beforeKeyIsMade: suspend () -> Unit,
-): DeviceKeyStore {
+    beforePersonaKeyRename: () -> Unit = {},
+    personaDirectoryFlushFault: () -> Int? = { null },
+): MacosFileKeyStore {
     val medium = FileKeyMedium(directory)
-    return AppleDeviceKeyStore(
+    val device = AppleDeviceKeyStore(
         medium = medium,
         grantStore = NSFileManagerDurableStore(medium.directory),
         grantsDirectory = medium.directory,
@@ -72,4 +77,41 @@ internal fun fileDeviceKeyStore(
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
     )
+    return MacosFileKeyStore(device, FilePersonaKeys(medium, beforePersonaKeyRename, personaDirectoryFlushFault))
+}
+
+/**
+ * The macOS file store: the device key and its grants ([AppleDeviceKeyStore]) and the persona keys
+ * ([FilePersonaKeys]) in one directory.
+ *
+ * Each persona key is one owner-only file beside the device key, `persona-<handle>.jwk`, holding the
+ * signing key and the sealing key, each as a JWK carrying `x`, `y` and `d`, and the key's chain head
+ * (the last seq, the hash of its layout and its wire form) once it has signed.
+ * [PersonaDeviceKey.signNext] writes the whole file again, head included, to a temporary file that is
+ * flushed and renamed over the old one, so the key and its head are one write and a crash leaves the
+ * file before or the file after. The rename is the commit: a failure before it throws and keeps the old
+ * head, and a failure after it (flushing the directory) is logged and the statement is returned, since
+ * its head is already kept. A file that fails its read-back is refused and left where it is, never
+ * replaced, since a new key would not be the persona's.
+ *
+ * `signNext` holds the handle's lock: a mutex shared by every store over the directory in this
+ * process, then a `flock` on `persona-<handle>.lock` across processes. Two stores, or two processes, on
+ * one key therefore take turns, and each composes the seq after the other's. The lock files hold
+ * nothing and stay after their key is forgotten.
+ *
+ * **A copied key file is a second replica of the key.** The directory travels with a Time Machine
+ * restore or a Migration Assistant copy, as the device key does. A copy restored onto a second Mac, or
+ * beside the original, gives two holders of one key that this lock cannot see. Each signs its own next
+ * seq, the two statements share a dot, and the persona sees a fork and raises an alert; it keeps the key
+ * and loses nothing.
+ *
+ * [DeviceKeyStore.forget] erases the device key and its grants, and leaves the persona keys as they
+ * are. `DeviceKeyStore.platform(appId)` is still typed as a [DeviceKeyStore] only, so no public API
+ * reaches the persona keys yet.
+ */
+internal class MacosFileKeyStore(
+    device: AppleDeviceKeyStore,
+    private val personaKeys: FilePersonaKeys,
+) : DeviceKeyStore by device, PersonaKeyStore by personaKeys {
+    override fun toString(): String = "MacosFileKeyStore($personaKeys)"
 }
