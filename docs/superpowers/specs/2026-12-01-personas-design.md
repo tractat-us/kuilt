@@ -195,8 +195,9 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
   Without either, its holder can at any later time revoke the owner's trusted devices as if in a
   race, which leaves the persona with no valid device: destroyed, not kept (Decided 20). A recovery
   method **added later** protects only against devices stolen after it was added (Decided 29).
-- **The owner can always answer.** However a thief's statements arrive, an owner device that was
-  trusted can still sign a revocation that leaves no thief key valid (property P10).
+- **The owner can always answer.** However a thief's statements arrive, some owner key with
+  authority, a device still trusted or an inception recovery method, can still sign revocations
+  that leave no thief key valid (property P10).
 - **With a witness, a race inside the grace window is still mutual.** A thief who revokes first and
   is revoked within the window destroys the persona; past the window, its statements count against
   nobody.
@@ -237,16 +238,26 @@ version byte, `u16`-length-prefixed fields.
   with no valid signature by its proposer is dropped whole, and is never evidence of anything; an
   invalid co-signature is discarded on its own. The proposer is judged **by key, not by position**:
   the layout fixes it, and a statement stands if any listed signature by its proposer verifies, so
-  a keyless copy listing a garbage signature first cannot drop a valid statement.
+  a keyless copy listing a garbage signature first cannot drop a valid statement. A reveal reads
+  the proposer's verified entry and nothing else.
 - **A statement's hash is SHA-256 of its layout only.** ECDSA signatures are malleable, so a hash
   over them would give one statement many names. For the same reason, the stored form keeps one
-  signature per signer, chosen deterministically (the smallest bytes that verify), and merging
-  unions the signer lists of statements with one layout hash.
+  signature per **committed key** (a key whose signature the kind requires), chosen
+  deterministically: the smallest bytes that verify.
+- **How many signers a statement has is a property of its kind (#3971 ruling B).** The inception,
+  endorse, revoke, retire and abandon each have one signer, the proposer. Their stored form is the
+  layout plus the proposer's smallest verifying signature; any other entry in a copy is discarded,
+  and is never a reason to refuse the copy. Merging two copies with one layout hash keeps the
+  smaller verifying proposer signature, so every replica stores the same bytes whatever order the
+  copies came in. A co-signature on an inception, endorse, revoke or retire means nothing, in this
+  version and every later one: that is a permanent promise of the format. Amendments, the only
+  kind with more than one signer, get their signer rule in phase 4.
 - **Causal fields (Decided 27).** A device-signed statement carries `dot`, the proposer's
   `Dot(replica, seq)`, with the replica derived from the key and `seq` counting from 1; `prev`, the
-  hash of the proposer's statement at `seq - 1`, empty at 1; and `context`, one
-  `(replica, seq, hash)` entry per replica the proposer had seen, sorted, naming the hash of that
-  replica's statement at that seq. A **recovery-signed** statement has no counter to keep, so it
+  hash of the proposer's statement at `seq - 1`, empty at 1; and `context`, sorted
+  `(replica, seq, hash)` entries, each naming the hash of that replica's statement at that seq:
+  one per statement the honest write kept that nothing else it kept lies above. That is usually
+  one per replica, but both sides of a fork, or two statements by one recovery method, give two. A **recovery-signed** statement has no counter to keep, so it
   carries its **signer** (the recovery key's 33-byte point) and a `context`, and no `dot` or `prev`:
   `0x02 · signer · context`. The signer is the proposer, fixed by the layout and covered by the
   hash, so two recovery keys signing one body make two statements. Co-signers sign the layout without advancing their
@@ -277,89 +288,165 @@ target, wasmJs included, so persona tests stay on virtual time.
 
 ## Persona graph
 
-**Status:** the rules below are the candidate. The properties after them are normative. Phase 1's
-first slice is a model checker that runs the rules against the properties, and no statement format
-is frozen (no golden vector) until it passes. Three reviews broke three earlier versions of these
-rules, which is why.
+**Status:** these are the six rules #3971 adopted (S1, 2026-12-02), and the properties after them
+are normative. The model checker gates them against the properties on v1's statement space, and
+the Alloy model (`docs/superpowers/formal/personas.als`) checks them past the checker's bound. Four
+earlier rule sets were rejected; the checker's positive controls still find their holes.
+
+**What v1 judges.** The format carries amendments, abandons, receipts, witness and grace-window
+fields, and a signer list (§ Statements), so phase 4 can give them meaning without a new tag. The v1
+rules refuse all of them (#3971 S2–S4): v1 refuses an amendment, an abandon, a receipt, an inception
+that lists witnesses, and an inception with a grace window. A v1 device drops an amendment or an
+abandon: it neither stores nor relays one. A refused statement never enters the graph, and a
+statement whose context names one is held for ever. What is left is the inception, endorsements,
+revocations and retirements, each with one signer. A copy listing extra signers is the statement
+it copies: the extras are discarded before anything is judged (§ Statements), so a stranger's
+co-signature can neither void a statement nor change a verdict. Their meaning when amendments
+exist is in § Phase 4, below.
 
 The **context** of a statement is, for each entry `(r, n, h)`, replica `r`'s statements 1 to `n`,
 where the statement at `n` must hash to `h`; with the per-key chain, that names one exact prefix.
-A statement is **held** until every statement its context names has arrived, and a context naming a
-hash nobody holds keeps it held for ever, which costs the forger, not the graph. Hash-pinning makes
-a cycle of contexts impossible, and a later fork never enters an older context. A holder bounds how
-many held statements it keeps per persona. For a set `X` closed under contexts, `valid(X)` is
-computed as follows; the recursion is well founded because every context is a strict prefix.
+A statement is **held** until every statement its context names, and its `prev`, has arrived and
+is not itself held. A context naming a hash nobody holds keeps it held for ever, which costs the
+forger, not the graph. Hash-pinning makes a cycle of contexts impossible, and a later fork never
+enters an older context. A holder bounds how many held statements it keeps per persona.
 
-1. **Roots:** the inception key, and each recovery method that is committed in `X` and revealed.
-2. **A statement counts in `X`** when its signers meet its row's requirement in `valid(context)`,
-   when every key it revokes or keeps appears in its context, and when rules 6, 7 or 10 do not void
-   it.
-3. **Removed keys:** every key that a counted revocation in `X` revokes. Removal is permanent: no
-   later statement brings a removed key back, and a device whose key was removed makes a new
-   generation.
-4. **`keep` spares edges; it never makes roots.** A counted revocation of `R` cuts every endorsement
-   edge from `R`, except edges to keys in its `keep`. An edge from `R` survives only if every
-   counted revocation of `R` keeps it. Replacing the first device keeps the others' edges; a revoked
-   thief cannot re-root a key it made.
-5. **Valid keys:** those reachable from a root along uncut edges of counted endorsements, through no
-   removed key, where every endorser on the path is trusted. A key's rank is the highest rank on any
-   such path.
-6. **Amendments stand or fall with their signers.** An amendment stops counting when one of its
-   signers is removed by a key that was in its context and did not sign it. Only a recovery method
-   removes a recovery commitment, and no device-signed revocation names a recovery method.
-7. **Recovery outranks devices.** A key with a path from a recovery-method root can be revoked only
-   by a recovery method or by another key with such a path. So a device restored by recovery
-   cannot be revoked by the key recovery removed, or by anything that key endorsed.
-8. **Witness order (phase 4).** Each witness orders what it receipted, and witnesses are never
-   compared with each other. A statement counts against nobody when some witness receipted a
-   revocation of its signer more than the **grace window** before the statement, or receipted that
-   revocation while the statement has no receipt from that witness at all. A race inside the window
-   stays mutual.
-9. **Equivocation is evidence, not removal (Decided 28).** Two device-signed statements with one
-   persona id and one dot but different layouts, or a `prev` that does not match, are kept together
-   as evidence and reported. Each fork is judged against its own context like any other statement.
-10. **Retirement is final.** A counted retirement leaves no key valid and voids every pass the
-    persona issued or holds. Being judged against its context, a later revocation of its signer
-    cannot uncount it.
+A key **has authority** in a context that holds the inception and no standing retirement when it is
+a recovery method the inception commits, or a device that context's verdict holds valid and
+trusted. For a set `X` closed under contexts, `valid(X)` follows from six rules. Every verdict is a
+recursion on contexts, which are strict prefixes, so it ends.
 
-**How an honest device writes.** It signs from the largest context in which it still has authority:
-everything it holds, minus statements whose own context shows it was revoked, back to its own last
-statement at `seq - 1`. A device whose trusted key a thief revoked can therefore still revoke the
-thief, which keeps the race mutual instead of handing it to whoever moved first. Its contexts need
-not grow monotonically.
+1. **Standing.** A statement stands when its signer had authority for it in its own context.
+   Nothing that arrives later changes that, and nothing stands on top of a retirement.
+2. **Who signs what.** Endorse and revoke: any key with authority. Retire: a recovery method when
+   the inception commits one; otherwise any key with authority. Nothing endorses or revokes a
+   recovery method, and a revocation keeps only keys its context mentions. An ordinary key signs
+   nothing.
+3. **Revocation.** A standing revocation of `K` kills an endorsement of `K` when it had seen that
+   endorsement, when a recovery method signed it, or when its signer is trusted in the two
+   statements' contexts joined. A killed endorsement stays killed: a revoked key is valid again
+   only if a key with authority endorses it afresh, after its revoker has lost its own.
+4. **Validity.** The carriers are the first key, the recovery methods, and every key a trusted,
+   standing, unkilled endorsement from a carrier reaches. A key is valid when a standing, unkilled
+   endorsement from a carrier reaches it, and trusted when a trusted one does, so its rank is the
+   best any chain gives. A recovery method is never itself a valid key.
+5. **Replacing the first key.** A standing revocation of the first key makes it never valid again,
+   and cuts its endorsements, except those of the keys every such revocation keeps, which it still
+   carries. *Reading 2 (#3971 Q5):* a revoked key may start a chain but never sit inside one, so
+   `keep` has force only on the first key; to keep a lower device, re-endorse it.
+6. **Retirement.** A standing retirement leaves no key valid, and voids every pass the persona
+   issued or holds.
 
-**Properties the model checker proves** (each phrased so a failure prints the graph that broke it):
+**Beside the rules.**
+
+- **How an honest device writes.** The honest write is a check on the **union** of what the device
+  has seen and signed (#3971 S1). A device starts from what made it a key (the inception, and the
+  endorsements it was paired through) and every statement it signed, and it needs authority there
+  first: a join cannot grant authority the device lacked (#3971 ruling A). If it has none, it signs
+  from that alone. Otherwise it takes each other statement it holds, in causal order, with
+  everything below it, and keeps it only when the device still has authority in the union of what
+  it has kept so far and that statement. It signs from what it kept. A context therefore has one
+  entry per kept statement that nothing else kept lies above: usually one per replica, but both
+  sides of a fork, or two statements by one recovery method, when the device kept both. A recovery method writes the same way. A device a thief revoked therefore still
+  revokes the thief, which keeps the race mutual. A device's contexts need not grow monotonically.
+  Checking each statement on its own is not enough: two statements can each leave the device
+  trusted and together leave it with no live chain (#3971's item 2).
+- **Equivocation is reported, never judged (Decided 28).** Two device-signed statements with one
+  persona id and one dot but different layouts, or a `prev` that does not name the signer's
+  statement at `seq - 1`, are kept together as evidence and reported. A statement at `seq` 2 or
+  later with no `prev` is reported too, and is not held, since nothing could ever complete it. Each
+  fork stands or falls in its own context like any other statement.
+
+**Properties the model checker proves** (each phrased so a failure prints the graph that broke it).
+P3, P4, P5 and P10 are stated as #3971's evidence restated them for the six rules.
 
 - **P1, order:** `valid(X)` depends only on `X`. Checked through the real `merge`, by arrival
   order, and by uniqueness of the result; permuting an input the engine sorts proves nothing.
 - **P2, ordinary devices:** no statement signed by an ordinary key changes `valid(X)`.
-- **P3, never kept:** if the owner's devices revoke a key `T`, no set of statements `T` can add, with
-  any contexts, leaves a key `T` controls valid. The owner may lose the persona; `T` never keeps it.
-- **P4, removal sticks:** a key removed in `X` is removed in every superset of `X`.
-- **P5, recovery:** with a recovery method in the inception, after it revokes `T` and endorses a new
-  key `N`, `N` stays valid in every superset `T`, or any key `T` endorsed, can add to.
-- **P6, late recovery (Decided 29):** a recovery method added by a counted amendment satisfies P5
-  against any key stolen after the amendment, and P3 against one stolen before it.
-- **P7, witness:** with a witness, a statement by `T` receipted more than the grace window after a
-  receipted revocation of `T` changes nothing.
-- **P8, retirement:** once a retirement counts, `valid(X)` is empty in every superset. With a
-  recovery method in the inception, no device-signed retirement counts.
+- **P3, never kept:** once the owner's devices have revoked every stolen key, no adversary key is
+  valid, unless an owner key still standing endorsed it afresh after the owner's revocations: the
+  owner trusted the thief again. The owner may lose the persona; the thief never keeps it.
+- **P4, standing is permanent:** a statement that stands in `X` stands in every superset of `X`,
+  and an endorsement killed in `X` is killed in every superset.
+- **P5, recovery:** with a recovery method in the inception, recovery can always establish a live
+  owner key. In any `X` where the persona is not retired, that method, signing from its own
+  authority context, can revoke every valid adversary key and endorse a fresh key, and the fresh
+  key is then trusted and no adversary key is valid. (The key recovery endorsed earlier need not
+  survive: a thief device it was revoking can revoke that key concurrently, and the thief device
+  was trusted where it signed.)
+- **P5, survival:** a key recovery established stays. When an inception recovery method has itself
+  revoked every stolen key and then endorses an owner key `N` from a context where no adversary key
+  is valid, and that endorsement counts, `N` stays trusted in every superset the owner has not
+  revoked `N` or retired in, whatever an adversary signs: a revocation of `N` by a thief whose
+  context never saw `N` included (#3971 K3).
+- **P8, retirement:** once a retirement stands, `valid(X)` is empty in every superset. With a
+  recovery method in the inception, no device-signed retirement stands.
 - **P9, equivocation:** a fork never changes the verdict on any other key's validity by being a fork,
-  and every fork in `X` is reported.
-- **P10, the owner answers:** for every `X`, an owner key that was trusted in some context can add
-  statements that leave no adversary key valid.
-- **P11, liveness:** on honest runs (no adversary keys), `valid(X)` equals what an independently
-  written reference computes, so a rule set that answers "nobody" cannot pass.
+  and every fork and broken chain in `X` is reported.
+- **P10, the owner answers:** for every `X` with a valid adversary key, some owner key with
+  authority (a standing owner device, or a recovery method the inception commits) can add
+  revocations, each signed from its authority context, that leave no adversary key valid.
+- **P11, liveness:** on sequential honest runs (no adversary keys), `valid(X)` equals what an
+  independently written reference computes, with recovery methods left out (#3971 B, C), so a
+  rule set that answers "nobody" cannot pass.
+- **P12, signer-blindness:** the verdict reads layouts only. Through the real merge, a copy of any
+  statement co-signed by any key, a stranger's included, arriving first or replacing the original,
+  leaves the verdict what it is on the layouts alone; every replica stores the same bytes whatever
+  the order of arrival; and the stored form of each statement holds one signature.
+
+**A known limit (#3971 ruling C).** A revoked thief that writes as if it never saw its revocation
+can revoke the first key, or retire a persona that has no recovery method, and leave no valid key.
+The thief never holds the persona (P3 holds); the owner loses it. v1 accepts this. Witnesses
+(phase 4) are the defence, since a receipt shows the thief's statement came late.
+
+P6 and P7 are about amendments and witnesses, which v1 refuses; they are in § Phase 4.
 
 **Unknown devices (Decided 4):** every endorsement, and every fork (Decided 28), reaches all of the
 persona's devices as the graph syncs (phase 2). A device seeing one it did not make tells the app,
 which says "*a new device was added to <persona>*" or "*something odd happened on <device>*" in its
 own words.
 
-**Size.** A removed key can sign many revocations of junk keys it endorsed earlier. What a member
+**Size.** A revoked key can sign many revocations of junk keys it endorsed earlier. What a member
 presents is therefore a **minimal proof** (its own path, and the revocations and retirement that
 touch keys the host has seen) plus prioritised news, never "every revocation". Chunking past one
 frame is designed with the wire (slice 5).
+
+### Phase 4: amendments, witnesses, and the rule that waits for them
+
+Phase 4 gives the refused statements meaning. These were settled or proposed for the ten-rule
+candidate and move here unchanged in intent, to be re-derived over the six rules with their own
+model-checker gate (#3971 S2):
+
+- **Amendments stand or fall with their signers** (the ten-rule set's rule 6). Every key valid in
+  the amendment's context co-signs it; only a recovery method removes a recovery commitment; an
+  amendment falls when one of its signers is revoked. Its riders:
+  - *Q3:* a retirement by a recovery method an amendment added is final only once its signer's
+    authority stands in the full graph.
+  - *Q4's widening:* any authorised owner key's revocation of an amendment's signer voids the
+    amendment, not only one in its context.
+  - *Q6.1 (N5):* a recovery method signs from its authority context. The six rules' honest write
+    already covers this for inception recovery methods.
+  - *Q6.2:* "its signers" means the required signers, so an extra co-signature cannot strip a
+    recovery method.
+  - *Ruling D:* amendments are outside P11, and rest on their own properties and fixtures.
+  - *Abandon:* spends the dot of an amendment that never gathered its signatures, and voids only an
+    amendment that does not stand in the abandon's context.
+  - The plan's task 2.4, signature collection for amendments.
+  No rule 6 tried so far was both safe and usable: the wide form voids honest amendments, and the
+  race-only form lets a thief's recovery method stand (#3971 S2).
+- **Witness order** (the ten-rule set's rule 8), receipts and the grace window. v1 lists no
+  witnesses (#3971 S3); the inception's reserved field can carry them later. Rule 8 is not
+  monotone, and a witness cannot tell a late owner from a late forger (#3971 Q1).
+- **P6, late recovery (Decided 29):** a recovery method added by a standing amendment satisfies P5
+  against any key stolen after the amendment, and P3 against one stolen before it.
+- **P7, witness:** with a witness, a statement by `T` receipted more than the grace window after a
+  receipted revocation of `T` changes nothing.
+- **P8 restated (Q3):** once a retirement stands and its signer's authority stands in the full
+  graph, `valid(X)` is empty in every superset.
+- **More than one signer.** Amendments are the only kind with more than one signer, and phase 4
+  designs their signer rule with its own checker gate. A debt it inherits (ruling B): an
+  amendment's standing grows with its signer set after other statements cite its hash, which the
+  one-stored-form rule for every other kind forbids. Phase 4 designs around it.
 
 ## Rooms
 
@@ -575,6 +662,11 @@ These constrain phase 1; each gets its own design pass before building.
   single answer, a witness let the first mover keep the persona, revoked keys could jointly mint a
   live trusted key, and recovery-endorsed keys counted as everybody's descendants. Replaced by the
   causal graph, rules 1–10 and the model checker.
+- **The ten-rule candidate** (model checker, Alloy model, two Fable reviews; #3971 S1). Rules 1–10
+  with recovery outranking devices (rule 7), amendments voided by their signers' removal (rule 6),
+  and a fixed order of strata. P1–P11 could not all hold under it, and every fix added a rider: by
+  #3971's count, ten rules and about fourteen riders. Replaced by the six rules, which settle each
+  statement's standing in its own context and let rule 3's joined-context kill do rule 7's job.
 - **Retirement by any trusted key, judged over the whole set** (Fable review). It either looped or
   let a thief retire a persona protected by a recovery method.
 - **A pass honoured because its signer was once valid** (Fable review). Backdatable by a stolen
@@ -593,7 +685,7 @@ These constrain phase 1; each gets its own design pass before building.
 
 - **The model checker first** (§ Persona graph): every graph within a bound of keys and statements,
   every property, before any golden vector. A failing property prints its graph. Its positive
-  control is the three earlier rule sets, which it must reject with the counterexamples the reviews
+  control is the four earlier rule sets, which it must reject with the counterexamples the reviews
   found.
 - Golden vectors for every new statement once the checker passes.
 - A property suite over the real implementation, drawing graphs the checker's bound cannot reach,
@@ -607,8 +699,8 @@ These constrain phase 1; each gets its own design pass before building.
 
 0. The model checker and the validity rules it settles (`:kuilt-identity`, test-only first).
 1. Statements, `PersonaId`, signer lists and WebAuthn's signature kind, with golden vectors.
-2. The persona graph: `valid`, and public `endorse`, `revoke`, `amend`, `retire` and `merge` calls
-   whose bytes the app moves itself. Phase 1 has no transport between a person's devices (that is
+2. The persona graph: `valid`, and public `endorse`, `revoke`, `retire` and `merge` calls whose
+   bytes the app moves itself (`amend` waits for phase 4, #3971 S2). Phase 1 has no transport between a person's devices (that is
    pairing, phase 2), so multi-device behaviour is tested with fixtures, and a second device gets a
    persona pass only through the app (builder check; *my call*).
 3. Keys per persona and generation in `DeviceKeyStore`, one slice per platform plus the
