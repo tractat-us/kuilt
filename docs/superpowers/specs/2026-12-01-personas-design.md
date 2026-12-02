@@ -368,7 +368,7 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
 
 - **New statement versions.** The admission `Challenge` and proof are fixed-count signed layouts,
   so carrying a persona means `kuilt/challenge` v2 and `kuilt/admit-proof` v2, plus
-  `ProtocolVersion` + 1. Every persona id they carry is **inside** the signed bytes, never beside the
+  `ProtocolVersion` + 1. Every field below is **inside** the signed bytes, never beside the
   signature:
   - **Challenge v2** signs the host's persona id (F2), and the target room from the joiner's `Hello`
     (F4). An id riding beside the signature lets the network swap the host's persona with no key
