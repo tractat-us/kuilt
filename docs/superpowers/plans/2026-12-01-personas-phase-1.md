@@ -698,11 +698,14 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 **How a device-signed write works.** It calls `by.signNext { seq, prev -> layout with authorityContext(by.id) }` (see § Plan decisions), and refuses when the row's signer requirement is not met in the authority context.
 
+**A revocation always keeps the writer's own chain (#4010 ruling D).** Before it signs a revocation, the writer judges its authority context with the revocation added. It refuses with `Refused` when that leaves `by` without a chain. When it revokes the first key, `keep` must name the key `by`'s own chain passes through, and a `keep` the caller passed is extended to do so. A device that cut itself cannot sign again until it gets a fresh endorsement of its own: a recovery method's re-endorsement of its ancestor makes it valid but does not let it sign (ruling A).
+
 - [ ] **Step 1: Write the failing tests.**
   - `inceptThenEndorseMakesTwoValidKeys`.
   - `ordinaryKeyCannotEndorse`.
   - `revokedKeyCannotWrite`.
   - `revokeWithKeepReplacesTheFirstDevice`.
+  - `aRevocationAlwaysKeepsTheWritersOwnChain`. A device two below the first key revokes the first key with an empty `keep`, and the written revocation keeps its chain, so the device still signs afterwards. Its revocation of its own parent is `Refused`.
   - `revokedOwnerSignsFromItsAuthorityContextAndRevokesTheThief` (P10 end to end).
   - `retireByKeyIsRefusedWhenAnInceptionRecoveryMethodExists`.
   - `recoverySignedRetireCounts`.

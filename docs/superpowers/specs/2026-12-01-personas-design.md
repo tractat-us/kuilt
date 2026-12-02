@@ -351,6 +351,16 @@ recursion on contexts, which are strict prefixes, so it ends.
   revokes the thief, which keeps the race mutual. A device's contexts need not grow monotonically.
   Checking each statement on its own is not enough: two statements can each leave the device
   trusted and together leave it with no live chain (#3971's item 2).
+- **A device that cuts its own chain (#4010 ruling D).** Ruling A stands as written. A device that
+  revokes a key on its own chain, the first key included, and keeps nothing cuts that chain. If a
+  recovery method then re-endorses that ancestor, the device is valid again in the whole set, but
+  it still cannot sign: its starting point has no authority, so it signs from that alone. It needs
+  a fresh endorsement of its own first. **Client rule: a revocation always keeps the writer's own
+  chain.** The writer refuses to sign a revocation that would leave its own key without a chain.
+  When it revokes the first key, `keep` names the key its own chain passes through. Task 2.3's
+  writer enforces this. The model checker still generates the self-cut shape and counts it as an
+  intended reason a device cannot sign (*cut itself, an ancestor re-endorsed*), so the cause
+  stays pinned rather than constrained away.
 - **Equivocation is reported, never judged (Decided 28).** Two device-signed statements with one
   persona id and one dot but different layouts, or a `prev` that does not name the signer's
   statement at `seq - 1`, are kept together as evidence and reported. A statement at `seq` 2 or
