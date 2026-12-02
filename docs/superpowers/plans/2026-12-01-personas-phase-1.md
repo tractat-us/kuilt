@@ -4,7 +4,7 @@
 
 **Goal:** An app can mint a persona, join and host rooms as it, and have a room recognise it again on every target, with two personas on one device presenting nothing at kuilt's layer that links them.
 
-**Architecture:** `:kuilt-identity` gains the persona. Signed statements carry a proposer-first signer list. A `PersonaId` is the hash of the inception's layout. Validity is a pure function of a grow-only set of statements keyed by layout hash (rules 1–10 of the spec). Every signing key is a `:kuilt-crdt` `ReplicaId`. A device-signed statement carries a `Dot`, the hash of its signer's previous statement (`prev`), and a context of hash-pinned `(replica, seq, hash)` entries. A recovery-signed statement carries a context only. A fork under one dot is evidence that raises an alert; it never removes a key. A bounded model checker settles the rules first, then runs against the shipped engine. Key stores keep each persona key under a random handle, with that key's last signed statement beside it, in one write. `Grant` goes to v2. `:kuilt-session` carries Challenge v2 / Proof v2 with a minimal proof of validity, puts `Member.persona` on the roster, and makes the acting persona a required argument. `:kuilt-websocket`'s hub proof goes to v2.
+**Architecture:** `:kuilt-identity` gains the persona. Signed statements carry a proposer-first signer list. A `PersonaId` is the hash of the inception's layout. Validity is a pure function of a grow-only set of statements keyed by layout hash (rules 1–10 of the spec). Every signing key is a `:kuilt-crdt` `ReplicaId`. A device-signed statement carries a `Dot`, the hash of its signer's previous statement (`prev`), and a context of hash-pinned `(replica, seq, hash)` entries. A recovery-signed statement carries its signer and a context, and no dot. A fork under one dot is evidence that raises an alert; it never removes a key. A bounded model checker settles the rules first, then runs against the shipped engine. Key stores keep each persona key under a random handle, with that key's last signed statement beside it, in one write. `Grant` goes to v2. `:kuilt-session` carries Challenge v2 / Proof v2 with a minimal proof of validity, puts `Member.persona` on the roster, and makes the acting persona a required argument. `:kuilt-websocket`'s hub proof goes to v2.
 
 **Tech Stack:** Kotlin Multiplatform (JVM, Android, iOS, macOS, wasmJs). `:kuilt-crdt` (`ReplicaId`, `Dot`). org.kotlincrypto `hash:sha2` (synchronous SHA-256 on every target; already in the catalog as `libs.kotlincrypto.hash.sha2`, used by `:kuilt-deal`). cryptography-kotlin (ECDSA and ECDH P-256, as `:kuilt-identity` already uses). `:kuilt-store` (`DurableStore`). `:kuilt-conformance` suites. `:kuilt-identity-test` (`FakeKeyScheme`, `fakeKeyStore`). `:kuilt-test` (`assertAll`).
 
@@ -34,7 +34,7 @@
     - retirement works offline;
     - `RevocationList` keeps writing v1 until it must;
     - `GrantTrust` takes sealed inputs.
-14. **#3971 and the walls (Iain, 2026-12-01 ~23:30 ET).**
+14. **#3971 and the walls (Iain, 2026-12-01 ~22:00 ET).**
     - #3971: A (0.2 runs both readings and keeps the one that passes; Reading 2 if both pass), B, C, D, F3 (witnesses from the inception only), F4 ("revoked" means no longer trusted), and amendment co-signers are the **trusted** keys only.
     - Walls 1.3, 2.4 and 5.5: the plan's proposals are accepted. 6.3 is a sizing step only. 3.6 changes: `minSdk` goes to 31 (3.0, #3980), with no software fallback.
 10. **Full documentation write-up (Iain).** Slice 9 adds:
@@ -48,7 +48,7 @@
 
 ## The counterexamples the checker must reproduce (ruling 2)
 
-From the Fable reviews, via the coordinator, 2026-12-01, quoted verbatim. Notation: O inception key, T trusted key, RM recovery method, W witness, X→Y endorse, rev(X by Y, keep{…}). They are stated over an unordered set. To turn one into a graph for the checker, give each statement its signer's dot, its signer's `prev`, and a context naming exactly what that signer had seen. A recovery-signed statement gets a context only.
+From the Fable reviews, via the coordinator, 2026-12-01, quoted verbatim. Notation: O inception key, T trusted key, RM recovery method, W witness, X→Y endorse, rev(X by Y, keep{…}). They are stated over an unordered set. To turn one into a graph for the checker, give each statement its signer's dot, its signer's `prev`, and a context naming exactly what that signer had seen. A recovery-signed statement gets its signer (the recovery key's point) and a context.
 
 > Against the SECOND-draft rules (unordered set, commit 829219140c):
 > - C1: O→T; T stolen; rev(O by T, keep{T}); amend(+RMx) signed by T alone; rev(O by RMx); rev(T by O). Two consistent fixed points: (A) amendment counts, RMx strips O, T valid — thief keeps; (B) O's revocation counts, T falls, RMx never exists.
@@ -97,12 +97,12 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
   - A dot is the signer's 33-byte point and an 8-byte big-endian `seq`.
   - A context entry is a 33-byte point, an 8-byte `seq` and a 32-byte hash. Entries are sorted by point bytes, with no duplicates.
   - `prev` is 32 bytes, or empty at `seq` 1.
-  - A recovery-signed statement carries a one-byte causal tag (`0x02`) and a context. A device-signed one carries `0x01`, the dot, `prev` and the context.
+  - A recovery-signed statement carries a one-byte causal tag (`0x02`), its signer's 33-byte point and the context, so the layout names its proposer. A device-signed one carries `0x01`, the dot, `prev` and the context.
 - **No statement type exposes a single `dot` or `persona` at its root.** The phase-3 link statement has two of each, so freezing them on `PersonaStatement` now would break it. The root type exposes `hash`, `layout`, `signatures` and `wire`. A sub-interface `PersonaScopedStatement` adds `persona: PersonaId` and `causal: CausalFields`, with `CausalFields` sealed: `Device(dot, prev, context)` and `Recovery(context)`.
 - **The witness grace window is per persona, through the inception's reserved field.** It is not verifier-side config. The engine reads `Inception.graceWindowMillis: Long?`, which is always `null` in v1 (the field must be empty), and rule 8 with no grace window has no witnesses to apply to in phase 1.
 - **Signer lists (spec § Statements):**
   - The proposer comes first.
-  - A statement whose proposer signature is missing or invalid is dropped whole, and is never evidence.
+  - The proposer is judged by key, not by position: a statement stands if any listed signature by its proposer verifies, and is dropped whole, never evidence, if none does. The layout fixes the proposer (a dot's key, or a recovery-signed layout's signer), so a keyless copy listing a garbage proposer signature cannot drop a valid statement. This is a dispatcher decision on #3971, for Iain to confirm.
   - An invalid co-signature is discarded on its own.
   - The stored form keeps one signature per signer: the smallest bytes.
   - `merge` unions the signer lists of statements with one layout hash.
@@ -140,7 +140,7 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
 - A statement's hash is SHA-256 of its **layout only**, computed **synchronously** on every target.
 - Persona statements carry **no timestamps** (Decided 25). Passes keep `issuedAt` and `notAfter`.
 - `PersonaId` is `persona:z` followed by base58btc of the inception's hash.
-- A commitment is `SHA-256(key ‖ the inception's 16 random bytes)`.
+- A commitment is `SHA-256(point(33) ‖ u16 BE rpId length ‖ rpId UTF-8 ‖ salt(16))`. The rpId is empty for P-256 and non-empty for WebAuthn, at most 255 bytes, carried by `CommittedKey(key, kind, rpId)` (Iain's amended ruling on #3924, 2026-12-01 ~22:30 ET).
 - The inception's reserved field must be empty in v1.
 - A key-store label is a **random local handle**, never derived from a `PersonaId`. A handle the map stops naming is never deleted on absence.
 - A key's last signed statement is stored **with the key, in one write, before** the statement leaves the device.
@@ -233,6 +233,8 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | | | | 9.1, 9.3 | 8.3, 6.5, 7.2 (not 10.1) |
 | | | | 9.2, 9.4 | see each |
 ---
+
+**Alongside, never gating.** #3987 runs four formal-methods tracks beside the epic: #3988 (Alloy, counterexample search over the rules), #3989 (TLA+, the grace-window race), #3990 (ProVerif, admission v2 and DeviceProof v2) and #3991 (ProVerif, passkey recovery, from FIDO2Verif). They are judged at the end and no task waits on them. Task 0.2's checker stays the gate.
 
 ## Slice 9 prep
 
@@ -482,18 +484,19 @@ A receipt generator emits witness receipts in every relative order to revocation
 - `public val DidKey.replica: ReplicaId`.
 - `public enum class DeviceRank { Trusted, Ordinary }`.
 - `public class PersonaSealingKey(compressedPoint: ByteArray)`.
-- `public class Commitment(bytes: ByteArray)`. `companion { public fun of(key: DidKey, salt: ByteArray): Commitment }`.
+- `public class CommittedKey(public val key: DidKey, public val kind: SignatureKind, public val rpId: String)`. Its `init` requires the rpId empty for P-256, non-empty for WebAuthn and at most 255 UTF-8 bytes.
+- `public class Commitment(bytes: ByteArray)`. `companion { public fun of(key: CommittedKey, salt: ByteArray): Commitment }`: `SHA-256(point(33) ‖ u16 BE rpId length ‖ rpId UTF-8 ‖ salt(16))`.
 - `public class ContextEntry(public val replica: ReplicaId, public val seq: Long, public val hash: StatementHash)`.
 - `public sealed interface CausalFields { public val context: List<ContextEntry> }`, with two arms:
   - `public class Device(public val dot: Dot, public val prev: StatementHash?, …)`
-  - `public class Recovery(…)`
+  - `public class Recovery(public val signer: DidKey, …)`: a recovery-signed statement names its signer in the layout (`0x02 · signer point(33) · context`), and the proposer is that signer. This is a dispatcher decision on #3971, for Iain to confirm.
 - `public enum class SignatureKind { P256, WebAuthn }`.
 - `public class StatementSignature(public val signer: DidKey, public val kind: SignatureKind, value: ByteArray)`.
 - `public interface StatementSigner { public val key: DidKey; public suspend fun sign(layout: ByteArray): StatementSignature }`, and `public fun DeviceKey.asStatementSigner(): StatementSigner`.
 - `public sealed interface PersonaStatement { val hash: StatementHash; val layout: ByteArray; val proposer: DidKey; val signatures: List<StatementSignature>; val wire: ByteArray }`. `companion { public fun decode(wire: ByteArray): PersonaStatement? }`.
 - `public sealed interface PersonaScopedStatement : PersonaStatement { val persona: PersonaId; val causal: CausalFields }`.
 - `public class Inception : PersonaScopedStatement`, holding `firstKey`, `firstSealingKey`, `recoveryCommitments`, `witnessCommitments` and `salt` (16 bytes). Its causal fields are `Device(dot = (firstKey.replica, 1), prev = null, context = [])`. The reserved field must be empty. The `persona` of an inception is its own id.
-- `public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey>`. It returns an empty set when the proposer's signature fails.
+- `public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey>`. It returns an empty set when no listed signature by the proposer verifies.
 
 - [ ] **Step 1: Write the failing tests.**
   - `personaIdIsPrefixPlusBase58OfLayoutHash`: a golden vector with `GENERATOR_KEY`, `PLACEHOLDER_SIGNATURE`, the salt `countingBytes(0, 16)` and empty commitments. Write its layout hex, hash hex and id out by hand.
@@ -502,12 +505,15 @@ A receipt generator emits witness receipts in every relative order to revocation
   - `reservedFieldMustBeEmpty`.
   - `contextEntriesEncodeSortedWithHashes`: golden hex.
   - `decodeRefusesUnsortedOrDuplicateContextEntries`.
-  - `recoveryCausalCarriesContextOnly`.
+  - `recoveryCausalNamesItsSignerAndCarriesTheContext`: the layout is `0x02 · signer point(33) · context`, and decode requires the first listed signer to be that key.
+  - `aGarbageCopyCannotDropAValidStatement`: `[P:garbage, P:good]` and `[P:garbage]` share a valid copy's hash, and the statement stands whenever any listed signature by its proposer verifies.
   - `parseRefusesWrongPrefixAndBadBase58AndWrongLength`.
-  - `commitmentIsSha256OfKeyThenSalt`: golden hex.
+  - `commitmentIsSha256OfKeyThenLengthPrefixedRpIdThenSalt`: golden hex, for P-256 (`0000` rpId) and for a WebAuthn rpId.
+  - `committedKeyRpIdIsEmptyExactlyForP256AndBounded`.
+  - `oneKeyAndSaltUnderTwoRpIdsGiveTwoCommitments`.
   - In `SignerListTest`:
     - `proposerIsFirst`
-    - `invalidProposerSignatureDropsTheWholeStatement`
+    - `invalidProposerSignatureDropsTheWholeStatement`: no listed signature by the proposer verifies
     - `invalidCoSignatureIsDiscardedAlone`
     - `duplicateSignerCountsOnce`
 - [ ] **Step 2:** Run the three classes. Expected: FAIL.
@@ -533,10 +539,10 @@ A receipt generator emits witness receipts in every relative order to revocation
 - Internal builders take `causal: CausalFields` and `signers: List<StatementSigner>`, with the proposer first.
 
 - [ ] **Step 1: Write the failing tests.**
-  - A golden vector per arm, with tags `kuilt/persona-endorse`, `-revoke`, `-amend`, `-retire` and `-abandon`, all v1. Include one recovery-signed revocation, which carries a context and no dot.
+  - A golden vector per arm, with tags `kuilt/persona-endorse`, `-revoke`, `-amend`, `-retire` and `-abandon`, all v1. Include one recovery-signed revocation, which carries its signer and a context and no dot.
   - `prevIsEmptyExactlyAtSeqOne`.
   - `deviceContextMustNameTheProposersPreviousSeq`.
-  - `abandonedMustBeProposedByTheAbandonedLayoutsProposer`: checked when both statements are present; the decode alone cannot check it.
+  - `abandonedMustBeProposedByTheAbandonedLayoutsProposer`: checked when both statements are present; the decode alone cannot check it. `Abandoned.abandons(target)` also needs `target.seq < abandon.seq` on the proposer's chain, checked here or in the engine (2.1).
   - `unknownRankByteIsRefused`.
   - `coSignerTakesNoDot`.
 - [ ] **Step 2:** Run. Expected: FAIL.
@@ -545,15 +551,13 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 ### Task 1.3: The WebAuthn signature kind
 
-**Ruled (Iain, 2026-12-01):** the proposal below is accepted as written. Skip the post-and-stop step and implement it.
-
-**Design wall (resolved).** The proposal to post, from the third review:
+**Ruled (Iain, 2026-12-01, amended ~22:30 ET on #3924):** the rules below are binding. The worker does not stop at this wall.
+- ES256 only.
 - Check `type == "webauthn.get"`.
 - The challenge is the unpadded base64url of the layout's hash.
-- Require the user-presence flag.
+- Require the user-presence (UP) flag. User verification (UV) is not required.
 - Ignore `origin`: offline, no verifier knows an app's origin.
-- Bind `rpIdHash` only if the commitment covers the rpId. Today it does not, so it is not bound.
-- Accept ES256 only.
+- **`rpIdHash` must equal SHA-256 of the committed rpId**, and the verifier refuses otherwise. The commitment covers the rpId (1.1), so a login assertion cannot double as a recovery signature.
 
 **Files:**
 - Create: `WebAuthnSignature.kt`.
@@ -562,21 +566,22 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 **Depends on:** 1.1.
 
-**Interfaces:** `public class WebAuthnSignature(authenticatorData: ByteArray, clientDataJson: ByteArray, signature: ByteArray)`, where the signature is DER; `internal fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme)`, which is suspend because ECDSA is.
+**Interfaces:** `public class WebAuthnSignature(rpId: String, authenticatorData: ByteArray, clientDataJson: ByteArray, signature: ByteArray)`, where the signature is DER. On the wire a WebAuthn value is four `u16`-framed parts, and the codec refuses any other shape. `internal fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme)` is suspend because ECDSA is. `StatementSignature.committedKey()` (internal) returns `CommittedKey(signer, kind, rpId)`, which 2.1 reveals commitments through.
 
-- [ ] **Step 1:** Post the proposal. Stop.
-- [ ] **Step 2 (after the ruling): Write the failing tests.**
+- [ ] **Step 1: Write the failing tests.**
   - `assertionOverLayoutHashVerifies`: a software P-256 fixture, DER-encoded.
   - `challengeForAnotherLayoutFails`.
   - `paddedChallengeIsRefused`.
   - `wrongTypeIsRefused`.
-  - `missingUserPresenceIsRefused`.
+  - `missingUserPresenceIsRefused`, and `missingUserVerificationIsAccepted`.
   - `foreignOriginIsAccepted`.
+  - `rpIdHashForAnotherRpIdIsRefused`: the committed rpId is `a.example`, the assertion is for `b.example`.
   - `nonEs256IsRefused`.
   - `truncatedAuthenticatorDataIsRefused`.
-- [ ] **Step 3:** Run. Expected: FAIL.
-- [ ] **Step 4:** Implement it, and make `verifiedSigners` dispatch on kind.
-- [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi` and `G`. Commit: `identity: the WebAuthn statement signature (#3907)`.
+  - `webAuthnValueThatIsNotFourPartsIsRefused`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement it, and make `verifiedSigners` dispatch on kind.
+- [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi` and `G`. Commit: `identity: the WebAuthn statement signature (#3907)`.
 
 ---
 
@@ -614,7 +619,10 @@ A receipt generator emits witness receipts in every relative order to revocation
     - `contextNamingAnUnheldHashStaysHeld`
     - `heldSetIsBoundedAndNeverRecursedInto`: `MAX_HELD + 50` held statements leave exactly `MAX_HELD` held, and evaluation touches none of them.
     - `foreignPersonaStatementIsRefused`
-    - `mergeUnionsSignerListsAndKeepsTheSmallestSignature`
+    - `mergeUnionsSignerListsAndKeepsTheSmallestVerifyingSignature`: a garbage signature by the proposer never displaces a verifying one, so no keyless copy can kill a statement, the inception included.
+    - `revealComesOnlyFromAnEntryThatVerified`
+    - `passkeyCommitmentIsRevealedThroughItsCommittedKey`, and `p256CommitmentNeverRevealsAPasskey`
+    - `abandonNeedsTheTargetEarlierOnTheProposersChain`
     - `mergeIsIdempotentAndArrivalOrderFree`
     - `forkIsKeptReportedAndRemovesNothing`
     - `newEndorsementByAnotherDeviceIsReported`
@@ -626,7 +634,7 @@ A receipt generator emits witness receipts in every relative order to revocation
     - `honestRunsMatchTheReference` (P11, against `HonestReference` from 0.0)
 - [ ] **Step 2:** Repoint `PersonaModelChecker` at the moved engine and rerun `--tests "*PersonaModelChecker*"`. Expected: the controls are unchanged.
 - [ ] **Step 3:** Run the new tests. Expected: FAIL.
-- [ ] **Step 4:** Implement it over `PersonaRules`, with `K = DidKey` ordered by replica and `H = StatementHash` ordered by unsigned bytes. Statements are stored in a grow-only `Map<StatementHash, PersonaStatement>`. A commitment is revealed by `Commitment.of(signer, inception.salt)`. No receipts decode in phase 1.
+- [ ] **Step 4:** Implement it over `PersonaRules`, with `K = DidKey` ordered by replica and `H = StatementHash` ordered by unsigned bytes. Statements are stored in a grow-only `Map<StatementHash, PersonaStatement>`. A commitment is revealed by `Commitment.of(<verified entry>.committedKey(), inception.salt)`, never `Commitment.of(signer, salt)`, which would not reveal a passkey (1.3). The rule model's key carries kind and rpId (`Committed`). The reveal reads only from an entry that verified, and each named key verifies in the kind its layout fixes: an inception's first key and a device dot are P256. `Abandoned.abandons(target)` also needs `target.seq < abandon.seq` on the proposer's chain, checked here or in the engine. Merge unions the signer lists and keeps, per signer, the smallest signature *that verifies*. It builds envelopes through the init-checked constructor with the proposer first, so a merged statement can't be malformed. The proposer is judged by key (1.1), a dispatcher decision on #3971 for Iain to confirm. No receipts decode in phase 1.
 - [ ] **Step 5:** Run on JVM, `macosArm64` and `:kuilt-identity:wasmJsTest --tests "*PersonaGraph*"`. Expected: PASS on all three.
 - [ ] **Step 6:** Run `updateKotlinAbi`. Add the skill row and a cookbook entry: "which of my devices still count?" routes to `PersonaGraph.validKeys`. Run `G`. Commit: `identity: PersonaGraph over the model-checked rules (#3907)`.
 
@@ -671,7 +679,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 - `public sealed interface PersonaWrite<out S> { public class Written<S>(public val statement: S); public class Refused(public val reason: String) }`.
 - `public suspend fun incept(first: PersonaDeviceKey, recovery: List<RecoveryKeySource>, witnesses: List<DidKey>, random: Random): PersonaGraph`.
 - `public suspend fun PersonaGraph.endorse(by: PersonaDeviceKey, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): PersonaWrite<PersonaStatement.Endorsement>`, and the same shape for `revoke(by, key, keep)` and `retire(by)`.
-- `public suspend fun PersonaGraph.endorseAsRecovery(by: StatementSigner, …)`, and the same for revoke and retire. These are recovery-signed: a context only, no dot, so no counter is needed.
+- `public suspend fun PersonaGraph.endorseAsRecovery(by: StatementSigner, …)`, and the same for revoke and retire. These are recovery-signed: the layout names the signing recovery key (`0x02 · signer · context`) and carries no dot, so no counter is needed. The proposer is that signer.
 
 **How a device-signed write works.** It calls `by.signNext { seq, prev -> layout with authorityContext(by.id) }` (see § Plan decisions), and refuses when the row's signer requirement is not met in the authority context.
 
@@ -843,8 +851,11 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
   - `unmappedHandleWithoutAHeadIsPendingNotDeleted`.
   - `degradedListingNeverDeletesAKey`.
   - `reclaimPendingIsTheOnlyDelete`.
+  - `oneDamagedRecordDoesNotHideTheOtherPersonas`: a record whose `personaKey()` throws is isolated per handle.
+  - `damagedRecordThrowsIllegalStateStaysListedAndCanBeForgotten`: the `PersonaKeyStore` contract.
+  - `afterAThrowFromOutsideTheStoreLastSignedIsTheSourceOfTruth`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. The write order is: the key, then the inception through `signNext`, then the mapping together with the `localDeviceId`.
+- [ ] **Step 3:** Implement. The write order is: the key, then the inception through `signNext`, then the mapping together with the `localDeviceId`. `PersonaStore` isolates each handle's `personaKey()` so one damaged record cannot hide every persona. A damaged record throws `IllegalStateException`, stays listed, and can be forgotten (the `PersonaKeyStore` contract). After a throw from outside the store, `lastSigned()` is the source of truth.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the `@sample` and a cookbook entry ("an identity with no sign-up, and a per-persona device id" routes to `PersonaStore.mint` and `StoredPersona.localDeviceId`), then `G`. Commit: `identity: PersonaStore, a device's personas and their graphs (#3907)`.
 
 ### Task 3.3: The JVM file store keeps persona keys and heads
@@ -962,7 +973,7 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 **Interfaces:**
 - `recordRecovery(persona, method: DidKey, credentialId: ByteArray?)`. A WebAuthn method keeps its credential id (8.3).
 - `recoveryMethodsServingOnly(persona): List<DidKey>`.
-- `forget(persona)`: drops every generation's key with its head, the graph and the `localDeviceId`. A retired persona keeps its tombstone.
+- `forget(persona)`: drops every generation's key with its head, the graph and the `localDeviceId`, and sweeps `persona-*.tmp` leftovers. A retired persona keeps its tombstone.
 - `forgetAll()`: the whole-device form (spec § Storage). It erases:
   - every persona key and head, through `PersonaKeyStore.forget…`;
   - the handle map, pending handles and graphs;
@@ -977,6 +988,7 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
   - `indexIsLocalAndNeverInAStatement`.
   - `forgetDropsEveryGenerationsKeyHeadAndLocalDeviceId`.
   - `forgetKeepsARetiredPersonasTombstone`.
+  - `forgetSweepsPersonaTmpLeftovers`.
   - `forgetPublishesNothing`.
   - `forgetAllLeavesNothingNamingAnyPersona`: after `forgetAll()`, the `DurableStore` and the key store hold no entry, and no persona id appears in any remaining byte.
 - [ ] **Step 2:** Run. Expected: FAIL.
@@ -1454,6 +1466,8 @@ Retirement completes locally with no host reachable. A bee host serves exactly o
 
 Native passkeys stay in phase 4.
 
+**The rpId must be dedicated to persona signing and never used for ordinary logins.** Verification cannot enforce this: a login assertion and a persona-statement assertion are both a touch over a challenge the page chooses, so a relying party that also does logins could set a login challenge to the hash of a recovery statement it wrote. `create` and `recoveryKeySource` say so in their KDoc, and slice 9's guide says it (Iain's amended ruling on #3924).
+
 - [ ] **Step 1: Write the failing tests.**
   - `coseEc2P256ConvertsToTheSameDidKeyAsTheRawPoint`: fixtures from a real attestation.
   - `coseWithAnotherCurveOrAlgorithmIsRefused`.
@@ -1493,7 +1507,7 @@ Native passkeys stay in phase 4.
     - pairing and recovery, as coming phases;
     - revocation, with what it does and does not protect, taken from the spec's section of that name;
     - ephemeral and scoped personas, including a board served over plain HTTP on a LAN;
-    - protecting a board with a browser passkey, and why a LAN-IP board cannot hold one.
+    - protecting a board with a browser passkey, why a LAN-IP board cannot hold one, and that the passkey's rpId must be dedicated to persona signing and never used for ordinary logins, because verification cannot enforce it.
   - Section names stay plain.
   - Every code block cites a compiled test or sample with `<!-- verbatim from … -->`.
 - [ ] **Step 2:** Run these, and expect all clean:
