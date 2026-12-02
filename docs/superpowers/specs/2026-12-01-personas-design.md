@@ -79,6 +79,21 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     the tab or process ends. A host running a one-off room keeps nothing durable either: its
     revocations and its persona cache are in memory. Joining is the room's existing open admission,
     so there is no step to add.
+19. **Device ranks (Iain, after the builder check).** A persona device key is **trusted** or
+    **ordinary**. Only a trusted key may endorse or revoke; an ordinary key can only act in rooms. A
+    stolen ordinary device (typically the phone) can do nothing to the persona. The inception key is
+    trusted; the person chooses each new device's rank when pairing it.
+20. **Optional witnesses (Iain, after the builder check).** With no ordering, anyone who ever held a
+    trusted key can later forge a "race" and destroy a persona that has no recovery method. A persona
+    may list **witnesses**, servers or hosts whose signed receipts order its statements, so that a
+    late forgery is recognised as late. A persona with no witness and no recovery method accepts that
+    a stolen trusted device can destroy it, though never keep it.
+21. **Adding a recovery method or a witness later takes every valid key's signature (Iain, after the
+    builder check).** A thief holding one device cannot add their own.
+22. **A persona can issue passes (Iain, after the builder check).** A pass issued by a persona is
+    honoured by any valid device of that persona when it hosts, so people let in yesterday by the
+    laptop get back in today through the phone. This overturns admission spec **Decided 11** for
+    persona hosts; a device hosting as itself keeps today's per-device passes.
 
 ## Goals
 
@@ -111,10 +126,11 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 ## What this protects against, and what it does not
 
 - **Protected:** a room, or rooms comparing notes, cannot link two personas from kuilt's frames
-  alone. A thief holding a revoked device cannot act as the persona in any room that has heard the
-  revocation. A thief cannot keep a persona: at worst, against a persona with no recovery method, a
-  thief who revokes your devices as you revoke theirs leaves the persona with no valid device, and
-  nobody holds it (§ Revocation).
+  alone. A stolen **ordinary** device can do nothing to the persona, and once revoked cannot act as
+  it in any room that has heard the revocation. A thief cannot keep a persona.
+- **Protected only with a recovery method or a witness:** a stolen **trusted** device. Without
+  either, its holder can at any later time revoke the owner's trusted devices as if in a race, which
+  leaves the persona with no valid device: destroyed, not kept (Decided 20, § Revocation).
 - **Not protected:** a room that has not heard a revocation still admits the revoked device, until
   it hears it or the pass expires. The person's other devices carry revocations to every host they
   meet (§ Rooms), but an offline room hears nothing. Short pass lifetimes bound the window.
@@ -132,9 +148,10 @@ The rest of this document is for the builder.
 |---|---|---|
 | **Device key** | Today's `DeviceKey`, one per device. | The person's own devices only (pairing, sealing). Rooms, only when a device joins as itself (Decided 17). |
 | **Persona** | A face, named by a `PersonaId` (Decided 14). | Every room it joins. |
-| **Persona device key** | One P-256 key per (persona, device), made on that device and never exported. | Rooms the device joins as that persona: it is `Member.key` there. |
+| **Persona device key** | One P-256 key per (persona, device), made on that device and never exported, with a rank: trusted or ordinary (Decided 19). | Rooms the device joins as that persona: it is `Member.key` there. |
 | **Persona log** | The signed statements about one persona (Decided 15). | The persona's devices hold all of it; a room sees the subset a member presents. |
 | **Recovery method** | A key the persona's log trusts above any device (phase 4). | Its statements appear in the log. |
+| **Witness** | A server or host key whose receipts order the persona's statements (Decided 20, phase 4). | Its receipts travel with the statements. |
 
 ## Statements
 
@@ -144,9 +161,11 @@ Every statement's **hash** is SHA-256 of its whole wire form.
 
 | Statement | Tag | Fields | Signed by |
 |---|---|---|---|
-| Inception | `kuilt/persona` v1 | first persona device key, recovery method keys (may be empty), 16 random bytes, `createdAt` | the first persona device key |
-| Endorsement | `kuilt/persona-endorse` v1 | persona id, endorsed key, `seen` (hashes of every revocation the signer knows), `issuedAt` | a valid persona device key, or a recovery method |
-| Revocation | `kuilt/persona-revoke` v1 | persona id, revoked key, `keep` (every key the signer holds valid after this), `seen`, `issuedAt` | a persona device key, or a recovery method |
+| Inception | `kuilt/persona` v1 | first persona device key (trusted), recovery method keys, witness keys (both may be empty), 16 random bytes, `createdAt` | the first persona device key |
+| Endorsement | `kuilt/persona-endorse` v1 | persona id, endorsed key, rank, `issuedAt` | a valid trusted key, or a recovery method |
+| Revocation | `kuilt/persona-revoke` v1 | persona id, revoked key, `keep` (the revoked key's descendants the signer vouches for), `issuedAt` | a valid trusted key, or a recovery method |
+| Amendment | `kuilt/persona-amend` v1 | persona id, recovery method keys and witness keys added, `issuedAt` | every key valid when it is made (Decided 21), or a recovery method |
+| Receipt (phase 4) | `kuilt/persona-receipt` v1 | statement hash, witness sequence number, witness time | a listed witness |
 | Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, `issuedAt` | one key of each persona (two signatures) |
 
 `PersonaId` is `persona:z` + base58btc of the inception hash (Decided 14). The random bytes stop
@@ -155,25 +174,42 @@ check that it hashes to the id and is signed by the key it names.
 
 ## Revocation, with no server ordering it
 
-The rule has to give one answer from any set of statements, in any order, and must survive the
-thief's device racing the owner's. My call, with the alternatives in § Rejected:
+The rule has to give one answer from any set of statements, in any order. Timestamps decide
+nothing, since clocks are the attacker's. The builder check found three defects in the first draft
+of this rule; the version below closes them, and § Rejected says what changed.
 
-1. **Ever-endorsed keys** `E`: the inception key, plus every key named in an endorsement signed by
-   a key already in `E` or by a recovery method. Signatures are checked; timestamps decide nothing.
-2. **A revocation counts** when its signer is in `E` or is a recovery method. A revoked key's own
-   revocations still count, so two devices revoking each other both end up revoked. That outcome is
-   safe: nobody holds the persona, and a recovery method (phase 4) restores it.
-3. **A key is valid** when it is in `E` and survives every counted revocation `r`. It survives when
-   it is in `r.keep`, or when the endorsement that brought it in names `r` in `seen` and was signed
-   by a key that itself survives `r`. The `seen` hashes point only at existing statements, so the
-   statements form a DAG and this evaluates in topological order.
-4. **A recovery method's revocation outranks devices.** A key outside its `keep` loses all
-   authority: its revocations no longer count against any key in that `keep`, whether signed before
-   or after.
+Endorsements form a graph: each endorsed key points at the key that signed its endorsement. A key's
+**descendants** are the keys whose every endorsement path back to the inception key passes through
+it. A key endorsed twice, along two paths, is a descendant of neither endorser alone.
 
-So a device added after a revocation, by a device that knew of it, stays valid. A device the thief
-endorsed is not in the owner's `keep` and does not know of the owner's revocation, so it falls with
-the thief.
+1. **Ever-endorsed keys** `E`: the inception key, plus every key named in an endorsement signed by a
+   **trusted** key in `E` or by a recovery method.
+2. **A revocation counts** when its signer is a trusted key in `E` or a recovery method. A revocation
+   signed by an ordinary key never counts.
+3. **What a counted revocation removes:** the revoked key and its descendants, except the
+   descendants named in `keep`. Nothing else. Revoking a lost tablet cannot touch a phone endorsed
+   concurrently by the laptop. Replacing the first device names the others in `keep`, so they
+   survive it.
+4. **A revoked key's own revocations still count**, unless witness order (rule 6) says they came
+   after it was revoked. So two trusted devices revoking each other both fall, which is the race
+   Decided 20 accepts for a persona with no recovery method and no witness.
+5. **A recovery method outranks every device.** A key a recovery method revokes, and its descendants
+   outside that revocation's `keep`, lose all authority: none of their statements count, past or
+   future, against any key. Two recovery methods' conflicting revocations both count, so that
+   conflict leaves fewer keys valid, never more.
+6. **Witness order (phase 4, Decided 20).** When the persona lists witnesses, a statement's position
+   is its earliest receipt from any of them. A revocation whose signer was already revoked by an
+   earlier-receipted revocation does not count. A statement with no receipt yet counts as a
+   revocation, which is the safe direction, but never against a key whose earlier-receipted
+   revocation of its signer already exists.
+7. **A fallen key never comes back.** A device whose key fell makes a new one and is endorsed afresh,
+   so a device's key store holds keys per persona **and generation**.
+
+What this leaves, stated plainly. A stolen ordinary device can do nothing. A stolen trusted device,
+against a persona with neither a recovery method nor a witness, can destroy the persona at any time,
+now or years later, since a later forgery looks exactly like a race. With a witness the forgery is
+late and does not count; with a recovery method the owner restores the persona and the thief's key
+loses all authority.
 
 **Unknown devices (Decided 4):** every endorsement reaches all of the persona's devices as the log
 syncs (phase 2). A device seeing an endorsement it did not make tells the app, which says
@@ -182,11 +218,13 @@ syncs (phase 2). A device seeing an endorsement it did not make tells the app, w
 ## Rooms
 
 - **Wire.** A joiner acting as a persona adds to its proof: the `PersonaId`, and the **minimal
-  subset** of its log that shows its key is valid (the inception, its endorsement path, and every
-  revocation it knows). The proof is still signed by the key in `Member.key`. This is a wire
+  subset** of its log that shows its key is valid. That is the inception, its endorsement path,
+  every revocation and amendment it knows, and the endorsement path of every revocation's signer,
+  since a host cannot tell whether a revocation counts without it. The proof is still signed by the key in `Member.key`. This is a wire
   change, so `ProtocolVersion` goes up by one in the PR that makes it.
 - **The host keeps what it learns.** A host merges every persona-log subset it is shown into a
-  per-persona cache, so a revocation carried by your laptop also binds your phone's next visit. The
+  per-persona cache, whether or not it admits the joiner who showed it, since every statement is
+  checked on its own signatures and anchored to its inception. It keeps them so a revocation carried by your laptop also binds your phone's next visit. The
   cache is bounded, held in the host's `DurableStore` beside its `RevocationList`. Eviction is the
   builder's call; evicting must never forget a revocation while it still holds that persona's
   passes.
@@ -200,6 +238,19 @@ syncs (phase 2). A device seeing an endorsement it did not make tells the app, w
 - **Passes.** `Grant.subject` may name a `PersonaId` as well as a `DidKey`. `GrantTrust` accepts a
   persona pass from any key the host's merged log holds valid for that persona. #3872's rule
   generalises: a device presents only passes naming its own key or its own current persona.
+- **A persona hosts (Decided 22).** `Grant.issuer` may name a `PersonaId`, and `AnyRoomOfIssuer`
+  then means any room that persona hosts. `GrantTrust` trusts a pass whose issuer is the hosting
+  device's persona when the issuing key was valid for it. The host proves its persona the way a
+  joiner does: the `Challenge` carries the host's `PersonaId` and log subset, signed by the host's
+  persona device key, and the `Welcome` carries the host's persona to every member. The host's
+  `RevocationList` for a persona must reach every device that may host as it; until pairing
+  (phase 2) syncs it, a persona hosts from one device. A server pool, such as fireworks-compose's,
+  can be one persona whose devices are the servers (*my call*: one way to serve #3862, not a
+  requirement).
+- **Hub links.** `DeviceProofDialer` proves `keyStore.deviceKey()` to a hub, and `KeyedPeerId`
+  shows `<did:key>/<label>` to every member, so two personas behind one hub would share a visible
+  device key. Under a persona, the dialer proves the persona device key, the keyed peer id is built
+  from it, and each persona gets its own link (builder check; *my call*, follows from Decided 2).
 - **`deviceId` (Decided 16).** The factory's provider takes the persona being joined as, or null
   when joining as itself. kuilt cannot check that the app's ids differ per persona; the KDoc says
   that a shared id links personas.
@@ -210,7 +261,7 @@ syncs (phase 2). A device seeing an endorsement it did not make tells the app, w
 ## Storage
 
 `DeviceKeyStore` holds one key today. Phase 1 needs one key per persona on every platform store:
-a key **per label**, the label derived from the `PersonaId`. Every platform store, and the
+a key **per label**, the label derived from the `PersonaId` and a generation number (rule 7). Every platform store, and the
 `DeviceKeyStoreConformanceSuite`, gains this. Expect one slice per platform, as the admission spec
 had. The persona logs and the list of this device's personas live in a `DurableStore`.
 
@@ -238,8 +289,11 @@ These constrain phase 1; each gets its own design pass before building.
   renews silently. Approval is a hook the app answers; auto mode answers yes for agents attested as
   local, through a local-only channel or a SPIFFE/SPIRE workload attestation plug-in. The linked
   view ("Iain's agent") is the link statement, published where the person chooses.
-- **4. Recovery methods.** A recovery method is a public key in the inception, or one added by a
-  statement signed by an existing recovery method. A **recovery code** is the seed of a P-256 key, so
+- **4. Recovery methods and witnesses.** A recovery method or a witness is a public key in the
+  inception, or one added by an amendment that every valid key signs (Decided 21) or a recovery
+  method signs. A witness signs a receipt for each statement it is shown, with its own sequence
+  number; a bee host or a fireworks-compose server is the natural witness, and kuilt ships the
+  receipt check, not a witness service. A **recovery code** is the seed of a P-256 key, so
   writing it down is writing down a private key and any room can check its signature offline.
   **WebAuthn** signs over `authenticatorData ‖ SHA-256(clientDataJSON)`, so its statement wraps
   that shape, and it too verifies offline. Server-bound methods (TOTP, OAuth/OIDC, SPIFFE, Yubico
@@ -263,6 +317,14 @@ These constrain phase 1; each gets its own design pass before building.
   secret or calling Yubico, so they are server-bound plug-ins. WebAuthn takes the YubiKey's place
   offline.
 - **The name *anchor*** (Decided 11).
+- **First-draft revocation rule** (builder check). A revocation removed every key outside its `keep`,
+  so an unrelated revocation killed a device endorsed concurrently; a key removed by recovery kept
+  its power over devices added afterwards; and nothing let an anonymous persona gain a recovery
+  method without letting a thief add one. Replaced by descendant-scoped revocation, rule 5, and
+  Decided 21. Its `seen` fields go with it, since nothing reads them.
+- **Mandatory recovery method** (Iain). Breaks the zero-setup anonymous start (Decided 10).
+- **Accept the destroy-not-keep risk for every device** (Iain). Ranks make a stolen phone harmless,
+  and witnesses make a late forgery detectable.
 
 ## Testing
 
@@ -278,13 +340,19 @@ These constrain phase 1; each gets its own design pass before building.
 ## Phase 1 slices (indicative)
 
 1. Statements and `PersonaId`, with golden vectors (`:kuilt-identity`).
-2. The persona log and its validity rule, with the order-independence property suite.
+2. The persona log and its validity rule, with the order-independence property suite, and public
+   `endorse`, `revoke`, `amend` and `merge` calls whose bytes the app moves itself. Phase 1 has no
+   transport between a person's devices (that is pairing, phase 2), so multi-device behaviour is
+   tested with fixtures (builder check; *my call*). Rule 6's receipts are a format only, until
+   phase 4.
 3. Keys per label in `DeviceKeyStore`, one slice per platform plus the conformance suite.
-4. The wire: persona on the proof, the host's merged cache, `Member.persona`,
-   `AdmissionRequest.persona`, `ProtocolVersion` + 1.
-5. Persona passes in `Grant` and `GrantTrust`.
+4. The wire: persona on the proof and on the `Challenge`/`Welcome`, the host's merged cache,
+   `Member.persona`, `AdmissionRequest.persona`, `ProtocolVersion` + 1.
+5. Persona passes in `Grant` and `GrantTrust`, as subject and as issuer.
 6. `deviceId` per persona, and the required persona choice on join and host.
-7. Docs: the guide's identity section, the cookbook's session family, and the
+7. Hub links under a persona: `DeviceProofDialer` and `KeyedPeerId`.
+8. Ephemeral personas (Decided 18).
+9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
 
 ## Left to the builder
