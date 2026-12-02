@@ -19,30 +19,30 @@ import kotlin.test.assertTrue
  */
 class GrantTest {
     @Test
-    fun layoutIsTheDocumentedBytesForARoomScope() = runTest {
-        val grant = Grant.issue(FixedKey(ISSUER), SUBJECT, GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
+    fun layoutIsTheDocumentedBytesForAKeyIssuingToAKey() = runTest {
+        val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Key(SUBJECT), GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
         val expected = (
             "000b" + "6b75696c742f6772616e74" + // tag length, "kuilt/grant"
-                "01" + // version
-                "0021" + EVEN_POINT + // issuer: its 33-byte compressed point
-                "0021" + ODD_POINT + // subject
+                "02" + // version
+                "0022" + "01" + EVEN_POINT + // issuer: a key, then its 33-byte compressed point
+                "0022" + "01" + ODD_POINT + // subject: a key, then its point
                 "0007" + "01" + "726f6f6d2d37" + // scope: Room, then "room-7" as UTF-8
                 "0008" + "0000018bcfe56800" + // issuedAt, 1 700 000 000 000 ms
                 "0008" + "0000018bd01c5680" + // notAfter, one hour later
                 "0010" + "000102030405060708090a0b0c0d0e0f" + // grant id
-                "0000" // parent grant id: empty
+                "0000" // parent grant: empty
             ).hexToByteArray()
         assertLayout(grant, expected)
     }
 
     @Test
-    fun layoutIsTheDocumentedBytesForAnyRoomOfIssuer() = runTest {
-        val grant = Grant.issue(FixedKey(ISSUER), SUBJECT, GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID)
+    fun layoutIsTheDocumentedBytesForAKeyIssuingToAPersona() = runTest {
+        val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID)
         val expected = (
             "000b" + "6b75696c742f6772616e74" +
-                "01" +
-                "0021" + EVEN_POINT +
-                "0021" + ODD_POINT +
+                "02" +
+                "0022" + "01" + EVEN_POINT + // issuer: a key
+                "0021" + "02" + HASH_B + // subject: a persona, then its 32-byte inception hash
                 "0001" + "02" + // scope: AnyRoomOfIssuer, a bare tag
                 "0008" + "0000018bcfe56800" +
                 "0008" + "0000018bd01c5680" +
@@ -50,6 +50,183 @@ class GrantTest {
                 "0000"
             ).hexToByteArray()
         assertLayout(grant, expected)
+    }
+
+    @Test
+    fun layoutIsTheDocumentedBytesForAPersonaIssuingToAKey() = runTest {
+        val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Persona(PERSONA_A, ISSUER), GrantSubject.Key(SUBJECT), GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
+        val expected = (
+            "000b" + "6b75696c742f6772616e74" +
+                "02" +
+                "0042" + "02" + EVEN_POINT + HASH_A + // issuer: a persona, the signer's point, then the persona's hash
+                "0022" + "01" + ODD_POINT + // subject: a key
+                "0007" + "01" + "726f6f6d2d37" +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "0000018bd01c5680" +
+                "0010" + "000102030405060708090a0b0c0d0e0f" +
+                "0000"
+            ).hexToByteArray()
+        assertLayout(grant, expected)
+    }
+
+    @Test
+    fun layoutIsTheDocumentedBytesForAPersonaIssuingToAPersona() = runTest {
+        val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Persona(PERSONA_A, ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, Grant.NO_EXPIRY, FIXED_ID)
+        val expected = (
+            "000b" + "6b75696c742f6772616e74" +
+                "02" +
+                "0042" + "02" + EVEN_POINT + HASH_A + // issuer: a persona and its signer
+                "0021" + "02" + HASH_B + // subject: a persona
+                "0001" + "02" +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "7fffffffffffffff" + // notAfter: NO_EXPIRY
+                "0010" + "000102030405060708090a0b0c0d0e0f" +
+                "0000"
+            ).hexToByteArray()
+        assertLayout(grant, expected)
+    }
+
+    @Test
+    fun v1GrantStillDecodesAsKeyToKey() = runTest {
+        // A v1 grant, as every build before personas wrote it: bare points for issuer and subject.
+        val v1 = (
+            "000b" + "6b75696c742f6772616e74" +
+                "01" + // version 1
+                "0021" + EVEN_POINT + // issuer: its 33-byte compressed point
+                "0021" + ODD_POINT + // subject
+                "0007" + "01" + "726f6f6d2d37" +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "0000018bd01c5680" +
+                "0010" + "000102030405060708090a0b0c0d0e0f" +
+                "0000"
+            ).hexToByteArray()
+        val decoded = assertNotNull(Grant.decode(v1 + FixedKey.SIGNATURE), "the documented v1 bytes decode")
+        // A real v1 pass a device stored before upgrading: signed over the v1 layout, it still verifies.
+        val host = DeviceKey.generate()
+        val v1Fields = listOf(host.id.compressedPoint(), ODD, byteArrayOf(0x02), ISSUED_AT.toBigEndian(), NOT_AFTER.toBigEndian(), FIXED_ID, byteArrayOf())
+        val v1Layout = Layout.encode("kuilt/grant", 1, v1Fields)
+        val stored = v1Layout + host.sign(v1Layout)
+        val kept = assertNotNull(Grant.decode(stored), "a stored v1 pass decodes")
+        val keptVerifies = kept.isSignedByIssuer()
+        val damagedVerifies = assertNotNull(Grant.decode(stored.flipLowBit(stored.size - 1))).isSignedByIssuer()
+        assertAll(
+            { assertEquals(GrantAuthority.Key(ISSUER), decoded.issuer, "issued by a key") },
+            { assertEquals(GrantSubject.Key(SUBJECT), decoded.subject, "to a key") },
+            { assertEquals(GrantScope.Room("room-7"), decoded.scope) },
+            { assertEquals(ISSUED_AT, decoded.issuedAt) },
+            { assertEquals(NOT_AFTER, decoded.notAfter) },
+            { assertContentEquals(FIXED_ID, decoded.id) },
+            { assertContentEquals(v1 + FixedKey.SIGNATURE, decoded.wire, "the v1 wire is kept as it came") },
+            { assertEquals(GrantAuthority.Key(host.id), kept.issuer) },
+            { assertTrue(keptVerifies, "a stored v1 pass still verifies under its issuer") },
+            { assertFalse(damagedVerifies, "control: and a damaged one does not") },
+        )
+    }
+
+    @Test
+    fun issueWritesV2Only() = runTest {
+        val host = DeviceKey.generate()
+        val issued = listOf(
+            "the key-to-key overload" to Grant.issue(host, SUBJECT, GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+            "key to key" to Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+            "key to persona" to Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+            "persona to key" to Grant.issue(host, GrantAuthority.Persona(PERSONA_A, host.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+            "persona to persona" to
+                Grant.issue(host, GrantAuthority.Persona(PERSONA_A, host.id), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+        )
+        val verified = issued.map { (_, grant) -> assertNotNull(Grant.decode(grant.wire)).isSignedByIssuer() }
+        assertAll(
+            *issued.map { (name, grant) -> { assertEquals(0x02, grant.wire[VERSION_OFFSET].toInt(), "$name is written as v2") } }.toTypedArray(),
+            *issued.mapIndexed { i, (name, _) -> { assertTrue(verified[i], "$name round-trips and verifies") } }.toTypedArray(),
+            { assertEquals(GrantAuthority.Key(host.id), issued[0].second.issuer, "the overload issues as the host's own key") },
+            { assertEquals(GrantSubject.Key(SUBJECT), issued[0].second.subject, "to the subject's key") },
+        )
+    }
+
+    @Test
+    fun theSignerMustBeTheAuthoritysSigner() = runTest {
+        val host = DeviceKey.generate()
+        val other = DeviceKey.generate().id
+        assertFailsWith<IllegalArgumentException>("a key authority naming another key") {
+            Grant.issue(host, GrantAuthority.Key(other), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER)
+        }
+        assertFailsWith<IllegalArgumentException>("a persona authority naming another signer") {
+            Grant.issue(host, GrantAuthority.Persona(PERSONA_A, other), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER)
+        }
+        val control = Grant.issue(host, GrantAuthority.Persona(PERSONA_A, host.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER)
+        assertEquals(GrantAuthority.Persona(PERSONA_A, host.id), control.issuer, "control: the persona's own signer issues")
+    }
+
+    @Test
+    fun noExpiryGrantToAPersonaSubjectRoundTrips() = runTest {
+        // A pass to a persona that never runs out, to be cut off through the RevocationList instead:
+        // the format must carry it. Revoking a persona subject comes with RevocationList by subject.
+        val host = DeviceKey.generate()
+        val grant = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, Grant.NO_EXPIRY)
+        val decoded = assertNotNull(Grant.decode(grant.wire))
+        val verifies = decoded.isSignedByIssuer()
+        assertAll(
+            { assertEquals(grant, decoded) },
+            { assertEquals(Grant.NO_EXPIRY, decoded.notAfter) },
+            { assertEquals(GrantSubject.Persona(PERSONA_B), decoded.subject) },
+            { assertTrue(verifies) },
+        )
+    }
+
+    @Test
+    fun issuerAndSubjectFieldsAreStrict() {
+        val hashA = HASH_A.hexToByteArray()
+        val hashB = HASH_B.hexToByteArray()
+        val refusedIssuers = listOf(
+            "an empty issuer" to byteArrayOf(),
+            "an unknown issuer tag 0x03" to byteArrayOf(0x03) + EVEN,
+            "a bare point, as v1 wrote it" to EVEN,
+            "a key issuer with a byte too few" to byteArrayOf(0x01) + EVEN.copyOf(32),
+            "a key issuer with a trailing byte" to byteArrayOf(0x01) + EVEN + byteArrayOf(0),
+            "a key issuer whose point is uncompressed" to byteArrayOf(0x01, 0x04) + ByteArray(32),
+            "a persona issuer with no persona" to byteArrayOf(0x02) + EVEN,
+            "a persona issuer with a short hash" to byteArrayOf(0x02) + EVEN + hashA.copyOf(31),
+            "a persona issuer with a trailing byte" to byteArrayOf(0x02) + EVEN + hashA + byteArrayOf(0),
+            "a persona issuer whose signer is not a point" to byteArrayOf(0x02, 0x04) + ByteArray(32) + hashA,
+        )
+        val refusedSubjects = listOf(
+            "an empty subject" to byteArrayOf(),
+            "an unknown subject tag 0x00" to byteArrayOf(0x00) + ODD,
+            "a key subject with a byte too few" to byteArrayOf(0x01) + ODD.copyOf(32),
+            "a persona subject with a short hash" to byteArrayOf(0x02) + hashB.copyOf(31),
+            "a persona subject with a trailing byte" to byteArrayOf(0x02) + hashB + byteArrayOf(0),
+            "a persona subject carrying a key" to byteArrayOf(0x02) + ODD,
+        )
+        val personaIssuer = byteArrayOf(0x02) + EVEN + hashA
+        val personaSubject = byteArrayOf(0x02) + hashB
+        assertAll(
+            { assertEquals(GrantAuthority.Key(ISSUER), Grant.decode(wireOf())?.issuer, "control: a key issuer") },
+            { assertEquals(GrantAuthority.Persona(PERSONA_A, ISSUER), Grant.decode(wireOf(issuer = personaIssuer))?.issuer, "control: a persona issuer") },
+            { assertEquals(GrantSubject.Key(SUBJECT), Grant.decode(wireOf())?.subject, "control: a key subject") },
+            { assertEquals(GrantSubject.Persona(PERSONA_B), Grant.decode(wireOf(subject = personaSubject))?.subject, "control: a persona subject") },
+            *refusedIssuers.map { (name, issuer) -> { assertNull(Grant.decode(wireOf(issuer = issuer)), name) } }.toTypedArray(),
+            *refusedSubjects.map { (name, subject) -> { assertNull(Grant.decode(wireOf(subject = subject)), name) } }.toTypedArray(),
+            { assertNull(Grant.decode(wireOf(version = 1, issuer = personaIssuer)), "v1 never carries a tagged issuer") },
+            { assertNull(Grant.decode(wireOf(version = 1)), "nor a tagged key") },
+        )
+    }
+
+    @Test
+    fun tamperedPersonaFailsIssuerSignature() = runTest {
+        val host = DeviceKey.generate()
+        val grant = Grant.issue(host, GrantAuthority.Persona(PERSONA_A, host.id), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER)
+        val otherIssuer = assertNotNull(Grant.decode(grant.wire.replacing(HASH_A.hexToByteArray(), HASH_C.hexToByteArray())))
+        val otherSubject = assertNotNull(Grant.decode(grant.wire.replacing(HASH_B.hexToByteArray(), HASH_C.hexToByteArray())))
+        val untouched = grant.isSignedByIssuer()
+        val otherIssuerVerifies = otherIssuer.isSignedByIssuer()
+        val otherSubjectVerifies = otherSubject.isSignedByIssuer()
+        assertAll(
+            { assertTrue(untouched, "control: the untouched grant verifies") },
+            { assertEquals(GrantAuthority.Persona(PERSONA_C, host.id), otherIssuer.issuer, "precondition: the issuing persona really was swapped") },
+            { assertFalse(otherIssuerVerifies, "a pass relabelled to another issuing persona fails") },
+            { assertEquals(GrantSubject.Persona(PERSONA_C), otherSubject.subject, "precondition: the subject persona really was swapped") },
+            { assertFalse(otherSubjectVerifies, "a pass relabelled to another subject persona fails") },
+        )
     }
 
     @Test
@@ -97,11 +274,14 @@ class GrantTest {
     }
 
     @Test
-    fun nonEmptyParentDoesNotDecode() {
+    fun parentSlotMustBeEmpty() {
         assertAll(
             { assertNotNull(Grant.decode(wireOf(parent = byteArrayOf())), "control: an empty parent decodes") },
             { assertNull(Grant.decode(wireOf(parent = byteArrayOf(0))), "a one-byte parent") },
             { assertNull(Grant.decode(wireOf(parent = FIXED_ID)), "a 16-byte parent") },
+            { assertNull(Grant.decode(wireOf(parent = ByteArray(300))), "a parent longer than one byte can count") },
+            { assertNotNull(Grant.decode(v1WireOf(parent = byteArrayOf())), "control: an empty v1 parent decodes") },
+            { assertNull(Grant.decode(v1WireOf(parent = FIXED_ID)), "a v1 parent") },
         )
     }
 
@@ -140,9 +320,9 @@ class GrantTest {
         val flippedVerifies = flipped.isSignedByIssuer()
         assertAll(
             { assertTrue(untouchedVerifies, "control: the untouched grant verifies") },
-            { assertEquals(stranger, tampered.subject, "precondition: the subject really was swapped") },
+            { assertEquals(GrantSubject.Key(stranger), tampered.subject, "precondition: the subject really was swapped") },
             { assertFalse(tamperedVerifies, "a swapped subject fails the issuer's signature") },
-            { assertEquals(stranger, relabelled.issuer, "precondition: the issuer really was swapped") },
+            { assertEquals(GrantAuthority.Key(stranger), relabelled.issuer, "precondition: the issuer really was swapped") },
             { assertFalse(relabelledVerifies, "a signature does not verify under another key") },
             { assertFalse(flippedVerifies, "a flipped signature bit fails") },
         )
@@ -215,9 +395,9 @@ class GrantTest {
             { assertNull(Grant.decode(good.copyOfRange(1, good.size)), "a byte dropped from the front") },
             { assertNull(Grant.decode(good + byteArrayOf(0)), "a trailing byte past the signature") },
             { assertNull(Grant.decode(wireOf(tag = "kuilt/challenge")), "another statement's tag") },
-            { assertNull(Grant.decode(wireOf(version = 2)), "another version") },
-            { assertNull(Grant.decode(wireOf(issuer = byteArrayOf(0x04) + ByteArray(32))), "an uncompressed lead byte") },
-            { assertNull(Grant.decode(wireOf(subject = EVEN_POINT.hexToByteArray().copyOf(32))), "a 32-byte subject") },
+            { assertNull(Grant.decode(wireOf(version = 3)), "another version") },
+            { assertNull(Grant.decode(wireOf(issuer = byteArrayOf(0x01, 0x04) + ByteArray(32))), "an uncompressed lead byte") },
+            { assertNull(Grant.decode(wireOf(subject = byteArrayOf(0x01) + EVEN.copyOf(32))), "a 32-byte subject key") },
             { assertNull(Grant.decode(wireOf(issuedAt = null)), "a 7-byte time") },
         )
     }
@@ -266,14 +446,14 @@ class GrantTest {
 
     private fun assertLayout(grant: Grant, expected: ByteArray) {
         val (layout, signature) = assertNotNull(Layout.split(grant.wire))
-        val versionFlipped = grant.wire.copyOf().also { it[VERSION_OFFSET] = 0x02 }
+        val versionFlipped = grant.wire.copyOf().also { it[VERSION_OFFSET] = 0x01 }
         assertAll(
             { assertEquals(expected.toHexString(), layout.toHexString()) },
             { assertContentEquals(FixedKey.SIGNATURE, signature, "the signature follows the layout") },
             { assertEquals(grant, Grant.decode(expected + FixedKey.SIGNATURE), "the documented bytes decode to this grant") },
             { assertContentEquals(FIXED_ID, grant.id) },
-            { assertEquals(0x01, grant.wire[VERSION_OFFSET].toInt(), "precondition: the version byte is where the control flips it") },
-            { assertNull(Grant.decode(versionFlipped), "control: the same bytes under version 2 do not decode") },
+            { assertEquals(0x02, grant.wire[VERSION_OFFSET].toInt(), "precondition: the version byte is where the control flips it") },
+            { assertNull(Grant.decode(versionFlipped), "control: the same bytes under version 1 do not decode") },
         )
     }
 
@@ -283,9 +463,9 @@ class GrantTest {
     /** A grant's wire form built field by field through [Layout], so each field can be made wrong on its own. */
     private fun wireOf(
         tag: String = "kuilt/grant",
-        version: Int = 1,
-        issuer: ByteArray = EVEN_POINT.hexToByteArray(),
-        subject: ByteArray = ODD_POINT.hexToByteArray(),
+        version: Int = 2,
+        issuer: ByteArray = byteArrayOf(0x01) + EVEN,
+        subject: ByteArray = byteArrayOf(0x01) + ODD,
         scope: ByteArray = byteArrayOf(0x02),
         issuedAt: Long? = ISSUED_AT,
         notAfter: Long = NOT_AFTER,
@@ -296,6 +476,9 @@ class GrantTest {
         val fields = listOf(issuer, subject, scope, issuedAtBytes, notAfter.toBigEndian(), id, parent)
         return Layout.encode(tag, version, fields) + FixedKey.SIGNATURE
     }
+
+    /** A v1 grant's wire form: [wireOf] with the bare points v1 carried for issuer and subject. */
+    private fun v1WireOf(parent: ByteArray = byteArrayOf()): ByteArray = wireOf(version = 1, issuer = EVEN, subject = ODD, parent = parent)
 
     /** A key whose name is fixed and whose "signature" is a constant, so a layout can be a golden vector. */
     private class FixedKey(override val id: DidKey) : DeviceKey {
@@ -313,6 +496,16 @@ class GrantTest {
         const val ODD_POINT = "0339a9e222559fa1d3da385b00368b9d29258895752e83e3f9d34dfd29d957e296"
         val ISSUER = DidKey.ofCompressedPoint(EVEN_POINT.hexToByteArray())
         val SUBJECT = DidKey.ofCompressedPoint(ODD_POINT.hexToByteArray())
+        val EVEN = EVEN_POINT.hexToByteArray()
+        val ODD = ODD_POINT.hexToByteArray()
+
+        /** Three inception hashes, fixed by hand: a grant names a persona by its hash and nothing else. */
+        const val HASH_A = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+        const val HASH_B = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+        const val HASH_C = "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+        val PERSONA_A = PersonaId.of(StatementHash(HASH_A.hexToByteArray()))
+        val PERSONA_B = PersonaId.of(StatementHash(HASH_B.hexToByteArray()))
+        val PERSONA_C = PersonaId.of(StatementHash(HASH_C.hexToByteArray()))
         const val ISSUED_AT = 1_700_000_000_000L
         const val NOT_AFTER = ISSUED_AT + 3_600_000L
         val FIXED_ID = ByteArray(16) { it.toByte() }
