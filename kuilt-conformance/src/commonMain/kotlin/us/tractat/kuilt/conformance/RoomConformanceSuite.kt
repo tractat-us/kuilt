@@ -32,7 +32,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.test.Direction
@@ -1864,8 +1866,8 @@ public abstract class RoomConformanceSuite {
             val outcome = admitWithPlanted(h, rig) { statement, sender, _ -> listOf(rig.hostPass(sender, GrantScope.Room(statement.roomId))) }
             val pass = outcome.plantedPass()
             assertAll(
-                { assertEquals(outcome.hostKey, pass.issuer, "rig: the planted pass is the host's") },
-                { assertEquals(outcome.deviceKey, pass.subject, "rig: for the device presenting it") },
+                { assertEquals(GrantAuthority.Key(outcome.hostKey), pass.issuer, "rig: the planted pass is the host's") },
+                { assertEquals(GrantSubject.Key(outcome.deviceKey), pass.subject, "rig: for the device presenting it") },
                 { assertEquals(GrantScope.Room(outcome.roomId), pass.scope, "rig: for this room") },
                 { assertEquals(emptyList(), outcome.vetted, "a good pass on the planted path lets the device in without asking the policy") },
                 { assertEquals(listOf(ReturningMark(previousId = null)), outcome.joins.map { it.returning }, "marked returning, with no id the host remembers") },
@@ -1882,8 +1884,8 @@ public abstract class RoomConformanceSuite {
             val outcome = admitWithPlanted(h, rig) { _, sender, _ -> listOf(rig.hostPass(sender, GrantScope.Room(ANOTHER_ROOM))) }
             val pass = outcome.plantedPass()
             assertAll(
-                { assertEquals(outcome.hostKey, pass.issuer, "rig: the planted pass is the host's") },
-                { assertEquals(outcome.deviceKey, pass.subject, "rig: for the device presenting it") },
+                { assertEquals(GrantAuthority.Key(outcome.hostKey), pass.issuer, "rig: the planted pass is the host's") },
+                { assertEquals(GrantSubject.Key(outcome.deviceKey), pass.subject, "rig: for the device presenting it") },
                 { assertEquals(GrantScope.Room(ANOTHER_ROOM), pass.scope, "rig: for another room") },
                 { assertTrue(outcome.roomId != ANOTHER_ROOM, "rig: a room that is not this one: ${outcome.roomId}") },
                 { outcome.assertVettedAsANewcomer(obligation) },
@@ -1903,10 +1905,10 @@ public abstract class RoomConformanceSuite {
             val outcome = admitWithPlanted(h, rig) { statement, _, bystander -> listOf(rig.hostPass(bystander, GrantScope.Room(statement.roomId))) }
             val pass = outcome.plantedPass()
             assertAll(
-                { assertEquals(outcome.hostKey, pass.issuer, "rig: the planted pass is the host's") },
+                { assertEquals(GrantAuthority.Key(outcome.hostKey), pass.issuer, "rig: the planted pass is the host's") },
                 { assertEquals(GrantScope.Room(outcome.roomId), pass.scope, "rig: for this room") },
-                { assertEquals(outcome.bystanderKey, pass.subject, "rig: naming the member admitted first") },
-                { assertTrue(pass.subject != outcome.deviceKey, "rig: which is another device's key") },
+                { assertEquals(GrantSubject.Key(outcome.bystanderKey), pass.subject, "rig: naming the member admitted first") },
+                { assertTrue(pass.subject != GrantSubject.Key(outcome.deviceKey), "rig: which is another device's key") },
                 { outcome.assertVettedAsANewcomer(obligation) },
             )
         }
@@ -1921,8 +1923,8 @@ public abstract class RoomConformanceSuite {
             val outcome = admitWithPlanted(h, rig) { statement, sender, _ -> listOf(rig.strangerPass(sender, GrantScope.Room(statement.roomId))) }
             val pass = outcome.plantedPass()
             assertAll(
-                { assertTrue(pass.issuer != outcome.hostKey, "rig: the planted pass is not the host's") },
-                { assertEquals(outcome.deviceKey, pass.subject, "rig: for the device presenting it") },
+                { assertTrue(pass.issuer != GrantAuthority.Key(outcome.hostKey), "rig: the planted pass is not the host's") },
+                { assertEquals(GrantSubject.Key(outcome.deviceKey), pass.subject, "rig: for the device presenting it") },
                 { assertEquals(GrantScope.Room(outcome.roomId), pass.scope, "rig: for this room") },
                 { outcome.assertVettedAsANewcomer(obligation) },
             )
@@ -1953,8 +1955,8 @@ public abstract class RoomConformanceSuite {
             val pass = outcome.plantedPass()
             val original = assertNotNull(honest, "rig: the planter was asked for the host's pass")
             assertAll(
-                { assertEquals(outcome.hostKey, pass.issuer, "rig: the planted pass names the host as issuer") },
-                { assertEquals(outcome.deviceKey, pass.subject, "rig: for the device presenting it") },
+                { assertEquals(GrantAuthority.Key(outcome.hostKey), pass.issuer, "rig: the planted pass names the host as issuer") },
+                { assertEquals(GrantSubject.Key(outcome.deviceKey), pass.subject, "rig: for the device presenting it") },
                 { assertEquals(GrantScope.Room(outcome.roomId), pass.scope, "rig: for this room") },
                 { assertEquals(original.issuedAt to original.notAfter, pass.issuedAt to pass.notAfter, "rig: dated as the host's own pass") },
                 {
@@ -3405,7 +3407,7 @@ public abstract class RoomConformanceSuite {
         fun rigFired(): Array<() -> Unit> = arrayOf(
             { assertEquals(1, lostAll.size, "rig: the link lost exactly one renewal before the kill: $lostAll") },
             { assertEquals(1, deliveredAll.size, "rig: it delivered only the pass the Welcome carried: $deliveredAll") },
-            { assertEquals(listOf(key, key), (deliveredAll + lostAll).map { it.subject }, "rig: both passes name the device's key") },
+            { assertEquals(listOf(GrantSubject.Key(key), GrantSubject.Key(key)), (deliveredAll + lostAll).map { it.subject }, "rig: both passes name the device's key") },
             { assertTrue(lost.issuedAt > held.issuedAt, "rig: the lost renewal was signed after the pass the device holds") },
             { assertTrue(lost.notAfter > held.notAfter, "rig: and runs out after it") },
             { assertEquals(listOf(key), vettedAtLoss, "rig: the policy vetted the device once, when it first joined") },

@@ -19,7 +19,9 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.RevocationList
@@ -127,8 +129,8 @@ class GrantIssueTest {
         val validNow = trust.verify(pass, bobKey.id, KEY_SEAT_ROOM.value, now())
         val atItsEnd = trust.verify(pass, bobKey.id, KEY_SEAT_ROOM.value, pass.notAfter)
         assertAll(
-            { assertEquals(hostKey, pass.issuer, "the host issued it") },
-            { assertEquals(bobKey.id, pass.subject, "for Bob's key") },
+            { assertEquals(GrantAuthority.Key(hostKey), pass.issuer, "the host issued it") },
+            { assertEquals(GrantSubject.Key(bobKey.id), pass.subject, "for Bob's key") },
             { assertEquals<GrantScope>(GrantScope.Room(KEY_SEAT_ROOM.value), pass.scope, "for this room") },
             { assertEquals(admittedAt, pass.issuedAt) },
             { assertEquals(admittedAt + 90.minutes.inWholeMilliseconds, pass.notAfter, "an hour's term is a 90-minute pass (#3709)") },
