@@ -29,6 +29,7 @@ import platform.posix.EIO
 import platform.posix.LOCK_EX
 import platform.posix.LOCK_NB
 import platform.posix.O_CLOEXEC
+import platform.posix.O_CREAT
 import platform.posix.O_RDWR
 import platform.posix.close
 import platform.posix.errno
@@ -241,7 +242,8 @@ class MacosFilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         val controlComposedInWindow = controlComposed.isCompleted
         val second = withTimeout(REAL_TIME_BOUND) { control.await() }
 
-        val fd = open(lockFile(directory, key.handle), O_RDWR or O_CLOEXEC)
+        // O_CREAT: the rig must not lean on the store having made the lock file.
+        val fd = open(lockFile(directory, key.handle), O_CREAT or O_RDWR or O_CLOEXEC, OWNER_READ_WRITE)
         val held = fd >= 0 && flock(fd, LOCK_EX or LOCK_NB) == 0
         val composed = CompletableDeferred<Long>()
         val call = async(Dispatchers.Default) {
@@ -390,6 +392,9 @@ private fun seqOf(layout: ByteArray): Long {
 }
 
 private const val TEST_TAG = "kuilt/persona-file-test"
+
+/** `rw-------`, for a lock file the flock test makes itself. */
+private const val OWNER_READ_WRITE = 0x180
 
 private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray =
     layout + signature.signer.compressedPoint() + signature.value
