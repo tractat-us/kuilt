@@ -59,11 +59,14 @@ class GrantTrustTest {
             f.host, GrantAuthority.Key(f.host.id), GrantSubject.Persona(persona), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER,
         )
         val signed = listOf(inThePersonasName, toAPersona).map { it.isSignedByIssuer() }
+        val personaIssuer = f.verify(inThePersonasName)
+        val personaSubject = f.verify(toAPersona)
+        val control = f.verify(f.grant())
         assertAll(
             { assertEquals(listOf(true, true), signed, "precondition: both are the host key's good signatures") },
-            { assertEquals(GrantVerdict.UntrustedIssuer, f.verify(inThePersonasName), "a pass in a persona's name") },
-            { assertEquals(GrantVerdict.WrongSubject, f.verify(toAPersona), "a pass to a persona") },
-            { assertEquals(GrantVerdict.Valid, f.verify(f.grant()), "control: the key-to-key pass") },
+            { assertEquals(GrantVerdict.UntrustedIssuer, personaIssuer, "a pass in a persona's name") },
+            { assertEquals(GrantVerdict.WrongSubject, personaSubject, "a pass to a persona") },
+            { assertEquals(GrantVerdict.Valid, control, "control: the key-to-key pass") },
         )
     }
 

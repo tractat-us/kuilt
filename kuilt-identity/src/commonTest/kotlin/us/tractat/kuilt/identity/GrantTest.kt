@@ -458,7 +458,7 @@ class GrantTest {
     }
 
     private suspend fun issue(issuer: DeviceKey, id: ByteArray): Grant =
-        Grant.issue(issuer, SUBJECT, GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, id)
+        Grant.issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, id)
 
     /** A grant's wire form built field by field through [Layout], so each field can be made wrong on its own. */
     private fun wireOf(
