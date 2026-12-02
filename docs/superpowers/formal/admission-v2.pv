@@ -284,13 +284,13 @@ let PersonaDevice(p: persona) =
   | ( event Compromised(pk(skD)); out(c, skD) ) ).
 
 (* A host whose handshake straddles the revocation of (pR, kR): Hello and challenge in phase 0,
-   proof and decision in phase 1. Its check is an exact comparison, made at the Hello or at the
-   decision. Its own key and persona are honest and fresh; the lemmas above cover its other
-   properties, so this process carries only what BR needs. *)
+   proof and decision in phase 1. Its check is an exact comparison with (pR, kR). Made at the
+   Hello, it runs in phase 0, before the revocation has reached the host, so it finds nothing and
+   is left out; made at the decision, it runs in phase 1. Its own key and persona are honest and
+   fresh; the lemmas above cover its other properties, so this process carries only what BR needs. *)
 let RevHost(skH: skey, hP: persona, hp: peer, r: room) =
   ! in(c, (jp: peer, hm: bitstring));
     let hello2(jk: pkey, jPc: persona, nJ: nonce, tgt: room, did: bitstring) = hm in
-    if REVOCATION_AT_DECISION || jPc <> pR || jk <> pk(skR) then
     new nH: nonce;
     let chl = challenge2(pk(skH), hP, r, hp, jp, nJ, nH) in
     event HostChallenges(pk(skH), hP, r, hp, jp, nJ, nH);
