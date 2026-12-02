@@ -6,6 +6,9 @@ searches the rules for counterexamples, so a rule change can be tried in minutes
 model checker (task 0.2, #3919) and the engine take it. Gradle never builds it, and it proves
 nothing beyond the scopes below. The engine and 0.2's checker remain the gate.
 
+The admission handshake and the device proof have their own ProVerif models, in
+[the last section](#the-admission-handshake-and-the-device-proof-proverif).
+
 ## Running it
 
 Alloy is a Java jar; nothing is installed. Download `org.alloytools.alloy.dist.jar` from the
@@ -104,3 +107,134 @@ Known gaps:
   under both.
 - The honest write's own `prev` entry is not modelled.
 - P1, P2, P6, P7, P9 and P11 are not encoded.
+
+## The admission handshake and the device proof (ProVerif)
+
+Two ProVerif models check the key-proving admission exchange and `DeviceProof` against an attacker
+who owns the network and may steal any device's key (#3990, part of #3987).
+`admission-v1.pv` is the exchange as it ships, read from the source, and is the positive control.
+`admission-v2.pv` is the exchange as the personas spec changes it: Challenge and proof v2 (task
+5.1), a joiner admitted as a persona (5.2), the host's persona in the Welcome (5.3), and
+`DeviceProof` v2 (7.1). Gradle never builds them.
+
+A ProVerif `true` is a proof for any number of devices, personas and sessions, but only of the
+model: symbolic cryptography, the switches as set, the assumptions below. `false` comes with an
+attack trace in the log. "Cannot be proved" is neither.
+
+### Running them
+
+Nothing is installed. ProVerif 2.05 was built from its source tarball in a throwaway OCaml
+container, and each run uses the same image:
+
+```bash
+curl -LO https://proverif.inria.fr/proverif2.05.tar.gz && tar xzf proverif2.05.tar.gz -C $SCRATCH
+timeout 900 docker run --rm -v $SCRATCH/proverif2.05:/w -w /w ocaml/opam:debian-12-ocaml-4.14 \
+  sh -c 'sudo chown -R opam /w; ./build -nointeract'
+printf '#!/bin/sh\nexec docker run --rm -v %s/proverif2.05:/pv:ro -v "$(dirname "$1")":/m:ro %s "/m/$(basename "$1")"\n' \
+  "$SCRATCH" 'ocaml/opam:debian-12-ocaml-4.14 /pv/proverif' > $SCRATCH/pvd
+chmod +x $SCRATCH/pvd
+```
+
+An opam switch rooted in scratch (`OPAMROOT=$SCRATCH/opam opam install proverif`) works as well.
+Then run one model, with any switches flipped, or every recorded row:
+
+```bash
+PROVERIF=$SCRATCH/pvd OUT=$SCRATCH/out \
+  docs/superpowers/formal/run-proverif.sh docs/superpowers/formal/admission-v2.pv WELCOME_SIGNED=true
+PROVERIF=$SCRATCH/pvd OUT=$SCRATCH/out docs/superpowers/formal/check-proverif.sh
+```
+
+`run-proverif.sh` copies the model into `OUT`, flips the switches there, and prints one verdict
+per query. `check-proverif.sh` runs every row of `proverif-expected.txt` and fails on any verdict
+that moved. A row takes about a second; the whole file takes about 15 seconds.
+
+### What they model
+
+- **The attacker** owns the one channel. A frame's sender peer id is whatever it writes, so a peer
+  id authenticates nothing. It may steal any device key, and it knows ECDSA's second key: from any
+  signature it computes another public key the signature verifies under, which is why
+  `DeviceProof` signs its subject.
+- **Every abstraction widens the attacker**, and each model's header lists them. The attacker picks
+  every honest parameter: peer ids, rooms, targets, device ids, audiences, paths. A host runs any
+  number of rooms under one key, and a joiner answers every challenge that echoes its nonce.
+- **The assumptions narrow it**, and are stated, not hidden: signatures are unforgeable; layouts
+  with distinct tags are never confused; nonces never repeat; `ProofNonces` spends a nonce once.
+  Time, expiry, passes and the returning-device path are left out.
+- **Persona validity is a table**, `valid(persona, key)`. The graph rules belong to the engine,
+  0.2's checker and `personas.als`. An honest persona's devices are in it. The attacker may put any
+  key in a persona of its own, an honest device's key included, because an endorsement carries no
+  signature from the key it endorses.
+- **Revocation uses phases.** ProVerif cannot prove that a table lacks a row, and allows no time
+  variable in a restriction. So one stolen device key of one honest persona is revoked at the move
+  to phase 1, and a host's handshake that starts in phase 0 finishes in phase 1: the revocation
+  lands mid-handshake.
+
+### Lemmas
+
+| Lemma | v1 | v2 | Says |
+|---|---|---|---|
+| Host-side agreement | A1 | B1 | each admission is of a proof that joiner made, for this room, host, challenge and (v2) both personas, and admits once; only the joiner's own key's theft excuses it |
+| The same, network only | A1h | B1h | as above, the host's key also excused |
+| Freshness | A2 | B2 | one challenge admits at most once, in any room or session |
+| Joiner-side agreement | A3 | B3 | a proof the joiner signs answers a challenge that host key signed, for this room and (v2) host persona |
+| Joiner freshness | A3n | | the challenge answered was made for this Hello |
+| Injective A3 | A3i | | each proof answers its own challenge |
+| Admission seen by the joiner | A4 | B4 | a Welcomed joiner was admitted by that host |
+| The room asked for | A5 | B5 | a joiner whose Hello named a room is Welcomed only into it |
+| Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
+| Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
+| Rigs fire | S1–S3 | S1–S4 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key |
+
+Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
+of a persona never lets the attacker be admitted as another device of it.
+
+### Switches
+
+`admission-v1.pv`: `SIGN_ROOM`, `SIGN_HOST_KEY`, `SIGN_HOST_PEER`, `SIGN_JOINER_PEER` and
+`SIGN_HOST_NONCE` drop that field from the proof's signed bytes; `JOINER_CHECKS_NONCE` and
+`JOINER_CHECKS_TARGET` are the joiner's checks of a challenge; `DP_SIGN_SUBJECT`,
+`DP_SIGN_AUDIENCE` and `DP_SIGN_RESOURCE` drop a device-proof field; `SPEND_ONCE` is the spent set.
+Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
+
+`admission-v2.pv`, where the spec is silent the default is a reading, not a fact:
+
+| Switch | Default | Reading |
+|---|---|---|
+| `PERSONA_IN_CHALLENGE` | true | the host's persona id is inside the challenge's signed bytes; the spec says only that the challenge "carries" it |
+| `PERSONA_IN_PROOF` | true | the joiner's persona id is inside the proof's signed bytes, as the spec says |
+| `HOST_PERSONA_IN_PROOF` | false | the proof also names the host's persona; the spec does not say |
+| `REVOCATION_AT_DECISION` | true | the host checks revocation when it decides, as the shipped code reads its revocations under the deciding lock; false checks at the Hello |
+| `WELCOME_SIGNED` | false | proposed fix: the host signs the Welcome over room, both keys, both personas and both nonces |
+| `JOINER_CHECKS_TARGET` | false | proposed fix: the joiner refuses a challenge for another room than its Hello named |
+| `DP_SIGN_PERSONA`, `DP_SIGN_SUBJECT`, `DP_SIGN_AUDIENCE`, `DP_SIGN_RESOURCE` | true | the plan's "nonce signature" covers each field |
+
+### Results (2026-12-02, ProVerif 2.05)
+
+`proverif-expected.txt` holds every row, one letter per lemma. The rows that matter:
+
+| Model, switches | Result | Meaning |
+|---|---|---|
+| v1 as shipped | A1, A1h, A2, A3, A3n, D1 true | the positive control: v1 gives what it is meant to |
+| v1 as shipped | A3i false | a challenge delivered twice is signed twice; harmless, since the host spends a challenge once |
+| v1 as shipped | A4, A5 false | the Welcome is unsigned, and the joiner never compares the challenge's room with the one it asked for (F3, F4) |
+| v1 `SIGN_ROOM=false` | A1 false, A1h true | the planted weakening: with the host's key stolen, a joiner can be admitted to a room it never signed for. The room field matters only under host-key theft; the host nonce covers it otherwise |
+| v1 `SIGN_HOST_KEY=false`, `SIGN_HOST_PEER=false`, `SIGN_HOST_NONCE=false` | A1h false | each is load-bearing against the network alone: a relaying host, a mismatched peer id, a replayed proof |
+| v1 `SIGN_JOINER_PEER=false` | A1 false, A1h true | load-bearing only under host-key theft |
+| v1 `JOINER_CHECKS_NONCE=false` | A3n false | the joiner would answer a replayed challenge |
+| v1 any `DP_SIGN_*=false`, `SPEND_ONCE=false` | D1 false | each device-proof field, and the spent set, is load-bearing |
+| v2 as specified | B1h, B2, B3, BR, D2 true; B1 false | with the host's key stolen, the joiner can be shown another host persona than the one admitting it (F1) |
+| v2 `HOST_PERSONA_IN_PROOF=true` | B1 true | naming the host's persona in the proof closes F1 |
+| v2 `PERSONA_IN_CHALLENGE=false` | B1h, B3 false | with no theft at all, the network can swap the host's persona (F2) |
+| v2 `PERSONA_IN_PROOF=false` | B1h false | with no theft, the network can admit a joiner as the attacker's persona, which the spec's signed persona prevents |
+| v2 `REVOCATION_AT_DECISION=false` | BR false | a revocation that lands mid-handshake is missed when the host checks at the Hello (F5) |
+| v2 `DP_SIGN_PERSONA=false` | D2 false | a "nonce signature" that leaves out the persona lets the network re-label a device's hub link (F6) |
+| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true` | all true | every proposed fix together |
+
+The findings F1–F6 are written up on #3990.
+
+Known gaps:
+- The joiner's own check of the host key against revocations it holds is not modelled.
+- `DeviceProof` v2's revocation is not modelled; it has BR's shape.
+- Passes (`Grant`), the returning-device path, and timing (ttl, expiry, the admission timeout) are
+  out of scope.
+- An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
