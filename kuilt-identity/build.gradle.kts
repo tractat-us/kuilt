@@ -91,8 +91,9 @@ kotlin {
             // FileChannelDurableStore). The one kuilt module this depends on; it brings only
             // coroutines and atomicfu, which this module already uses.
             api(project(":kuilt-store"))
-            // The primitives are cryptography-kotlin's; this module composes them and owns no
-            // cryptographic math beyond decompressing a point (ionspin, below).
+            // The primitives are cryptography-kotlin's, except SHA-256, which is KotlinCrypto's
+            // (below); this module composes them and owns no cryptographic math beyond
+            // decompressing a point (ionspin, below).
             // `implementation`, not `api`: no cryptography-kotlin type appears in the public surface.
             implementation(libs.cryptography.core)
             // `api`: the device's `DidKey` name is `@Serializable` in the public surface.
@@ -110,6 +111,10 @@ kotlin {
             // (#3201), so it runs here, in common code, and every provider gets the same answer.
             // Pure Kotlin on every target, as in :kuilt-deal.
             implementation(libs.ionspin.bignum)
+            // `Sha256`: a synchronous SHA-256 on every target, for hashing statements in plain
+            // functions. WebCrypto's digest is a promise, so cryptography-kotlin's hasher suspends
+            // on wasmJs. Pure Kotlin, as in :kuilt-deal; no type of it is in the public surface.
+            implementation(libs.kotlincrypto.hash.sha2)
             // Reading a stored JWK's own x and y (SoftwareDeviceKey.readBack): the providers disagree
             // about a private JWK's public half, so the name is read here. Already on every runtime
             // classpath through cryptography-kotlin's JWK codec.
