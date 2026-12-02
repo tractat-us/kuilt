@@ -159,8 +159,9 @@ internal data class Validity<K, H>(
 
 /**
  * The persona rules: the six rules #3971 adopted (S1), over any key type [K] and hash type [H].
- * Test-only until Task 2.1 moves the engine to `commonMain`; the checker's [SixMutant] switches,
- * which only weaken a rule for a control, stay with the checker then.
+ * One engine, shipped and checked: [PersonaGraph] judges real statements with it, and the model
+ * checker in this module's tests runs the same code. A [SixMutant] only weakens a rule for one of
+ * the checker's controls; shipped code never passes one.
  *
  * **What v1 admits** ([v1Admissible]). An inception with no witness and no grace window, and
  * endorsements, revocations and retirements. The format also carries amendments, abandons, receipts,
