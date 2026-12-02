@@ -692,3 +692,15 @@ public abstract interface class us/tractat/kuilt/identity/StatementSigner {
 	public abstract fun sign ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/WebAuthnSignature {
+	public fun <init> (Ljava/lang/String;[B[B[B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuthenticatorData ()[B
+	public final fun getClientDataJson ()[B
+	public final fun getRpId ()Ljava/lang/String;
+	public final fun getSignature ()[B
+	public fun hashCode ()I
+	public final fun toStatementSignature-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/StatementSignature;
+	public fun toString ()Ljava/lang/String;
+}
+

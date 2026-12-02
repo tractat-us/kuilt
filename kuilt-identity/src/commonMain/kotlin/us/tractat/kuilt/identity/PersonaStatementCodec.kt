@@ -24,7 +24,9 @@ import us.tractat.kuilt.crdt.Dot
  *
  * **The wire form** is the layout, then the signer list: a `u16` count of at least one, then per
  * signature the signer's 33-byte point, a kind byte (`0x01` P-256, `0x02` WebAuthn), and a
- * `u16`-length-prefixed value. The first is the proposer's: [signaturesOrNull] refuses a list
+ * `u16`-length-prefixed value: 64 raw `r ‖ s` bytes for P-256, a [WebAuthnSignature]'s encoding
+ * (rpId, authenticator data, client data JSON and DER signature, each behind a `u16` length) for
+ * WebAuthn. The first is the proposer's: [signaturesOrNull] refuses a list
  * whose first signer is any other key.
  */
 internal object PersonaStatementCodec {
@@ -190,7 +192,10 @@ internal object PersonaStatementCodec {
             at += Layout.U16_SIZE
             if (wire.size - at < length) return null
             if (kind == SignatureKind.P256 && length != Layout.SIGNATURE_SIZE) return null
-            signatures += StatementSignature(signer, kind, wire.copyOfRange(at, at + length))
+            val value = wire.copyOfRange(at, at + length)
+            // StatementSignature requires it, so it is checked first, and decode stays total.
+            if (kind == SignatureKind.WebAuthn && WebAuthnSignature.decodeOrNull(value) == null) return null
+            signatures += StatementSignature(signer, kind, value)
             at += length
         }
         return if (at == wire.size && signatures.first().signer == proposer) signatures else null
