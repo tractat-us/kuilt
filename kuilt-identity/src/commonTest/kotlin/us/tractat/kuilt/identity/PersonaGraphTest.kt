@@ -132,6 +132,9 @@ class PersonaGraphTest {
         val graph = assertNotNull(PersonaGraph.of(relisted(inception, listOf(garbage, strangers, one)) as Inception, KeyScheme.P256))
         val merged = graph.merge(listOf(relisted(inception, listOf(garbage)), relisted(inception, listOf(two, strangers))), KeyScheme.P256)
         val stored = merged.graph.statements.single()
+        // One copy listing both good signatures, the larger first, stores the smaller.
+        val larger = listOf(one, two).maxWith { x, y -> compareUnsigned(x.value, y.value) }
+        val bothInOne = assertNotNull(PersonaGraph.of(relisted(inception, listOf(larger, smaller)) as Inception, KeyScheme.P256)).statements.single()
         // Either order of the two good copies stores the same bytes.
         val otherOrder = assertNotNull(PersonaGraph.of(relisted(inception, listOf(two)) as Inception, KeyScheme.P256))
             .merge(listOf(relisted(inception, listOf(one))), KeyScheme.P256).graph.statements.single()
@@ -141,6 +144,7 @@ class PersonaGraphTest {
             { assertEquals(listOf(one), graph.statements.single().signatures, "a garbage entry never displaces a good one") },
             { assertNull(noGoodProposer, "no good proposer signature, no persona") },
             { assertEquals(listOf(smaller), stored.signatures, "of two good ones, the smaller; no stranger's") },
+            { assertEquals(listOf(smaller), bothInOne.signatures, "within one copy too") },
             { assertEquals(stored.wire.toHexString(), otherOrder.wire.toHexString()) },
             { assertTrue(merged.refused.isEmpty(), "a garbage copy of a held statement is not news, and not refused") },
             { assertEquals(1, merged.discardedCoSignatures, "the stranger's entry was discarded, not refused") },
@@ -245,12 +249,14 @@ class PersonaGraphTest {
         val passkeyCounts = graphOf(inception).with(byPasskey).isValid(a.id)
         val keyCounts = graphOf(inception).with(byKey).isValid(a.id)
         val bothCount = graphOf(inception).with(byPasskey, byKey).isValid(a.id)
+        val oneCopyBoth = graphOf(inception).with(relisted(byKey, byPasskey.signatures + byKey.signatures)).isValid(a.id)
         assertAll(
             { assertEquals(passkey.key, recoveryKey.id, "the rig: one point, two kinds") },
             { assertEquals(byKey.hash, byPasskey.hash) },
             { assertFalse(passkeyCounts) },
             { assertTrue(keyCounts) },
             { assertTrue(bothCount, "the committed kind is the stored entry") },
+            { assertTrue(oneCopyBoth, "one copy listing the passkey's entry first: the committed kind is still the one stored") },
         )
     }
 

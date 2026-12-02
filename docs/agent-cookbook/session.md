@@ -1023,4 +1023,25 @@ internal suspend fun samplePersonaKeyStore() {
 }
 ```
 
+**Which of a persona's devices still count:** `PersonaGraph`. A persona's devices add and remove each other by signing statements, those statements reach each device in any order, and you are reaching for a hand-merged list of "valid keys", a check for a device that signed two things at once, or a queue of statements whose parents have not arrived yet. `PersonaGraph.of(inception, scheme)` starts the graph; `merge(statements, scheme)` takes in more and returns a `PersonaMerge` whose `graph.validKeys` answers the question, by the persona's rules, the same on every device that holds the same statements. `endorsementsNotBy(myDevices)` and `newForks` are the news to show the person. The graph stores each statement as its layout and its proposer's smallest good signature, and discards every other entry, so a stranger's co-signature changes nothing. A statement whose context has not arrived waits in `held`, never judged, at most `MAX_HELD` of them.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaGraphSamples.kt#samplePersonaGraph -->
+```kotlin
+internal suspend fun samplePersonaGraph(inception: Inception, received: List<ByteArray>, myDevices: Set<DidKey>): Pair<Map<DidKey, DeviceRank>, List<String>> {
+    // A persona's graph starts from its inception, whose first key is its first device.
+    val graph = checkNotNull(PersonaGraph.of(inception, KeyScheme.P256))
+    check(graph.validKeys == mapOf(inception.firstKey to DeviceRank.Trusted))
+
+    // Statements arrive as bytes, from another device or a room, in any order.
+    val merge = graph.merge(received.mapNotNull { PersonaStatement.decode(it) }, KeyScheme.P256)
+
+    // News for the person: a device none of theirs added, or a key that signed two things at once.
+    val news = merge.endorsementsNotBy(myDevices).map { "a new device was added: ${it.key.value}" } +
+        merge.newForks.map { "something odd happened on ${it.key.value}" }
+
+    // Which of my devices still count?
+    return merge.graph.validKeys to news
+}
+```
+
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.

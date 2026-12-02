@@ -121,6 +121,48 @@ class PersonaGraphPropertyTest {
         assertTrue(recoveries > 0 && revocations > 0, "the rig: recovery ($recoveries) and revocation ($revocations) both ran")
     }
 
+    @Test
+    fun storedSignatureAgreesWithTheCheckersSignerMerge() = runTest {
+        // Real P-256: ECDSA signs one layout many ways, so a copy can carry several good proposer signatures.
+        val first = DeviceKey.generate()
+        val other = DeviceKey.generate()
+        val stranger = DeviceKey.generate()
+        val salt = countingBytes(0, Inception.SALT_SIZE)
+        val inception = Inception.incept(first.asStatementSigner(), PersonaSealingKey(other.id.compressedPoint()), emptyList(), salt)
+        val causal = CausalFields.Device(Dot(first.id.replica, 2), inception.hash, listOf(entryOf(inception)))
+        val plain = Endorsement.signed(inception.persona, causal, other.id, PersonaSealingKey(other.id.compressedPoint()), DeviceRank.Trusted, listOf(first.asStatementSigner()))
+        val good = listOf(plain.signatures.single()) + List(2) { first.asStatementSigner().sign(plain.layout) }
+        val garbage = StatementSignature(first.id, SignatureKind.P256, PLACEHOLDER_SIGNATURE)
+        val strangers = listOf(stranger.asStatementSigner().sign(plain.layout), StatementSignature(stranger.id, SignatureKind.P256, PLACEHOLDER_SIGNATURE))
+        val pool = good + garbage + strangers
+        // The model's view of each entry: who signed (1 the proposer, 3 the stranger), its rank by bytes, whether it verifies.
+        val byBytes = pool.sortedWith { x, y -> compareUnsigned(x.value, y.value) }
+        fun modelled(sig: StatementSignature) = ListedSignature(if (sig.signer == first.id) 1 else 3, byBytes.indexOf(sig).toLong(), verifies = sig in good || sig == strangers[0])
+        val layout = RuleStatement.Endorse(1, RuleCausal.Device(2, 0, listOf(Entry(1, 1, 0))), 1, emptySet(), 2, Rank.Trusted)
+        val model = SignerMerge()
+        var compared = 0
+        var differentChoices = 0
+        for (seed in 1..40) {
+            val random = Random(seed)
+            val copies = List(1 + random.nextInt(5)) { pool.shuffled(random).take(1 + random.nextInt(pool.size)) }
+            var store: SignerStore = emptyMap()
+            var graph = requireNotNull(PersonaGraph.of(inception, KeyScheme.P256))
+            for (copy in copies) {
+                store = model.receive(store, WireCopy(layout, copy.map(::modelled)))
+                // A copy with no proposer entry does not decode; the model keeps nothing from one either.
+                val ordered = copy.sortedBy { it.signer != first.id }
+                if (ordered.first().signer == first.id) graph = graph.merge(listOf(relisted(plain, ordered)), KeyScheme.P256).graph
+            }
+            val shipped = graph.statements.singleOrNull { it.hash == plain.hash }?.signatures?.map(::modelled)
+            val expected = store[1]?.signatures
+            if (shipped != expected) fail("seed $seed: copies ${copies.map { c -> c.map(::modelled) }}\n  model:   $expected\n  shipped: $shipped")
+            if (expected != null && expected.single().bytes != byBytes.indexOf(copies.flatten().filter { it in good }.minWith { x, y -> compareUnsigned(x.value, y.value) }).toLong()) differentChoices++
+            compared++
+        }
+        assertEquals(40, compared)
+        assertEquals(0, differentChoices, "both keep the smallest good proposer signature any copy carried")
+    }
+
     /** One generated persona: its statements in the order written, and for a sequential one its honest run. */
     private class World(
         val inception: Inception,
