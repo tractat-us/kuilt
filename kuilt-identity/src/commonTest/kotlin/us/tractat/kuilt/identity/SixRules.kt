@@ -402,6 +402,20 @@ private fun reEndorsedWhileRevokerStood(
 }
 
 /**
+ * Why a P5 failure under [SixRules] happened:
+ * - `a later theft`: a stolen key the recovery method never revoked, a second device the thief
+ *   took after recovery, revoked N. The Alloy model's `recoveryK` leaves this out (every statement
+ *   but the recovery's is the thief's), and the six rules let a trusted key revoke N here, where
+ *   V3e's narrowed rule 7 bars a revocation of a key recovery restored.
+ * - `other`: recovery answered every theft and N still fell, and so a finding.
+ */
+internal fun p5Cause(graph: List<SxSt>, cast: Map<Int, KeyRole>): String {
+    val stolen = cast.filterValues { it == KeyRole.Stolen }.keys
+    val revokedByRecovery = graph.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { it.causal is RuleCausal.Recovery }.map { it.key }.toSet()
+    return if (stolen.any { it !in revokedByRecovery }) "a later theft" else "other"
+}
+
+/**
  * Why a P11 divergence under [SixRules] happened, given that [HonestReference] still embeds rule 7,
  * Reading 1 and "removal is permanent": `rule 7` (the reference refuses a revocation of a
  * recovery-rooted key), `re-endorsement` (it refuses endorsing a revoked key, which rule 3 now

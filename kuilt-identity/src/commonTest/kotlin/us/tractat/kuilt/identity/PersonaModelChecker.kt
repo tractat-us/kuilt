@@ -188,7 +188,7 @@ internal class CheckReport(
     val violationCounts: Map<Property, Long> = emptyMap(),
     val states: Long = 0,
     val millis: Long = 0,
-    /** Under [SixRules], each P11 divergence's and each Acts failure's cause ([p11Cause], [actsCause]) and how often it occurred. */
+    /** Under [SixRules], each P11 divergence's, Acts failure's and P5 failure's cause ([p11Cause], [actsCause], [p5Cause]) and how often it occurred. */
     val causes: Map<String, Long> = emptyMap(),
     /** The shortest violations whose cause is `other`: what the classification does not explain. */
     val unexplained: List<Violation> = emptyList(),
@@ -1260,7 +1260,7 @@ private class Enumeration(
 
     private fun record(property: Property, graph: List<St>, detail: String) {
         counts[property] = counts.getValue(property) + 1
-        if (detail.startsWith("[other") || detail.startsWith("[Acts: other")) {
+        if (detail.startsWith("[other") || detail.startsWith("[Acts: other") || detail.startsWith("[P5: other")) {
             unexplained += Violation(property, graph, detail)
             unexplained.sortBy { it.graph.size }
             while (unexplained.size > 3) unexplained.removeAt(unexplained.size - 1)
@@ -1282,7 +1282,12 @@ private class Enumeration(
         val detail = test(props, tick(property)) ?: return
         if (base != null && test(base) {} != null) return
         // Under the six rules an Acts failure is classified by its cause, as P11's are.
-        val cause = if (property == Property.Acts && six != null) "Acts: " + actsCause(rules, six, graph, cast, beforeTheft, detail) else null
+        val cause = when {
+            six == null -> null
+            property == Property.Acts -> "Acts: " + actsCause(rules, six, graph, cast, beforeTheft, detail)
+            property == Property.P5 -> "P5: " + p5Cause(graph, cast)
+            else -> null
+        }
         if (cause != null) causes[cause] = (causes[cause] ?: 0L) + 1
         record(property, graph, if (cause == null) detail else "[$cause] $detail")
     }
@@ -1293,7 +1298,7 @@ private class Enumeration(
         test(Property.P1, g) { p, t -> p.p1(g, t) }
         test(Property.P2, g) { p, t -> p.p2(g, cast, t) }
         test(Property.P3, g) { p, t -> p.p3(g, cast, t) }
-        test(Property.P5, g) { p, t -> p.p5(g, cast, t) }
+        test(Property.P5, g, cast) { p, t -> p.p5(g, cast, t) }
         test(Property.P6, g) { p, t -> p.p6(g, cast, t) }
         test(Property.P7, g) { p, t -> p.p7(g, cast, t) }
         test(Property.P8, g) { p, t -> p.p8(g, t) }

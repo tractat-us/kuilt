@@ -19,7 +19,7 @@ class SixRulesModelCheckTest {
         rep.violations.groupBy { it.property }.forEach { (p, vs) -> println("SHORTEST $name $p\n${vs.minBy { it.graph.size }}") }
         rep.unexplained.forEach { println("UNEXPLAINED $name\n$it") }
         val acts = rep.causes.filterKeys { it.startsWith("Acts: ") }.values.sum()
-        val p11 = rep.causes.filterKeys { !it.startsWith("Acts: ") }.values.sum()
+        val p11 = rep.causes.filterKeys { !it.startsWith("Acts: ") && !it.startsWith("P5: ") }.values.sum()
         assertAll(
             { assertTrue(holds.all { rep.violationCounts[it] == 0L }, "$name: the six rules break ${holds.filter { rep.violationCounts[it] != 0L }}\n${rep.summary()}") },
             { assertEquals(rep.violationCounts[Property.Acts], acts, "$name: every Acts failure has a cause") },
