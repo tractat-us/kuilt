@@ -350,10 +350,92 @@ internal object PersonaCounterexamples {
         Counterexample("co-signed recovery revocation", statements, mapOf(O to KeyRole.Owner, P0 to KeyRole.Stolen, RM to KeyRole.Recovery))
     }
 
+    // ---- the Alloy cross-check's graphs (#3987), as Kotlin fixed graphs ----
+
+    /** N1 → P3: rule 7 voids the inception device's revocation of a stolen key a recovery method endorsed. */
+    val n1: Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val rmP = endorseAsRecovery(rm = RM, key = P, ctx = listOf(inc))
+        revoke(by = O, key = P, ctx = listOf(rmP))
+        Counterexample("N1", statements, mapOf(O to KeyRole.Owner, RM to KeyRole.Recovery, P to KeyRole.Stolen))
+    }
+
+    /** N2 → P10: F4 with A's endorsement concurrent with the thief's revocation. */
+    val n2: Counterexample = RuleGraph().run {
+        val inc = incept(O)
+        val ot = endorse(by = O, key = T, ctx = listOf(inc))
+        endorse(by = O, key = A, ctx = listOf(ot))
+        revoke(by = T, key = O, keep = setOf(T), ctx = listOf(ot))
+        Counterexample("N2", statements, thief + (A to KeyRole.Owner))
+    }
+
+    /** F2's prefix with RM's answer concurrent with T:2, then one more statement by RMx. */
+    private fun n4(label: String, addSelf: Boolean): Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val ot = endorse(by = O, key = T, ctx = listOf(inc))
+        val t1 = revoke(by = T, key = O, keep = setOf(O, T), ctx = listOf(ot))
+        val t2 = amend(by = T, added = setOf(recovery(RMX)), ctx = listOf(t1))
+        val rmRevT = revokeAsRecovery(rm = RM, key = T, ctx = listOf(ot))
+        endorseAsRecovery(rm = RM, key = N, ctx = listOf(rmRevT))
+        amendAsRecovery(rm = RMX, added = if (addSelf) setOf(recovery(RMX)) else emptySet(), removed = (if (addSelf) setOf(recovery(RM)) else setOf(recovery(RMX), recovery(RM))), ctx = listOf(t2))
+        Counterexample(label, statements, thief + mapOf(RM to KeyRole.Recovery, RMX to KeyRole.RecoveryX, N to KeyRole.Owner))
+    }
+
+    /** N4a → P5: RMx's amendment adds its own signer, so the cascade keeps it, and RM's statements drop. */
+    val n4a: Counterexample = n4("N4a", addSelf = true)
+
+    /** N4b → P5: RMx's amendment removes RM and RMx; one cascade round drops it and RM's statements together. */
+    val n4b: Counterexample = n4("N4b", addSelf = false)
+
+    /**
+     * N5 → P5: the thief removes RM with RMx's co-signature, and RM answers from [rules]'
+     * authority context. Built per rule set, because the honest write is the rule under test: under
+     * the candidate RM's context is everything it holds, T:3 included.
+     */
+    fun n5(rules: RuleSet): Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val ot = endorse(by = O, key = T, ctx = listOf(inc))
+        val t1 = revoke(by = T, key = O, keep = setOf(O, T), ctx = listOf(ot))
+        val t2 = amend(by = T, added = setOf(recovery(RMX)), ctx = listOf(t1))
+        amend(by = T, coSigners = setOf(RMX), removed = setOf(recovery(RM)), ctx = listOf(t2))
+        val entries = rules.authorityContext(statements, RM)
+        val rmRevT = add(RuleStatement.Revoke(960, RuleCausal.Recovery(entries), RM, emptySet(), T, emptySet()))
+        endorseAsRecovery(rm = RM, key = N, ctx = listOf(rmRevT))
+        Counterexample("N5 ($rules)", statements, thief + mapOf(RM to KeyRole.Recovery, RMX to KeyRole.RecoveryX, N to KeyRole.Owner))
+    }
+
+    /** P4 through rule 7: O removes X, then RM endorses X with O's revocation in its context. */
+    val p4Rule7: Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val ox = endorse(by = O, key = X, ctx = listOf(inc))
+        val oRevX = revoke(by = O, key = X, ctx = listOf(ox))
+        endorseAsRecovery(rm = RM, key = X, ctx = listOf(oRevX))
+        Counterexample("P4 via rule 7", statements, mapOf(O to KeyRole.Owner, X to KeyRole.Owner, RM to KeyRole.Recovery))
+    }
+
+    /** P4 through narrowed rule 7: O removes X, RM revokes O, then RM endorses X; O's revocation of X stops counting. */
+    val p4Rule7Narrow: Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val ox = endorse(by = O, key = X, ctx = listOf(inc))
+        val oRevX = revoke(by = O, key = X, ctx = listOf(ox))
+        val rmRevO = revokeAsRecovery(rm = RM, key = O, ctx = listOf(oRevX))
+        endorseAsRecovery(rm = RM, key = X, ctx = listOf(rmRevO))
+        Counterexample("P4 via narrowed rule 7", statements, mapOf(O to KeyRole.Owner, X to KeyRole.Owner, RM to KeyRole.Recovery))
+    }
+
+    /** P8 through the F2 cascade: RM retires, concurrently RM removes itself. Honest keys only. */
+    val p8Cascade: Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        recoveryRetire(RM, 970, listOf(inc))
+        amendAsRecovery(rm = RM, removed = setOf(recovery(RM)), ctx = listOf(inc))
+        Counterexample("P8 via the cascade", statements, mapOf(O to KeyRole.Owner, RM to KeyRole.Recovery))
+    }
+
     /** Every graph above, for the bound check. */
     val all: List<Counterexample> = listOf(
         c1, c2, c3, c3Returns, c4, c4Second, r1, r2ReadingA, r2ReadingB, h2, fd,
         b1Poisoning, b1Cycle, b1Forward, b2, b2Retirement, b3, b4, k3, k6, k5, f2, f3, f4, ordinaryCoSigner, coSignedRecoveryRevocation,
+        n1, n2, n4a, n4b, p4Rule7, p4Rule7Narrow, p8Cascade,
     )
 
     /** The keys a graph uses: signers, endorsed keys and committed keys. */

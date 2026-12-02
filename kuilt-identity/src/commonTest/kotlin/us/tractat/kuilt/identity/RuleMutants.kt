@@ -28,6 +28,15 @@ private typealias MuSt = RuleStatement<Int, Int>
  *   its signer, the recovery key its 1.1 layout names; a device's co-signature on it adds no
  *   revoker. Without it, any device key in an amendment's context (an ordinary one, a revoked one)
  *   voids the amendment by co-signing a copy of the recovery method's revocation.
+ * - [groundedF2]: F2's fix in causal order (Alloy, #3987 N4) in place of [cascade]: a
+ *   recovery-signed statement stands only if a signer is committed by the inception and the
+ *   *standing* amendments in its own context, decided in causal order, rule 6 applied in `X`.
+ * - [recoveryHonestWrite]: (#3987 N5) a recovery method signs from the largest context in which it
+ *   is still committed and not removed, as a device does. A writer rule: it changes
+ *   [ConfigurableRules.authorityContext], which the enumerator's honest recovery moves use.
+ * - [narrowRule7]: (#3987 N1) rule 7 bars only a key a recovery-signed revocation removed, and
+ *   the keys it endorsed, from revoking a recovery-rooted key; the inception device may revoke a
+ *   key a recovery method endorsed.
  * - [mutant]: rule N (1–10) disabled or weakened, as [RuleMutants] describes.
  */
 internal data class Knobs(
@@ -39,6 +48,9 @@ internal data class Knobs(
     val madeKeyTrust: Boolean = false,
     val receiptedLateOnly: Boolean = false,
     val signerRevokes: Boolean = false,
+    val groundedF2: Boolean = false,
+    val recoveryHonestWrite: Boolean = false,
+    val narrowRule7: Boolean = false,
     val mutant: Int? = null,
 )
 
@@ -88,6 +100,18 @@ internal object RuleMutants {
 
     /** [CandidateV3] plus [Knobs.signerRevokes], the fix the P2 residue asks for. */
     val CandidateV3b = ConfigurableRules(CandidateV3.knobs.copy(signerRevokes = true), "CandidateV3b")
+
+    /** [CandidateV3b] with F2 grounded in causal order in place of the cascade, and the recovery honest write (#3987 N4, N5). */
+    fun candidateV3c(readingOne: Boolean = true) = ConfigurableRules(
+        CandidateV3b.knobs.copy(cascade = false, groundedF2 = true, recoveryHonestWrite = true, readingOne = readingOne),
+        "CandidateV3c (Reading ${if (readingOne) 1 else 2})",
+    )
+
+    /** [candidateV3c] with rule 7 narrowed (#3987 N1): every fix proposed so far. */
+    fun candidateV3d(readingOne: Boolean = true) = ConfigurableRules(
+        candidateV3c(readingOne).knobs.copy(narrowRule7 = true),
+        "CandidateV3d (Reading ${if (readingOne) 1 else 2})",
+    )
 
     /** The candidate as merged, but with #3971-A Reading 1. */
     val CandidateReadingOne = ConfigurableRules(Knobs(readingOne = true), "Candidate (Reading 1)")
@@ -159,8 +183,16 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
                 else -> false
             }
         }.flatMapTo(HashSet()) { down(it) }
+        val commits: Set<Int> = if (!knobs.recoveryHonestWrite || key !in namedRecovery) emptySet() else ready.filter { h ->
+            when (val s = statement(h)) {
+                is RuleStatement.Inception -> s.committed.any { it.key == key && it.role == Committed.Role.Recovery }
+                is RuleStatement.Amend -> s.added.any { it.key == key && it.role == Committed.Role.Recovery }
+                else -> false
+            }
+        }.flatMapTo(HashSet()) { down(it) }
         val remaining = ready.filter { h ->
             val j = judge(down(h))
+            if (commits.isNotEmpty() && key !in judge(down(h) + commits).recoveryCommitted) return@filter false
             if (knobs.madeKeyTrust && made.isNotEmpty() && judge(down(h) + made).keys[key] != Rank.Trusted) return@filter false
             if (knobs.noLongerTrusted) {
                 key !in j.removed && !(key in appears(down(h)) && j.keys[key] != Rank.Trusted && key !in j.recoveryCommitted)
@@ -235,8 +267,8 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
         while (true) {
             amends = authorisedAmends.filter { it.hash in live && (m == 6 || !fallsWithItsSigners(it, liveRevokes)) }
             recoveryCommitted = commitments(inc, amends).filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
-            if (!knobs.cascade) break
-            val orphaned = statements.filter { s ->
+            if (!knobs.cascade && !knobs.groundedF2) break
+            val orphaned = if (knobs.groundedF2) ungrounded(set, live, amends, inc) else statements.filter { s ->
                 s.hash in live && s.causal is RuleCausal.Recovery && (s.coSigners + s.proposer).none { it in recoveryCommitted }
             }.map { it.hash }.toSet()
             if (orphaned.isEmpty()) break
@@ -249,8 +281,14 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
 
         val endorsements = statements.filter { it.hash in live }.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
         val recoveryRooted = reachable(recoveryRoots, endorsements)
+        val barred = if (knobs.narrowRule7) {
+            reachable(liveRevokes.filter { it.causal is RuleCausal.Recovery }.map { it.key }.toSet(), endorsements)
+        } else {
+            emptySet()
+        }
         val revokes = liveRevokes.filter { revocation ->
-            m == 7 || revocation.key !in recoveryRooted || revocation.causal is RuleCausal.Recovery || revocation.proposer in recoveryRooted
+            m == 7 || revocation.key !in recoveryRooted || revocation.causal is RuleCausal.Recovery ||
+                (if (knobs.narrowRule7) revocation.proposer !in barred else revocation.proposer in recoveryRooted)
         }.let { rs -> if (m == 9) rs.filter { it.hash !in forkedHashes(set) } else rs }
 
         val forkedKeys = if (m == 9) forkedKeys(set) else emptySet()
@@ -274,6 +312,27 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
             abandons.forEach { add(it.hash) }
         }
         return KnobJudgement(keys, retired, counted, removed, if (retired) emptySet() else recoveryCommitted)
+    }
+
+    /** [Knobs.groundedF2]: the live recovery-signed statements no standing amendment in their own context grounds, in causal order. */
+    private fun ungrounded(set: Set<Int>, live: Set<Int>, amends: List<RuleStatement.Amend<Int, Int>>, inc: RuleStatement.Inception<Int, Int>): Set<Int> {
+        val amendHashes = amends.map { it.hash }.toSet()
+        val standing = HashSet<Int>()
+        val dropped = LinkedHashSet<Int>()
+        for (h in ready) {
+            if (h !in set || h !in live) continue
+            val s = statement(h)
+            val grounded = if (s.causal is RuleCausal.Recovery) {
+                val ctx = ctx(h)
+                val inCtx = amends.filter { it.hash in standing && it.hash in ctx }
+                val committed = commitments(inc, inCtx).filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
+                (s.coSigners + s.proposer).any { it in committed }
+            } else {
+                true
+            }
+            if (!grounded) dropped += h else if (h in amendHashes) standing += h
+        }
+        return dropped
     }
 
     private fun forkedHashes(set: Set<Int>): Set<Int> {

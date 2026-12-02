@@ -357,6 +357,7 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         filter.includeTestsMatching(deepTests.get())
         systemProperty("persona.modelcheck.bound", deepBound.get())
         systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
+        systemProperty("persona.modelcheck.threads", providers.gradleProperty("persona.modelcheck.threads").orElse("4").get())
         maxHeapSize = deepHeap.get()
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }

@@ -176,6 +176,43 @@ class PersonaModelCheckerTest {
         assertTrue(p2(RuleMutants.CandidateV3b) == null, "CandidateV3b still breaks P2 on ${c.label}: ${p2(RuleMutants.CandidateV3b)}")
     }
 
+    // ---- the Alloy cross-check's graphs (#3987) ----
+
+    /** Each graph breaks the property Alloy names, under the rule set Alloy names. Prints the whole matrix. */
+    @Test
+    fun alloyGraphsReproduceInKotlin() {
+        val v2 = RuleMutants.candidateV2(readingOne = true)
+        val v3 = RuleMutants.CandidateV3
+        val expected = listOf(
+            Triple(Cx.n1, CandidateRules, Property.P3),
+            Triple(Cx.n2, CandidateRules, Property.P10),
+            Triple(Cx.n2, v2, Property.P10),
+            Triple(Cx.n4a, v2, Property.P5),
+            Triple(Cx.n4b, v2, Property.P5),
+            Triple(Cx.n5(CandidateRules), CandidateRules, Property.P5),
+            Triple(Cx.p4Rule7, CandidateRules, Property.P4),
+            Triple(Cx.p4Rule7Narrow, RuleMutants.candidateV3d(true), Property.P4),
+            Triple(Cx.p8Cascade, v2, Property.P8),
+            Triple(Cx.f2, v3, Property.P8),
+        )
+        println(matrix())
+        val missing = expected.filter { (c, rules, p) -> !PersonaModelChecker.checkGraph(rules, c.statements, c.cast).breaks(p) }
+            .map { (c, rules, p) -> "${c.label} does not break $p under $rules:\n${PersonaModelChecker.checkGraph(rules, c.statements, c.cast)}\n$c" }
+        assertTrue(missing.isEmpty(), missing.joinToString("\n\n"))
+    }
+
+    private fun matrix(): String = buildString {
+        val sets = listOf(
+            CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
+            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false),
+        )
+        val graphs = listOf(Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner)
+        fun cell(r: RuleSet, c: Counterexample) = PersonaModelChecker.checkGraph(r, c.statements, c.cast).violations.keys.sorted().joinToString(",").ifEmpty { "-" }
+        appendLine("MATRIX graph | " + sets.joinToString(" | "))
+        for (c in graphs) appendLine("MATRIX ${c.label} | " + sets.joinToString(" | ") { cell(it, c) })
+        appendLine("MATRIX N5 (own write) | " + sets.joinToString(" | ") { cell(it, Cx.n5(it)) })
+    }
+
     // ---- the engine copy ----
 
     @Test
