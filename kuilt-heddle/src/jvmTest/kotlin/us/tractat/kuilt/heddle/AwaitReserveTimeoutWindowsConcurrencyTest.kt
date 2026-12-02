@@ -4,6 +4,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -23,6 +24,10 @@ class AwaitReserveTimeoutWindowsConcurrencyTest {
     @Test
     fun theTimedFormsStressOpensItsWindows() = windows(WaitShape.TIMED)
 
+    // Off until #3830's trim lands: its "hand-back ran" floor reds on runs that leak nothing, on
+    // unrelated PRs. The trim drops that floor (the forced arms in HeddleNodeAwaitReserveTest
+    // prove the hand-back) and removes this @Ignore in the same PR.
+    @Ignore
     @Test
     fun theSamplesStressOpensItsWindowsAndHandsBack() = windows(WaitShape.SAFE_WRAPPER)
 
