@@ -1,0 +1,248 @@
+(*
+  passkey-recovery.pv — a WebAuthn passkey signing persona statements as a recovery method, under
+  wall 1.3's ruling (#3924, amended): ES256, the challenge is the layout's hash, `type` must be
+  "webauthn.get", user presence required, `origin` ignored, and `rpIdHash` checked against the rpId
+  the persona's commitment covers (#3991, part of #3987).
+
+  THE QUESTION: can whoever controls a page that may use the passkey's relying party obtain a valid
+  recovery signature over statement bytes it chose, from a person who believes they are only
+  logging in? And is an assertion made for one purpose (a login, another persona, another
+  statement) ever accepted as a recovery signature over a different statement?
+
+  Sources, read 2026-12-02:
+    kuilt-identity  WebAuthnSignature.kt (holdsFieldsFor, verify), Commitment.kt (CommittedKey,
+                    Commitment.of), StatementSignature.kt (committedKey, verifiedEntries)
+    docs/superpowers/specs/2026-12-01-personas-design.md  § Statements, § Commitments, Decided 31
+    docs/superpowers/plans/2026-12-01-personas-phase-1.md  tasks 1.3 and 8.3
+  and FIDO2Verif (Guan, Li, Ye, Zhao, ESORICS 2022; github.com/CactiLab/FIDO2Verif, FIDO2.pvl),
+  whose authenticator this follows: a credential is (private key, rpId); an assertion is the
+  credential key's signature over (SHA-256(rpId), flags, ...) followed by SHA-256(clientData), and
+  clientData is built by the client from (type, challenge, origin).
+
+  WHAT FIDO2Verif ASSUMES THAT THE RULING DROPS. Its server (FIDO2.pvl, Auth_Server):
+  - picks the challenge itself, a fresh nonce, and is the only verifier. Here the challenge is the
+    hash of a statement anyone can compute, and every peer verifies offline, long after;
+  - is honest. Here the party that runs the page is the adversary;
+  - rebuilds clientData exactly, origin and TLS channel binding included. Here `origin` is not read;
+  - checks the signature counter rises. Here a recovery method signs without a counter (spec
+    § Statements), so an assertion can be presented any number of times. That is harmless for a
+    statement, which means the same thing each time it is shown, so the lemmas are not injective;
+  - talks to the client over a secure channel. Here the statement and its signature are public.
+  The ruling keeps the one check FIDO2Verif's authenticator side rests on: rpIdHash.
+
+  THE MODEL.
+  - A passkey is a credential (sk, R) for the committed rpId R. It is committed by any number of
+    honest personas, with R and the signing origin sO (only the origin switch reads sO).
+  - Origins are o(rpId, label): label stands for a host under the rpId, a port, or another origin
+    the rpId vouches for. o(R, signL) is both the signing page and the rpId's own origin,
+    https://<R>, which is what ORIGIN_IS_RP pins. The browser lets an origin o(r, l) ask for an assertion under rpId r only.
+    This is what the browser enforces: a page may claim its own registrable domain suffix.
+  - The honest signing page is o(R, signL). The person asks it to sign a statement; it sets the
+    challenge to that statement's layout hash.
+  - Every other page is the attacker's, and picks its own challenge. The person touches the key on
+    any page that asks, believing it is a login: the model gives the attacker every touch it wants.
+  - The verifier is the shipped check: the signer and rpId are committed by the persona, then
+    rpIdHash, user presence, type, challenge, and the ES256 signature.
+
+  ATTACKER (Dolev-Yao): owns the network and every page except the signing page. It always serves
+  pages on rpIds of its own. ATTACKER_ON_RP says whether it also serves a page on some other origin
+  that may claim R: R's host on another port, any host under R, any port of `localhost` when R is
+  `localhost`, an origin R's /.well-known/webauthn lists (related origins), or an app associated
+  with R. Each may ask for an assertion under rpId R, and the person sees only R. The amended ruling's "the rpId must
+  be dedicated to persona signing" is ATTACKER_ON_RP=false; the code cannot enforce it, so the
+  default is true and the verdict is reported both ways.
+
+  ABSTRACTIONS, each widening what the attacker can do:
+  - The person signs any statement for any persona the attacker asks, on the honest page. The lemma
+    still demands that what is accepted is exactly what the person signed there.
+  - The person touches the key for every attacker page that asks, so user presence never stops an
+    attacker page; it only stops an assertion nobody touched for.
+  - Any client may ask the authenticator for an assertion without user presence (CTAP's up=false).
+    Browsers do not expose this to pages; a native client on R could.
+  - AUTH_SCOPES_RP=false gives the attacker an authenticator that signs under whatever rpId the
+    client names: a buggy or hostile passkey provider. Conforming authenticators scope, which is the
+    default.
+  - SPC_ENABLED=true gives the passkey the payment extension, so Secure Payment Confirmation lets a
+    page on ANY origin exercise it under R, with type "payment.get".
+  - Attacker keys are key pairs of its own (pk is public). Its own personas (attP) may commit any
+    key, an honest passkey's included, since a commitment needs no signature from the key.
+
+  ASSUMPTIONS, which narrow the attacker:
+  - Signatures are unforgeable, SHA-256 is injective, and a layout is injective in its persona and
+    body. The passkey's private key is never stolen: a stolen recovery method is the graph rules'
+    problem (personas.als), not this model's.
+  - The browser is honest about origins, and the signing page is honest (ATTACKER_ON_SIGN_ORIGIN
+    flips that, to show it is the trust boundary).
+  - `type` has three values: "webauthn.get", "payment.get", and "webauthn.create". Creation is not
+    modelled: it makes a new key, which no persona has committed yet.
+  - ES256 only, DER strictness and UV are not modelled: they change no symbolic verdict.
+*)
+
+(* ---------------- switches ---------------- *)
+(* The verifier, as WebAuthnSignature.kt ships it. *)
+letfun LAYOUT_HASH_CHECKED    = true.   (* challenge == base64url(SHA-256(layout)) *)
+letfun RP_ID_CHECKED          = true.   (* commitment covers the rpId; rpIdHash == SHA-256(rpId). false: the ruling before its amendment *)
+letfun TYPE_CHECKED           = true.   (* type == "webauthn.get" *)
+letfun UP_CHECKED             = true.   (* the user-presence flag is set *)
+letfun ORIGIN_COMMITTED       = false.  (* candidate fix: the commitment covers the signing origin, and origin must equal it *)
+letfun ORIGIN_IS_RP           = false.  (* candidate fix: origin must be the rpId's own origin, https://<rpId> *)
+letfun PERSONA_IN_LAYOUT      = true.   (* the layout names its persona, as every statement's does (spec § Statements) *)
+letfun DOMAIN_SEP             = false.  (* candidate fix: the challenge is the hash of a kuilt-only prefix and the layout *)
+(* The deployment. *)
+letfun ATTACKER_ON_RP         = true.   (* the attacker serves a page on another origin that may claim R *)
+letfun ATTACKER_ON_SIGN_ORIGIN = false. (* the attacker serves the signing page itself *)
+letfun AUTH_SCOPES_RP         = true.   (* the authenticator uses a credential only under its own rpId *)
+letfun SPC_ENABLED            = false.  (* the passkey was made with the payment extension *)
+
+(* ---------------- primitives ---------------- *)
+free c: channel.
+
+type skey.
+type pkey.
+type rpid.
+type label.
+type persona.
+type ctype.
+type flag.
+
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; verify(sign(m, k), m, pk(k)) = true.
+
+fun h(bitstring): bitstring.
+fun hr(rpid): bitstring.
+
+fun o(rpid, label): bitstring [data].
+fun layout(persona, bitstring): bitstring [data].
+fun sep(bitstring): bitstring [data].
+(* clientDataJSON: type, challenge, origin *)
+fun cd(ctype, bitstring, bitstring): bitstring [data].
+(* authenticatorData: rpIdHash, flags *)
+fun ad(bitstring, flag): bitstring [data].
+(* the signed bytes: authenticatorData ‖ SHA-256(clientDataJSON) *)
+fun tbs(bitstring, bitstring): bitstring [data].
+
+const tGet: ctype.
+const tPay: ctype.
+const upYes: flag.
+const upNo: flag.
+
+(* The committed rpId and the label of its signing page. *)
+free R: rpid.
+free signL: label.
+
+(* Personas the attacker makes. *)
+fun attP(bitstring): persona.
+
+(* Commitments: persona, key, rpId, signing origin. *)
+table committed(persona, pkey, rpid, bitstring).
+
+const noPersona: persona.
+
+letfun challengeOf(p: persona, b: bitstring) =
+  let l = layout(if PERSONA_IN_LAYOUT then p else noPersona, b) in
+  if DOMAIN_SEP then h(sep(l)) else h(l).
+
+letfun attackerServes(r: rpid, l: label) =
+  r <> R || (ATTACKER_ON_RP && l <> signL) || ATTACKER_ON_SIGN_ORIGIN.
+
+(* ---------------- events ---------------- *)
+event Passkey(pkey).
+(* the person, on the signing page, signs this statement for this persona *)
+event UserSigns(pkey, persona, bitstring).
+(* the person touched the key *)
+event Touched(pkey).
+(* an attacker page obtained a touched assertion from an honest passkey, from this origin *)
+event PageAssertion(pkey, bitstring).
+event VerifierAccepts(persona, bitstring, pkey).
+event HonestPersona(persona).
+
+(* ---------------- lemmas ---------------- *)
+
+(* R1h recovery agreement, for the honest person's own personas: a recovery signature by their
+   passkey is accepted on a statement only if they signed exactly that statement, for exactly that
+   persona, on the signing page. A login, an assertion for another persona and one for another
+   statement all break it. *)
+query p: persona, b: bitstring, k: pkey;
+  event(VerifierAccepts(p, b, k)) && event(Passkey(k)) && event(HonestPersona(p)) ==> event(UserSigns(k, p, b)).
+
+(* R1 the same for ANY persona, the attacker's included. An attacker persona may commit the honest
+   passkey (a commitment needs no signature from the key), so a break here means a statement of the
+   attacker's persona carries a valid signature by the victim's passkey, which reveals that key as
+   its recovery method too: two personas that look like one person's. *)
+query p: persona, b: bitstring, k: pkey;
+  event(VerifierAccepts(p, b, k)) && event(Passkey(k)) ==> event(UserSigns(k, p, b)).
+
+(* R2 a person was there: every accepted recovery signature by an honest passkey had a touch. *)
+query p: persona, b: bitstring, k: pkey;
+  event(VerifierAccepts(p, b, k)) && event(Passkey(k)) ==> event(Touched(k)).
+
+(* S1, S2 the rigs fire: reachability, so FALSE is the verdict wanted. S1 is the honest path end to
+   end. S2 is an attacker page getting a touched assertion out of an honest passkey; it is TRUE
+   exactly when no attacker page can reach the passkey at all, and its row says which. *)
+query p: persona, b: bitstring, k: pkey;
+  event(VerifierAccepts(p, b, k)) && event(UserSigns(k, p, b)) ==> false.
+query k: pkey, org: bitstring;
+  event(PageAssertion(k, org)).
+
+(* ---------------- processes ---------------- *)
+
+(* The authenticator, behind the browser: one credential (sk, credRp). Every request reaching it
+   here comes from a page the attacker serves; the signing page is SignPage below. *)
+let Browser(sk: skey, credRp: rpid) =
+  ! in(c, (r: rpid, l: label, rpClaim: rpid, typ: ctype, chal: bitstring));
+    if attackerServes(r, l) then
+    (* the browser: an origin claims only its own rpId; SPC lets any origin use the credential's *)
+    if (typ = tGet && rpClaim = r) || (SPC_ENABLED && typ = tPay) then
+    (* the authenticator: a conforming one uses the credential only under its own rpId *)
+    if AUTH_SCOPES_RP = false || rpClaim = credRp then
+    let org = o(r, l) in
+    let cdj = cd(typ, chal, org) in
+    ( ( event Touched(pk(sk));
+        event PageAssertion(pk(sk), org);
+        let a = ad(hr(rpClaim), upYes) in
+        out(c, (rpClaim, a, cdj, sign(tbs(a, h(cdj)), sk))) )
+    | ( (* up=false: no touch *)
+        let a = ad(hr(rpClaim), upNo) in
+        out(c, (rpClaim, a, cdj, sign(tbs(a, h(cdj)), sk))) ) ).
+
+(* The honest signing page o(R, signL): the person asks it to sign statement b for persona p. *)
+let SignPage(sk: skey) =
+  ! in(c, (p: persona, b: bitstring));
+    event UserSigns(pk(sk), p, b);
+    event Touched(pk(sk));
+    let cdj = cd(tGet, challengeOf(p, b), o(R, signL)) in
+    let a = ad(hr(R), upYes) in
+    out(c, (R, a, cdj, sign(tbs(a, h(cdj)), sk))).
+
+(* The verifier: WebAuthnSignature.verify plus the commitment lookup (verifiedCommittedKeys). *)
+let Verifier =
+  ! in(c, (p: persona, b: bitstring, k: pkey, rpS: rpid, a: bitstring, cdj: bitstring, sig: bitstring));
+    get committed(=p, =k, rpC, oC) [precise] in
+    if RP_ID_CHECKED = false || rpS = rpC then
+    let ad(rh, f) = a in
+    if RP_ID_CHECKED = false || rh = hr(rpS) then
+    if UP_CHECKED = false || f = upYes then
+    let cd(typ, chal, org) = cdj in
+    if TYPE_CHECKED = false || typ = tGet then
+    if LAYOUT_HASH_CHECKED = false || chal = challengeOf(p, b) then
+    if ORIGIN_COMMITTED = false || org = oC then
+    if ORIGIN_IS_RP = false || org = o(rpS, signL) then
+    if verify(sig, tbs(a, h(cdj)), k) = true then
+    event VerifierAccepts(p, b, k).
+
+(* One passkey for R, committed by any number of honest personas. *)
+let PasskeyOwner =
+  new sk: skey;
+  event Passkey(pk(sk));
+  out(c, pk(sk));
+  ( Browser(sk, R)
+  | SignPage(sk)
+  | ( ! new p: persona; event HonestPersona(p); out(c, p); insert committed(p, pk(sk), R, o(R, signL)) ) ).
+
+process
+    ( ! PasskeyOwner )
+  | Verifier
+  (* the attacker's own personas commit any key, an honest passkey's included, under any rpId and
+     origin. An honest persona's commitments are its own: adding one takes its keys' signatures. *)
+  | ( ! in(c, (x: bitstring, k: pkey, r: rpid, org: bitstring)); insert committed(attP(x), k, r, org) )

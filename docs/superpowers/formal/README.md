@@ -7,7 +7,9 @@ model checker (task 0.2, #3919) and the engine take it. Gradle never builds it, 
 nothing beyond the scopes below. The engine and 0.2's checker remain the gate.
 
 The admission handshake and the device proof have their own ProVerif models, in
-[the last section](#the-admission-handshake-and-the-device-proof-proverif).
+[a later section](#the-admission-handshake-and-the-device-proof-proverif), and so does a passkey
+signing recovery statements, in
+[the last section](#a-passkey-signing-recovery-statements-proverif).
 
 ## Running it
 
@@ -238,3 +240,85 @@ Known gaps:
 - Passes (`Grant`), the returning-device path, and timing (ttl, expiry, the admission timeout) are
   out of scope.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
+
+## A passkey signing recovery statements (ProVerif)
+
+`passkey-recovery.pv` checks a WebAuthn passkey used as a persona's recovery method, under wall
+1.3's amended ruling (#3924): the challenge is the layout's hash, `type` must be `webauthn.get`,
+user presence is required, `origin` is ignored, and `rpIdHash` must match the rpId the persona's
+commitment covers (#3991, part of #3987). It asks whoever runs a page the passkey answers to: can
+it get a valid recovery signature over a statement it wrote, from a person who thinks they are
+logging in? It runs the same way as the admission models, through `run-proverif.sh` and
+`check-proverif.sh`.
+
+### What it models
+
+- **The authenticator** follows FIDO2Verif's (Guan et al., ESORICS 2022; `FIDO2.pvl` in
+  `CactiLab/FIDO2Verif`). A credential is a private key and an rpId. An assertion signs the rpId's
+  hash, the flags, then the hash of the client data, which the browser builds from the type, the
+  challenge and the origin.
+- **The browser** lets an origin ask only under its own rpId. An origin is `o(rpId, label)`: the
+  label stands for a port, a host under the rpId, a related origin, or an associated app.
+  `o(R, signL)` is the signing page.
+- **The person** signs any statement on the signing page, and touches the key for any other page
+  that asks. Every other page is the attacker's and picks its own challenge.
+- **The verifier** is `WebAuthnSignature.verify` with the commitment lookup. The attacker's own
+  personas may commit any key, an honest passkey's included.
+
+FIDO2Verif's server chooses a fresh challenge, is honest, checks the origin, the TLS binding and
+the signature counter, and is the only verifier. The ruling drops all five: the challenge is a
+public hash, the page's owner is the adversary, there is no counter, and every peer verifies
+offline. It keeps `rpIdHash`. The header lists the abstractions; each widens the attacker.
+
+### Lemmas
+
+| Lemma | Says |
+|---|---|
+| R1h | a recovery signature by the person's passkey counts on their own persona's statement only if they signed that statement, for that persona, on the signing page |
+| R1 | the same for any persona, the attacker's included |
+| R2 | every accepted recovery signature had a touch |
+| S1, S2 | rigs: the honest path verifies; an attacker page gets an assertion from the passkey. `false` is "reached"; S2 is `true` only when no attacker page can reach the passkey |
+
+### Switches
+
+| Switch | Default | Meaning |
+|---|---|---|
+| `LAYOUT_HASH_CHECKED`, `RP_ID_CHECKED`, `TYPE_CHECKED`, `UP_CHECKED` | true | the shipped checks; `RP_ID_CHECKED=false` is the ruling before its amendment |
+| `PERSONA_IN_LAYOUT` | true | the layout names its persona |
+| `ORIGIN_IS_RP` | false | candidate fix: `origin` must be `https://<rpId>` |
+| `ORIGIN_COMMITTED` | false | candidate fix: the commitment covers an origin, and `origin` must equal it |
+| `DOMAIN_SEP` | false | candidate fix: the challenge hashes a kuilt-only prefix too |
+| `ATTACKER_ON_RP` | true | the attacker serves a page on another origin that may claim the rpId; false is the ruling's "dedicated rpId" |
+| `ATTACKER_ON_SIGN_ORIGIN` | false | the attacker serves the signing page itself |
+| `AUTH_SCOPES_RP` | true | the authenticator uses a credential only under its own rpId; false is a buggy or hostile passkey provider |
+| `SPC_ENABLED` | false | the passkey has the payment extension, so any origin may use it with type `payment.get` |
+
+### Results (2026-12-02, ProVerif 2.05)
+
+Every row is in `proverif-expected.txt`. A `true` holds for any number of passkeys, personas,
+statements and pages, in the symbolic model, with the switches as set.
+
+| Switches | Result | Meaning |
+|---|---|---|
+| `ORIGIN_IS_RP=true` | all true | positive control: with origin binding on, the attack fails |
+| `LAYOUT_HASH_CHECKED=false`, dedicated rpId | R1h, R1 false | positive control: with the layout hash unbound, one honest signature counts for any statement |
+| `PERSONA_IN_LAYOUT=false`, dedicated rpId | R1h false | an assertion for one persona would count for another the passkey protects |
+| as shipped | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
+| `ATTACKER_ON_RP=false` | all true | with a dedicated rpId, the ruling holds |
+| `ORIGIN_COMMITTED=true` | R1h true, R1 false | a committed origin protects the person's own personas only; an attacker persona commits its own origin (K2) |
+| `DOMAIN_SEP=true` | R1h, R1 false | a prefix in the challenge does not help: the attacker computes it too |
+| `RP_ID_CHECKED=false`, dedicated rpId | all true | the authenticator's own scoping carries it |
+| `AUTH_SCOPES_RP=false`, dedicated rpId | R1h true, R1 false | the rpId check matters only against a non-conforming authenticator, and then for the person's own personas only |
+| `RP_ID_CHECKED=false,AUTH_SCOPES_RP=false` | R1h, R1 false | the same, without the check |
+| `SPC_ENABLED=true,TYPE_CHECKED=false`, dedicated rpId | R1h, R1 false | the `type` check is what stops a payment assertion from any origin |
+| `UP_CHECKED=false` | R2 false | an assertion nobody touched for counts |
+| `ATTACKER_ON_SIGN_ORIGIN=true` | R1h, R1 false | under every fix: the signing page is the trust boundary |
+
+The findings are written up on #3991. The shipped counterexample is what
+`WebAuthnSignatureTest.foreignOriginIsAccepted` pins; it turns red if `ORIGIN_IS_RP` is adopted.
+
+Known gaps:
+- A credential's creation is not modelled. It makes a new key, which no persona has committed yet.
+- Native passkeys (phase 4) are not modelled, and their `origin` differs by platform.
+- A signing page that signs whatever the page embedding it asks is the signing page's design, not
+  the verifier's, and is out of scope.
