@@ -11,6 +11,7 @@ name: ci
 #           →  capability-probes  ┘
 #
 #           →  concurrency-probes   (runs, but NOT aggregated — see that job)
+#           →  alloy-personas       (runs, but NOT aggregated — see that job)
 #
 # detect (ubuntu, always, cheap, no JDK) classifies the change by diffing the
 # changed files, emitting THREE orthogonal flags: docs-only (every path is doc-class
@@ -810,6 +811,26 @@ jobs:
           ./gradlew verifyDocCitations forbidUncitedDocCodeBlock verifyModuleDocLinks
           verifySampleLinks verifyModuleTable verifyFamilyRules verifySeamHarnessCoverage
           verifySkillDescriptionBudget verifySkillBodyBudget verifySkillReferences
+
+  # ── alloy-personas ──────────────────────────────────────────────────────────
+  # Runs every command in the Alloy model of the persona rules
+  # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
+  # personas.expected beside it, on a timeout, and when the positive control F2_asWritten is
+  # not SAT (#4002). The model is the gate for a change to rules 1–10, and such a change can be
+  # a spec-only edit, which is docs-class; so this job, like doc-citations, has no docs-only
+  # guard and no path filter. A sibling job rather than a doc-citations step, because it is a
+  # solver run of its own length and needs only a JDK the runner already has.
+  alloy-personas:
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the persona rules' Alloy model and compare every verdict
+        # JDK 21 is preinstalled on ubuntu-latest (Alloy needs 17+), so no setup-java step. The
+        # runner's JAVA_HOME_21_X64 is a shell variable, not part of the `env` expression context.
+        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 2400
 
   # ── capability-probes ───────────────────────────────────────────────────────
   # The GATING half of the probe split (#1768's option 2). Runs only the
