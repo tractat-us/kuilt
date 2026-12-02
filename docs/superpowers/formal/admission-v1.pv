@@ -104,6 +104,8 @@ event HostChallenges(pkey, room, peer, peer, nonce, nonce).
 (* joiner key, room, host key, host peer, joiner peer, host nonce *)
 event JoinerProves(pkey, room, pkey, peer, peer, nonce).
 event HostAdmits(pkey, room, pkey, peer, peer, nonce).
+(* joiner key, host key, the joiner nonce of the Hello it sent, host nonce *)
+event JoinerAnswers(pkey, pkey, nonce, nonce).
 (* joiner key, the room its Hello targeted, the room it was welcomed to, host key, joiner nonce *)
 event JoinerWelcomed(pkey, room, room, pkey, nonce).
 event JoinerInRoom(room, room).
@@ -139,6 +141,12 @@ query jk: pkey, jk2: pkey, r: room, r2: room, hk: pkey, hk2: pkey, hp: peer, hp2
 query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
   event(JoinerProves(jk, r, hk, hp, jp, nH)) ==>
     event(HostChallenges(hk, r, hp2, jp, nJ, nH)) || event(Compromised(hk)).
+
+(* A3n the joiner's freshness: a challenge the joiner answers was made for THIS Hello, the one
+   carrying its own joiner nonce, not an old challenge replayed at it. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nJ: nonce, nH: nonce;
+  event(JoinerAnswers(jk, hk, nJ, nH)) ==>
+    event(HostChallenges(hk, r, hp, jp, nJ, nH)) || event(Compromised(hk)).
 
 (* A3i the injective form. Expected FALSE in v1, benign: a replayed challenge frame. *)
 query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
@@ -179,6 +187,7 @@ let Joiner(skJ: skey, jp: peer, did: bitstring, tgt: room) =
         did,
         if SIGN_HOST_NONCE then nH else noNonce) in
     event JoinerProves(pk(skJ), r, hk, hs, jp, nH);
+    event JoinerAnswers(pk(skJ), hk, nJ, nH);
     out(c, (jp, pr, sign(pr, skJ)));
     in(c, (=hs, w: bitstring));
     let welcome1(=nJ) = w in
