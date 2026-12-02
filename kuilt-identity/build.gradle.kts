@@ -88,9 +88,13 @@ kotlin {
         commonMain.dependencies {
             // `api`: `RevocationList.open` takes a `DurableStore` and a `StoreKey`, so a caller names
             // both. Every platform key store also keeps its grants in one (FileDeviceKeyStore in a
-            // FileChannelDurableStore). The one kuilt module this depends on; it brings only
-            // coroutines and atomicfu, which this module already uses.
+            // FileChannelDurableStore). It brings only coroutines and atomicfu, which this module
+            // already uses.
             api(project(":kuilt-store"))
+            // `api`: a persona statement's causal fields name `ReplicaId` and `Dot` in the public
+            // surface (CausalFields.Device.dot, ContextEntry.replica, DidKey.replica). :kuilt-crdt
+            // depends only on kotlinx-serialization and :kuilt-math, so no cycle forms.
+            api(project(":kuilt-crdt"))
             // The primitives are cryptography-kotlin's, except SHA-256, which is KotlinCrypto's
             // (below); this module composes them and owns no cryptographic math beyond
             // decompressing a point (ionspin, below).

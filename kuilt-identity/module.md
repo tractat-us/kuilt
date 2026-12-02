@@ -155,6 +155,34 @@ revoked, expired or missing pass still proves the key, and the app treats that d
 The gate takes the server's own key store, so the key that issues passes and the key that trusts
 them cannot differ.
 
+### A persona: one face, on many devices
+
+A persona is a face a person shows to rooms, such as "Sam at the chess club", that can stay the same
+across their phone, tablet and laptop. It is named by a `PersonaId`, a string like `persona:z…`, and
+described by signed statements, `PersonaStatement`s, which say which keys speak for it.
+
+The first statement is the `Inception`. Its first key signs it, and the hash of its signed bytes is
+the persona's name, so nobody can pick a name another persona already has. It also lists, blinded as
+`Commitment`s, the keys that may recover the persona later (a passkey's commitment covers the site it
+belongs to, its rpId, through `CommittedKey`), and carries 16 random bytes so that two personas from
+one key differ. `PersonaId.parse` reads a name from
+outside; `PersonaStatement.decode` reads a statement's bytes back, and `verifiedSigners` checks its
+signatures.
+
+Further down: a statement is its layout followed by a list of signatures, the proposer's first. A
+statement with no good signature by its proposer is dropped whole, and a bad co-signature is dropped
+alone. The proposer is judged by key, so a garbage copy of its signature beside a good one changes
+nothing.
+Its `StatementHash` covers the layout only, because ECDSA signatures are malleable and a hash over
+them would give one statement many names. Each statement carries `CausalFields` instead of a time: a
+device-signed statement has its signer's `Dot` (a `:kuilt-crdt` dot whose replica is the signing key,
+`DidKey.replica`), the hash of the signer's previous statement, and a context naming, by hash, what it
+had seen. A recovery-signed statement keeps no counter, so it carries the recovery key that signs it
+and the context. Either way the layout names the proposer, so every copy of one statement has the same
+proposer, and two recovery keys signing the same body make two statements. Signing goes through a
+`StatementSigner`; `DeviceKey.asStatementSigner()` makes one that signs persona statements and
+nothing else.
+
 ## What this protects against, and what it does not
 
 The room exchange these keys are for is `:kuilt-session`'s admission: a host admits a joiner only
@@ -197,11 +225,16 @@ backup, is a credential two hold, so a store keeps its key on the device that ma
 ## Underneath
 
 One P-256 key per device, signing with ECDSA over SHA-256. Its name is a `did:key`, which carries
-the public key as a 33-byte compressed point. The primitives come from
+the public key as a 33-byte compressed point. The signing primitives come from
 [cryptography-kotlin](https://github.com/whyoleg/cryptography-kotlin), which wraps each platform's
-own implementation: JCA on JVM and Android, CryptoKit on Apple, WebCrypto in the browser. This
-module composes them and owns no cryptographic math beyond decompressing a point, described below.
-It does not depend on `:kuilt-seal`, so a consumer of one inherits nothing of the other.
+own implementation: JCA on JVM and Android, CryptoKit on Apple, WebCrypto in the browser. SHA-256,
+which names persona statements and blinds commitments, is KotlinCrypto's instead: pure Kotlin and
+synchronous on every target, where WebCrypto's digest is a promise, so a statement hashes inside a
+plain function and a persona test stays on virtual time. This module composes them and owns no
+cryptographic math beyond decompressing a point, described below. It does not depend on
+`:kuilt-seal`, so a consumer of one inherits nothing of the other. It depends on `:kuilt-store`,
+where revocations and grants are kept, and on `:kuilt-crdt`, as `api`, for the `ReplicaId` and `Dot`
+a persona statement's causal fields name.
 
 The module decompresses the point itself and hands every provider the 65-byte uncompressed form,
 because Safari refuses compressed import. Safari's and WebKit's WebCrypto throw a `DataError` on a

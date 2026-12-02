@@ -252,13 +252,15 @@ version byte, `u16`-length-prefixed fields.
   hash, so two recovery keys signing one body make two statements. Co-signers sign the layout without advancing their
   own counters.
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
-  later version can give new personas a per-persona setting, such as a witness grace window,
-  without a new statement tag. A persona cannot change its inception, so nothing is added to an
-  existing one this way.
+  later version can give new personas a per-persona setting, such as witnesses and their grace
+  window, without a new statement tag. A persona cannot change its inception, so nothing is added
+  to an existing one this way. That is why the v1 inception has no witness-commitments field of its
+  own: v1 refuses witnesses, so such a field could only ever be empty, and the reserved field
+  already covers that case (#3971, ruling S3).
 
 | Statement | Tag | Fields | Signed by |
 |---|---|---|---|
-| Inception | `kuilt/persona` v1 | the first key's dot (seq 1, empty context and prev), first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes, reserved | the first key |
+| Inception | `kuilt/persona` v1 | the first key's dot (seq 1, empty context and prev), first key (trusted) and its sealing key, recovery commitments (may be empty), 16 random bytes, reserved | the first key |
 | Endorsement | `kuilt/persona-endorse` v1 | persona id, causal fields, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
 | Revocation | `kuilt/persona-revoke` v1 | persona id, causal fields, revoked key, `keep` (keys whose endorsement by the revoked key survives) | a valid trusted key, or a recovery method |
 | Amendment | `kuilt/persona-amend` v1 | persona id, causal fields, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method; removing a recovery commitment needs a recovery method |

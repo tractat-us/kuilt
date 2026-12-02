@@ -247,3 +247,36 @@ internal suspend fun sampleDeviceProofGate() {
     val unknown = gate.verify(knock.wire, pass = null, resource = "/board", now = now)
     check(unknown is DeviceProofVerdict.Proven && unknown.pass == null)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolean {
+    // A persona's name, as it arrives from outside: a peer, a QR code, a saved file. Anything else is null.
+    val persona = PersonaId.parse(name) ?: return false
+
+    // Its first statement, as bytes from a peer: null on anything malformed.
+    val inception = PersonaStatement.decode(wire) as? Inception ?: return false
+
+    // The inception founds the persona its own hash names, and its first key must have signed it.
+    // verifiedSigners() is empty when no signature by the proposer checks out.
+    return inception.persona == persona && inception.firstKey in inception.verifiedSigners()
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleIncept() {
+    // A new persona: its first key signs its first statement, the inception, and the hash of that
+    // statement is the persona's name.
+    val first = DeviceKey.generate()
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val inception = Inception.create(first.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val persona: PersonaId = inception.persona
+    check(persona.value.startsWith("persona:z"))
+
+    // The inception travels as bytes. Anyone can read it back and check who signed it.
+    val received = checkNotNull(PersonaStatement.decode(inception.wire))
+    check(received is Inception && received.persona == persona)
+    check(received.verifiedSigners() == setOf(first.id))
+
+    // A name read from outside parses back to the same persona; anything else is refused.
+    check(PersonaId.parse(persona.value) == persona)
+    check(PersonaId.parse("persona:not-a-hash") == null)
+}

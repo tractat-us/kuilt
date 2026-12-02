@@ -2,7 +2,10 @@ package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Executes the documentation samples on every target, so the snippets the cookbook quotes verbatim
@@ -13,7 +16,8 @@ import kotlin.test.Test
  * answers each defect with its own verdict and lets a fresh pass in after a revocation, and a
  * revocation kept in a store is still there when the host reopens it, and a device proof round-trips
  * under its subject's signature until one byte changes, and a server's nonce is spent once and then
- * runs out, and a server's gate proves a device's key once and reads the pass beside it.
+ * runs out, and a server's gate proves a device's key once and reads the pass beside it, and a
+ * persona's inception checks out under its own name and no other.
  */
 class IdentitySamplesRunTest {
     @Test
@@ -49,4 +53,26 @@ class IdentitySamplesRunTest {
 
     @Test
     fun deviceProofGateSampleRuns(): TestResult = runTest { sampleDeviceProofGate() }
+
+    @Test
+    fun inceptSampleRuns(): TestResult = runTest { sampleIncept() }
+
+    @Test
+    fun checkInceptionSampleRuns(): TestResult = runTest {
+        val first = DeviceKey.generate()
+        val sealing = PersonaSealingKey(first.id.compressedPoint())
+        val inception = Inception.create(first.asStatementSigner(), sealing, emptyList())
+        val other = Inception.create(first.asStatementSigner(), sealing, emptyList())
+        val tampered = inception.wire.also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+        val accepted = sampleCheckInception(inception.persona.value, inception.wire)
+        val wrongName = sampleCheckInception(other.persona.value, inception.wire)
+        val badSignature = sampleCheckInception(inception.persona.value, tampered)
+        val badName = sampleCheckInception("persona:nope", inception.wire)
+        assertAll(
+            { assertTrue(accepted) },
+            { assertFalse(wrongName) },
+            { assertFalse(badSignature) },
+            { assertFalse(badName) },
+        )
+    }
 }
