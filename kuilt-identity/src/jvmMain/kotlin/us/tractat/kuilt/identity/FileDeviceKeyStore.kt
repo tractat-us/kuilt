@@ -71,6 +71,33 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  * Safe under a multi-threaded dispatcher. File I/O, and waiting for another process's lock, runs on
  * the caller's dispatcher, as [FileChannelDurableStore]'s does; it is three small files.
  *
+ * ## Persona keys
+ *
+ * It is also a [PersonaKeyStore]. Each persona key is one owner-only file in the same directory,
+ * `persona-<handle>.jwk`: a JSON object holding the signing key and the sealing key, each as a JWK
+ * carrying `x`, `y` and `d`, and the key's chain head (the last seq, the hash of its layout and its
+ * wire form) once it has signed. [PersonaDeviceKey.signNext] writes the whole file again, head
+ * included, to a temporary file that is forced and renamed over the old one, so the key and its head
+ * are one write and a crash leaves the file before or the file after.
+ *
+ * [personaKey] reads a file back with a self-test of both halves: the signing key signs for the name
+ * its `x` and `y` give, as the device key does, and the sealing key agrees the same secret with a
+ * fresh key through its `d` as through its `x` and `y`. A file that fails either is refused with
+ * [IllegalStateException] and left where it is. Unlike the device key it is never replaced or moved
+ * aside, because a new key would not be the persona's, and the persona store decides what a handle
+ * it cannot read means.
+ *
+ * `signNext` holds the handle's lock: a mutex shared by every store over this directory in this
+ * process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes. Two stores, or two
+ * processes, on one key therefore take turns, and each composes the seq after the other's. The lock
+ * files hold nothing and stay after their key is forgotten.
+ *
+ * **A copied key file is a second replica of the key.** A backup restored beside the original, or the
+ * directory copied to another machine, gives two holders of one key that this lock cannot see. Each
+ * signs its own next seq, the two statements share a dot, and the persona sees a fork and raises an
+ * alert; it keeps the key and loses nothing. So keep the directory where [DeviceKeyStore.platform]'s
+ * advice keeps the device key: it should not travel.
+ *
  * @param directory the directory that holds this device's files. Created, with any missing ancestors,
  *   if it does not exist.
  */
