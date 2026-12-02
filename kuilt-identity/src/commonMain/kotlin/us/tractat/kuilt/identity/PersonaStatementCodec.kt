@@ -1,0 +1,190 @@
+package us.tractat.kuilt.identity
+
+import us.tractat.kuilt.crdt.Dot
+
+/**
+ * The encodings persona statements share, over [Layout] and [StatementCodec]: causal fields,
+ * commitment lists, and the signer list after the layout. Each reader returns `null` for bytes the
+ * matching writer could not have produced, and never throws, so [PersonaStatement.decode] stays
+ * total.
+ *
+ * **Causal fields** are layout fields of their own, after a one-byte causal tag:
+ *
+ * | Arm | Fields |
+ * |---|---|
+ * | [CausalFields.Device] | `0x01` · dot (the signer's 33-byte point, an 8-byte big-endian seq) · prev (32 bytes, or empty at seq 1) · context |
+ * | [CausalFields.Recovery] | `0x02` · context |
+ *
+ * A context is its entries back to back, each a 33-byte point, an 8-byte big-endian seq and a
+ * 32-byte hash, sorted by point bytes, then seq, then hash, with no entry twice and no device key
+ * (seq 1 or more) twice.
+ *
+ * **The wire form** is the layout, then the signer list: a `u16` count of at least one, then per
+ * signature the signer's 33-byte point, a kind byte (`0x01` P-256, `0x02` WebAuthn), and a
+ * `u16`-length-prefixed value. The first is the proposer's.
+ */
+internal object PersonaStatementCodec {
+    const val CAUSAL_DEVICE: Byte = 0x01
+    const val CAUSAL_RECOVERY: Byte = 0x02
+
+    /** How many layout fields each arm's causal fields take. */
+    const val DEVICE_CAUSAL_FIELDS: Int = 4
+    const val RECOVERY_CAUSAL_FIELDS: Int = 2
+
+    private const val SEQ_SIZE = Long.SIZE_BYTES
+    private const val DOT_SIZE = COMPRESSED_POINT_SIZE + SEQ_SIZE
+    private const val ENTRY_SIZE = COMPRESSED_POINT_SIZE + SEQ_SIZE + StatementHash.SIZE
+
+    private const val KIND_P256: Byte = 0x01
+    private const val KIND_WEBAUTHN: Byte = 0x02
+
+    /** [causal]'s layout fields: four for a device-signed statement, two for a recovery-signed one. */
+    fun causal(causal: CausalFields): List<ByteArray> = when (causal) {
+        is CausalFields.Device -> listOf(
+            byteArrayOf(CAUSAL_DEVICE),
+            causal.point + StatementCodec.time(causal.dot.seq),
+            causal.prev?.bytesUnsafe()?.copyOf() ?: ByteArray(0),
+            context(causal.context),
+        )
+        is CausalFields.Recovery -> listOf(byteArrayOf(CAUSAL_RECOVERY), context(causal.context))
+    }
+
+    /**
+     * The causal fields [fields] hold, or `null` unless they are exactly what [causal] writes for
+     * one arm: the tag, then that arm's fields and no more.
+     */
+    fun causalOrNull(fields: List<ByteArray>): CausalFields? {
+        val tag = fields.firstOrNull()?.singleOrNull() ?: return null
+        return when (tag) {
+            CAUSAL_DEVICE -> {
+                if (fields.size != DEVICE_CAUSAL_FIELDS) return null
+                val dot = dotOrNull(fields[1]) ?: return null
+                val prev = when (fields[2].size) {
+                    0 -> null
+                    StatementHash.SIZE -> StatementHash(fields[2])
+                    else -> return null
+                }
+                if ((dot.seq == 1L) != (prev == null)) return null
+                val context = contextOrNull(fields[3]) ?: return null
+                CausalFields.Device(dot, prev, context)
+            }
+            CAUSAL_RECOVERY -> {
+                if (fields.size != RECOVERY_CAUSAL_FIELDS) return null
+                CausalFields.Recovery(contextOrNull(fields[1]) ?: return null)
+            }
+            else -> null
+        }
+    }
+
+    /** [entries], which are already in order, back to back. */
+    fun context(entries: List<ContextEntry>): ByteArray {
+        val out = ByteArray(entries.size * ENTRY_SIZE)
+        entries.forEachIndexed { i, entry ->
+            val at = i * ENTRY_SIZE
+            entry.point.copyInto(out, at)
+            StatementCodec.time(entry.seq).copyInto(out, at + COMPRESSED_POINT_SIZE)
+            entry.hash.bytesUnsafe().copyInto(out, at + COMPRESSED_POINT_SIZE + SEQ_SIZE)
+        }
+        return out
+    }
+
+    /**
+     * The entries [bytes] holds, or `null` unless it is whole entries, each a compressed point and a
+     * seq of 0 or more, strictly in order with no device key twice.
+     */
+    fun contextOrNull(bytes: ByteArray): List<ContextEntry>? {
+        if (bytes.size % ENTRY_SIZE != 0) return null
+        val entries = (0 until bytes.size / ENTRY_SIZE).map { i ->
+            val at = i * ENTRY_SIZE
+            val key = StatementCodec.keyOrNull(bytes.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
+            val seq = StatementCodec.timeOrNull(bytes.copyOfRange(at + COMPRESSED_POINT_SIZE, at + COMPRESSED_POINT_SIZE + SEQ_SIZE))
+            if (seq == null || seq < 0) return null
+            val hash = StatementHash(bytes.copyOfRange(at + COMPRESSED_POINT_SIZE + SEQ_SIZE, at + ENTRY_SIZE))
+            ContextEntry(key.replica, seq, hash)
+        }
+        return if (isCanonical(entries)) entries else null
+    }
+
+    private fun dotOrNull(bytes: ByteArray): Dot? {
+        if (bytes.size != DOT_SIZE) return null
+        val key = StatementCodec.keyOrNull(bytes.copyOfRange(0, COMPRESSED_POINT_SIZE)) ?: return null
+        val seq = StatementCodec.timeOrNull(bytes.copyOfRange(COMPRESSED_POINT_SIZE, DOT_SIZE)) ?: return null
+        if (seq < 1) return null
+        return Dot(key.replica, seq)
+    }
+
+    /** [commitments], which are already sorted with no repeats, back to back. */
+    fun commitments(commitments: List<Commitment>): ByteArray {
+        val out = ByteArray(commitments.size * Commitment.SIZE)
+        commitments.forEachIndexed { i, c -> c.bytesUnsafe().copyInto(out, i * Commitment.SIZE) }
+        return out
+    }
+
+    /** The commitments [bytes] holds, or `null` unless it is whole commitments in strictly increasing order. */
+    fun commitmentsOrNull(bytes: ByteArray): List<Commitment>? {
+        if (bytes.size % Commitment.SIZE != 0) return null
+        val list = (0 until bytes.size / Commitment.SIZE).map { Commitment(bytes.copyOfRange(it * Commitment.SIZE, (it + 1) * Commitment.SIZE)) }
+        return if (list.zipWithNext().all { (a, b) -> a < b }) list else null
+    }
+
+    /**
+     * [layout] followed by [signatures], the first being the proposer's: a persona statement's wire
+     * form. Writes whatever list it is given, an empty one included, so a test can build a wire
+     * [PersonaStatement.decode] must refuse.
+     */
+    fun wire(layout: ByteArray, signatures: List<StatementSignature>): ByteArray {
+        val parts = ArrayList<ByteArray>(1 + 4 * signatures.size)
+        parts += Layout.u16(signatures.size)
+        for (signature in signatures) {
+            parts += signature.signer.compressedPoint()
+            parts += byteArrayOf(kindByte(signature.kind))
+            parts += Layout.u16(signature.valueUnsafe().size)
+            parts += signature.valueUnsafe()
+        }
+        val out = ByteArray(layout.size + parts.sumOf { it.size })
+        layout.copyInto(out)
+        var at = layout.size
+        for (part in parts) {
+            part.copyInto(out, at)
+            at += part.size
+        }
+        return out
+    }
+
+    /**
+     * The signer list that fills [wire] from [from] to its end, or `null` unless it is a count of at
+     * least one followed by exactly that many well-formed signatures.
+     */
+    fun signaturesOrNull(wire: ByteArray, from: Int): List<StatementSignature>? {
+        if (wire.size - from < Layout.U16_SIZE) return null
+        val count = Layout.u16At(wire, from)
+        if (count == 0) return null
+        var at = from + Layout.U16_SIZE
+        val signatures = ArrayList<StatementSignature>(count)
+        repeat(count) {
+            if (wire.size - at < COMPRESSED_POINT_SIZE + 1 + Layout.U16_SIZE) return null
+            val signer = StatementCodec.keyOrNull(wire.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
+            at += COMPRESSED_POINT_SIZE
+            val kind = kindOrNull(wire[at]) ?: return null
+            at += 1
+            val length = Layout.u16At(wire, at)
+            at += Layout.U16_SIZE
+            if (wire.size - at < length) return null
+            if (kind == SignatureKind.P256 && length != Layout.SIGNATURE_SIZE) return null
+            signatures += StatementSignature(signer, kind, wire.copyOfRange(at, at + length))
+            at += length
+        }
+        return if (at == wire.size) signatures else null
+    }
+
+    private fun kindByte(kind: SignatureKind): Byte = when (kind) {
+        SignatureKind.P256 -> KIND_P256
+        SignatureKind.WebAuthn -> KIND_WEBAUTHN
+    }
+
+    private fun kindOrNull(byte: Byte): SignatureKind? = when (byte) {
+        KIND_P256 -> SignatureKind.P256
+        KIND_WEBAUTHN -> SignatureKind.WebAuthn
+        else -> null
+    }
+}

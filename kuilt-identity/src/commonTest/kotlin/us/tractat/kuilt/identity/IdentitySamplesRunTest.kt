@@ -49,4 +49,7 @@ class IdentitySamplesRunTest {
 
     @Test
     fun deviceProofGateSampleRuns(): TestResult = runTest { sampleDeviceProofGate() }
+
+    @Test
+    fun inceptSampleRuns(): TestResult = runTest { sampleIncept() }
 }

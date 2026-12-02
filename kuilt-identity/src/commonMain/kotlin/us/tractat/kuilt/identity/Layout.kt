@@ -102,7 +102,49 @@ internal object Layout {
         return wire.copyOfRange(0, cut) to wire.copyOfRange(cut, wire.size)
     }
 
-    private const val U16_SIZE = 2
+    /**
+     * The tag [bytes] opens with, or `null` when they do not open with a whole header (`u16` tag
+     * length, an ASCII tag, a version byte). Says nothing about the fields after it.
+     */
+    fun tagOrNull(bytes: ByteArray): String? {
+        if (bytes.size < U16_SIZE) return null
+        val length = readU16(bytes, 0)
+        if (bytes.size < U16_SIZE + length + 1) return null
+        val tag = CharArray(length)
+        for (i in 0 until length) {
+            val code = bytes[U16_SIZE + i].toInt() and 0xFF
+            if (code >= 0x80) return null
+            tag[i] = code.toChar()
+        }
+        return tag.concatToString()
+    }
+
+    /**
+     * How many leading bytes of [bytes] are one layout with [fieldCount] fields — the header and
+     * that many length-prefixed fields — or `null` when [bytes] ends before they do. What follows is
+     * not read: a persona statement's signer list sits there. The tag, version and fields are not
+     * checked here; [decode] does that.
+     */
+    fun prefixLength(bytes: ByteArray, fieldCount: Int): Int? {
+        if (bytes.size < U16_SIZE) return null
+        var at = U16_SIZE + readU16(bytes, 0) + 1
+        repeat(fieldCount) {
+            if (bytes.size - at < U16_SIZE) return null
+            at += U16_SIZE + readU16(bytes, at)
+        }
+        return if (at <= bytes.size) at else null
+    }
+
+    /** A big-endian `u16` of [value], which must fit one. */
+    fun u16(value: Int): ByteArray {
+        requireFieldSize(value) { "a u16 value" }
+        return ByteArray(U16_SIZE).also { writeU16(it, 0, value) }
+    }
+
+    /** The big-endian `u16` at [at] in [bytes], which must hold two bytes there. */
+    fun u16At(bytes: ByteArray, at: Int): Int = readU16(bytes, at)
+
+    const val U16_SIZE: Int = 2
 
     private const val STATEMENT_NAMESPACE = "kuilt/"
 

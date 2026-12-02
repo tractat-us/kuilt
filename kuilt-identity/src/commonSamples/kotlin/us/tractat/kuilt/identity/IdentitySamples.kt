@@ -247,3 +247,23 @@ internal suspend fun sampleDeviceProofGate() {
     val unknown = gate.verify(knock.wire, pass = null, resource = "/board", now = now)
     check(unknown is DeviceProofVerdict.Proven && unknown.pass == null)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleIncept() {
+    // A new persona: its first key signs its first statement, the inception, and the hash of that
+    // statement is the persona's name.
+    val first = DeviceKey.generate()
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val inception = Inception.create(first.asStatementSigner(), sealing, recoveryKeys = emptyList(), witnessKeys = emptyList())
+    val persona: PersonaId = inception.persona
+    check(persona.value.startsWith("persona:z"))
+
+    // The inception travels as bytes. Anyone can read it back and check who signed it.
+    val received = checkNotNull(PersonaStatement.decode(inception.wire))
+    check(received is Inception && received.persona == persona)
+    check(received.verifiedSigners() == setOf(first.id))
+
+    // A name read from outside parses back to the same persona; anything else is refused.
+    check(PersonaId.parse(persona.value) == persona)
+    check(PersonaId.parse("persona:not-a-hash") == null)
+}
