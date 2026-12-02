@@ -5,7 +5,9 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -79,9 +81,55 @@ class PersonaIdTest {
     }
 
     @Test
-    fun commitmentIsSha256OfKeyThenSalt() {
-        val commitment = Commitment.of(GENERATOR_KEY, countingBytes(0, Inception.SALT_SIZE))
-        assertEquals(GOLDEN_COMMITMENT, commitment.bytes.toHexString())
+    fun commitmentIsSha256OfKeyThenLengthPrefixedRpIdThenSalt() {
+        val salt = countingBytes(0, Inception.SALT_SIZE)
+        assertAll(
+            // A P-256 key commits with an empty rpId: its length prefix alone, 0x0000.
+            { assertEquals(GOLDEN_P256_COMMITMENT, Commitment.of(GENERATOR_KEY, salt).bytes.toHexString()) },
+            {
+                assertEquals(
+                    GOLDEN_P256_COMMITMENT,
+                    Commitment.of(CommittedKey(GENERATOR_KEY, SignatureKind.P256, rpId = ""), salt).bytes.toHexString(),
+                )
+            },
+            {
+                assertEquals(
+                    GOLDEN_WEBAUTHN_COMMITMENT,
+                    Commitment.of(CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "example.com"), salt).bytes.toHexString(),
+                )
+            },
+        )
+    }
+
+    @Test
+    fun oneKeyAndSaltUnderTwoRpIdsGiveTwoCommitments() {
+        val salt = countingBytes(0, Inception.SALT_SIZE)
+        val com = Commitment.of(CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "example.com"), salt)
+        val org = Commitment.of(CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "example.org"), salt)
+        val p256 = Commitment.of(GENERATOR_KEY, salt)
+        assertAll(
+            { assertEquals(GOLDEN_WEBAUTHN_ORG_COMMITMENT, org.bytes.toHexString()) },
+            { assertNotEquals(com, org) },
+            { assertNotEquals(com, p256) },
+            { assertNotEquals(org, p256) },
+        )
+    }
+
+    @Test
+    fun committedKeyRpIdIsEmptyExactlyForP256AndBounded() {
+        val atBound = "a".repeat(CommittedKey.MAX_RP_ID_SIZE)
+        assertAll(
+            // The controls: the accepted shapes, the longest rpId included.
+            { CommittedKey(GENERATOR_KEY, SignatureKind.P256, rpId = "") },
+            { CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "example.com") },
+            { assertEquals(atBound, CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = atBound).rpId) },
+            { assertFailsWith<IllegalArgumentException> { CommittedKey(GENERATOR_KEY, SignatureKind.P256, rpId = "example.com") } },
+            { assertFailsWith<IllegalArgumentException> { CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "") } },
+            { assertFailsWith<IllegalArgumentException> { CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = atBound + "a") } },
+            // The bound counts UTF-8 bytes, not chars: 128 two-byte chars are 256 bytes.
+            { assertFailsWith<IllegalArgumentException> { CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "\u00e9".repeat(128)) } },
+            { assertFailsWith<IllegalArgumentException> { CommittedKey(GENERATOR_KEY, SignatureKind.WebAuthn, rpId = "a\ud800b") } },
+        )
     }
 
     internal companion object {
@@ -114,7 +162,13 @@ class PersonaIdTest {
 
         const val GOLDEN_ID: String = "persona:zFYUxDuymKGdq6ZTLoyuR6cpnAtDMSoukCRPyvBgHp6Ts"
 
-        /** SHA-256 of `G`'s compressed point followed by the bytes 0 to 15. */
-        const val GOLDEN_COMMITMENT: String = "287e0bf0cb1b7f541b4f9e6d6bb466b77760a94416586fc7c49925baa0bc9167"
+        /** SHA-256 of `G`'s compressed point, `0000` (an empty rpId), then the bytes 0 to 15. */
+        const val GOLDEN_P256_COMMITMENT: String = "65e2c22340a138b0de5573e1eec71f9bdae1511aeb7d7df2bcd481464c86cf68"
+
+        /** SHA-256 of `G`'s compressed point, `000b` `example.com`, then the bytes 0 to 15. */
+        const val GOLDEN_WEBAUTHN_COMMITMENT: String = "7bd13a7d5a7d7e54dbafde12a45df5f016156da0af6ddc14389cc898fb182eb0"
+
+        /** SHA-256 of `G`'s compressed point, `000b` `example.org`, then the bytes 0 to 15. */
+        const val GOLDEN_WEBAUTHN_ORG_COMMITMENT: String = "da9431692baf9b3d0bc388cbbbb68fbe3ab1bbb497d23caa6887e32028b0679b"
     }
 }
