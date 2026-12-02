@@ -93,6 +93,10 @@ public class PersonaGraph private constructor(
      * all; a recovery method the persona committed to is named here by its key.
      */
     public fun authorityContext(key: DidKey): List<ContextEntry> {
+        // A P-256 recovery key that has signed nothing yet is still blinded here; the writer names
+        // itself, so its own commitment is revealed for its own write. Nothing else is judged
+        // differently: every statement naming that key had revealed it already.
+        val translation = translation.revealing(CommittedKey(key, SignatureKind.P256, rpId = ""))
         val engine = PersonaEngine(translation.rules, mutant = null)
         return engine.authorityContext(translation.keyFor(key), ownPath = null)
             // Every entry names a statement's proposer, and a blinded commitment proposes nothing.
@@ -337,7 +341,11 @@ internal sealed class GraphKey : Comparable<GraphKey> {
  * reveals itself as a P-256 commitment, so an endorsement of a committed recovery key is known for
  * one wherever it is judged. The rest stay [GraphKey.Blinded].
  */
-internal class GraphTranslation(inception: Inception, ready: List<PersonaScopedStatement>) {
+internal class GraphTranslation(
+    private val inception: Inception,
+    private val ready: List<PersonaScopedStatement>,
+    private val alsoRevealed: CommittedKey? = null,
+) {
     private val salt = inception.salt
     private val commitments = inception.recoveryCommitments.toSet()
     private val byHash = ready.associateBy { it.hash }
@@ -346,8 +354,9 @@ internal class GraphTranslation(inception: Inception, ready: List<PersonaScopedS
             val commitment = Commitment.of(key, salt)
             if (commitment in commitments) put(commitment, key)
         }
+        alsoRevealed?.let(::reveal)
         for (s in ready) {
-            when (val causal = s.causal) {
+            when (s.causal) {
                 is CausalFields.Recovery -> reveal(s.signatures.single().committedKey())
                 is CausalFields.Device -> Unit
             }
@@ -356,6 +365,12 @@ internal class GraphTranslation(inception: Inception, ready: List<PersonaScopedS
     }
 
     val judged: Set<StatementHash> = byHash.keys
+
+    /** This translation with [key] revealed too, if the persona commits to it and nothing revealed it yet. */
+    fun revealing(key: CommittedKey): GraphTranslation {
+        val commitment = Commitment.of(key, salt)
+        return if (commitment in commitments && commitment !in revealed) GraphTranslation(inception, ready, key) else this
+    }
 
     val rules: List<RuleStatement<GraphKey, StatementHash>> = ready.map(::rule)
 
