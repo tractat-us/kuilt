@@ -7,8 +7,8 @@ public enum class SignatureKind {
 
     /**
      * A WebAuthn assertion whose challenge is the layout's hash: a passkey's signature over
-     * `authenticatorData ‖ SHA-256(clientDataJSON)`. Not checked yet: [verifiedSigners] discards
-     * one as it discards a bad signature.
+     * `authenticatorData ‖ SHA-256(clientDataJSON)`, with the relying party it was made for. The
+     * value is a [WebAuthnSignature]'s encoding, and its KDoc says what makes one good.
      */
     WebAuthn,
 }
@@ -17,8 +17,8 @@ public enum class SignatureKind {
  * One signature on a persona statement: who signed ([signer]), how ([kind]), and the bytes.
  *
  * A statement lists these after its layout, proposer first. A [SignatureKind.P256] value is exactly
- * 64 bytes; a [SignatureKind.WebAuthn] one is at most [Layout.MAX_FIELD_SIZE] bytes. Two signatures
- * are equal when all three parts are.
+ * 64 bytes; a [SignatureKind.WebAuthn] one is a [WebAuthnSignature]'s encoding, at most
+ * [Layout.MAX_FIELD_SIZE] bytes. Two signatures are equal when all three parts are.
  */
 public class StatementSignature(
     /** The key that signed. */
@@ -34,7 +34,12 @@ public class StatementSignature(
             SignatureKind.P256 -> require(bytes.size == Layout.SIGNATURE_SIZE) {
                 "a P-256 signature is ${Layout.SIGNATURE_SIZE} bytes, not ${bytes.size}"
             }
-            SignatureKind.WebAuthn -> Layout.requireFieldSize(bytes.size) { "a WebAuthn signature" }
+            SignatureKind.WebAuthn -> {
+                Layout.requireFieldSize(bytes.size) { "a WebAuthn signature" }
+                require(WebAuthnSignature.decodeOrNull(bytes) != null) {
+                    "a WebAuthn signature's value is a WebAuthnSignature's encoding: four u16-framed parts, an rpId first"
+                }
+            }
         }
     }
 
@@ -120,8 +125,9 @@ internal const val PERSONA_TAG: String = "kuilt/persona"
  * holds intact. Anyone can mint such a copy without a key, and it shares the good copy's hash.
  *
  * Empty when no signature by the proposer checks out: such a statement is evidence of nothing. A bad
- * co-signature is dropped on its own. A [SignatureKind.WebAuthn] signature counts as a bad one until
- * its verifier lands.
+ * co-signature is dropped on its own. A [SignatureKind.WebAuthn] signature is checked as
+ * [WebAuthnSignature] says, against the rpId it carries; whether that signer and rpId are a key the
+ * persona committed to is the persona's rules' question, not this one's.
  *
  * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
  *   verdict on any signature.
@@ -131,11 +137,12 @@ public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidK
     val listed = signatures
     val proposer = proposer
     val layout = layout
+    val hash = hash
     // The proposer first: without it nothing else is worth a verification.
-    if (listed.none { it.signer == proposer && it.verifiesOver(layout, scheme) }) return emptySet()
+    if (listed.none { it.signer == proposer && it.verifiesOver(layout, hash, scheme) }) return emptySet()
     val verified = linkedSetOf(proposer)
     for (signature in listed) {
-        if (signature.signer !in verified && signature.verifiesOver(layout, scheme)) verified += signature.signer
+        if (signature.signer !in verified && signature.verifiesOver(layout, hash, scheme)) verified += signature.signer
     }
     return verified
 }
@@ -144,7 +151,8 @@ public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidK
 public suspend fun PersonaStatement.verifiedSigners(): Set<DidKey> = verifiedSigners(KeyScheme.P256)
 
 @IdentityInternalApi
-private suspend fun StatementSignature.verifiesOver(layout: ByteArray, scheme: KeyScheme): Boolean = when (kind) {
+private suspend fun StatementSignature.verifiesOver(layout: ByteArray, hash: StatementHash, scheme: KeyScheme): Boolean = when (kind) {
     SignatureKind.P256 -> scheme.verify(signer, layout, valueUnsafe())
-    SignatureKind.WebAuthn -> false
+    // A passkey signs the layout's hash as its challenge, never the layout itself.
+    SignatureKind.WebAuthn -> WebAuthnSignature.decodeOrNull(valueUnsafe())?.verify(signer, hash, scheme) ?: false
 }

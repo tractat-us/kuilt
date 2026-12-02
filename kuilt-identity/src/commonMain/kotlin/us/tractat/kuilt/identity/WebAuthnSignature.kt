@@ -101,8 +101,11 @@ public class WebAuthnSignature(
      * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
      *   verdict on the signature.
      */
-    @Suppress("UNUSED_PARAMETER")
-    internal suspend fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme): Boolean = false
+    internal suspend fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme): Boolean {
+        if (!holdsFieldsFor(layoutHash)) return false
+        val raw = derSignatureToRawOrNull(signatureBytes) ?: return false
+        return scheme.verify(signer, authenticatorDataBytes + Sha256.digest(clientDataJsonBytes), raw)
+    }
 
     /** Every check but the signature's: the rpId hash, user presence, the type and the challenge. */
     private fun holdsFieldsFor(layoutHash: StatementHash): Boolean {

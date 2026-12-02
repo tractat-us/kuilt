@@ -149,8 +149,13 @@ class SignerListTest {
         val goodSignature = good.asStatementSigner().sign(inception.layout)
         val forgedSignature = forged.asStatementSigner().sign(inception.layout)
         val forgedBroken = StatementSignature(forged.id, SignatureKind.P256, forgedSignature.value.withLowBitFlipped(10))
-        // A WebAuthn signature has no verifier yet, so it is discarded as a bad one is.
-        val webAuthn = StatementSignature(good.id, SignatureKind.WebAuthn, ByteArray(100) { 0x01 })
+        // A well-formed WebAuthn assertion, but another key's over another layout: discarded as a bad one is.
+        val webAuthn = WebAuthnSignature(
+            WebAuthnVectors.RP_ID,
+            WebAuthnVectors.VALID_AUTH_DATA.hexToByteArray(),
+            WebAuthnVectors.VALID_CLIENT_DATA.hexToByteArray(),
+            WebAuthnVectors.VALID_SIGNATURE.hexToByteArray(),
+        ).toStatementSignature(good.id)
         val control = assertNotNull(
             PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, inception.signatures + goodSignature + forgedSignature)),
         )
