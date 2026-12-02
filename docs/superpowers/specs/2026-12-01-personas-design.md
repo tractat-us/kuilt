@@ -118,6 +118,12 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 25. **Persona statements carry no timestamps (*my call*, Fable review).** Causal order replaces
     them, and a millisecond stamp shared by statements of two personas, from one pairing or one theft,
     links them. Passes keep their `issuedAt` and `notAfter`, since expiry needs a clock.
+27. **Causality by dots, integrity by hash chains (Iain, 2026-12-01).** Every signing key, device or
+    recovery method, is a `ReplicaId` in `:kuilt-crdt`'s sense, and each statement it signs takes
+    the next `Dot(replica, seq)`. A statement names its context as a `VersionVector`, and carries
+    the hash of its signer's previous statement, so each key's statements form a hash chain. The
+    persona graph is then a `Causal<DotFun<Statement>>` that `Quilter` replicates in phase 2, and two
+    statements signed under one dot are proof that the key **equivocated**, which removes it.
 26. **Recovery methods and witnesses are listed blinded (*my call*, Fable review).** A persona
     names each by a commitment salted with its own random bytes, and reveals the key the first time
     it signs. One recovery code protects every persona without linking them: each persona's key is
@@ -202,18 +208,21 @@ version byte, `u16`-length-prefixed fields. Three changes, all from the Fable re
   challenge.
 - **A statement's hash is SHA-256 of its layout only**, never of its signatures. ECDSA signatures
   are malleable, so a hash over them would give one inception two `PersonaId`s.
-- **Every statement but the inception names its parents**: the hashes of the statements its signer
-  had seen and not yet built on, at least one.
+- **Every statement carries its dot, its context and its chain link** (Decided 27): `dot`, the
+  signer's `Dot(replica, seq)`, where the replica is derived from the signer's key and `seq` counts
+  from 1; `context`, the `VersionVector` of what the signer had seen; and `prev`, the hash of the
+  signer's statement at `seq - 1`, empty at 1. A statement with several signers takes the dot of
+  the one who proposed it; the others sign its layout without advancing their own counters.
 
 | Statement | Tag | Fields | Signed by |
 |---|---|---|---|
-| Inception | `kuilt/persona` v1 | first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes | the first key |
-| Endorsement | `kuilt/persona-endorse` v1 | persona id, parents, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
-| Revocation | `kuilt/persona-revoke` v1 | persona id, parents, revoked key, `keep` (keys this revocation re-roots) | a valid trusted key, or a recovery method |
-| Amendment | `kuilt/persona-amend` v1 | persona id, parents, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method |
-| Retirement | `kuilt/persona-retire` v1 | persona id, parents | a recovery method when the persona has one; otherwise a valid trusted key |
+| Inception | `kuilt/persona` v1 | the first key's dot (seq 1, empty context, empty prev), first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes | the first key |
+| Endorsement | `kuilt/persona-endorse` v1 | persona id, dot, context, prev, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
+| Revocation | `kuilt/persona-revoke` v1 | persona id, dot, context, prev, revoked key, `keep` (keys this revocation re-roots) | a valid trusted key, or a recovery method |
+| Amendment | `kuilt/persona-amend` v1 | persona id, dot, context, prev, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method |
+| Retirement | `kuilt/persona-retire` v1 | persona id, dot, context, prev | a recovery method when the persona has one; otherwise a valid trusted key |
 | Receipt (phase 4) | `kuilt/persona-receipt` v1 | statement hash, witness sequence number, witness time | a listed witness |
-| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, the parents in each graph | one key of each persona |
+| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, a dot, context and prev in each graph | one key of each persona |
 
 `PersonaId` is `persona:z` + base58btc of the inception's hash. A commitment is
 `SHA-256(key ‖ the inception's random bytes)`.
@@ -225,10 +234,11 @@ first slice is a model checker that runs the rules against the properties over e
 a bound, and no statement format is frozen (no golden vector) until it passes. Two reviews broke
 two earlier versions of these rules, which is why.
 
-The **context** of a statement is everything it names as parents, and their parents, and so on.
+The **context** of a statement is every statement its `VersionVector` covers: for each replica
+`r` at `n`, `r`'s statements 1 to `n`.
 Every rule judges a statement against its context, never against the whole graph, so "valid when
 it was made" has one meaning with no clock. A statement whose ancestors have not all arrived is held,
-not judged. For a set `X` closed under parents, `valid(X)` is computed as follows. The recursion is
+not judged. For a set `X` closed under contexts, `valid(X)` is computed as follows. The recursion is
 well founded, since every context is smaller than the set it sits in.
 
 1. **Roots:** the inception key, and each recovery method that is committed in `X` and revealed.
@@ -254,7 +264,12 @@ well founded, since every context is smaller than the set it sits in.
    revocation of its signer more than the **grace window** before the statement, or receipted that
    revocation while the statement has no receipt from that witness at all. A race inside the window
    stays mutual.
-9. **Retirement is final.** A counted retirement leaves no key valid and voids every pass the
+9. **Equivocation removes the key (Decided 27).** Two different statements under one dot, or a
+   statement whose `prev` is not the hash of its signer's statement at `seq - 1`, are evidence. The
+   key is removed in every `X` containing the evidence, and both statements stop counting. Anyone
+   holding the pair can present it, so a thief who shows one version to one host and another to a
+   second turns its best trick into its own revocation.
+10. **Retirement is final.** A counted retirement leaves no key valid and voids every pass the
    persona issued or holds. Because it is judged against its context, a later revocation of its
    signer cannot uncount it.
 
@@ -263,7 +278,7 @@ well founded, since every context is smaller than the set it sits in.
 - **P1, order:** `valid(X)` depends only on `X`.
 - **P2, ordinary devices:** no statement signed by an ordinary key changes `valid(X)`.
 - **P3, never kept:** if the owner's devices revoke a key `T`, no graph `T` can add, with any
-  parents, leaves a key `T` controls valid. The owner may lose the persona, but `T` never keeps it.
+  context, leaves a key `T` controls valid. The owner may lose the persona, but `T` never keeps it.
 - **P4, removal sticks:** a key removed in `X` is removed in every superset of `X`.
 - **P5, recovery:** with a recovery method in the inception, after it revokes `T` and endorses a new
   key `N`, `N` stays valid in every superset `T` can add to.
@@ -271,6 +286,8 @@ well founded, since every context is smaller than the set it sits in.
   key stolen after the amendment. Against a key stolen before it, it satisfies P3 only.
 - **P7, witness:** with a witness, a statement by `T` receipted more than the grace window after a
   receipted revocation of `T` changes nothing.
+- **P9, equivocation:** a key with two statements under one dot is removed in every superset that
+  holds both, and neither statement counts.
 - **P8, retirement:** once a retirement counts, `valid(X)` is empty in every superset. With a
   recovery method in the persona, no key-signed retirement counts.
 
@@ -285,7 +302,7 @@ graph syncs (phase 2). A device seeing an endorsement it did not make tells the 
   **inside** the signed proof, plus `ProtocolVersion` + 1.
 - **What a joiner presents:** its `PersonaId` and the part of its graph that shows its key is valid.
   That is the inception, its endorsement paths, every revocation, amendment and retirement it knows,
-  and the endorsement paths of their signers, closed under parents.
+  and the endorsement paths of their signers, closed under contexts.
 - **The host proves its persona without amplifying.** The `Challenge` carries only the host's
   `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
   joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
@@ -366,7 +383,10 @@ These constrain phase 1; each gets its own design pass before building.
   among themselves that replicates the persona graphs (a `GSet` under `Quilter`), the hosting
   `RevocationList`s, and passes. The server path relays the same exchange and sees only sealed
   bytes. Endorsements across personas made in one pairing must not share anything a room can
-  compare: no timestamps (Decided 25), and parents from each persona's own graph.
+  compare: no timestamps (Decided 25), and dots and contexts from each persona's own graph.
+  `Quilter` assumes honest replicas, and a stolen device is not one: every statement is checked on
+  arrival, and phase 2 tests a lying replica (equivocating, skipping a `seq`, claiming a context it
+  does not hold) explicitly.
 - **3. Delegation and agents.** An agent persona is its own persona. The person's persona signs a
   delegation naming it, a list of opaque scopes, and a `notAfter`, in `Grant`'s reserved
   parent-grant-id slot (the capability chain). The agent's key stays on its machine; the delegation
@@ -404,6 +424,9 @@ These constrain phase 1; each gets its own design pass before building.
   secret or calling Yubico, so they are server-bound plug-ins. WebAuthn takes the YubiKey's place
   offline.
 - **The name *anchor*** (Decided 11).
+- **Hash parents for the causal context** (Iain chose dots, Decided 27). Dots are smaller, are
+  already `:kuilt-crdt`'s, and give `Quilter` replication for free; the per-key hash chain keeps the
+  tamper-evidence hash parents had.
 - **Second-draft revocation rule, judged over an unordered set** (Fable review). Amendments had no
   single answer, a witness let the first mover keep the persona, revoked keys could jointly mint a
   live trusted key, and recovery-endorsed keys counted as everybody's descendants. Replaced by the
@@ -454,6 +477,21 @@ These constrain phase 1; each gets its own design pass before building.
 8. Ephemeral personas, and retirement with its tombstone push and recovery-method answer.
 9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
+
+## Equivocation by accident
+
+Removal on equivocation punishes honest mistakes too, so these must be impossible or deliberate:
+
+- **A device's counter must survive restarts.** `seq` and the last hash per key live in the device's
+  `DurableStore`, written before the statement leaves the device.
+- **A copied key is two replicas.** Platform stores keep keys non-exportable, but the desktop JVM
+  file store can be copied; a copy that signs is removed, which is the right answer for a key that
+  left its device, and the KDoc says so.
+- **A recovery method has no counter of its own.** A passkey or a recovery code signs whatever the
+  composing device hands it, so two of the owner's devices using one recovery method concurrently
+  would equivocate for it. The device composing a recovery statement takes the next `seq` from the
+  merged graph, and a recovery statement is composed only on a device holding the persona's whole
+  graph; whether that suffices before phase 2 syncs devices is a question for phase 4's design.
 
 ## To verify before phase 4
 
