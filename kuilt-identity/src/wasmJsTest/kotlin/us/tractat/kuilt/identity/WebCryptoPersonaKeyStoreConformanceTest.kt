@@ -31,6 +31,8 @@ import kotlin.test.assertTrue
  * - **failNextWrite** aborts the next transaction that carries a head, after its put has been issued,
  *   so IndexedDB itself throws the write away and the store sees it fail. Every later fixture call
  *   checks the rig fired;
+ * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
+ *   record keeps its shape and fails the self-test;
  * - every store the fixture makes, **deviceKeyStore**'s on every call included, is a new store over the
  *   one database, holding the in-page locks every store over it in this page shares, as production's
  *   do: the device key and the persona keys share one database, as they do in production.
@@ -160,6 +162,21 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
             armed = true
         }
 
+        /**
+         * Puts one non-extractable pair's public half beside another's private half as the record's
+         * signing key, both made by WebCrypto: the record keeps its shape and fails only the self-test,
+         * the deepest check a read-back makes, as a private half that no longer signs for its name would.
+         */
+        override suspend fun damageKey(handle: PersonaKeyHandle) {
+            val key = WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value
+            val stored = idbCall<JsAny?>("reading the record") { onSuccess, onError -> idbGetValue(database, key, onSuccess, onError) }
+            val record = checkNotNull(stored) { "rig: there is no record under $handle to damage" }
+            val mismatched = pairOf(publicKeyOf(generateKeyPair()), privateKeyOf(generateKeyPair()))
+            idbCall<Unit>("damaging the record") { onSuccess, onError ->
+                idbPutValue(database, key, withSigning(record, mismatched), { onSuccess(Unit) }, onError)
+            }
+        }
+
         override suspend fun deviceKeyStore(): DeviceKeyStore = store()
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
@@ -193,6 +210,10 @@ private fun personaLayout(seq: Long, prev: StatementHash?): ByteArray =
 /** What a `wire` might build: the layout, then the signer's point and the signature. */
 private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray =
     layout + signature.signer.compressedPoint() + signature.value
+
+/** A copy of the persona key record [record] with [signing] as its signing key pair. */
+@JsFun("(record, signing) => Object.assign({}, record, { signing: signing })")
+private external fun withSigning(record: JsAny, signing: JsAny): JsAny
 
 /** Every record of [dbName]'s `kv` store, as `{ keys, values }`, `CryptoKey`s included. */
 @JsFun(
