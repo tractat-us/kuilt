@@ -448,10 +448,13 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         val ctx = ctx(amendment.hash)
         val appearing = appears(ctx)
         return revocations.any { revocation ->
+            // A recovery layout does not name its signer, so whoever signed it first is no more its
+            // author than any co-signer: any of them that the context names, and that did not sign
+            // the amendment, brings it down.
+            val revokers = if (revocation.causal is RuleCausal.Recovery) revocation.coSigners + revocation.proposer else setOf(revocation.proposer)
             revocation.key in signers &&
                 revocation.hash !in ctx &&
-                revocation.proposer in appearing &&
-                revocation.proposer !in signers
+                revokers.any { it in appearing && it !in signers }
         }
     }
 

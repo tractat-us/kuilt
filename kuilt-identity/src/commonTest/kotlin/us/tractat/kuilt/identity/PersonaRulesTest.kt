@@ -575,6 +575,30 @@ class PersonaRulesTest {
     }
 
     @Test
+    fun recoveryCopyCannotHideItsSignerFromRule6() {
+        // C1 with an inception RM: the thief's amendment adds RMA, which sorts before RM, and RMA
+        // re-signs RM's revocation of T so that RMA becomes its first signer.
+        fun graph(shadowed: Boolean): Pair<Validity<Int, Int>, S> {
+            val g = RuleGraph()
+            val inc = g.incept(O, committed = setOf(recovery(RM)))
+            val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+            val tRevO = g.revoke(by = T, key = O, keep = setOf(T), ctx = listOf(ot))
+            val amendment = g.amend(by = T, added = setOf(recovery(RMA)), ctx = listOf(ot, tRevO))
+            g.endorseAsRecovery(rm = RMA, key = Z, ctx = listOf(amendment))
+            val byRm = g.revokeAsRecovery(rm = RM, key = T, ctx = listOf(ot))
+            if (shadowed) g.add((byRm as RuleStatement.Revoke<Int, Int>).copy(proposer = RMA))
+            return g.valid() to amendment
+        }
+        val (plain, amendment) = graph(shadowed = false)
+        val (shadowed, sameAmendment) = graph(shadowed = true)
+        assertAll(
+            { assertFalse(amendment.hash in plain.counted, "rig: RM's revocation of T brings the amendment down") },
+            { assertFalse(sameAmendment.hash in shadowed.counted, "and still does with RMA signing it first") },
+            { assertFalse(Z in shadowed.keys, "so RMA mints nothing") },
+        )
+    }
+
+    @Test
     fun recoverySignedStatementsHaveNoDotAndNeverFork() {
         val g = RuleGraph()
         val inc = g.incept(O, committed = setOf(recovery(RM)))
