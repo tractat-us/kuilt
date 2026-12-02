@@ -34,7 +34,9 @@ one sig
     F3InceptionOnly,   // F3 ruling: rule 8 reads witnesses from the inception only
     F4NoLongerTrusted, // F4 ruling: the honest write drops statements that show its key no longer trusted
     TrustedCoSigners,  // ruling: an amendment needs every *trusted* key, not every valid key
-    F4OwnPath          // F4, tightened here: judge each statement together with the writer's own endorsement path
+    F4OwnPath,         // F4, tightened here: judge each statement together with the writer's own endorsement path
+    R7Narrow,          // proposed here: rule 7 bars only a key a recovery method revoked, and the keys it endorsed
+    RecHonestWrite     // proposed here: a recovery method also signs from the largest context in which it is committed
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -224,12 +226,17 @@ fact judge {
           amends1 = amends0 - dropped,
           live1 = p.live - dropped {
         p.amends = amends1
-        p.recCommitted = commitRec[amends1]
-        let recRoots = p.recCommitted & signers[st],
+        // as in the engine, a retired point commits no recovery method (so authorises nothing)
+        p.recCommitted = (some live1 & Retire => none else commitRec[amends1])
+        let recRoots = commitRec[amends1] & signers[st],
             E = live1 & Endorse {
           // Stratum 5, rule 7 (recovery paths ignore cuts)
           p.recRooted = recRoots.*(edges[E])
-          let R = { r: live1 & Revoke | r.rkey not in p.recRooted or recSigned[r] or r.proposer in p.recRooted },
+          let shunned = { r: live1 & Revoke | recSigned[r] }.rkey.*(edges[E]),
+              R = { r: live1 & Revoke |
+                r.rkey not in p.recRooted or recSigned[r] or r.proposer in p.recRooted or
+                // R7Narrow: only a key recovery removed, or one it endorsed, is barred
+                (flag[R7Narrow] and r.proposer not in shunned) },
               T = live1 & Retire {
             // Stratum 6, rules 3-5 and 10
             p.removed = R.rkey
@@ -324,7 +331,20 @@ fact adversary {
 // The recovery scenario (P5): a recovery method in the inception revokes T and endorses N
 // ---------------------------------------------------------------------------------------------
 
+/* What the recovery method had seen when it signed its endorsement of N. */
+one sig Seen2 { s: set Stmt }
+
+/* RecHonestWrite: h's context is the largest one, over what rm had seen, in which rm is still committed. */
+pred honestRecCtx[h: Stmt, rm: Recovery, seen: set Stmt] {
+  seen.ctx in seen
+  h not in seen
+  no x: seen | h in x.ctx
+  let remaining = { x: seen | rm in x.dp.recCommitted and rm not in x.dp.removed } |
+    h.ctx = { x: remaining | x.ctx in remaining }
+}
+
 pred recovery[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
+  flag[RecHonestWrite] => (honestRecCtx[rev, rm, Seen.s] and honestRecCtx[en, rm, Seen2.s])
   rm in Inception.incRec
   t in Adv
   no Own.path
@@ -405,3 +425,15 @@ check R7_recoveryEndorsedDevice { (Cfg.on = Rulings + F4OwnPath and no Grace.win
 check W1_inceptionWitness {
   (Cfg.on = Rulings + F4OwnPath and some Grace.window and some Inception.incWit and no Inception.incRec) => P3P10
 } for 5 but 6 Stmt, 19 Point, 2 Receipt, 4 Int
+
+// Fixes proposed here for what the checks above found.
+check F2_fixed_recHonest { (Cfg.on = F2Cascade + RecHonestWrite and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check All_R2_P5_recHonest { (Cfg.on = Rulings + RecHonestWrite and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check All_R1_P5_recHonest { (Cfg.on = Rulings + RecHonestWrite + Reading1 and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check R7_narrow { (Cfg.on = Rulings + F4OwnPath + R7Narrow and no Grace.window and some Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+check All_R2_P5_narrow { (Cfg.on = Rulings + RecHonestWrite + R7Narrow and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
