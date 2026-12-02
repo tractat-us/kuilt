@@ -57,14 +57,23 @@ internal fun macosDeviceKeyStore(
 internal fun fileDeviceKeyStore(directory: String, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
     fileDeviceKeyStore(directory, SelfTestVerifier.Provider, beforeKeyIsMade)
 
-/**
- * [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier], and the persona key
- * writes faulted through [beforePersonaKeyRename] and [personaDirectoryFlushFault]: a test's ways in.
- */
+/** [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
 internal fun fileDeviceKeyStore(
     directory: String,
     selfTestVerifier: SelfTestVerifier,
     beforeKeyIsMade: suspend () -> Unit,
+): MacosFileKeyStore = macosFileKeyStore(directory, selfTestVerifier, beforeKeyIsMade)
+
+/**
+ * The store over [directory], with every test hook: the device key's ([selfTestVerifier],
+ * [beforeKeyIsMade]), and the persona key writes' ([beforePersonaKeyRename], a throw from which fails
+ * the write before its rename, and [personaDirectoryFlushFault], an `errno` that fails the directory
+ * flush after it).
+ */
+internal fun macosFileKeyStore(
+    directory: String,
+    selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
+    beforeKeyIsMade: suspend () -> Unit = {},
     beforePersonaKeyRename: () -> Unit = {},
     personaDirectoryFlushFault: () -> Int? = { null },
 ): MacosFileKeyStore {

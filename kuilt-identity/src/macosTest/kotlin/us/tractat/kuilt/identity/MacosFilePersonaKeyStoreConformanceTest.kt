@@ -1,6 +1,12 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package us.tractat.kuilt.identity
 
 import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import platform.posix.stat
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 // ALLOW-realDispatcher: the serialisation and flock tests race signNext on real threads, which no test dispatcher can do.
@@ -68,10 +74,8 @@ class MacosFilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
         val rig = reentrantLock()
         var failNext = false
-        fun open() = fileDeviceKeyStore(
+        fun open() = macosFileKeyStore(
             directory,
-            SelfTestVerifier.Provider,
-            beforeKeyIsMade = {},
             beforePersonaKeyRename = {
                 val fail = rig.withLock { failNext.also { failNext = false } }
                 if (fail) throw IllegalStateException("rig: the disk is full")
@@ -248,12 +252,13 @@ class MacosFilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         if (fd >= 0) close(fd)
         val third = withTimeout(REAL_TIME_BOUND) { call.await() }
         val head = fileDeviceKeyStore(directory, {}).personaKey(key.handle)?.lastSigned()
+        val composedSeq = composed.await()
 
         assertAll(
             { assertTrue(controlComposedInWindow, "control: with nothing held, signNext composes inside the window") },
-            { assertTrue(held, "rig: this test held the key's flock through its own descriptor (errno=$errno)") },
+            { assertTrue(held, "rig: this test held the key's flock through its own descriptor") },
             { assertFalse(composedWhileHeld, "signNext did not compose while the flock was held") },
-            { assertEquals(3L, composed.await(), "once released it composed the seq after the last kept one") },
+            { assertEquals(3L, composedSeq, "once released it composed the seq after the last kept one") },
             { assertEquals(listOf(1L, 2L), listOf(first, second).map { seqOf(it.layout) }, "precondition: two statements before it") },
             { assertContentEquals(wireOf(third), head, "and its statement is the head on disk") },
         )
@@ -270,10 +275,8 @@ class MacosFilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         val rig = reentrantLock()
         var failNextFlush = false
         var flushesFailed = 0
-        val store = fileDeviceKeyStore(
+        val store = macosFileKeyStore(
             directory,
-            SelfTestVerifier.Provider,
-            beforeKeyIsMade = {},
             personaDirectoryFlushFault = {
                 rig.withLock { if (failNextFlush) EIO.also { failNextFlush = false; flushesFailed++ } else null }
             },
@@ -353,10 +356,9 @@ private fun spliceD(directory: String, handle: PersonaKeyHandle, half: String, f
     writeFile(keyFile(directory, handle), spliced.toString().encodeToByteArray())
 }
 
-@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-private fun modeOf(path: String): Int = kotlinx.cinterop.memScoped {
-    val info = alloc<platform.posix.stat>()
-    check(platform.posix.stat(path, info.ptr) == 0) { "precondition: $path exists" }
+private fun modeOf(path: String): Int = memScoped {
+    val info = alloc<stat>()
+    check(stat(path, info.ptr) == 0) { "precondition: $path exists" }
     info.st_mode.toInt() and 0x1FF
 }
 
