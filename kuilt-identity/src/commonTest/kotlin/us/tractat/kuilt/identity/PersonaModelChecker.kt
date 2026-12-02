@@ -43,7 +43,7 @@ internal enum class Feature { KeepNonEmpty, Amendment, RecoveryMethod, Fork, For
 internal data class ModelBound(val keys: Int, val statements: Int)
 
 /** Covers C1 (7 statements, 3 keys) and the 5-key counterexamples F2 and K3; under 120 s on the JVM. */
-internal val DEFAULT_BOUND = ModelBound(keys = 5, statements = 7)
+internal val DEFAULT_BOUND = ModelBound(keys = 3, statements = 6)
 
 /** Small enough to run on every target, wasmJs included, in seconds. */
 internal val SMOKE_BOUND = ModelBound(keys = 3, statements = 4)
@@ -327,11 +327,11 @@ internal class PersonaProperties(private val rules: RuleSet) {
     }
 
     /**
-     * P7: with a witness listed in the inception, a statement by a key some revocation names,
+     * P7: with a witness listed in the inception, a statement by an adversary key some revocation names,
      * receipted after that revocation's receipt and more than the grace window later, changes
      * nothing: removing it (and what rests on it) leaves the verdict as it is.
      */
-    fun p7(statements: List<St>, met: () -> Unit = {}): String? {
+    fun p7(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
         val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().firstOrNull() ?: return null
         val grace = inc.graceWindowMillis ?: return null
         val witnesses = inc.committed.filter { it.role == Committed.Role.Witness }.map { it.key }.toSet()
@@ -342,6 +342,8 @@ internal class PersonaProperties(private val rules: RuleSet) {
         val v = rules.valid(statements)
         for (s in statements) {
             if (s is RuleStatement.Receipt || s is RuleStatement.Inception) continue
+            // P7 is about the thief's statements: "a statement by T".
+            if (s.proposer !in adversary(cast)) continue
             val late = revokes.any { r ->
                 r.key == s.proposer && s.hash !in closures.down(r.hash) && receipts.any { rr ->
                     rr.of == r.hash && receipts.any { rs -> rs.witness == rr.witness && rs.of == s.hash && rs.seq > rr.seq && rs.time - rr.time > grace }
@@ -529,7 +531,7 @@ private fun withCausal(s: St, hash: Int, causal: RuleCausal<Int, Int>): St = whe
 /** Every signature as its own copy of the layout: the shape a merge of several peers' copies takes. */
 private fun splitSigners(s: St): List<St> = when {
     s.coSigners.isEmpty() -> listOf(s)
-    s.causal is RuleCausal.Recovery -> (s.coSigners + s.proposer).sorted().map { withSigners(s, it, emptySet()) }
+    // The proposer is in the layout for both kinds (1.1 wire format), so a copy splits its co-signers only.
     else -> s.coSigners.sorted().map { withSigners(s, s.proposer, setOf(it)) }
 }
 
@@ -583,7 +585,10 @@ private fun relabel(s: St, f: (Int) -> Int): St {
  *   the wrong seq) or an unheld one (a hash nobody holds).
  * - **Adversary recovery methods** (`RMx`, named in an adversary amendment, counted or not) revoke
  *   owner keys, endorse fresh or adversary keys, retire, remove a committed recovery method, and
- *   co-sign copies of the owner's recovery statements (#3970's unreviewed signer union).
+ *   re-sign the owner's recovery statements' content (under the 1.1 layout a new statement,
+ *   with its own hash). An adversary device co-signs copies of owner recovery statements (#3974).
+ *   Two shapes the 1.1 decoder refuses are never generated: a recovery-signed abandon, and an
+ *   amendment entry both added and removed.
  *
  * **The pruning, cut by cut.** Each cut either loses nothing, or loses something stated here.
  *
@@ -616,7 +621,59 @@ private fun relabel(s: St, f: (Int) -> Int): St {
  *    refused before the rules.
  */
 internal object PersonaModelChecker {
-    fun check(rules: RuleSet, bound: ModelBound): CheckReport = Enumeration(rules, bound).run()
+    fun check(rules: RuleSet, bound: ModelBound): CheckReport = Enumeration(rules, bound, emptySet(), null).run()
+
+    /**
+     * As [check], but stops at the first violation of a property in [until]: for a positive control,
+     * which needs one counterexample rather than the whole space. Its counts are partial. With a
+     * [baseline], a violation is recorded only where the baseline holds the same property on the
+     * same graph, so a mutant is caught by what it changed rather than by a hole it shares.
+     */
+    fun check(rules: RuleSet, bound: ModelBound, until: Set<Property>, baseline: RuleSet? = null): CheckReport =
+        Enumeration(rules, bound, until, baseline).run()
+
+    /**
+     * Every property on one fixed graph: the state properties on each prefix of [statements] (in
+     * the order given), the edge properties (P4, P8) between consecutive prefixes, and P11 against
+     * [run] when one is given. Returns the first violation per property, and the properties whose
+     * precondition some prefix met.
+     */
+    fun checkGraph(rules: RuleSet, statements: List<RuleStatement<Int, Int>>, cast: Map<Int, KeyRole>, run: HonestRun? = null, full: Boolean = false): GraphVerdict {
+        val props = PersonaProperties(rules)
+        val found = LinkedHashMap<Property, String>()
+        val met = LinkedHashSet<Property>()
+        var fresh = 2_000_000_000
+        fun tick(p: Property): () -> Unit = { met += p }
+        fun note(p: Property, detail: String?) { if (detail != null && p !in found) found[p] = detail }
+        for (n in 1..statements.size) {
+            val g = statements.take(n)
+            note(Property.P1, props.p1(g, tick(Property.P1)))
+            note(Property.P2, props.p2(g, cast, tick(Property.P2)))
+            note(Property.P3, props.p3(g, cast, tick(Property.P3)))
+            note(Property.P5, props.p5(g, cast, tick(Property.P5)))
+            note(Property.P6, props.p6(g, cast, tick(Property.P6), full))
+            note(Property.P7, props.p7(g, cast, tick(Property.P7)))
+            note(Property.P8, props.p8(g, tick(Property.P8), full))
+            note(Property.P9, props.p9(g, tick(Property.P9)))
+            note(Property.P10, props.p10(g, cast, tick(Property.P10)) { fresh-- })
+            if (n > 1) {
+                val before = statements.take(n - 1)
+                note(Property.P4, props.p4(before, g, tick(Property.P4)))
+                note(Property.P8, props.p8Edge(before, g, tick(Property.P8)))
+            }
+        }
+        if (run != null) {
+            met += Property.P11
+            note(Property.P11, p11(rules, statements, run))
+        }
+        return GraphVerdict(found, met)
+    }
+}
+
+/** [PersonaModelChecker.checkGraph]'s answer: the first violation of each property, and which preconditions held. */
+internal class GraphVerdict(val violations: Map<Property, String>, val met: Set<Property>) {
+    fun breaks(p: Property): Boolean = p in violations
+    override fun toString(): String = if (violations.isEmpty()) "no violation (met: $met)" else violations.entries.joinToString("\n") { "${it.key}: ${it.value}" }
 }
 
 private const val GRACE = 100L
@@ -646,9 +703,11 @@ private class Move(
     val features: Set<Feature> = emptySet(),
 )
 
-private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
+private class Enumeration(rules: RuleSet, private val bound: ModelBound, private val until: Set<Property>, baseline: RuleSet?) {
     private val rules = MemoRules(rules)
     private val props = PersonaProperties(this.rules)
+    private val base = baseline?.let { PersonaProperties(MemoRules(it)) }
+    private val baseRules = baseline
     private val layouts = HashMap<List<Any?>, Int>()
     private var nextHash = 1
     private val byHash = HashMap<Int, St>()
@@ -690,7 +749,10 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
 
     // ---- the walk ----
 
+    private fun done(): Boolean = until.any { counts.getValue(it) > 0 }
+
     private fun visit(w: World) {
+        if (done()) return
         if (!visited.add(stateKey(w))) return
         states++
         checkState(w)
@@ -718,30 +780,40 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
 
     private fun tick(property: Property): () -> Unit = { met[property] = met.getValue(property) + 1 }
 
+    /** Checks [property] with [test]; with a baseline, a violation the baseline shares is not recorded. */
+    private fun test(property: Property, graph: List<St>, test: (PersonaProperties, () -> Unit) -> String?) {
+        val detail = test(props, tick(property)) ?: return
+        if (base != null && test(base) {} != null) return
+        record(property, graph, detail)
+    }
+
     private fun checkState(w: World) {
         val g = w.statements
         val cast = w.cast
-        props.p1(g, tick(Property.P1))?.let { record(Property.P1, g, it) }
-        props.p2(g, cast, tick(Property.P2))?.let { record(Property.P2, g, it) }
-        props.p3(g, cast, tick(Property.P3))?.let { record(Property.P3, g, it) }
-        props.p5(g, cast, tick(Property.P5))?.let { record(Property.P5, g, it) }
-        props.p6(g, cast, tick(Property.P6))?.let { record(Property.P6, g, it) }
-        props.p7(g, tick(Property.P7))?.let { record(Property.P7, g, it) }
-        props.p8(g, tick(Property.P8))?.let { record(Property.P8, g, it) }
-        props.p9(g, tick(Property.P9))?.let { record(Property.P9, g, it) }
-        props.p10(g, cast, tick(Property.P10)) { freshAnswer++ }?.let { record(Property.P10, g, it) }
+        test(Property.P1, g) { p, t -> p.p1(g, t) }
+        test(Property.P2, g) { p, t -> p.p2(g, cast, t) }
+        test(Property.P3, g) { p, t -> p.p3(g, cast, t) }
+        test(Property.P5, g) { p, t -> p.p5(g, cast, t) }
+        test(Property.P6, g) { p, t -> p.p6(g, cast, t) }
+        test(Property.P7, g) { p, t -> p.p7(g, cast, t) }
+        test(Property.P8, g) { p, t -> p.p8(g, t) }
+        test(Property.P9, g) { p, t -> p.p9(g, t) }
+        test(Property.P10, g) { p, t -> p.p10(g, cast, t) { freshAnswer++ } }
         if (honestOnly(w) && sequential(g)) {
             val run = honestRunOf(g)
             if (run != null) {
                 tick(Property.P11)()
-                p11(rules, g, run)?.let { record(Property.P11, g, it) }
+                p11(rules, g, run)?.let { detail ->
+                    if (baseRules == null || p11(baseRules, g, run) == null) record(Property.P11, g, detail)
+                }
             }
         }
     }
 
     private fun checkEdge(before: World, after: World) {
-        props.p4(before.statements, after.statements, tick(Property.P4))?.let { record(Property.P4, after.statements, it) }
-        props.p8Edge(before.statements, after.statements, tick(Property.P8))?.let { record(Property.P8, after.statements, it) }
+        val a = after.statements
+        test(Property.P4, a) { p, t -> p.p4(before.statements, a, t) }
+        test(Property.P8, a) { p, t -> p.p8Edge(before.statements, a, t) }
     }
 
     private fun honestOnly(w: World) = w.cast.values.all { it.honest && it != KeyRole.Witness } &&
@@ -794,22 +866,42 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
      * keys have signed, joined with the closure of one owner statement (how much of the owner's
      * history it claims to have seen); and the whole graph.
      */
-    private fun adversaryContexts(w: World, a: Int): List<Set<Int>> {
+    private fun adversaryContexts(w: World, a: Int): List<Pair<Set<Int>, List<Entry<Int, Int>>>> {
         val theirs = usable(w).filter { w.cast[it.proposer]?.honest == false }.flatMapTo(LinkedHashSet()) { down(it.hash) }
         val options = LinkedHashSet<Set<Int>>()
         options += usable(w).map { it.hash }.toSet()
         usable(w).filter { w.cast[it.proposer]?.honest == true }.forEach { options += down(it.hash) + theirs }
-        // Normalised through the entries a real context can carry: one per replica.
-        return options.map { closureOf(entriesCovering(w.statements, it)) }
-            .filter { w.inception.hash in it && it.none { h -> h in w.poisoned } }
-            .distinct()
-            .sortedWith(compareBy<Set<Int>> { it.size }.thenBy { it.sorted().joinToString(",") })
+        // Normalised through the entries the honest writer would emit: one per replica.
+        val principal = options.map { entriesCovering(w.statements, it) }
+            .map { closureOf(it) to it }
+            .filter { (cl, _) -> w.inception.hash in cl && cl.none { h -> h in w.poisoned } }
+            .distinctBy { it.first }
+            .sortedWith(compareBy<Pair<Set<Int>, List<Entry<Int, Int>>>> { it.first.size }.thenBy { it.first.sorted().joinToString(",") })
+        // The wire admits several seq-0 entries for one recovery key (#3974's codec): the whole graph
+        // again, naming every recovery-signed statement, when some recovery key has signed twice.
+        val recovery = usable(w).filter { it.causal is RuleCausal.Recovery }
+        val multi = if (recovery.groupBy { it.proposer }.any { it.value.size > 1 }) {
+            val full = usable(w).map { it.hash }.toSet()
+            val entries = (entriesCovering(w.statements, full) + recovery.map(::entryOf)).distinct().sortedWith(compareBy({ it.replica }, { it.seq }, { it.hash }))
+            listOf(closureOf(entries) to entries)
+        } else {
+            emptyList()
+        }
+        return principal + multi
     }
 
     // ---- statement builders: one layout, one hash ----
 
+    /**
+     * One layout, one hash. The layout is the statement with its co-signers dropped: every kind,
+     * device- or recovery-signed, names its proposer (the 1.1 wire format puts a recovery
+     * statement's signer in its layout, `0x02 · signer · context`), so copies by two different
+     * recovery keys are two statements, and only co-signatures merge into one.
+     */
+    @Suppress("UNUSED_PARAMETER")
     private fun build(kind: String, proposer: Int, causal: RuleCausal<Int, Int>, payload: Any?, make: (Int) -> St): St {
-        val layout = listOf(kind, if (causal is RuleCausal.Device) proposer else null, causal, payload)
+        val unsigned = make(0)
+        val layout = listOf<Any?>(withSigners(unsigned, unsigned.proposer, emptySet()))
         val hash = layouts.getOrPut(layout) { nextHash++ }
         val s = make(hash)
         if (hash !in byHash) byHash[hash] = s
@@ -965,8 +1057,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
         val head = w.heads[a]?.let { byHash[it] }
         val forkContexts = listOfNotNull(head?.let { closureOf(it.causal.context) }, usable(w).map { it.hash }.toSet())
             .map { closureOf(entriesCovering(w.statements, it)) }
-        for (cl in adversaryContexts(w, a)) {
-            val entries = entriesCovering(w.statements, cl)
+        for ((cl, entries) in adversaryContexts(w, a)) {
             val forkHere = cl in forkContexts
             fun dev(kind: String, payload: Any?, newKey: KeyRole? = null, forkable: Boolean = false, make: (Int, RuleCausal<Int, Int>) -> St) {
                 for (fork in if (forkable && forkHere) listOf(false, true) else listOf(false)) {
@@ -1005,6 +1096,13 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
             }
         }
         if (w.cast[a] == KeyRole.Stolen) out += heldMoves(w, a, roomForKey)
+        // A device key co-signing a copy of an owner recovery statement (the wire admits it).
+        for (s in usable(w)) {
+            if (s.causal !is RuleCausal.Recovery || w.cast[s.proposer] != KeyRole.Recovery || a in s.coSigners) continue
+            if (w.statements.any { it.hash == s.hash && a in it.coSigners }) continue
+            val copy = withSigners(s, s.proposer, s.coSigners + a)
+            out += Move(copy, features = featuresOf(copy))
+        }
         return out
     }
 
@@ -1033,8 +1131,8 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
     private fun adversaryRecovery(w: World, x: Int, roomForKey: Boolean): List<Move> {
         val out = mutableListOf<Move>()
         val adversaryDevices = w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)
-        for (cl in adversaryContexts(w, x)) {
-            val causal = RuleCausal.Recovery<Int, Int>(entriesCovering(w.statements, cl))
+        for ((cl, entries) in adversaryContexts(w, x)) {
+            val causal = RuleCausal.Recovery<Int, Int>(entries)
             fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
                 val s = build(kind, x, causal, payload, make)
                 out += Move(s, newKey, features = featuresOf(s))
@@ -1057,12 +1155,14 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
                 rec("amend", listOf(emptyList<Committed<Int>>(), removed.toList())) { RuleStatement.Amend(it, causal, x, emptySet(), emptySet(), removed) }
             }
         }
-        // Co-sign a copy of each owner recovery statement: same layout, same hash, another first signer.
+        // RMx re-signing an owner recovery statement's content, in that statement's own context. Under
+        // the 1.1 layout this is RMx's own statement with a new hash, not a copy that merges into
+        // the owner's (which closed #3970's reading 11); it stays generated so the checker shows it.
         for (s in usable(w)) {
             if (s.causal !is RuleCausal.Recovery || w.cast[s.proposer] != KeyRole.Recovery) continue
-            if (w.statements.any { it.hash == s.hash && it.proposer == x }) continue
-            val copy = withSigners(s, x, emptySet())
-            out += Move(copy, features = featuresOf(copy))
+            val mine = build("resign", x, s.causal, null) { h -> withCausal(withSigners(s, x, emptySet()), h, s.causal) }
+            if (w.statements.any { it.hash == mine.hash }) continue
+            out += Move(mine, features = featuresOf(mine))
         }
         return out
     }

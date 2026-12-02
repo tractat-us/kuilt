@@ -334,3 +334,23 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
         }
     }
 }
+
+// The persona model checker at a larger bound (#3919). `jvmTest` runs PersonaModelCheckerTest at
+// DEFAULT_BOUND; this task runs the same class at the bound in -Ppersona.modelcheck.bound
+// (`keys,statements`, default 4,6) with the heap that bound needs. It exists only under
+// -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
+if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
+    val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
+    val jvmTest = tasks.named<Test>("jvmTest")
+    tasks.register<Test>("personaModelCheckDeep") {
+        description = "Model-checks the persona rules at a larger bound."
+        group = "verification"
+        testClassesDirs = jvmTest.get().testClassesDirs
+        classpath = jvmTest.get().classpath
+        filter.includeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerTest")
+        systemProperty("persona.modelcheck.bound", deepBound.get())
+        maxHeapSize = "8g"
+        testLogging { showStandardStreams = true }
+        outputs.upToDateWhen { false }
+    }
+}
