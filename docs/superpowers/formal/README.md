@@ -62,6 +62,10 @@ Each `Flag` switches one rule. `Rulings` is Iain's rulings on #3971 plus F2's ca
 | `F4OwnPath` | proposed here: drop a statement when it, together with the writer's own endorsement path, leaves the key untrusted |
 | `R7Narrow` | proposed here: rule 7 bars only a key that a recovery method revoked, and the keys it endorsed |
 | `RecHonestWrite` | proposed here: a recovery method signs from the largest context in which it is still committed |
+| `F2Grounded` | proposed here, in place of `F2Cascade`: a recovery-signed statement stands only if a signer is committed by the inception and the standing amendments in its own context |
+
+`RulingsGrounded` swaps `F2Cascade` for `F2Grounded`. `Proposed` is `RulingsGrounded` plus
+`RecHonestWrite`, `F4OwnPath` and `R7Narrow`.
 
 ## Scope
 
