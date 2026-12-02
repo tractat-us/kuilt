@@ -2,6 +2,7 @@ package us.tractat.kuilt.raft.test
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,7 +17,6 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftEnvelope
 import us.tractat.kuilt.raft.RaftTransport
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * An in-process [RaftTransport] network backed by [Channel]s — the published equivalent of the
