@@ -70,9 +70,13 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     its signer had seen when it signed. Order of arrival does not matter, so the set replicates like a
     `GSet`, with no server ordering it, and every statement's authority is judged against what its
     signer had seen.
-16. **`deviceId` is per persona** (*my call*). The admission proof signs the app's `deviceId`, and
-    the host records it in `MemberIdentity.deviceId`. One id sent under two personas links them, so
-    under a persona the provider is asked for the id *of this persona on this device*.
+16. **`deviceId` is per persona, and kuilt owns it** (*my call*, revised after fireworks-compose's
+    review). The admission proof signs the app's `deviceId`, and the host records it in
+    `MemberIdentity.deviceId`, so one id under two personas links them. Each stored persona carries
+    a random `localDeviceId`, kept in the persona store and forgotten with it, and every app reads
+    that rather than building its own per-persona id store. fireworks-compose sends its device id in
+    its own hello, server token and seat keys too; an app that keeps one id there links its personas
+    above kuilt, whatever kuilt does.
 17. **A device with no persona joins as itself (*my call*).** Its behaviour is today's. Its source
     is not: choosing who to act as becomes a required argument (§ Rooms), and the wire change means
     every peer upgrades together, as admission spec Decided 10 already requires.
@@ -145,8 +149,7 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on
   every target, with no new user-visible step.
-- A host can grant a pass to a **persona**, so any valid device of that persona comes back on it
-  (fireworks-compose#3862: one player across the nw mesh and the server pool).
+- A host can grant a pass to a **persona**, so any valid device of that persona comes back on it.
 - Two personas used from one device present nothing at kuilt's layer that links them.
 - A device can be endorsed into a persona and revoked out of it, and every room that hears the
   revocation refuses that device from then on.
@@ -159,6 +162,9 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 - Unlinkability below kuilt's layer: IP addresses, a fabric's advertised service names, Bluetooth
   identifiers, timing. An app that needs those hidden needs a different transport, and this
   design says so rather than implying otherwise.
+- Unlinkability above kuilt's layer. An app's own frames, account server, tokens and telemetry can
+  link personas if they carry one id across them; kuilt's `localDeviceId` (Decided 16) gives the
+  app a per-persona id to use instead.
 - Deciding who is trusted. kuilt checks statements; the app decides what a scope or a persona means.
 - A social graph, a directory of personas, or discovery of a person by name.
 
@@ -377,15 +383,27 @@ frame is designed with the wire (slice 5).
   Pass expiry and revocation cutoffs then compare two devices' clocks, which the existing
   future-dating allowance (admission spec, Decided 24) must cover. The `RevocationList` reaches every
   device that hosts as the persona only once phase 2 syncs it, so until then a persona hosts from
-  one device. A server pool, such as fireworks-compose's, can be one persona whose devices are the
-  servers (*my call*: one way to serve #3862, not a requirement).
+  one device. (An earlier draft cited fireworks-compose#3862 here; f-c has one server, and #3862
+  puts cross-device out of scope, so Decided 22 rests on bee and on hosting from either of your own
+  devices.)
 - **Hub links.** `DeviceProof` gains a v2 with the persona and its graph part, and the hub's
   principal becomes the persona (`KtorDeviceProof.kt:70`). `DeviceProofDialer` proves the persona
   device key, the keyed peer id is built from it (Decided 24), and each persona gets its own link.
-- **`deviceId` (Decided 16) and peer ids (Decided 24)** are per persona. kuilt cannot check that an
-  app's ids differ per persona; the KDoc says a shared id links personas.
-- **Choosing a persona** is per room, and a **required** argument wherever a room is made or joined,
-  never a default (admission spec, Decided 8). The exact shape is the builder's call.
+- **`deviceId` and peer ids are derived, not passed** (Decided 16 and 24). The `deviceId` is the
+  persona's `localDeviceId`. A peer id is **deterministic per (persona, room)**, derived from the
+  persona device key and the room, so it survives a process restart (fireworks-compose re-attaches
+  after a relaunch by peer id), and it is chosen through `weave` per room rather than by one loom
+  per persona, so switching persona does not tear down a fabric's advertiser or hub link. Elections
+  take an explicit priority input, since a key-derived id removes the lever apps use today to bias
+  an election by peer id.
+- **Choosing a persona.** A room factory takes `actAs: () -> ActAs` (`Device`, a stored persona,
+  or an ephemeral one), read at each `join`, `host` and `electLobby`, the way the device-id
+  provider is read today; it is required, never defaulted (admission spec, Decided 8). The election
+  fixes the choice before it decides host or joiner. A room keeps the `ActAs` it was made with for
+  every adopt, resume and readmit, so switching persona mid-game never readmits a seat as someone
+  else.
+- **Every member sees `Member.persona`**, not only the host's `AdmissionRequest`: an app merges a
+  player's rows across rooms on `persona ?: key`, since a key's generation can change.
 
 ## Storage
 
@@ -414,8 +432,10 @@ frame is designed with the wire (slice 5).
   one-off room two tabs are two strangers, unlike a stored persona, which every tab of an origin
   shares.
 - **Forgetting (#3863)** gains a per-persona form that drops the persona's keys and graph and
-  publishes nothing, except that a retired persona keeps its tombstone. Today's `forget()` erases
-  everything (`DeviceKeyStore.kt:68`).
+  publishes nothing, except that a retired persona keeps its tombstone. The whole-device `forget()`
+  keeps today's contract (`DeviceKeyStore.kt:68`): it erases every persona key and head, the handle
+  map, pending handles, graphs, the recovery index, persona passes and tombstones too, so after an
+  account deletion nothing on the device names any persona. The conformance suite covers it.
 - **The graph only grows.** A persona with a long life gathers revocations. The 64 KiB field cap
   (`Layout.kt:30`) bounds what one admission can carry, so a compaction statement, signed by a
   recovery method or by every valid key, is reserved now and designed when a persona first nears
