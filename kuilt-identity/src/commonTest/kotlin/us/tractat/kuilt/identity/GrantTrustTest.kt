@@ -47,6 +47,27 @@ class GrantTrustTest {
     }
 
     @Test
+    fun aKeyHostTrustsNoPersonaPass() = runTest {
+        // A host checking as its own key trusts only its key-to-key passes. Each persona pass below is
+        // signed by the host's own key, so only the issuer or subject's arm can turn it away.
+        val f = fixture()
+        val persona = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0x33 }))
+        val inThePersonasName = Grant.issue(
+            f.host, GrantAuthority.Persona(persona, f.host.id), GrantSubject.Key(f.phone.id), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER,
+        )
+        val toAPersona = Grant.issue(
+            f.host, GrantAuthority.Key(f.host.id), GrantSubject.Persona(persona), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER,
+        )
+        val signed = listOf(inThePersonasName, toAPersona).map { it.isSignedByIssuer() }
+        assertAll(
+            { assertEquals(listOf(true, true), signed, "precondition: both are the host key's good signatures") },
+            { assertEquals(GrantVerdict.UntrustedIssuer, f.verify(inThePersonasName), "a pass in a persona's name") },
+            { assertEquals(GrantVerdict.WrongSubject, f.verify(toAPersona), "a pass to a persona") },
+            { assertEquals(GrantVerdict.Valid, f.verify(f.grant()), "control: the key-to-key pass") },
+        )
+    }
+
+    @Test
     fun grantForAnotherRoomIsWrongScope() = runTest {
         val f = fixture()
         assertEquals(GrantVerdict.WrongScope, f.verify(f.grant(scope = GrantScope.Room("table-8"))))
