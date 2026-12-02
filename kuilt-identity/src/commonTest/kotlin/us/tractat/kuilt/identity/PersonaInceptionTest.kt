@@ -65,6 +65,30 @@ class PersonaInceptionTest {
     }
 
     @Test
+    fun decodeIsTotalOverEveryOneByteChangeAndEveryTruncation() = runTest {
+        val salt = countingBytes(0x40, Inception.SALT_SIZE)
+        val wire = Inception.incept(
+            DeviceKey.generate().asStatementSigner(),
+            SEALING_KEY,
+            recoveryCommitments = listOf(Commitment.of(OTHER_KEY, salt)),
+            witnessCommitments = emptyList(),
+            salt = salt,
+        ).wire
+        // Every byte inverted, and every prefix: decode answers a statement or null, and never throws.
+        var decoded = 0
+        var refused = 0
+        val variants = wire.indices.map { i -> wire.copyOf().also { it[i] = (it[i].toInt() xor 0xFF).toByte() } } +
+            (0 until wire.size).map { wire.copyOfRange(0, it) }
+        for (variant in variants) if (PersonaStatement.decode(variant) == null) refused++ else decoded++
+        assertAll(
+            { assertEquals(2 * wire.size, decoded + refused) },
+            // The rig reached both arms: some changes leave a well-formed statement, most do not.
+            { assertTrue(decoded > 0, "no variant decoded") },
+            { assertTrue(refused > decoded, "only $refused of ${decoded + refused} refused") },
+        )
+    }
+
+    @Test
     fun inceptionCausalFieldsAreTheFirstKeysFirstDot() = runTest {
         val first = DeviceKey.generate()
         val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
