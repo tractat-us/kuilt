@@ -75,6 +75,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * layout and its wire form. [PersonaDeviceKey.signNext] writes the head into that one record, in one
  * readwrite transaction, so a profile restored from backup rewinds key and head together.
  *
+ * Every persona write, the new record, each head and each forget, opens its transaction with
+ * `durability: 'strict'`. A readwrite transaction is `relaxed` by default in every current browser,
+ * and then `complete` fires before the bytes reach the disk: a power cut after `signNext` returned
+ * could roll the head back, and the next statement would fork the chain. Strict makes `complete` wait
+ * for the flush. No test here can tell the two apart; the conformance suite says as much.
+ *
  * `signNext` holds an in-page mutex and then the Web Lock [personaLockName] names, one per handle, so
  * every tab and worker of the origin takes one seq at a time per key, and two keys sign side by side.
  * Its write first checks, in the same transaction, that the record still holds the head it read: a key
@@ -208,13 +214,13 @@ internal class WebCryptoDeviceKeyStore(
     }
 
     /**
-     * Deletes [handle]'s record in one transaction that has reached `complete` before this returns. Takes
-     * no lock: a [PersonaDeviceKey.signNext] in flight on the handle finds the record gone when it comes
-     * to write its head, and throws rather than writing it back.
+     * Deletes [handle]'s record in one strictly durable transaction that has reached `complete` before
+     * this returns. Takes no lock: a [PersonaDeviceKey.signNext] in flight on the handle finds the record
+     * gone when it comes to write its head, and throws rather than writing it back.
      */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle) {
         idbCall<Unit>("forgetting persona key ${handle.value}") { onSuccess, onError ->
-            idbPutValue(database, recordKey(handle), null, { onSuccess(Unit) }, onError)
+            idbDeleteStrictly(database, recordKey(handle), { onSuccess(Unit) }, onError)
         }
     }
 
@@ -856,7 +862,7 @@ private external fun recordWire(record: JsAny): JsAny?
             const db = e.target.result;
             db.onversionchange = () => db.close();
             try {
-                const tx = db.transaction('kv', 'readwrite');
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 tx.oncomplete = () => { db.close(); onComplete(); };
                 tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'add aborted'); };
                 tx.objectStore('kv').add(value, key);
@@ -866,6 +872,35 @@ private external fun recordWire(record: JsAny): JsAny?
     """,
 )
 private external fun idbAddValue(dbName: String, key: String, value: JsAny, onComplete: () -> Unit, onError: (String) -> Unit)
+
+/** Deletes [key], calling [onComplete] once the transaction has committed with strict durability. */
+@JsFun(
+    """
+    (dbName, key, onComplete, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        let req;
+        try {
+            req = indexedDB.open(dbName, 1);
+        } catch (e) { onError(describe(e)); return; }
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            db.onversionchange = () => db.close();
+            try {
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+                tx.oncomplete = () => { db.close(); onComplete(); };
+                tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'delete aborted'); };
+                tx.objectStore('kv').delete(key);
+            } catch (err) { db.close(); onError(describe(err)); }
+        };
+    }
+    """,
+)
+private external fun idbDeleteStrictly(dbName: String, key: String, onComplete: () -> Unit, onError: (String) -> Unit)
 
 /**
  * Writes a new head into the persona key record under [key], in one readwrite transaction that first
@@ -897,7 +932,7 @@ private external fun idbAddValue(dbName: String, key: String, value: JsAny, onCo
             db.onversionchange = () => db.close();
             let why = null;
             try {
-                const tx = db.transaction('kv', 'readwrite');
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 const kv = tx.objectStore('kv');
                 tx.oncomplete = () => { db.close(); onComplete(); };
                 tx.onabort = () => { db.close(); onError(why || (tx.error ? describe(tx.error) : 'head write aborted')); };
