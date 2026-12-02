@@ -100,9 +100,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
  * the Android version.
  *
- * **There is no lock across processes for persona keys.** `signNext` holds a mutex per handle shared
- * by every store in this process, and nothing more. Two processes of one app signing for one key at
- * once can take the same seq; the persona sees a fork and raises an alert, and loses nothing.
+ * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
+ * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
+ * processes. Two stores, or two processes of one app, signing for one key take turns, and each signs
+ * the seq after the other's.
  *
  * @param alias the Keystore alias the key is kept under.
  * @param directory where the grants, the failing-since time, the marker and the lock file live.
@@ -115,6 +116,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   persona key suite's failed write.
  * @param beforePersonaDirectoryForce called after a persona head file is renamed into place, before
  *   the directory is forced: a test's failing force.
+ * @param afterPersonaHeadRead called by [personaKey] between reading the head file and reading the
+ *   Keystore, under the handle's lock: a test's place to park a read.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
  */
@@ -127,6 +130,7 @@ internal class AndroidKeystoreDeviceKeyStore(
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
     beforePersonaHeadRename: () -> Unit = {},
     beforePersonaDirectoryForce: () -> Unit = {},
+    afterPersonaHeadRead: suspend () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
 ) : DeviceKeyStore, PersonaKeyStore {
     private val directory: File = directory.absoluteFile
@@ -142,6 +146,7 @@ internal class AndroidKeystoreDeviceKeyStore(
         selfTestVerifier,
         beforePersonaHeadRename,
         beforePersonaDirectoryForce,
+        afterPersonaHeadRead,
     )
 
     /** Shared by every store over this alias in this process; the file lock orders processes. */

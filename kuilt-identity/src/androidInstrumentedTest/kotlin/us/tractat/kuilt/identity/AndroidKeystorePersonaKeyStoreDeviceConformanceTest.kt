@@ -26,7 +26,8 @@ import kotlin.test.AfterTest
  *   key never travels with a backup, and one deleted cannot come back, so the backend the store sees
  *   hides a key it is told to delete rather than deleting it, and a restore shows it again and deletes,
  *   for real, every key made after the backup. Everything else, signing and agreeing included, is the
- *   real Keystore's;
+ *   real Keystore's. Because those deletes are hidden, a device run never checks that a real
+ *   `deleteEntry` removes both keys on forget; only the `FakeKeystore` unit test covers that;
  * - **failed write:** the store's own hook throws once, before the new head file is renamed into place;
  * - **damaged key:** the handle's signing key deleted from the real Keystore while its head file stays;
  * - **device key store:** a new store over the same alias and directory on every call.
@@ -58,7 +59,7 @@ class AndroidKeystorePersonaKeyStoreDeviceConformanceTest : PersonaKeyStoreConfo
             beforeKeyIsMade = {},
         )
         fun backedUp(): List<File> =
-            directory.listFiles().orEmpty().filter { it.isFile && it.name != AndroidKeystoreDeviceKeyStore.LOCK_FILE }
+            directory.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(AndroidKeystorePersonaKeys.LOCK_SUFFIX) }
 
         return object : PersonaKeyStoreFixture {
             override suspend fun newStore(): PersonaKeyStore = open()

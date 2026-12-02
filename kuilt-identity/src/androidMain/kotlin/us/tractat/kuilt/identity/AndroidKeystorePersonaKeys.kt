@@ -12,8 +12,11 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PublicKey
@@ -46,10 +49,13 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * returned: a throw there would tell the caller nothing was kept while the next statement named it
  * as `prev`.
  *
- * **The lock is this process's, and there is no other.** `signNext`, making a key and forgetting one
- * take a mutex per handle and directory, shared by every store in the process. No lock spans two
- * processes: two processes of one app signing for one key at once can both take the same seq, and
- * the persona sees a fork and raises an alert rather than losing the key.
+ * **Every call on a handle holds its lock**: a mutex per handle and directory shared by every store in
+ * this process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes, as the device
+ * key's calls do on theirs. Two stores, or two processes of one app, on one key therefore take turns,
+ * and each composes the seq after the other's. The lock files are created owner-only, hold nothing,
+ * and stay after their key is forgotten: deleting a file another process may be waiting to lock would
+ * let two processes hold two locks on one handle. The lock is not re-entrant, so a `compose` that
+ * calls [personaKey] or [PersonaDeviceKey.signNext] on its own handle waits forever.
  *
  * @param storeAlias the device key's alias, which every persona key alias starts with, so two apps'
  *   ids in one process never share a key.
@@ -58,6 +64,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   into place: the conformance suite's failed write. A throw from it leaves the old head.
  * @param beforeDirectoryForce called after the rename, before the directory is forced: a test's
  *   failing force. A throw from it is logged like the force's own.
+ * @param afterHeadRead called by [personaKey] after it reads the head file and before it reads the
+ *   Keystore, under the handle's lock: a test's place to park a read while a forget is attempted.
  */
 internal class AndroidKeystorePersonaKeys(
     private val storeAlias: String,
@@ -66,6 +74,7 @@ internal class AndroidKeystorePersonaKeys(
     private val selfTestVerifier: SelfTestVerifier,
     private val beforeRename: () -> Unit,
     private val beforeDirectoryForce: () -> Unit,
+    private val afterHeadRead: suspend () -> Unit = {},
 ) : PersonaKeyStore {
     private val directory: File = directory.absoluteFile
 
@@ -89,10 +98,18 @@ internal class AndroidKeystorePersonaKeys(
      *   a head file that is not one, a key missing from the Keystore, or a key that fails its self-test.
      *   Nothing is replaced or deleted, since a new key would not be the persona's. Also when the
      *   Keystore or the file cannot be read.
+     *
+     * Under the handle's lock, so a forget in this process or another lands wholly before the read,
+     * which then answers `null`, or wholly after it, never between the head file and the Keystore,
+     * where it would look like a damaged record.
      */
-    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
-        readHead(handle) ?: return null
-        return read(handle)
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = exclusively(handle) {
+        if (readHead(handle) == null) {
+            null
+        } else {
+            afterHeadRead()
+            read(handle)
+        }
     }
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> =
@@ -229,11 +246,39 @@ internal class AndroidKeystorePersonaKeys(
     }
 
     /**
-     * Runs [block] holding [handle]'s mutex, shared by every store over this directory in this process.
-     * There is no lock across processes.
+     * Runs [block] holding [handle]'s lock: a mutex shared by every store over this directory in this
+     * process, then a [FileChannel.lock] on [lockFile] across processes. The mutex comes first because
+     * a JVM holds file locks for the whole process: a second channel locking the same file in one
+     * process throws rather than waits.
+     *
+     * Releasing the lock and closing its channel never throw: by then [block] has done its work or
+     * thrown its own failure, and either is what the caller must see. A failure there is logged.
      */
-    private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T =
-        HANDLE_MUTEXES.computeIfAbsent("$realDirectory/${handle.value}") { Mutex() }.withLock { block() }
+    private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T {
+        val path = lockFile(directory, handle).toPath()
+        return HANDLE_MUTEXES.computeIfAbsent("$realDirectory/${handle.value}") { Mutex() }.withLock {
+            val channel = FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY)
+            try {
+                val lock = channel.lock()
+                try {
+                    block()
+                } finally {
+                    quietly("release the lock on $path") { lock.release() }
+                }
+            } finally {
+                quietly("close $path") { channel.close() }
+            }
+        }
+    }
+
+    /** Runs [action], logging a failure as a warning instead of throwing it. */
+    private inline fun quietly(what: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: IOException) {
+            logger.warn { "kuilt-identity: could not $what (${e::class.simpleName}); the persona key call it follows stands" }
+        }
+    }
 
     /** [commit], with a failure before the rename reported as the interface's word for it. */
     private fun commitOrThrow(handle: PersonaKeyHandle, record: HeadRecord) {
@@ -384,6 +429,15 @@ internal class AndroidKeystorePersonaKeys(
 
         /** [handle]'s head file in [directory]. */
         fun headFile(directory: File, handle: PersonaKeyHandle): File = File(directory, "$PREFIX${handle.value}$SUFFIX")
+
+        /** The end of a persona key's lock file's name, after [PREFIX] and the handle. */
+        const val LOCK_SUFFIX: String = ".lock"
+
+        /** [handle]'s lock file in [directory]: empty, owner-only, kept after the key is forgotten. */
+        fun lockFile(directory: File, handle: PersonaKeyHandle): File = File(directory, "$PREFIX${handle.value}$LOCK_SUFFIX")
+
+        /** A new lock file's mode: `0600`. */
+        private val OWNER_ONLY = PosixFilePermissions.asFileAttribute(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
 
         /**
          * One mutex per handle and directory for the life of the process: one entry per persona key this

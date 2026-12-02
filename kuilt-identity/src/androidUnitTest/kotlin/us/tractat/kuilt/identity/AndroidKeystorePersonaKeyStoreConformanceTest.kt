@@ -1,12 +1,14 @@
 package us.tractat.kuilt.identity
 
 // ALLOW-realDispatcher: realThreadsOnTwoStoresTakeEverySeqOnce races signNext on real threads, which no test dispatcher can do.
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -20,11 +22,19 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -120,6 +130,7 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
         val sealingName = rig.keystore.getCertificatePublicKey(rig.sealingAlias(key.handle))?.let { independentNameOf(it) }
         val generated = rig.keystore.generated
 
+        val lockMode = Files.getPosixFilePermissions(rig.lockFile(key.handle).toPath())
         store.forgetPersonaKey(key.handle)
         val heldAfter = listOf(rig.signingAlias(key.handle), rig.sealingAlias(key.handle)).filter(rig.keystore::holds)
 
@@ -127,9 +138,109 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
             { assertEquals(2, generated, "precondition: one signing key and one sealing key were made") },
             { assertEquals(key.id, signingName, "the signing key is the Keystore key under the signing alias") },
             { assertContentEquals(key.sealingKey.compressedPoint(), sealingName?.compressedPoint(), "the sealing key is the one under the sealing alias") },
+            { assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), lockMode, "the handle's lock file is 0600") },
             { assertFalse(rig.headFile(key.handle).exists(), "the head file is gone") },
             { assertEquals(emptyList(), heldAfter, "and so are both Keystore keys") },
+            { assertTrue(rig.lockFile(key.handle).exists(), "the lock file stays, for any process waiting on it") },
         )
+    }
+
+    /**
+     * A forget that arrives while `personaKey` is between reading the head file and reading the
+     * Keystore waits for the read to finish, so the read answers the key, never a damaged-record
+     * refusal, and the forget then erases it. A read that starts after the forget answers `null`.
+     */
+    @Test
+    fun forgetDuringPersonaKeyWaitsInsteadOfLookingLikeDamage(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val parked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var parks = 0
+        val rig = Rig(afterHeadRead = {
+            if (parks++ == 0) {
+                parked.complete(Unit)
+                release.await()
+            }
+        })
+        val made = rig.open().newPersonaKey()
+        val store = rig.open()
+
+        val read = async { thrownOrValue { store.personaKey(made.handle) } }
+        parked.await()
+        val forget = async { store.forgetPersonaKey(made.handle) }
+        advanceUntilIdle()
+        val forgotWhileParked = forget.isCompleted
+        val keysWhileParked = listOf(rig.signingAlias(made.handle), rig.sealingAlias(made.handle)).filter(rig.keystore::holds)
+        release.complete(Unit)
+        val outcome = read.await()
+        forget.await()
+        val readAfter = store.personaKey(made.handle)
+
+        assertAll(
+            { assertEquals(1, parks, "rig: the read parked between the head file and the Keystore") },
+            { assertFalse(forgotWhileParked, "the forget waited for the read") },
+            { assertEquals(2, keysWhileParked.size, "and deleted no Keystore key while it was parked") },
+            { assertNull(outcome.exceptionOrNull(), "the read is not refused as damaged: ${outcome.exceptionOrNull()}") },
+            { assertEquals(made.id, outcome.getOrNull()?.id, "it answers the key as it was when it read") },
+            { assertNull(readAfter, "a read after the forget answers null") },
+        )
+    }
+
+    /**
+     * Another process holding a handle's lock file keeps this process's `signNext` waiting in
+     * `FileChannel.lock` until it lets go; only then does this one compose. The other process is a child
+     * JVM running [PersonaLockFileHolder], which locks the file and nothing else: it stands for another
+     * process of the app inside its own call on the key.
+     */
+    @Test
+    fun anotherProcessHoldingTheLockFileKeepsSignNextWaiting(): Unit = runBlocking {
+        val rig = Rig()
+        val key = rig.open().newPersonaKey()
+        key.signNext(composer(), ::wireOf)
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        // ALLOW-selfSkipGate: this test's own classpath, which the other process runs the holder from.
+        val classpath = System.getProperty("java.class.path")
+        val child = ProcessBuilder(java, "-cp", classpath, PersonaLockFileHolder::class.java.name, rig.lockFile(key.handle).path)
+            .redirectError(File(rig.directory, "child.err"))
+            .start()
+        try {
+            val lines = LinkedBlockingQueue<String>()
+            thread(isDaemon = true) { child.inputStream.bufferedReader().forEachLine { lines.put(it) } }
+            val locked = nextProtocolLine(lines)
+
+            val composed = CompletableDeferred<Long>()
+            val result = CompletableDeferred<Result<SignedNext>>()
+            val signer = AtomicReference<Thread>()
+            thread {
+                signer.set(Thread.currentThread())
+                val outcome = runBlocking {
+                    try {
+                        Result.success(key.signNext({ seq, prev -> layoutAt(seq, prev).also { composed.complete(seq) } }, ::wireOf))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Result.failure(e)
+                    }
+                }
+                result.complete(outcome)
+            }
+            val waitedOnTheFileLock = awaitParkedInFileLock(signer)
+            val composedWhileHeld = composed.isCompleted
+            child.outputStream.bufferedWriter().apply { write("go\n"); flush() }
+            val released = nextProtocolLine(lines)
+            val signed = withTimeout(REAL_TIME_BOUND) { result.await() }
+            val seq = composed.await()
+
+            assertAll(
+                { assertEquals("LOCKED", locked, "rig: the other process holds the lock file; stderr: ${File(rig.directory, "child.err").readText()}") },
+                { assertTrue(waitedOnTheFileLock, "this process's signNext waited in FileChannel.lock") },
+                { assertFalse(composedWhileHeld, "and composed nothing while the other process held the lock") },
+                { assertEquals("RELEASED", released, "rig: the other process let go") },
+                { assertNull(signed.exceptionOrNull(), "then signNext ran: ${signed.exceptionOrNull()}") },
+                { assertEquals(2L, seq, "and composed the next seq") },
+            )
+        } finally {
+            child.destroyForcibly()
+        }
     }
 
     /** A key that fails its read-back as it is made is not kept: no head file, no Keystore key, not listed. */
@@ -141,7 +252,9 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
         val made = thrownBy { store.newPersonaKey() }
         rig.keystore.signFault = null
         val listed = store.personaKeyHandles()
-        val files = rig.directory.listFiles().orEmpty().map { it.name }.filter { it.startsWith(AndroidKeystorePersonaKeys.PREFIX) }
+        // The handle's lock file stays, empty, as it does after any forget.
+        val files = rig.directory.listFiles().orEmpty().map { it.name }
+            .filter { it.startsWith(AndroidKeystorePersonaKeys.PREFIX) && !it.endsWith(AndroidKeystorePersonaKeys.LOCK_SUFFIX) }
 
         assertAll(
             { assertEquals(2, rig.keystore.generated, "precondition: both keys were made before the read-back failed") },
@@ -234,8 +347,8 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    /** One store's world: a fake Keystore, an alias, a directory, and the store's two write hooks. */
-    private class Rig {
+    /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
+    private class Rig(private val afterHeadRead: suspend () -> Unit = {}) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
         val directory: File = Files.createTempDirectory("kuilt-keystore-persona").toFile()
@@ -257,6 +370,7 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
                     throw IOException("rig: EINVAL forcing the directory")
                 }
             },
+            afterPersonaHeadRead = afterHeadRead,
         )
 
         fun signingAlias(handle: PersonaKeyHandle): String = AndroidKeystorePersonaKeys.signingAlias(alias, handle)
@@ -264,6 +378,8 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
         fun sealingAlias(handle: PersonaKeyHandle): String = AndroidKeystorePersonaKeys.sealingAlias(alias, handle)
 
         fun headFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.headFile(directory, handle)
+
+        fun lockFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.lockFile(directory, handle)
 
         fun fixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
             override suspend fun newStore(): PersonaKeyStore = open()
@@ -292,9 +408,9 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
             override suspend fun deviceKeyStore(): DeviceKeyStore = open()
         }
 
-        /** Every regular file in the directory but the device store's lock file: what a backup holds. */
+        /** Every regular file in the directory but the lock files: what a backup holds. */
         private fun backedUp(): List<File> =
-            directory.listFiles().orEmpty().filter { it.isFile && it.name != AndroidKeystoreDeviceKeyStore.LOCK_FILE }
+            directory.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(AndroidKeystorePersonaKeys.LOCK_SUFFIX) }
     }
 
     private class Composed(val seq: Long, val prev: StatementHash?, val layout: ByteArray)
@@ -311,13 +427,70 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
         e
     }
 
+    /** What [block] returned or threw. Cancellation of this test is never a verdict. */
+    private suspend fun <T> thrownOrValue(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+
+    /**
+     * The child's next line of [PROTOCOL], skipping anything else it prints, or `null` when none arrives
+     * within [CHILD_WAIT_SECONDS].
+     */
+    private fun nextProtocolLine(lines: LinkedBlockingQueue<String>): String? {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CHILD_WAIT_SECONDS)
+        while (true) {
+            val line = lines.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: return null
+            if (line.startsWith("$PROTOCOL ")) return line.removePrefix("$PROTOCOL ")
+        }
+    }
+
+    /** Polls [thread]'s stack until it is inside `FileChannelImpl.lock`, or [LOCK_POLLS] polls pass. */
+    private suspend fun awaitParkedInFileLock(thread: AtomicReference<Thread>): Boolean {
+        repeat(LOCK_POLLS) {
+            val parked = thread.get()?.stackTrace.orEmpty().any { it.className.endsWith("FileChannelImpl") && it.methodName == "lock" }
+            if (parked) return true
+            delay(LOCK_POLL_INTERVAL)
+        }
+        return false
+    }
+
     private companion object {
         const val SDK = 33
         const val NOW = 1_700_000_000_000L
         const val CALLERS = 24
+        const val CHILD_WAIT_SECONDS = 60L
+        const val LOCK_POLLS = 600
+        const val LOCK_POLL_INTERVAL = 50L
         val REAL_TIME_BOUND = 60.seconds
     }
 }
+
+/**
+ * The other process in [AndroidKeystorePersonaKeyStoreConformanceTest.anotherProcessHoldingTheLockFileKeepsSignNextWaiting]:
+ * locks the file at `args[0]`, prints `LOCKED` (after [PROTOCOL]), waits for a line on stdin, lets go,
+ * and prints `RELEASED`. Plain `java.nio`, so it runs outside Robolectric.
+ */
+object PersonaLockFileHolder {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        FileChannel.open(Path.of(args[0]), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.lock()
+            println("$PROTOCOL LOCKED")
+            System.out.flush()
+            readlnOrNull()
+            lock.release()
+        }
+        println("$PROTOCOL RELEASED")
+        System.out.flush()
+    }
+}
+
+/** What starts each line [PersonaLockFileHolder] prints for the test, so other stdout is ignored. */
+private const val PROTOCOL = "kuilt-persona-lock-holder:"
 
 /**
  * A persona-tagged layout carrying [seq] and [prev], in the header every persona statement opens with:
