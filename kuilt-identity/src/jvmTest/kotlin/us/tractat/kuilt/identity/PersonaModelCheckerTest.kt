@@ -26,18 +26,41 @@ class PersonaModelCheckerTest {
     @Test
     fun candidateRulesSatisfyEveryPropertyWithinTheBound() = ModelCheckControls.satisfiesEverything(CandidateRules, bound)
 
+    /** The default bound and every scenario, which together are the default gate. */
+    private fun gateReports(): List<CheckReport> = listOf(reportFor(CandidateRules, bound)) + Scenario.entries.map { reportFor(CandidateRules, it) }
+
+    @Test
+    fun candidateRulesSatisfyEveryPropertyInEveryScenario() {
+        val failing = Scenario.entries.map { it to reportFor(CandidateRules, it) }.filter { it.second.violations.isNotEmpty() }
+        assertTrue(failing.isEmpty(), failing.joinToString("\n\n") { (s, r) -> "$s at ${s.bound}\n${r.summary()}\n" + r.violations.joinToString("\n") })
+    }
+
     @Test
     fun everyFeatureIsVisited() {
-        val report = reportFor(CandidateRules, bound)
-        val missing = Feature.entries.filter { report.visits.getValue(it) == 0L }
-        assertTrue(missing.isEmpty(), "$bound: never visited $missing; visits ${report.visits}")
+        val reports = gateReports()
+        val missing = Feature.entries.filter { f -> reports.all { it.visits.getValue(f) == 0L } }
+        assertTrue(missing.isEmpty(), "$bound and the scenarios: never visited $missing; visits ${reports.map { it.visits }}")
     }
 
     @Test
     fun everyPropertysPreconditionIsMet() {
-        val report = reportFor(CandidateRules, bound)
-        val missing = Property.entries.filter { report.preconditionsMet.getValue(it) == 0L }
-        assertTrue(missing.isEmpty(), "$bound: precondition never met for $missing; met ${report.preconditionsMet}")
+        val reports = gateReports()
+        val missing = Property.entries.filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
+        assertTrue(missing.isEmpty(), "$bound and the scenarios: precondition never met for $missing; met ${reports.map { it.preconditionsMet }}")
+    }
+
+    /** P5, P6 and P7 each need their scenario: the plain bound meets P5 0 times. */
+    @Test
+    fun eachScenarioMeetsThePropertyItIsFor() {
+        val wanted = mapOf(
+            Scenario.RecoveryAfterLoss to Property.P5,
+            Scenario.TheftWithRecoveryMethod to Property.P5,
+            Scenario.LateRecovery to Property.P6,
+            Scenario.Witness to Property.P7,
+            Scenario.RecoveryEndorsedTheft to Property.P3,
+        )
+        val missing = wanted.filter { (s, p) -> reportFor(CandidateRules, s).preconditionsMet.getValue(p) == 0L }
+        assertTrue(missing.isEmpty(), "scenarios that never meet their property: $missing")
     }
 
     @Test
@@ -114,7 +137,13 @@ class PersonaModelCheckerTest {
         assertTrue(full.breaks(Property.P6) || full.breaks(Property.P8), "K5 passes the full P6/P8:\n$full")
     }
 
-    // ---- per-rule mutation controls (rules 1, 7 and 8 run in the deep class) ----
+    // ---- per-rule mutation controls (rules 1, 7 and 8 through the scenarios that reach them) ----
+
+    @Test fun mutatingRule1RedsSomeProperty() = mutant(1, Scenario.RecoveryAfterLoss)
+
+    @Test fun mutatingRule7RedsSomeProperty() = mutant(7, Scenario.RecoveryAfterLoss)
+
+    @Test fun mutatingRule8RedsSomeProperty() = mutant(8, Scenario.Witness)
 
     @Test fun mutatingRule2RedsSomeProperty() = mutant(2, bound)
 
@@ -161,16 +190,16 @@ class PersonaModelCheckerTest {
 
     /**
      * The P2 residue V2 left. Rule 6 counts every signer of a recovery revocation as a revoker, so
-     * a device's co-signature voids the amendment that added the recovery method. The candidate
-     * hides it, because F2's hole lets the recovery revocation count anyway; the F2 cascade (V2,
-     * V3) exposes it, and counting only the signer (V3b) closes it.
+     * a device's co-signature voids the amendment that added the recovery method. Under the
+     * candidate F2's hole lets the recovery revocation count anyway, so the keys do not move, but
+     * RM is no longer committed, and the observable sees it since it includes the commitments. The
+     * F2 cascade (V2, V3) moves the keys too, and counting only the signer (V3b) closes it.
      */
     @Test
     fun aDeviceCoSignatureOnARecoveryRevocationVoidsAnAmendmentUnderTheCascade() {
         val c = Cx.coSignedRecoveryRevocation
         fun p2(rules: RuleSet) = PersonaModelChecker.checkGraph(rules, c.statements, c.cast).violations[Property.P2]
-        assertTrue(p2(CandidateRules) == null, "the candidate breaks P2 on ${c.label}: ${p2(CandidateRules)}")
-        for (rules in listOf(RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3)) {
+        for (rules in listOf(CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3)) {
             assertTrue(p2(rules) != null, "$rules holds P2 on ${c.label}")
         }
         assertTrue(p2(RuleMutants.CandidateV3b) == null, "CandidateV3b still breaks P2 on ${c.label}: ${p2(RuleMutants.CandidateV3b)}")
@@ -236,6 +265,41 @@ class PersonaModelCheckerTest {
             val verdict = PersonaModelChecker.checkGraph(r, seen, Cx.concurrentRevokerX.cast)
             assertTrue(!verdict.breaks(Property.P3), "$r breaks P3 with A in T's context too, so the hole is not the concurrency:\n$verdict")
         }
+    }
+
+    /**
+     * Acts sees N5's precondition. Under the candidate RM's authority context holds T's amendment
+     * removing RM, so nothing RM signs counts: before Acts the generator dropped RM's moves in
+     * silence. V3c's recovery honest write signs from before that amendment, and RM acts.
+     */
+    @Test
+    fun actsReportsARecoveryMethodThatCannotAnswer() {
+        val candidate = Cx.n5(CandidateRules)
+        val v3c = RuleMutants.candidateV3c(true)
+        val under = PersonaModelChecker.checkGraph(CandidateRules, candidate.statements, candidate.cast).violations[Property.Acts]
+        val after = PersonaModelChecker.checkGraph(v3c, Cx.n5(v3c).statements, Cx.n5(v3c).cast)
+        assertTrue(under != null && "recovery method 7 cannot act" in under, "the candidate's RM acts on N5: $under\n$candidate")
+        assertTrue(!after.breaks(Property.Acts) && Property.Acts in after.met, "$v3c: $after")
+    }
+
+    /**
+     * P10 asks only the keys the owner still stands behind. O endorses B, B endorses A, and O then
+     * revokes B, so A falls by the owner's own hand; T stays valid. A was trusted once and never
+     * revoked itself, so the strong reading used to demand that A answer, which it cannot.
+     */
+    @Test
+    fun p10DoesNotAskAKeyTheOwnerTookOut() {
+        val g = RuleGraph().run {
+            val inc = incept(1)
+            val ot = endorse(by = 1, key = 2, ctx = listOf(inc))
+            val ob = endorse(by = 1, key = 4, ctx = listOf(ot))
+            val ba = endorse(by = 4, key = 3, ctx = listOf(ob))
+            revoke(by = 1, key = 4, ctx = listOf(ba))
+            statements
+        }
+        val cast = mapOf(1 to KeyRole.Owner, 2 to KeyRole.Stolen, 3 to KeyRole.Owner, 4 to KeyRole.Owner)
+        val verdict = PersonaModelChecker.checkGraph(CandidateRules, g, cast)
+        assertTrue(Property.P10 in verdict.met && !verdict.breaks(Property.P10), "$verdict")
     }
 
     // ---- the Alloy cross-check's graphs (#3987) ----

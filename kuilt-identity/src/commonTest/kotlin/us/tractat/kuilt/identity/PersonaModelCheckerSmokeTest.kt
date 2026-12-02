@@ -19,7 +19,7 @@ class PersonaModelCheckerSmokeTest {
     }
 
     private companion object {
-        const val EXPECTED = "states=3278 visits=[946, 352, 312, 296, 184, 200, 60, 24, 682] " +
-            "met=[3278, 1371, 385, 481, 0, 0, 0, 345, 592, 2098, 121] violations=[0, 12, 0, 0, 0, 0, 0, 0, 0, 8, 3]"
+        const val EXPECTED = "states=3434 visits=[946, 356, 312, 408, 184, 200, 60, 24, 746, 0, 0, 0, 0, 20, 112, 0, 4, 20] " +
+            "met=[3434, 1463, 385, 493, 0, 0, 0, 368, 816, 2208, 121, 3717] violations=[0, 62, 0, 0, 0, 0, 0, 0, 0, 8, 3, 16]"
     }
 }
