@@ -461,3 +461,15 @@ check Grounded_R1_P5 { (Cfg.on = RulingsGrounded + RecHonestWrite + Reading1 and
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
 check Grounded_R2_P5_narrow { (Cfg.on = RulingsGrounded + RecHonestWrite + R7Narrow and no Grace.window) => P5 }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+
+/* Every ruling, with the fixes proposed here (phase 1: no grace window). */
+fun Proposed: set Flag { RulingsGrounded + RecHonestWrite + F4OwnPath + R7Narrow }
+
+check Proposed_R2_P3P10 { (Cfg.on = Proposed and no Grace.window) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+check Proposed_R1_P3P10 { (Cfg.on = Proposed + Reading1 and no Grace.window) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+check Proposed_R2_P5 { (Cfg.on = Proposed and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check Proposed_R1_P5 { (Cfg.on = Proposed + Reading1 and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
