@@ -161,8 +161,19 @@ public class FairShareAllocator(
      */
     internal var readsIndex: Boolean = true
 
-    /** What the index did for this allocator and every fork of it: shared, not copied, so a test reads it across `atomically`'s forks. */
-    internal var indexTally: IndexTally = IndexTally()
+    /**
+     * What the index did for this allocator and every fork of it, or `null`, which counts nothing.
+     * `null` unless a test installs one. An installed tally is shared, not copied, so the test reads
+     * it across `atomically`'s forks; it is unguarded, so only a single-threaded test installs one.
+     * A production engine has none, because a [LocalHeddleView] or a [WaitLine] forks the
+     * allocator on a reader's thread while the writer's thread is picking (#3908's review).
+     */
+    internal var indexTally: IndexTally? = null
+
+    /** Count into [indexTally], when a test installed one. */
+    private inline fun tally(count: IndexTally.() -> Unit) {
+        indexTally?.count()
+    }
 
     /**
      * An allocator that resumes from [memory], as if it were the allocator [memory] was exported
@@ -260,7 +271,7 @@ public class FairShareAllocator(
         carrier = try {
             carrier.advance(delta)
         } catch (_: ArithmeticException) {
-            indexTally.dropped++
+            tally { dropped++ }
             IndexedLedger.of(ledger.piece(delta), view)
         }
         return carrier.ledger
@@ -297,7 +308,7 @@ public class FairShareAllocator(
         carrier = try {
             carrier.refresh(edge)
         } catch (_: ArithmeticException) {
-            indexTally.dropped++
+            tally { dropped++ }
             IndexedLedger.of(carrier.ledger, view)
         }
     }
@@ -614,15 +625,15 @@ public class FairShareAllocator(
      */
     private fun indexAhead(parent: GroupId, ledger: EntitlementLedger) {
         if (ledger !== carrier.ledger) {
-            indexTally.reseeded++
+            tally { reseeded++ }
             carrier = IndexedLedger.of(ledger, view)
         }
         if (carrier.indexes(parent)) return
-        indexTally.built++
+        tally { built++ }
         carrier = try {
             carrier.indexing(parent)
         } catch (_: ArithmeticException) {
-            indexTally.dropped++
+            tally { dropped++ }
             carrier
         }
     }
@@ -668,12 +679,12 @@ public class FairShareAllocator(
             }
         }
         if (read is IndexRead.Scan) return scanned("past the guard")
-        indexTally.indexed++
+        tally { indexed++ }
         return read
     }
 
     private fun scanned(why: String): IndexRead.Scan {
-        indexTally.scanned[why] = (indexTally.scanned[why] ?: 0) + 1
+        tally { scanned[why] = (scanned[why] ?: 0) + 1 }
         return IndexRead.Scan
     }
 
@@ -1916,6 +1927,7 @@ internal fun policyEdgeOf(s: EntitlementLedger, summary: EdgeSummary, demand: (A
  * parents indexed from nothing; on a warm engine neither moves after the first pick. [dropped]
  * counts indexes a value past 128 bits threw away. [scanned] counts the indexed picks the index
  * declined, by why.
+ * Installed only by a test, through [FairShareAllocator.indexTally].
  */
 internal class IndexTally {
     var indexed: Int = 0

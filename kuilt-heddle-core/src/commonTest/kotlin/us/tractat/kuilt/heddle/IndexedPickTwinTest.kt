@@ -9,6 +9,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -89,6 +90,26 @@ class IndexedPickTwinTest {
             { assertEquals(0, tally.built, "parents indexed from nothing on a warm engine: $tally") },
             { assertEquals(emptyMap(), tally.scanned.toMap(), "picks the index declined: $tally") },
             { assertEquals(emptyList(), h.allocator.indexDrift(), "the warm index against a rebuild") },
+        )
+    }
+
+    /**
+     * A production engine counts nothing a fork could share. A [WaitLine] or a [LocalHeddleView]
+     * forks the allocator on a reader's thread while the writer's thread picks, and a fork takes its
+     * parent's [IndexTally] by reference, so a tally on an engine nobody instrumented would be one
+     * unguarded map written from two threads (#3908's review).
+     */
+    @Test
+    fun anEngineNobodyInstrumentedSharesNoTallyWithItsForks() {
+        val lanes = (0 until 4).map { k -> Lane("l$k", WEIGHTS[k % WEIGHTS.size]) }
+        val topology = Topology("root", listOf(Group("w", Weight.ONE, lanes)))
+        val h = LocalHeddle.bootWhole(topology, POLICY, epoch = 0L).also { it.reconcileCapacity(8L) }
+        val waiting = lanes.map { topology.groupId("w", it.name) }.toSet()
+        repeat(3) { assertTrue(h.acquire(waiting, waiting, startedAt = it.toLong()) is AcquireOutcome.Acquired, "acquire $it") }
+        assertAll(
+            { assertEquals(2, h.allocator.indexedParentCount(), "the rig: the picks went through the index") },
+            { assertNull(h.allocator.indexTally, "the engine's tally") },
+            { assertNull(h.allocator.fork().indexTally, "a fork's tally") },
         )
     }
 
