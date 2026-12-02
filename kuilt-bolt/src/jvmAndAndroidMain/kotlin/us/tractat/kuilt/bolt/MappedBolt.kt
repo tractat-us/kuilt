@@ -951,7 +951,7 @@ public class MappedBolt<Id : Any, V, Op : Any>(
      * gave `ByteBuffer` covariant overrides of the `Buffer` positioning methods — `position`,
      * `limit`, `clear` — so a call bound to `ByteBuffer` compiles against
      * `ByteBuffer.position(I)Ljava/nio/ByteBuffer;`, which does not exist on the older Android
-     * runtimes this module still targets (`minSdk` is 24) and fails there with `NoSuchMethodError` at
+     * runtimes this module still targets (Android before API 33) and fails there with `NoSuchMethodError` at
      * runtime rather than at build time. Binding those calls to [NioBuffer] picks
      * `Buffer.position(I)Ljava/nio/Buffer;`, which has been there since 1.4; `put`/`get`/`force` were
      * never re-declared and are bound normally.

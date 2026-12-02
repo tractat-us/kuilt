@@ -93,9 +93,7 @@ class AndroidKeystoreBackendDeviceTest {
         return KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE).getKeySpec(key, KeyInfo::class.java)
     }
 
-    @Suppress("DEPRECATION") // isInsideSecureHardware is the only answer below API 31.
-    private fun securityLevel(info: KeyInfo): String =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "securityLevel=${info.securityLevel}" else "insideSecureHardware=${info.isInsideSecureHardware}"
+    private fun securityLevel(info: KeyInfo): String = "securityLevel=${info.securityLevel}"
 
     private companion object {
         const val TAG = "kuilt-identity-device"

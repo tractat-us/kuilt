@@ -18,12 +18,10 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Android 12 (API 31) and later keep keys in keystore2's SQLite database, `persistent.sqlite`, one
  * `keyentry` row per alias and the key's encrypted blob in `blobentry` (subcomponent 0); the daemon is
- * the `keystore2` service. Android 11 and earlier keep one file per key under `user_0`, named
- * `<uid>_USRPKEY_<alias>`, and the daemon is `keystore`. Every rig except [plantKeyInvalidatedByRemovingTheScreenLock] needs root, and assumes it.
+ * the `keystore2` service. kuilt's `minSdk` is 31, so no older layout is rigged. Every rig except [plantKeyInvalidatedByRemovingTheScreenLock] needs root, and assumes it.
  */
 internal object KeystoreFaults {
-    private val keystore2 get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    private val daemon get() = if (keystore2) "keystore2" else "keystore"
+    private const val daemon = "keystore2"
 
     fun assumeRoot() {
         assumeTrue("rig: needs root, which this device's build does not give (a retail or Play Store image)", DeviceShell.hasRoot)
@@ -32,26 +30,15 @@ internal object KeystoreFaults {
     /** Overwrites the stored key blob under [alias] with random bytes of the same length. Returns what the shell said. */
     fun corruptKeyBlob(alias: String): String {
         assumeRoot()
-        val out = if (keystore2) {
-            DeviceShell.asRoot(
-                """
-                DB=/data/misc/keystore/persistent.sqlite
-                ID=$(sqlite3 ${'$'}DB "SELECT id FROM keyentry WHERE alias='$alias' AND namespace=${DeviceShell.uid} AND domain=0;")
-                echo "keyentry=${'$'}ID"
-                sqlite3 ${'$'}DB "UPDATE blobentry SET blob=randomblob(length(blob)) WHERE keyentryid=${'$'}ID AND subcomponent_type=0; SELECT changes();"
-                """.trimIndent(),
-            )
-        } else {
-            DeviceShell.asRoot(
-                """
-                F=$(ls /data/misc/keystore/user_0/ | grep '^${DeviceShell.uid}_USRPKEY_' | grep '${alias.takeLast(SUFFIX)}')
-                echo "file=${'$'}F"
-                N=$(stat -c %s /data/misc/keystore/user_0/${'$'}F)
-                dd if=/dev/urandom of=/data/misc/keystore/user_0/${'$'}F bs=1 seek=64 count=$((N-64)) conv=notrunc 2>&1
-                """.trimIndent(),
-            )
-        }
-        check(out.contains(if (keystore2) "\n1" else "file=${DeviceShell.uid}_USRPKEY_")) { "rig: the key blob under $alias was not found to corrupt: $out" }
+        val out = DeviceShell.asRoot(
+            """
+            DB=/data/misc/keystore/persistent.sqlite
+            ID=$(sqlite3 ${'$'}DB "SELECT id FROM keyentry WHERE alias='$alias' AND namespace=${DeviceShell.uid} AND domain=0;")
+            echo "keyentry=${'$'}ID"
+            sqlite3 ${'$'}DB "UPDATE blobentry SET blob=randomblob(length(blob)) WHERE keyentryid=${'$'}ID AND subcomponent_type=0; SELECT changes();"
+            """.trimIndent(),
+        )
+        check(out.contains("\n1")) { "rig: the key blob under $alias was not found to corrupt: $out" }
         return out
     }
 
@@ -64,7 +51,6 @@ internal object KeystoreFaults {
      */
     fun corruptKeyMetadata(alias: String): String {
         assumeRoot()
-        check(keystore2) { "precondition: keystore2, Android 12 and later" }
         val out = DeviceShell.asRoot(
             """
             DB=/data/misc/keystore/persistent.sqlite
@@ -82,7 +68,6 @@ internal object KeystoreFaults {
      */
     fun corruptBlobMetadata(alias: String): String {
         assumeRoot()
-        check(keystore2) { "precondition: keystore2, Android 12 and later" }
         val out = DeviceShell.asRoot(
             """
             DB=/data/misc/keystore/persistent.sqlite
@@ -96,15 +81,11 @@ internal object KeystoreFaults {
 
     /** Whether the Keystore still holds a key blob under [alias], read off its storage as root. */
     fun keyBlobExists(alias: String): Boolean {
-        val out = if (keystore2) {
-            DeviceShell.asRoot(
-                """
-                sqlite3 /data/misc/keystore/persistent.sqlite "SELECT count(*) FROM blobentry b JOIN keyentry k ON b.keyentryid=k.id WHERE k.alias='$alias' AND k.namespace=${DeviceShell.uid} AND b.subcomponent_type=0;"
-                """.trimIndent(),
-            )
-        } else {
-            DeviceShell.asRoot("ls /data/misc/keystore/user_0/ | grep '^${DeviceShell.uid}_USRPKEY_' | grep -c '${alias.takeLast(SUFFIX)}'")
-        }
+        val out = DeviceShell.asRoot(
+            """
+            sqlite3 /data/misc/keystore/persistent.sqlite "SELECT count(*) FROM blobentry b JOIN keyentry k ON b.keyentryid=k.id WHERE k.alias='$alias' AND k.namespace=${DeviceShell.uid} AND b.subcomponent_type=0;"
+            """.trimIndent(),
+        )
         return (out.trim().lines().lastOrNull()?.toIntOrNull() ?: 0) > 0
     }
 
@@ -139,7 +120,7 @@ internal object KeystoreFaults {
         awaitUntil("$service registered") { DeviceShell.run("service check $service").contains(": found") }
     }
 
-    private val service get() = if (keystore2) "android.system.keystore2.IKeystoreService/default" else "android.security.keystore"
+    private const val service = "android.system.keystore2.IKeystoreService/default"
 
     private fun awaitState(state: String) {
         awaitUntil("$daemon '$state' (it is '${DeviceShell.run("getprop init.svc.$daemon").trim()}')") {
@@ -208,24 +189,16 @@ internal object KeystoreFaults {
         }
     }
 
-    @Suppress("DEPRECATION") // setUserAuthenticationValidityDurationSeconds is the only form below API 30.
     private fun authBoundSpec(alias: String): KeyGenParameterSpec =
         KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(true)
-            .apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    setUserAuthenticationParameters(AUTH_SECONDS, KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                } else {
-                    setUserAuthenticationValidityDurationSeconds(AUTH_SECONDS)
-                }
-            }
+            .setUserAuthenticationParameters(AUTH_SECONDS, KeyProperties.AUTH_DEVICE_CREDENTIAL)
             .build()
 
     private const val RIG_PIN = "1234"
     private const val AUTH_SECONDS = 30
-    private const val SUFFIX = 12
     private const val STATE_POLLS = 100
     private const val STATE_POLL_MS = 100L
     private const val CALL_BOUND_MS = 30_000L
