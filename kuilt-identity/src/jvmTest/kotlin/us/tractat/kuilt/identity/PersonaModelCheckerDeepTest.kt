@@ -40,7 +40,7 @@ class PersonaModelCheckerDeepTest {
     fun variantTable() {
         val variants = listOf(
             CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
-            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false),
+            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true),
         )
         val runs = variants.flatMap { r -> listOf(r to bound.copy(graceWindows = true), r to bound.copy(graceWindows = false)) }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)

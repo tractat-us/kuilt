@@ -37,6 +37,11 @@ private typealias MuSt = RuleStatement<Int, Int>
  * - [narrowRule7]: (#3987 N1) rule 7 bars only a key a recovery-signed revocation removed, and
  *   the keys it endorsed, from revoking a recovery-rooted key; the inception device may revoke a
  *   key a recovery method endorsed.
+ * - [requiredSigners]: (review of #3977, item 4) rule 6's "its signers" means the amendment's
+ *   *required* signers: those whose signature its row in `valid(context)` could ask for, the
+ *   committed recovery methods and the device keys of the rank it must gather (every trusted key
+ *   with [trustedCoSigners], every valid key without). An extra signature, such as an ordinary
+ *   key's under [trustedCoSigners], gives rule 6 nothing to void the amendment through.
  * - [mutant]: rule N (1–10) disabled or weakened, as [RuleMutants] describes.
  */
 internal data class Knobs(
@@ -51,6 +56,7 @@ internal data class Knobs(
     val groundedF2: Boolean = false,
     val recoveryHonestWrite: Boolean = false,
     val narrowRule7: Boolean = false,
+    val requiredSigners: Boolean = false,
     val mutant: Int? = null,
 )
 
@@ -111,6 +117,12 @@ internal object RuleMutants {
     fun candidateV3d(readingOne: Boolean = true) = ConfigurableRules(
         candidateV3c(readingOne).knobs.copy(narrowRule7 = true),
         "CandidateV3d (Reading ${if (readingOne) 1 else 2})",
+    )
+
+    /** [candidateV3d] with rule 6 reading only the required signers ([Knobs.requiredSigners]). */
+    fun candidateV3e(readingOne: Boolean = true) = ConfigurableRules(
+        candidateV3d(readingOne).knobs.copy(requiredSigners = true),
+        "CandidateV3e (Reading ${if (readingOne) 1 else 2})",
     )
 
     /** The candidate as merged, but with #3971-A Reading 1. */
@@ -396,13 +408,25 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
         receipts.filter { it.witness == witness && it.of == of }.minWithOrNull(compareBy<RuleStatement.Receipt<Int, Int>> { it.seq }.thenBy { it.hash })
 
     private fun fallsWithItsSigners(amendment: RuleStatement.Amend<Int, Int>, revocations: List<RuleStatement.Revoke<Int, Int>>): Boolean {
-        val signers = amendment.coSigners + amendment.proposer
         val ctx = ctx(amendment.hash)
+        val signers = if (knobs.requiredSigners) requiredSignersOf(amendment, judge(ctx)) else amendment.coSigners + amendment.proposer
         val appearing = appears(ctx)
         return revocations.any { revocation ->
             val revokers = if (revocation.causal is RuleCausal.Recovery && !knobs.signerRevokes) revocation.coSigners + revocation.proposer else setOf(revocation.proposer)
             revocation.key in signers && revocation.hash !in ctx && revokers.any { it in appearing && it !in signers }
         }
+    }
+
+    /** [Knobs.requiredSigners]: the signers [authorise]'s amendment row could ask for in [verdict], its context's. */
+    private fun requiredSignersOf(amendment: RuleStatement.Amend<Int, Int>, verdict: KnobJudgement): Set<Int> {
+        val devices = if (amendment.causal !is RuleCausal.Device) {
+            emptySet()
+        } else if (knobs.trustedCoSigners) {
+            verdict.keys.filterValues { it == Rank.Trusted }.keys
+        } else {
+            verdict.keys.keys
+        }
+        return (amendment.coSigners + amendment.proposer).filter { it in verdict.recoveryCommitted || it in devices }.toSet()
     }
 
     private fun commitments(inc: RuleStatement.Inception<Int, Int>, amends: List<RuleStatement.Amend<Int, Int>>): Set<Committed<Int>> =

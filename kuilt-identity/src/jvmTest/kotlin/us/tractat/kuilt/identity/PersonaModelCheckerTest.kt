@@ -191,6 +191,53 @@ class PersonaModelCheckerTest {
         assertTrue(p2 != null && "recovery=[7, 19]" in p2, "$v3d holds P2 on ${c.label}, or breaks it for another reason: $p2\n$c")
     }
 
+    /** V3e reads rule 6's "its signers" as the required signers only, so P's extra signature voids nothing. */
+    @Test
+    fun requiredSignersCloseTheStrip() {
+        val c = Cx.requiredSignerStrip
+        val v3e = RuleMutants.candidateV3e(true)
+        val verdict = PersonaModelChecker.checkGraph(v3e, c.statements, c.cast)
+        assertTrue(!verdict.breaks(Property.P2), "$v3e still breaks P2 on ${c.label}:\n$verdict\n$c")
+        assertTrue(observe(c.statements, v3e.valid(c.statements)).recovery == setOf(7, 19), "$v3e strips RM2: ${observe(c.statements, v3e.valid(c.statements))}")
+    }
+
+    /**
+     * Review item 2 on #3977: rule 6 voids T's amendment only if its revoker A appears in the
+     * amendment's context, and A was endorsed concurrently with T's revocation of O. So RMx stays
+     * committed, and the key it endorses is valid after the owner revoked T. Prints which variants
+     * break which property on both forms; RMx→X breaks P3 under every variant so far. The control
+     * moves O→A into T's context, where rule 6 sees A, and P3 must then hold.
+     */
+    @Test
+    fun aConcurrentlyEndorsedRevokerLeavesTheThiefARecoveryMethod() {
+        val variants = listOf(
+            CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3b, RuleMutants.candidateV3c(true),
+            RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true), RuleMutants.candidateV3e(false),
+        )
+        for (c in listOf(Cx.concurrentRevokerX, Cx.concurrentRevokerT)) {
+            for (r in variants) {
+                val verdict = PersonaModelChecker.checkGraph(r, c.statements, c.cast)
+                println("ITEM2 ${c.label} | $r | valid=${r.valid(c.statements).keys} | breaks ${verdict.violations.keys.sorted()}")
+            }
+        }
+        val holds = variants.filter { !PersonaModelChecker.checkGraph(it, Cx.concurrentRevokerX.statements, Cx.concurrentRevokerX.cast).breaks(Property.P3) }
+        assertTrue(holds.isEmpty(), "RMx→X no longer breaks P3 under $holds: update the review's item 2 finding")
+        val seen = RuleGraph().run {
+            val inc = incept(1)
+            val ot = endorse(by = 1, key = 2, ctx = listOf(inc))
+            val oa = endorse(by = 1, key = 3, ctx = listOf(ot))
+            revoke(by = 3, key = 2, ctx = listOf(oa))
+            val tRevO = revoke(by = 2, key = 1, keep = setOf(2), ctx = listOf(oa))
+            val amend = amend(by = 2, added = setOf(Committed(8, Committed.Role.Recovery)), ctx = listOf(tRevO))
+            endorseAsRecovery(rm = 8, key = 5, ctx = listOf(amend))
+            statements
+        }
+        for (r in variants) {
+            val verdict = PersonaModelChecker.checkGraph(r, seen, Cx.concurrentRevokerX.cast)
+            assertTrue(!verdict.breaks(Property.P3), "$r breaks P3 with A in T's context too, so the hole is not the concurrency:\n$verdict")
+        }
+    }
+
     // ---- the Alloy cross-check's graphs (#3987) ----
 
     /** Each graph breaks the property Alloy names, under the rule set Alloy names. Prints the whole matrix. */
@@ -219,9 +266,9 @@ class PersonaModelCheckerTest {
     private fun matrix(): String = buildString {
         val sets = listOf(
             CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
-            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false),
+            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true),
         )
-        val graphs = listOf(Cx.fd, Cx.h2, Cx.c3, Cx.c3Returns, Cx.c4, Cx.c4Second, Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner)
+        val graphs = listOf(Cx.fd, Cx.h2, Cx.c3, Cx.c3Returns, Cx.c4, Cx.c4Second, Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner, Cx.requiredSignerStrip, Cx.concurrentRevokerX, Cx.concurrentRevokerT)
         fun cell(r: RuleSet, c: Counterexample) = PersonaModelChecker.checkGraph(r, c.statements, c.cast, c.run).violations.keys.sorted().joinToString(",").ifEmpty { "-" }
         appendLine("MATRIX graph | " + sets.joinToString(" | "))
         for (c in graphs) appendLine("MATRIX ${c.label} | " + sets.joinToString(" | ") { cell(it, c) })
