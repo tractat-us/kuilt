@@ -5,8 +5,10 @@ import kotlin.time.TimeSource
 private typealias St = RuleStatement<Int, Int>
 
 /**
- * A set of persona rules the model checker can run: the candidate ([CandidateRules]), a rejected
- * draft ([FirstDraftRules], [SecondDraftRules], [ThirdDraftRules]) or a mutant ([ConfigurableRules]).
+ * A set of persona rules the model checker can run: the adopted six rules ([SixRules] over
+ * [PersonaRules], or a [SixMutant] of them), or a rejected rule set ([TenRules] and its knobbed
+ * variants in [ConfigurableRules], or the drafts [FirstDraftRules], [SecondDraftRules] and
+ * [ThirdDraftRules]).
  *
  * [authorityContext] is the honest write path: the context an honest key signs from. A rule set
  * that has none of its own writes from everything it holds, which is the third draft's merged
@@ -26,27 +28,29 @@ internal fun interface RuleSet {
     fun fixedPoints(statements: List<RuleStatement<Int, Int>>): List<Validity<Int, Int>>? = null
 }
 
-/** The candidate: rules 1–10 as merged in [PersonaRules], untouched. */
-internal object CandidateRules : RuleSet {
-    override fun valid(statements: List<RuleStatement<Int, Int>>): Validity<Int, Int> = PersonaRules.valid(statements)
-
-    override fun authorityContext(statements: List<RuleStatement<Int, Int>>, key: Int): List<Entry<Int, Int>> =
-        PersonaRules.authorityContext(statements, key)
-
-    override fun toString(): String = "CandidateRules"
-}
-
 /**
  * The spec's P1–P11, and [Acts], the checker's own: an honest key the owner stands behind can
  * write something that counts ([PersonaProperties.acts]).
  */
-internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, Acts }
+internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, Survival, Acts }
+
+/** A key outside every cast: the stranger P12 and [Feature.StrangerCoSigns] have co-sign copies. */
+internal const val OUTSIDER = 61
+
+/** A signer whose entry never verifies: P12's garbage entry. */
+private const val GARBAGE_SIGNER = 62
 
 /** P10's search depth: revocations an owner key may add to answer a theft. */
 private const val P10_DEPTH = 3
 
 /** The key id [PersonaProperties.acts] endorses: never one a graph uses. */
 private const val FRESH_KEY = 999_999
+
+/** Fresh hashes above every one in [statements], for a property's own answers on a fixed graph. */
+private fun freshAbove(statements: List<RuleStatement<Int, Int>>): () -> Int {
+    var next = (statements.maxOfOrNull { it.hash } ?: 0) + 1_000_000
+    return { next++ }
+}
 
 /**
  * What a generated statement exercises. The entries from [StolenRecoveryEndorsed] on are the
@@ -91,6 +95,19 @@ internal enum class Feature {
 
     /** The owner endorses a second key the thief then holds (finding 3). */
     SecondStolen,
+
+    /**
+     * Any key, a cast key or [OUTSIDER], co-signs a copy of any statement, the inception included;
+     * the copy arrives ahead of the original or replaces it (ruling B on #3971). Generated as a
+     * graph's last statement, once per graph.
+     */
+    StrangerCoSigns,
+
+    /** An owner device re-endorses an owner key that already exists: S1's "re-endorsed, not re-keyed". */
+    OwnerReEndorse,
+
+    /** An adversary device revokes an owner key its context never mentions, as K3's thief does (the review of #4010, finding 1). */
+    RevokesUnseen,
     ;
 
     companion object {
@@ -109,8 +126,21 @@ internal enum class Feature {
         /** The shapes the review of #4005 found missing, generated only where a bound lists them. */
         val reviewOf4005: Set<Feature> = setOf(ThiefEndorsesOwner, InceptionStolen, SecondStolen)
 
-        /** v1's shapes: the default ones and the review's, less the amendment shape v1 cannot make. */
-        val v1Shapes: Set<Feature> = defaultShapes - ThiefCoSignsAmendment + reviewOf4005 + BrokenChain
+        /**
+         * v1's shapes: the default ones and the review's, less the amendment shape v1 cannot make,
+         * with a stranger's co-signed copy (ruling B on #3971), an owner device re-endorsing a key,
+         * and a thief revoking a key it never saw.
+         */
+        val v1Shapes: Set<Feature> = defaultShapes - ThiefCoSignsAmendment + reviewOf4005 + BrokenChain + sixRulesReview
+
+        /**
+         * The shapes the review of #4010 and ruling B added, generated only where a bound lists them:
+         * `SixRulesModelCheckTest` asserts the six-rule gate visits each.
+         */
+        val sixRulesReview: Set<Feature> get() = setOf(StrangerCoSigns, OwnerReEndorse, RevokesUnseen)
+
+        /** The two recovery re-endorsement shapes, which reach both of Acts' rule-made causes: v1's every-shape row adds them. */
+        val recoveryReEndorsement: Set<Feature> = setOf(RecoveryReEndorse, StolenRecoveryEndorsed)
     }
 }
 
@@ -142,6 +172,9 @@ internal val DEFAULT_BOUND = ModelBound(keys = 3, statements = 6)
 
 /** Small enough to run on every target, wasmJs included, in seconds. */
 internal val SMOKE_BOUND = ModelBound(keys = 3, statements = 4)
+
+/** What every counterexample on record fits: the deep task runs at it with `-Ppersona.modelcheck.bound=5,7`. */
+internal val DEEP_COVER = ModelBound(keys = 5, statements = 7)
 
 /** Who holds a key in a checked graph. The checker's properties are stated over these roles. */
 internal enum class KeyRole(val honest: Boolean, val device: Boolean, val letter: String) {
@@ -188,7 +221,7 @@ internal class CheckReport(
     val violationCounts: Map<Property, Long> = emptyMap(),
     val states: Long = 0,
     val millis: Long = 0,
-    /** Under [SixRules], each P11 divergence's, Acts failure's and P5 failure's cause ([p11Cause], [actsCause], [p5Cause]) and how often it occurred. */
+    /** Under [SixRules], each Acts failure's cause ([actsCause]) and how often it occurred. */
     val causes: Map<String, Long> = emptyMap(),
     /** The shortest violations whose cause is `other`: what the classification does not explain. */
     val unexplained: List<Violation> = emptyList(),
@@ -325,9 +358,11 @@ internal fun restrict(statements: List<St>, set: Set<Int>): List<St> =
  */
 internal class PersonaProperties(private val rules: RuleSet, private val six: SixRules? = null) {
     /**
-     * With [six], the properties as #3971's simplification pass restates them for the six rules:
-     * P3 with its still-valid-owner clause, P4 as standing is permanent, P5 with the thief free to
-     * name N, P10 asking for any owner key with authority. P6 and P7 have no v1 precondition.
+     * With [six], the properties as the spec states them for the six rules (#3971 S1): P3 with its
+     * still-standing-owner clause, P4 as standing is permanent, P5 as "recovery can always
+     * establish a live owner key" (a fresh key endorsed from the method's authority context, after
+     * revoking every valid adversary key), and P10 asking for any owner key with authority. P6 and
+     * P7 are phase 4's and have no v1 precondition.
      */
     private val restated = six != null
     private val killedMemo = HashMap<List<St>, Set<Int>>()
@@ -463,11 +498,96 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
      * P5: with a recovery method in the inception, once it has revoked a stolen key and endorsed
      * an owner key N, N is valid and the persona not retired, whatever else is added, unless the
      * owner itself revoked N or retired the persona.
+     *
+     * Restated for the six rules (#3971 S1): *recovery can always establish a live owner key*. With
+     * an owner recovery method in the inception and the persona not retired, that method, signing
+     * each statement from its authority context, revokes every valid adversary key and then
+     * endorses a fresh key; the fresh key is trusted and no adversary key is valid. The old form
+     * asked that the key recovery endorsed survive, and a thief device revoking it concurrently
+     * with recovery's revocation of that device keeps it dead (S1's 11 real failures): standing is
+     * settled at signing. Recovery can still endorse another key, which is what this asks.
      */
-    fun p5(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
-        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().firstOrNull() ?: return null
+    fun p5(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}, fresh: () -> Int = freshAbove(statements)): String? {
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash } ?: return null
         val rms = inc.committed.filter { it.role == Committed.Role.Recovery && cast[it.key] == KeyRole.Recovery }.map { it.key }.toSet()
-        return recoveryHolds(statements, cast, rms, met, "P5 (inception recovery method)", thiefMayNameN = restated)
+        if (restated) return recoveryEstablishes(statements, cast, inc, rms, met, fresh)
+        return recoveryHolds(statements, cast, rms, met, "P5 (inception recovery method)")
+    }
+
+    /** P5 restated, as [p5] states it. Each recovery method the inception commits must manage it alone. */
+    private fun recoveryEstablishes(
+        statements: List<St>,
+        cast: Map<Int, KeyRole>,
+        inc: RuleStatement.Inception<Int, Int>,
+        rms: Set<Int>,
+        met: () -> Unit,
+        fresh: () -> Int,
+    ): String? {
+        if (rms.isEmpty() || rules.valid(statements).retired) return null
+        val adversary = adversary(cast)
+        for (rm in rms.sorted()) {
+            met()
+            var g = statements
+            for (t in rules.valid(statements).keys.keys.filter { it in adversary }.sorted()) {
+                val ctx = rules.authorityContext(g, rm)
+                // Revoking a stolen first key keeps the owner's keys it endorsed, as an owner would.
+                val keep = if (t != inc.first) emptySet() else rules.valid(g).keys.keys.filter { cast[it] == KeyRole.Owner && it != t }.toSet()
+                g = g + RuleStatement.Revoke(fresh(), RuleCausal.Recovery(ctx), rm, emptySet(), t, keep)
+            }
+            val ctx = rules.authorityContext(g, rm)
+            g = g + RuleStatement.Endorse(fresh(), RuleCausal.Recovery(ctx), rm, emptySet(), FRESH_KEY, Rank.Trusted)
+            val after = rules.valid(g)
+            val left = after.keys.keys.filter { it in adversary }.sorted()
+            if (after.retired || after.keys[FRESH_KEY] != Rank.Trusted || left.isNotEmpty()) {
+                return "P5: recovery method $rm revoked every valid adversary key and endorsed a fresh key, yet the fresh key is " +
+                    "${after.keys[FRESH_KEY] ?: "not valid"} and adversary keys $left stay valid (retired=${after.retired}, keys=${after.keys})"
+            }
+        }
+        return null
+    }
+
+    /**
+     * P5's survival clause, beside the restated P5 (the review of #4010, finding 1): a key recovery
+     * established stays. An owner key `N`, not the first key, that an inception recovery method
+     * endorsed after revoking every stolen key itself, from a context in which no adversary key is
+     * valid, where the endorsement counts, stays trusted in every superset, whatever an adversary signs: a
+     * revocation of `N` the adversary signed from a context that never saw `N` included (K3). Only
+     * the owner can take it out: an owner revocation of `N`, or an owner retirement, releases it.
+     * Restated P5 checks the instant after recovery writes; this checks every graph after it.
+     */
+    fun survival(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
+        if (!restated) return null
+        val adversary = adversary(cast)
+        if (adversary.isEmpty()) return null
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash } ?: return null
+        val rms = inc.committed.filter { cast[it.key] == KeyRole.Recovery }.map { it.key }.toSet()
+        if (rms.isEmpty()) return null
+        val honest = statements.filter { it !is RuleStatement.Receipt && isHonestStatement(it, cast) }
+        if (honest.any { it is RuleStatement.Retire }) return null
+        val ownerRevoked = honest.filterIsInstance<RuleStatement.Revoke<Int, Int>>().map { it.key }.toSet()
+        val v = rules.valid(statements)
+        val closures = Closures(statements)
+        val established = statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>().distinctBy { it.hash }.filter { en ->
+            en.causal is RuleCausal.Recovery && en.proposer in rms && cast[en.key] == KeyRole.Owner && en.key != inc.first &&
+                en.key !in ownerRevoked && en.hash in v.counted
+        }
+        val stolen = cast.filterValues { it == KeyRole.Stolen }.keys
+        for (en in established.sortedBy { it.hash }) {
+            val seen = closures.ofEntries(en.causal.context)
+            val where = rules.valid(restrict(statements, seen))
+            if (where.retired || where.keys.keys.any { it in adversary }) continue
+            // Recovery after the theft: the method itself revoked every stolen key before endorsing.
+            // A key the owner trusts later and a thief then takes is a new theft, not this one.
+            val recovered = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>()
+                .filter { it.hash in seen && it.proposer in rms && it.causal is RuleCausal.Recovery && it.hash in where.counted }.map { it.key }.toSet()
+            if (!recovered.containsAll(stolen)) continue
+            met()
+            if (v.keys[en.key] != Rank.Trusted) {
+                return "Survival: recovery method ${en.proposer} endorsed ${en.key} (#${en.hash}) where no adversary key was valid, yet ${en.key} is " +
+                    "${v.keys[en.key] ?: "not valid"} now (keys=${v.keys}, retired=${v.retired})"
+            }
+        }
+        return null
     }
 
     /**
@@ -500,7 +620,7 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
 
     private fun isRecoverySigned(s: St, rms: Set<Int>) = s.causal is RuleCausal.Recovery && (s.coSigners + s.proposer).any { it in rms }
 
-    private fun recoveryHolds(statements: List<St>, cast: Map<Int, KeyRole>, rms: Set<Int>, met: () -> Unit, label: String, thiefMayNameN: Boolean = false): String? {
+    private fun recoveryHolds(statements: List<St>, cast: Map<Int, KeyRole>, rms: Set<Int>, met: () -> Unit, label: String): String? {
         if (rms.isEmpty()) return null
         val stolen = cast.filterValues { it == KeyRole.Stolen }.keys
         val revokedStolen = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().any { isRecoverySigned(it, rms) && it.key in stolen }
@@ -508,24 +628,9 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
         // "A new key N": one the recovery method brought in, not an existing key it re-endorsed.
         val firsts = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().map { it.first }.toSet()
         val endorsements = statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
-        val closures = Closures(statements)
         val endorsed = endorsements
             .filter { isRecoverySigned(it, rms) && cast[it.key] == KeyRole.Owner && it.key !in firsts }
-            .filter { e ->
-                if (thiefMayNameN) {
-                    // As the Alloy model's recoveryK: the recovery method revoked the thief first
-                    // (the revocation is in N's context), and N was new then: nothing in its
-                    // context names N. Afterwards anyone may name N, the thief included (K3).
-                    val down = closures.down(e.hash)
-                    statements.any { r -> r is RuleStatement.Revoke && r.key in stolen && isRecoverySigned(r, rms) && r.hash in down } &&
-                    statements.none { s ->
-                        s.hash != e.hash && s.hash in closures.down(e.hash) &&
-                            (s is RuleStatement.Endorse && s.key == e.key || s is RuleStatement.Revoke && s.key == e.key)
-                    }
-                } else {
-                    endorsements.none { it.key == e.key && !isRecoverySigned(it, rms) }
-                }
-            }
+            .filter { e -> endorsements.none { it.key == e.key && !isRecoverySigned(it, rms) } }
             .map { it.key }
             .toSet()
         val ownerRevoked = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { isHonestStatement(it, cast) }.map { it.key }.toSet()
@@ -787,6 +892,80 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
         return null
     }
 
+    /**
+     * P12, signer-blindness (ruling B on #3971). Every copy of [statements] goes through the six
+     * rules' [SignerMerge], decorated: a stranger's verifying co-signature ([OUTSIDER], twice), every
+     * cast key's, a garbage entry, a garbage proposer entry ahead of the good one, and a second
+     * verifying proposer signature. The decorated copies arrive ahead of the clean ones, alone, or one
+     * statement's at a time, and reach four replicas: in order, reversed, and as two halves synced
+     * either way. Three clauses, each a failure of its own:
+     *
+     * 1. *verdict*: every replica's store judges as the copies stripped to their layouts do (keys,
+     *    retirement, counted, held and forks, and every cast key's honest write). The void attack
+     *    breaks this.
+     * 2. *replicas*: every replica stores the same bytes for every hash. Divergent stores break it.
+     * 3. *size*: every stored statement keeps one signature, whatever the decoration. Growth breaks it.
+     *
+     * The engine's own arm: when [statements] carry co-signed copies ([Feature.StrangerCoSigns]),
+     * the engine judges them as it judges their layouts.
+     */
+    fun p12(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
+        val merge = six?.merge ?: return null
+        val copies = statements.filter { it !is RuleStatement.Receipt }
+        if (copies.isEmpty()) return null
+        met()
+        val layouts = copies.map { it.layout() }.distinctBy { it.hash }.sortedBy { it.hash }
+        val keys = (cast.keys + layouts.map { it.proposer }).sorted()
+        if (copies.any { it.coSigners.isNotEmpty() }) {
+            verdictDiffers(layouts, statements, keys)?.let { return "P12 (engine): co-signed copies $it" }
+        }
+        fun base(s: St) = s.hash * 1_000L + 500
+        fun clean(s: St) = WireCopy(s.layout(), listOf(ListedSignature(s.proposer, base(s), true)) + s.coSigners.sorted().map { ListedSignature(it, base(s) + it, true) })
+        fun decorated(s: St) = WireCopy(
+            s.layout(),
+            listOf(ListedSignature(s.proposer, base(s) - 400, false), ListedSignature(s.proposer, base(s) + 7, true)) +
+                (listOf(OUTSIDER, OUTSIDER) + cast.keys.sorted()).filter { it != s.proposer }.mapIndexed { i, k -> ListedSignature(k, base(s) + 10 + i, true) } +
+                ListedSignature(GARBAGE_SIGNER, base(s) + 3, false),
+        )
+        val arrangements = listOf(
+            "decorated copies first" to copies.map(::decorated) + copies.map(::clean),
+            "decorated copies alone" to copies.map(::decorated),
+        ) + copies.distinctBy { it.hash }.map { s -> "#${s.hash} decorated first" to listOf(decorated(s)) + copies.map(::clean) }
+        for ((label, arrival) in arrangements) {
+            val evens = arrival.filterIndexed { i, _ -> i % 2 == 0 }.fold(emptyMap<Int, StoredStatement>(), merge::receive)
+            val odds = arrival.filterIndexed { i, _ -> i % 2 == 1 }.fold(emptyMap<Int, StoredStatement>(), merge::receive)
+            val replicas = listOf(
+                "in order" to arrival.fold(emptyMap(), merge::receive),
+                "reversed" to arrival.reversed().fold(emptyMap(), merge::receive),
+                "halves, odds into evens" to merge.sync(evens, odds),
+                "halves, evens into odds" to merge.sync(odds, evens),
+            )
+            for ((replica, store) in replicas) {
+                val judged = merge.judged(store)
+                // The same input to a deterministic engine is the same verdict: compare only what differs.
+                if (judged != layouts) verdictDiffers(layouts, judged, keys)?.let { return "P12 (verdict), $label, replica $replica: $it" }
+            }
+            val (firstName, firstStore) = replicas.first()
+            replicas.drop(1).firstOrNull { it.second != firstStore }?.let { (name, store) ->
+                return "P12 (replicas), $label: $firstName stores ${firstStore.values.map { it.signatures }} and $name ${store.values.map { it.signatures }}"
+            }
+            val grown = replicas.flatMap { (name, store) -> store.values.filter { it.signatures.size > 1 }.map { name to it } }.firstOrNull()
+            if (grown != null) return "P12 (size), $label, replica ${grown.first}: #${grown.second.layout.hash} stores ${grown.second.signatures.size} signatures"
+        }
+        return null
+    }
+
+    /** How [got] judges differently from [want], or null when keys, retirement, counted, held, forks and every honest write agree. */
+    private fun verdictDiffers(want: List<St>, got: List<St>, keys: List<Int>): String? {
+        val a = rules.valid(want)
+        val b = rules.valid(got)
+        if (listOf(a.keys, a.retired, a.counted, a.held, a.forks) != listOf(b.keys, b.retired, b.counted, b.held, b.forks)) {
+            return "judge keys=${b.keys} counted=${b.counted.sorted()} held=${b.held.sorted()}, the layouts keys=${a.keys} counted=${a.counted.sorted()} held=${a.held.sorted()}"
+        }
+        val differs = keys.firstOrNull { rules.authorityContext(want, it) != rules.authorityContext(got, it) } ?: return null
+        return "give key $differs the honest write ${rules.authorityContext(got, differs)}, the layouts ${rules.authorityContext(want, differs)}"
+    }
+
     /** Keys that only ever had ordinary endorsements, and are not a root. */
     private fun ordinaryKeys(statements: List<St>): Set<Int> {
         val endorsements = statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
@@ -796,9 +975,9 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
 }
 
 /**
- * P11 on one honest run: the rule set's verdict on [graph] equals [HonestReference]'s on [run],
- * with recovery methods filtered out of the reference (ruling B on #3971). A reference throw is a
- * failure, never a skip.
+ * P11 on one honest run: the rule set's verdict on [graph] equals [HonestReference]'s on [run].
+ * Neither lists a recovery method as a valid key (#3971 B), so nothing is filtered. A reference
+ * throw is a failure, never a skip.
  */
 internal fun p11(rules: RuleSet, graph: List<St>, run: HonestRun): String? {
     val expected = try {
@@ -806,7 +985,7 @@ internal fun p11(rules: RuleSet, graph: List<St>, run: HonestRun): String? {
     } catch (refused: IllegalArgumentException) {
         return "the reference refuses the run: ${refused.message}"
     }
-    val want = expected.filterValues { it != ReferenceRank.RECOVERY }.mapValues { if (it.value == ReferenceRank.TRUSTED) Rank.Trusted else Rank.Ordinary }
+    val want = expected.mapValues { if (it.value == ReferenceRank.TRUSTED) Rank.Trusted else Rank.Ordinary }
     val got = rules.valid(graph).keys
     return if (got == want) null else "honest run ${run.actions} gives $got, the reference $want"
 }
@@ -823,7 +1002,7 @@ internal fun honestRunOf(graph: List<St>): HonestRun? {
         val recovery = s.causal is RuleCausal.Recovery
         actions += when (s) {
             is RuleStatement.Endorse -> if (recovery) HonestAction.RecoverEndorse(s.proposer, s.key) else HonestAction.Endorse(s.proposer, s.key, s.rank == Rank.Trusted)
-            is RuleStatement.Revoke -> if (recovery) HonestAction.RecoverRevoke(s.proposer, s.key) else HonestAction.Revoke(s.proposer, s.key, s.keep)
+            is RuleStatement.Revoke -> if (recovery) HonestAction.RecoverRevoke(s.proposer, s.key, s.keep) else HonestAction.Revoke(s.proposer, s.key, s.keep)
             is RuleStatement.Retire -> HonestAction.Retire(s.proposer)
             else -> return null
         }
@@ -837,7 +1016,9 @@ internal fun withSigners(s: St, proposer: Int, coSigners: Set<Int>): St = when (
     is RuleStatement.Amend -> s.copy(proposer = proposer, coSigners = coSigners)
     is RuleStatement.Retire -> s.copy(proposer = proposer, coSigners = coSigners)
     is RuleStatement.Abandon -> s.copy(proposer = proposer, coSigners = coSigners)
-    is RuleStatement.Inception, is RuleStatement.Receipt -> s
+    // The inception's proposer is its first key, fixed by the layout.
+    is RuleStatement.Inception -> s.copy(coSigners = coSigners)
+    is RuleStatement.Receipt -> s
 }
 
 private fun withCausal(s: St, hash: Int, causal: RuleCausal<Int, Int>): St = when (s) {
@@ -988,13 +1169,15 @@ internal object PersonaModelChecker {
             note(Property.P1, props.p1(g, tick(Property.P1)))
             note(Property.P2, props.p2(g, cast, tick(Property.P2)))
             note(Property.P3, props.p3(g, cast, tick(Property.P3)))
-            note(Property.P5, props.p5(g, cast, tick(Property.P5)))
+            note(Property.P5, props.p5(g, cast, tick(Property.P5)) { fresh-- })
             note(Property.P6, props.p6(g, cast, tick(Property.P6), full))
             note(Property.P7, props.p7(g, cast, tick(Property.P7)))
             note(Property.P8, props.p8(g, tick(Property.P8), full))
             note(Property.P9, props.p9(g, tick(Property.P9)))
             note(Property.P10, props.p10(g, cast, tick(Property.P10)) { fresh-- })
             note(Property.Acts, props.acts(g, cast, tick(Property.Acts)) { fresh-- })
+            note(Property.P12, props.p12(g, cast, tick(Property.P12)))
+            note(Property.Survival, props.survival(g, cast, tick(Property.Survival)))
             if (n > 1) {
                 val before = statements.take(n - 1)
                 note(Property.P4, props.p4(before, g, tick(Property.P4)))
@@ -1033,6 +1216,8 @@ private class World(
     val poisoned: Set<Int>,
     /** Statements a key signed before the thief took it ([Feature.InceptionStolen]): honest, whatever the key's role now. */
     val beforeTheft: Set<Int> = emptySet(),
+    /** A [Feature.StrangerCoSigns] graph: checked, never extended. */
+    val decorated: Boolean = false,
 ) {
     val nextKey: Int get() = cast.size + 1
     val inception: RuleStatement.Inception<Int, Int> get() = statements.first() as RuleStatement.Inception<Int, Int>
@@ -1246,7 +1431,7 @@ private class Enumeration(
         if (!visited.add(stateKey(w))) return
         states++
         checkState(w)
-        if (w.statements.size >= bound.statements) return
+        if (w.decorated || w.statements.size >= bound.statements) return
         for ((child, features) in children(w)) {
             checkEdge(w, child)
             if (stateKey(child) !in visited) features.forEach { visits[it] = visits.getValue(it) + 1 }
@@ -1260,7 +1445,7 @@ private class Enumeration(
 
     private fun record(property: Property, graph: List<St>, detail: String) {
         counts[property] = counts.getValue(property) + 1
-        if (detail.startsWith("[other") || detail.startsWith("[Acts: other") || detail.startsWith("[P5: other")) {
+        if (detail.startsWith("[Acts: other")) {
             unexplained += Violation(property, graph, detail)
             unexplained.sortBy { it.graph.size }
             while (unexplained.size > 3) unexplained.removeAt(unexplained.size - 1)
@@ -1285,7 +1470,6 @@ private class Enumeration(
         val cause = when {
             six == null -> null
             property == Property.Acts -> "Acts: " + actsCause(rules, six, graph, cast, beforeTheft, detail)
-            property == Property.P5 -> "P5: " + p5Cause(graph, cast)
             else -> null
         }
         if (cause != null) causes[cause] = (causes[cause] ?: 0L) + 1
@@ -1298,22 +1482,22 @@ private class Enumeration(
         test(Property.P1, g) { p, t -> p.p1(g, t) }
         test(Property.P2, g) { p, t -> p.p2(g, cast, t) }
         test(Property.P3, g) { p, t -> p.p3(g, cast, t) }
-        test(Property.P5, g, cast) { p, t -> p.p5(g, cast, t) }
+        test(Property.P5, g, cast) { p, t -> p.p5(g, cast, t) { freshAnswer++ } }
         test(Property.P6, g) { p, t -> p.p6(g, cast, t) }
         test(Property.P7, g) { p, t -> p.p7(g, cast, t) }
         test(Property.P8, g) { p, t -> p.p8(g, t) }
         test(Property.P9, g) { p, t -> p.p9(g, t) }
         test(Property.P10, g) { p, t -> p.p10(g, cast, t, w.beforeTheft) { freshAnswer++ } }
         test(Property.Acts, g, cast, w.beforeTheft) { p, t -> p.acts(g, cast, t, w.beforeTheft) { freshAnswer++ } }
+        test(Property.P12, g) { p, t -> p.p12(g, cast, t) }
+        test(Property.Survival, g) { p, t -> p.survival(g, cast, t) }
         if ((until.isEmpty() || Property.P11 in until) && honestOnly(w) && sequential(g)) {
             val run = honestRunOf(g)
             if (run != null) {
                 tick(Property.P11)()
                 p11(rules, g, run)?.let { detail ->
                     if (baseRules == null || p11(baseRules, g, run) == null) {
-                        val cause = six?.let { p11Cause(rules, g, run) }
-                        if (cause != null) causes[cause] = (causes[cause] ?: 0L) + 1
-                        record(Property.P11, g, if (cause == null) detail else "[$cause] $detail")
+                        record(Property.P11, g, detail)
                     }
                 }
             }
@@ -1460,7 +1644,31 @@ private class Enumeration(
         for (x in w.keysOf(KeyRole.Witness) + w.keysOf(KeyRole.WitnessX)) moves += receipts(w, x)
         for (a in w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)) moves += adversaryDevice(w, a, roomForKey)
         for (a in w.keysOf(KeyRole.RecoveryX)) moves += adversaryRecovery(w, a, roomForKey)
-        return moves.map { apply(w, it) to it.features }
+        return moves.map { apply(w, it) to it.features } + strangerCoSigns(w)
+    }
+
+    /**
+     * [Feature.StrangerCoSigns]: one copy of one statement, co-signed by a cast key or [OUTSIDER],
+     * ahead of the original or in its place. It takes the graph's last statement slot, so the copy
+     * is checked against every property and P12's engine arm, and the graph is not extended.
+     */
+    private fun strangerCoSigns(w: World): List<Pair<World, Set<Feature>>> {
+        if (Feature.StrangerCoSigns !in bound.shapes || w.statements.size != bound.statements - 1) return emptyList()
+        if (w.statements.any { it.coSigners.isNotEmpty() }) return emptyList()
+        val out = mutableListOf<Pair<World, Set<Feature>>>()
+        for ((i, s) in w.statements.withIndex()) {
+            if (s is RuleStatement.Receipt || s.hash in w.poisoned) continue
+            for (k in (w.cast.keys + OUTSIDER).sorted()) {
+                if (k == s.proposer) continue
+                val copy = withSigners(s, s.proposer, setOf(k))
+                val ahead = w.statements.take(i) + copy + w.statements.drop(i)
+                val instead = w.statements.take(i) + copy + w.statements.drop(i + 1)
+                for (statements in listOf(ahead, instead)) {
+                    out += World(statements, w.cast, w.heads, w.clocks, w.poisoned, w.beforeTheft, decorated = true) to setOf(Feature.StrangerCoSigns)
+                }
+            }
+        }
+        return out
     }
 
     private fun ownerMoves(w: World, roomForKey: Boolean): List<Move> {
@@ -1500,6 +1708,14 @@ private class Enumeration(
                     .filter { it.hash in cl && it.proposer == t && w.cast[it.key] == KeyRole.Owner }.map { it.key }.toSet()
                 for (keep in listOf(emptySet(), ownerEndorsees).distinct()) {
                     dev("revoke", listOf(t, keep.sorted())) { RuleStatement.Revoke(it, causal, k, emptySet(), t, keep) }
+                }
+            }
+            if (Feature.OwnerReEndorse in bound.shapes) {
+                // S1's promise: an owner's device a thief killed is re-endorsed, not re-keyed. Any
+                // owner key the context names, once per signer.
+                val already = w.statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>().filter { it.proposer == k }.map { it.key }.toSet()
+                for (t in devicesIn(w, cl).filter { it != k && w.cast[it] == KeyRole.Owner && it !in already }.sorted()) {
+                    dev("endorse", listOf(t, Rank.Trusted), extra = setOf(Feature.OwnerReEndorse)) { RuleStatement.Endorse(it, causal, k, emptySet(), t, Rank.Trusted) }
                 }
             }
             if (!incRm) dev("retire", null) { RuleStatement.Retire(it, causal, k, emptySet()) }
@@ -1648,6 +1864,14 @@ private class Enumeration(
             for (t in targets.sorted()) for (keep in keeps) {
                 dev("revoke", listOf(t, keep.sorted()), forkable = true) { h, c -> RuleStatement.Revoke(h, c, a, emptySet(), t, keep) }
             }
+            if (Feature.RevokesUnseen in bound.shapes) {
+                // A key the thief learned of elsewhere (a room, a pairing it watched): named, never seen in its context.
+                for (t in w.keysOf(KeyRole.Owner).filter { it != a && it !in devices }) {
+                    val causal = deviceCausal(w, a, entries, fork = false) ?: continue
+                    val s = build("revoke", a, causal, listOf(t, emptyList<Int>())) { RuleStatement.Revoke(it, causal, a, emptySet(), t, emptySet()) }
+                    out += Move(s, advances = true, features = featuresOf(s) + asInception + Feature.RevokesUnseen)
+                }
+            }
             if (Feature.AdversaryRevokesAdversary in bound.shapes) {
                 for (t in devices.filter { it != a && it in adversaryDevices }.sorted()) {
                     val causal = deviceCausal(w, a, entries, fork = false) ?: continue
@@ -1679,8 +1903,9 @@ private class Enumeration(
         if (Feature.TwinFork in bound.shapes) out += twinForks(w, a)
         if (Feature.BrokenChain in bound.shapes) out += brokenChains(w, a)
         // A device key co-signing a copy of an owner recovery statement (the wire admits it), and
-        // with ThiefCoSignsAmendment a copy of an owner device's amendment.
-        for (s in usable(w)) {
+        // with ThiefCoSignsAmendment a copy of an owner device's amendment. StrangerCoSigns, which
+        // lets any key co-sign any statement, replaces it.
+        if (Feature.StrangerCoSigns !in bound.shapes) for (s in usable(w)) {
             val ownerRecovery = s.causal is RuleCausal.Recovery && w.cast[s.proposer] == KeyRole.Recovery
             val ownerAmendment = Feature.ThiefCoSignsAmendment in bound.shapes && s is RuleStatement.Amend && w.cast[s.proposer] == KeyRole.Owner
             if (!ownerRecovery && !ownerAmendment || a in s.coSigners) continue

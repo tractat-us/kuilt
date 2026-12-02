@@ -1,11 +1,7 @@
 package us.tractat.kuilt.identity
 
-/**
- * The rank a key holds in [HonestReference]'s answer. A recovery method is reported as
- * [RECOVERY] once it has signed (rule 1 makes it a root then); a device key is [TRUSTED] or
- * [ORDINARY] (Decided 19).
- */
-internal enum class ReferenceRank { ORDINARY, TRUSTED, RECOVERY }
+/** The rank a valid key holds in [HonestReference]'s answer (Decided 19). A recovery method is never a valid key. */
+internal enum class ReferenceRank { ORDINARY, TRUSTED }
 
 /**
  * One thing an honest owner does to a persona. Keys are plain `Int`s, and a recovery method is a key
@@ -18,7 +14,7 @@ internal sealed interface HonestAction {
     /** A device endorses [key], as trusted or ordinary. */
     data class Endorse(val by: Int, val key: Int, val trusted: Boolean) : HonestAction
 
-    /** A device revokes [key]; [key]'s endorsements of the keys in [keep] survive it (rule 4). */
+    /** A device revokes [key]. [keep] matters only when [key] is the first key (rule 5). */
     data class Revoke(val by: Int, val key: Int, val keep: Set<Int> = emptySet()) : HonestAction
 
     /** [by] retires the persona: a recovery method if the persona has one, else a trusted device. */
@@ -27,8 +23,8 @@ internal sealed interface HonestAction {
     /** A recovery method endorses [key], trusted. */
     data class RecoverEndorse(val rm: Int, val key: Int) : HonestAction
 
-    /** A recovery method revokes [key], keeping none of its endorsements. */
-    data class RecoverRevoke(val rm: Int, val key: Int) : HonestAction
+    /** A recovery method revokes [key]. [keep] matters only when [key] is the first key (rule 5). */
+    data class RecoverRevoke(val rm: Int, val key: Int, val keep: Set<Int> = emptySet()) : HonestAction
 }
 
 /** An honest run: actions applied in order, each by an owner who knows everything before it. */
@@ -41,25 +37,29 @@ internal data class HonestRun(val actions: List<HonestAction>) {
  * It is property P11's reference: the rule engine must give the same answer on every honest run,
  * so a rule set that answers "nobody" cannot pass.
  *
- * Written from the spec's prose alone (§ Persona graph, rules 1–10, and § *How an honest device
- * writes*), without reading the engine, so the two cannot share a mistake. On an honest run every
- * statement's context is everything before it, so causality is the run's order and needs no
- * modelling: the state is a set of edges, the cuts revocations made in them, and the removed keys,
- * and validity is reachability over that.
+ * Written from the spec's prose (§ Persona graph, the six rules, and § *How an honest device
+ * writes*). The review of #4010 found the previous [valid] a near transcription of the engine's
+ * carrier loop, so a misreading the two shared would pass P11; it is now written in another shape:
+ * the engine grows a set of carriers forward from the roots, and this searches backwards from each
+ * key for a chain to a root. `SixMutant.KeepOnAnyKey` (Reading 1 of #3971 Q5, the likeliest
+ * misreading of rule 5) is the control: the engine carries it, this does not, and P11 reds. On an
+ * honest run every statement's context is everything before it, so causality is the run's order
+ * and needs no modelling, and the rules come out sequential:
+ *
+ * - *Standing* (rules 1, 2) is checked at each step against the state so far. A step that would not
+ *   stand is refused, because an honest device signs only what counts.
+ * - *Killing* (rule 3) happens at two moments. A revocation of `K` kills every endorsement of `K`
+ *   before it, since it has seen them all. An endorsement of `K` is killed as it is signed when an
+ *   earlier revocation of `K` was signed by a recovery method, or by a key still trusted now: the
+ *   two contexts joined are simply the state before the endorsement.
+ * - *Validity* (rules 4, 5) is reachability along trusted, unkilled endorsements from the first key
+ *   and the recovery methods. A killed endorsement carries nothing, and `keep` matters only on a
+ *   revocation of the first key (#3971 Q5, Reading 2).
+ *
+ * Re-endorsing a revoked key is honest: it stands, and counts only if rule 3 spares it.
  *
  * A run an honest owner could not have written is refused with an [IllegalArgumentException]
- * naming the step, never skipped. An honest device signs only what counts, so a statement that
- * would not count — no authority, an unseen key, a removed key brought back, anything after a
- * retirement — is not honest.
- *
- * One reading of the spec is load-bearing here. Rule 5 says a valid key is reached "through no
- * removed key", while rule 4 says a revocation of `R` spares `R`'s edges to the keys in its `keep`,
- * and that "replacing the first device keeps the others' edges". Read literally, rule 5 would make
- * every kept edge useless, since every one of them starts at a removed key. So this reference reads
- * rule 5 as: a removed key is never itself valid, and validity passes through it only along the
- * edges its revocations kept. H2 forces only the root case. Passing validity (and trust) through a
- * removed non-root key along kept edges is this reference's choice, pending a spec ruling (see the
- * decision issue linked in the PR).
+ * naming the step, never skipped.
  */
 internal object HonestReference {
     fun valid(run: HonestRun): Map<Int, ReferenceRank> {
@@ -71,129 +71,128 @@ internal object HonestReference {
         return state.valid()
     }
 
-    private class State(val inception: Int, val recovery: Set<Int>) {
-        /** Every device key the run has named, so the only keys a revocation may name (rule 2). */
-        private val known = mutableSetOf(inception)
+    private class Endorsement(val by: Int, val key: Int, val trusted: Boolean, var killed: Boolean)
 
-        /** Recovery methods that have signed: rule 1's roots beside the inception key. */
-        private val revealed = mutableSetOf<Int>()
+    private class Revocation(val by: Int, val key: Int, val keep: Set<Int>, val byRecovery: Boolean)
 
-        /** Endorsement edges, endorser to endorsee, `true` where the endorsement made it trusted. */
-        private val edges = mutableMapOf<Pair<Int, Int>, Boolean>()
-
-        /** Edges a revocation of their endorser cut (rule 4). */
-        private val cut = mutableSetOf<Pair<Int, Int>>()
-
-        /** Keys a revocation removed; removal is permanent (rule 3). */
-        private val removed = mutableSetOf<Int>()
-
+    private class State(val first: Int, val recovery: Set<Int>) {
+        private val endorsements = mutableListOf<Endorsement>()
+        private val revocations = mutableListOf<Revocation>()
         private var retired = false
 
+        /** Keys the run has mentioned: the first key, the recovery methods, every endorsed key. */
+        private val mentioned = (setOf(first) + recovery).toMutableSet()
+
         fun apply(step: Int, action: HonestAction) {
-            require(!retired) { "step $step: $action after a retirement, which is final (rule 10)" }
+            require(!retired) { "step $step: $action after a retirement: nothing stands on top of one (rule 6)" }
             when (action) {
                 is HonestAction.Incept -> throw IllegalArgumentException("step $step: a second inception")
                 is HonestAction.Endorse -> {
                     requireTrustedDevice(step, action.by, action)
-                    requireEndorsable(step, action.key, action)
+                    requireNotRecovery(step, action.key, action)
                     endorse(action.by, action.key, action.trusted)
+                }
+                is HonestAction.RecoverEndorse -> {
+                    requireRecovery(step, action.rm, action)
+                    requireNotRecovery(step, action.key, action)
+                    endorse(action.rm, action.key, trusted = true)
                 }
                 is HonestAction.Revoke -> {
                     requireTrustedDevice(step, action.by, action)
-                    requireRevocable(step, action.key, action)
-                    require(action.keep.all { it in known }) { "step $step: $action keeps a key it has not seen (rule 2)" }
-                    val recoveryRooted = reach(revealed).keys
-                    require(action.key !in recoveryRooted || action.by in recoveryRooted) {
-                        "step $step: $action: only recovery, or a key it restored, revokes a key recovery restored (rule 7)"
-                    }
-                    revoke(action.key, action.keep)
+                    requireNotRecovery(step, action.key, action)
+                    requireMentioned(step, action.keep, action)
+                    revoke(action.by, action.key, action.keep, byRecovery = false)
+                }
+                is HonestAction.RecoverRevoke -> {
+                    requireRecovery(step, action.rm, action)
+                    requireNotRecovery(step, action.key, action)
+                    requireMentioned(step, action.keep, action)
+                    revoke(action.rm, action.key, action.keep, byRecovery = true)
                 }
                 is HonestAction.Retire -> {
                     if (recovery.isEmpty()) {
                         requireTrustedDevice(step, action.by, action)
                     } else {
-                        require(action.by in recovery) {
-                            "step $step: $action: a persona with a recovery method is retired only by one (Decided 23)"
-                        }
-                        revealed += action.by
+                        require(action.by in recovery) { "step $step: $action: a persona with a recovery method is retired only by one (rule 2)" }
                     }
                     retired = true
                 }
-                is HonestAction.RecoverEndorse -> {
-                    requireRecovery(step, action.rm, action)
-                    requireEndorsable(step, action.key, action)
-                    revealed += action.rm
-                    endorse(action.rm, action.key, trusted = true)
-                }
-                is HonestAction.RecoverRevoke -> {
-                    requireRecovery(step, action.rm, action)
-                    requireRevocable(step, action.key, action)
-                    revealed += action.rm
-                    revoke(action.key, keep = emptySet())
-                }
             }
-        }
-
-        fun valid(): Map<Int, ReferenceRank> {
-            if (retired) return emptyMap()
-            return reach(revealed + inception).filterKeys { it !in removed }
-        }
-
-        private fun endorse(by: Int, key: Int, trusted: Boolean) {
-            known += key
-            edges[by to key] = trusted || edges[by to key] == true
-        }
-
-        private fun revoke(key: Int, keep: Set<Int>) {
-            removed += key
-            // An edge from `key` survives only if every revocation of `key` keeps it, so a later
-            // revocation can cut what an earlier one kept, and never restore what one cut.
-            edges.keys.filter { (from, to) -> from == key && to !in keep }.forEach { cut += it }
         }
 
         /**
-         * The keys reachable from [roots] along uncut edges, where every endorser on the path is
-         * trusted (rule 5), each with the highest rank any such path gives it. A removed key is
-         * reached like any other, so its kept edges carry on; [valid] drops it from the answer.
+         * Rules 4, 5 and 6, read key by key. A key is valid when some chain of endorsements leads to
+         * it from a root (the first key or a recovery method), each link standing and unkilled, every
+         * link but the last trusted; its rank is the best last link any such chain has. Rule 5 is
+         * read off the first key alone: once revoked it is never valid, and of its own endorsements
+         * only those of a key every revocation of it keeps still count as links.
          */
-        private fun reach(roots: Set<Int>): Map<Int, ReferenceRank> {
-            val trusted = roots.toMutableSet()
-            val frontier = ArrayDeque(roots.sorted())
-            while (frontier.isNotEmpty()) {
-                val from = frontier.removeFirst()
-                for ((edge, isTrusted) in edges) {
-                    if (edge.first == from && edge !in cut && isTrusted && trusted.add(edge.second)) {
-                        frontier.addLast(edge.second)
-                    }
+        fun valid(): Map<Int, ReferenceRank> {
+            if (retired) return emptyMap()
+            val firstRevocations = revocations.filter { it.key == first }
+            val keys = (endorsements.map { it.key } + first).distinct().sorted()
+            return keys.mapNotNull { key ->
+                when {
+                    key in recovery -> null
+                    key == first && firstRevocations.isEmpty() -> key to ReferenceRank.TRUSTED
+                    key == first -> null
+                    else -> bestLink(key, firstRevocations)?.let { key to it }
                 }
+            }.toMap()
+        }
+
+        /** The best rank a link into [key] gives, from a signer a chain of trusted links reaches. */
+        private fun bestLink(key: Int, firstRevocations: List<Revocation>): ReferenceRank? {
+            val links = endorsements.filter { it.key == key && counts(it, firstRevocations) && reachable(it.by, setOf(key), firstRevocations) }
+            return when {
+                links.any { it.trusted } -> ReferenceRank.TRUSTED
+                links.isNotEmpty() -> ReferenceRank.ORDINARY
+                else -> null
             }
-            val ordinary = edges.filter { (edge, _) -> edge.first in trusted && edge !in cut }
-                .keys.map { it.second }.filter { it !in trusted }
-            return buildMap {
-                ordinary.forEach { put(it, ReferenceRank.ORDINARY) }
-                trusted.forEach { put(it, if (it in revealed) ReferenceRank.RECOVERY else ReferenceRank.TRUSTED) }
-            }
+        }
+
+        /**
+         * Whether a chain of trusted links reaches [signer] from a root, never passing through a key in
+         * [path] (so a cycle of endorsements cannot vouch for itself). A revoked first key is still a
+         * root for the keys every revocation of it keeps, which [counts] has already decided.
+         */
+        private fun reachable(signer: Int, path: Set<Int>, firstRevocations: List<Revocation>): Boolean = when {
+            signer == first || signer in recovery -> true
+            signer in path -> false
+            else -> endorsements.any { it.key == signer && it.trusted && counts(it, firstRevocations) && reachable(it.by, path + signer, firstRevocations) }
+        }
+
+        /** A link counts when no revocation killed it and, if the first key signed it, every revocation of the first key keeps its key. */
+        private fun counts(e: Endorsement, firstRevocations: List<Revocation>): Boolean =
+            !e.killed && (e.by != first || firstRevocations.all { e.key in it.keep })
+
+        private fun endorse(by: Int, key: Int, trusted: Boolean) {
+            val now = valid()
+            val killed = revocations.any { r -> r.key == key && (r.byRecovery || now[r.by] == ReferenceRank.TRUSTED) }
+            endorsements += Endorsement(by, key, trusted, killed)
+            mentioned += key
+        }
+
+        private fun revoke(by: Int, key: Int, keep: Set<Int>, byRecovery: Boolean) {
+            endorsements.filter { it.key == key }.forEach { it.killed = true }
+            revocations += Revocation(by, key, keep, byRecovery)
         }
 
         private fun requireTrustedDevice(step: Int, by: Int, action: HonestAction) {
             require(by !in recovery) { "step $step: $action: a recovery method signs only as recovery" }
-            require(valid()[by] == ReferenceRank.TRUSTED) {
-                "step $step: $action: $by is not a valid trusted key, so it has no authority (rule 2, Decided 19)"
-            }
+            require(valid()[by] == ReferenceRank.TRUSTED) { "step $step: $action: $by is not a valid trusted key, so it has no authority (rule 2)" }
         }
 
         private fun requireRecovery(step: Int, rm: Int, action: HonestAction) {
             require(rm in recovery) { "step $step: $action: $rm is not a recovery method the inception commits" }
         }
 
-        private fun requireEndorsable(step: Int, key: Int, action: HonestAction) {
-            require(key !in recovery) { "step $step: $action: a recovery method is never endorsed" }
-            require(key !in removed) { "step $step: $action: $key was removed, and removal is permanent (rule 3)" }
+        private fun requireNotRecovery(step: Int, key: Int, action: HonestAction) {
+            require(key !in recovery) { "step $step: $action: nothing endorses or revokes a recovery method (rule 2)" }
         }
 
-        private fun requireRevocable(step: Int, key: Int, action: HonestAction) {
-            require(key !in recovery) { "step $step: $action: no revocation names a recovery method (rule 6)" }
-            require(key in known) { "step $step: $action: revokes a key it has not seen (rule 2)" }
+        private fun requireMentioned(step: Int, keep: Set<Int>, action: HonestAction) {
+            require(mentioned.containsAll(keep)) { "step $step: $action keeps a key nothing before it mentions (rule 2)" }
         }
     }
 }

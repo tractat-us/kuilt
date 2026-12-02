@@ -13,39 +13,51 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * The persona rules, model-checked at [DEFAULT_BOUND] (#3919): the part that fits `jvmTest`. One
- * full candidate run is shared by the first three tests; every other enumeration stops at its
- * first counterexample. The full runs of the variants, the three slow mutants and the enumeration
- * arms of the counterexamples [DEFAULT_BOUND] cannot hold are in [PersonaModelCheckerDeepTest].
+ * The rejected rule sets, model-checked at [DEFAULT_BOUND] (#3919): the part that fits `jvmTest`.
+ * The adopted six rules are gated in [SixRulesModelCheckTest] on v1's space; this class keeps the
+ * evidence that the drafts and [TenRules] fail, and that the enumerator reaches every shape. One
+ * full [TenRules] run, which admits every statement kind, is shared by the coverage tests; every
+ * other enumeration stops at its first counterexample. The full runs of the variants, the three
+ * slow mutants and the enumeration arms of the counterexamples [DEFAULT_BOUND] cannot hold are in
+ * [PersonaModelCheckerDeepTest].
  */
 class PersonaModelCheckerTest {
     private val bound = DEFAULT_BOUND
 
-    // ---- the candidate over the whole bound ----
+    // ---- the ten-rule candidate over the whole bound: rejected (#3971 S1) ----
 
+    /** The default bound and every scenario under [TenRules]: the enumerator's coverage. */
+    private fun gateReports(): List<CheckReport> = listOf(reportFor(TenRules, bound)) + Scenario.original.map { reportFor(TenRules, it) }
+
+    /** Why the ten rules were rejected: within the bound they break P3, P4 and P10, all of which the six rules hold. */
     @Test
-    fun candidateRulesSatisfyEveryPropertyWithinTheBound() = ModelCheckControls.satisfiesEverything(CandidateRules, bound)
+    fun theTenRulesBreakWhatTheSixRulesHoldWithinTheBound() {
+        val report = reportFor(TenRules, bound)
+        val held = listOf(Property.P3, Property.P4, Property.P10).filter { report.violationCounts.getValue(it) == 0L }
+        assertTrue(held.isEmpty(), "TenRules no longer breaks $held at $bound: re-read #3971 S1\n${report.summary()}")
+    }
 
-    /** The default bound and every scenario, which together are the default gate. */
-    private fun gateReports(): List<CheckReport> = listOf(reportFor(CandidateRules, bound)) + Scenario.original.map { reportFor(CandidateRules, it) }
-
+    /** And in RecoveryAfterLoss, where the six rules hold P4 and P10. */
     @Test
-    fun candidateRulesSatisfyEveryPropertyInEveryScenario() {
-        val failing = Scenario.original.map { it to reportFor(CandidateRules, it) }.filter { it.second.violations.isNotEmpty() }
-        assertTrue(failing.isEmpty(), failing.joinToString("\n\n") { (s, r) -> "$s at ${s.bound}\n${r.summary()}\n" + r.violations.joinToString("\n") })
+    fun theTenRulesBreakWhatTheSixRulesHoldAfterRecovery() {
+        val report = reportFor(TenRules, Scenario.RecoveryAfterLoss)
+        val held = listOf(Property.P4, Property.P10).filter { report.violationCounts.getValue(it) == 0L }
+        assertTrue(held.isEmpty(), "TenRules no longer breaks $held in RecoveryAfterLoss\n${report.summary()}")
     }
 
     @Test
     fun everyFeatureIsVisited() {
         val reports = gateReports()
-        val missing = (Feature.entries - Feature.reviewOf4005).filter { f -> reports.all { it.visits.getValue(f) == 0L } }
+        // The six-rule review's shapes run only in v1's space; SixRulesModelCheckTest asserts each is visited.
+        val missing = (Feature.entries - Feature.reviewOf4005 - Feature.sixRulesReview).filter { f -> reports.all { it.visits.getValue(f) == 0L } }
         assertTrue(missing.isEmpty(), "$bound and the scenarios: never visited $missing; visits ${reports.map { it.visits }}")
     }
 
     @Test
     fun everyPropertysPreconditionIsMet() {
         val reports = gateReports()
-        val missing = Property.entries.filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
+        // P12 and P5's survival clause read the six rules' merge and restated recovery; SixRulesModelCheckTest asserts both are reached.
+        val missing = (Property.entries - Property.P12 - Property.Survival).filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
         assertTrue(missing.isEmpty(), "$bound and the scenarios: precondition never met for $missing; met ${reports.map { it.preconditionsMet }}")
     }
 
@@ -59,16 +71,21 @@ class PersonaModelCheckerTest {
             Scenario.Witness to Property.P7,
             Scenario.RecoveryEndorsedTheft to Property.P3,
         )
-        val missing = wanted.filter { (s, p) -> reportFor(CandidateRules, s).preconditionsMet.getValue(p) == 0L }
+        val missing = wanted.filter { (s, p) -> reportFor(TenRules, s).preconditionsMet.getValue(p) == 0L }
         assertTrue(missing.isEmpty(), "scenarios that never meet their property: $missing")
     }
 
+    /**
+     * C1 fits the default bound; every counterexample fits [DEEP_COVER], which the deep task can
+     * run at. Most need four or five keys, so their enumeration arms are deep-only and their
+     * fixed-graph arms run here.
+     */
     @Test
-    fun boundCoversEveryCounterexample() {
+    fun boundsCoverEveryCounterexample() {
         assertTrue(fits(Cx.c1, bound), "C1 is outside $bound")
-        val outside = Cx.all.filterNot { fits(it, bound) }
+        val outside = Cx.all.filterNot { fits(it, DEEP_COVER) }
             .map { "${it.label} needs ${Cx.keysOf(it).size} keys, ${it.statements.size} statements" }
-        assertTrue(outside.isEmpty(), "$bound does not cover:\n" + outside.joinToString("\n"))
+        assertTrue(outside.isEmpty(), "$DEEP_COVER does not cover:\n" + outside.joinToString("\n"))
     }
 
     // ---- the second draft ----
@@ -87,19 +104,34 @@ class PersonaModelCheckerTest {
 
     @Test fun secondDraftFailsR1OnP1() = control(Cx.r1, SecondDraftRules(readingB = false), Property.P1)
 
-    @Test fun secondDraftFailsR2ReadingAOnP8() = control(Cx.r2ReadingA, SecondDraftRules(readingB = false), Property.P8)
+    /**
+     * R2, reading A: T retires, then O revokes T. The second draft let the revocation un-count the
+     * retirement; under the six rules it stands, since T was trusted where it signed and, with no
+     * recovery method, any trusted key retires (rule 2). P8 holds: the persona stays retired. The
+     * second draft's failure is no longer visible to P8 as #4005 narrowed it to a persona with a
+     * recovery method, so R2A pins the six rules' side only; reading B still pins the draft.
+     */
+    @Test
+    fun r2ReadingAsRetirementStandsUnderTheSixRules() {
+        val c = Cx.r2ReadingA
+        val verdict = PersonaModelChecker.checkGraph(SixRules(), c.statements, c.cast)
+        assertTrue(Property.P8 in verdict.met && verdict.violations.isEmpty(), "$verdict")
+        assertTrue(SixRules().valid(c.statements).retired, "T's retirement stands")
+    }
 
     @Test fun secondDraftFailsR2ReadingBOnP8() = control(Cx.r2ReadingB, SecondDraftRules(readingB = true), Property.P8)
 
+    /** The plan's table: FD is the first draft's over-removal and H2 the second draft's, and P11 catches each; the six rules pass both. */
     @Test
-    fun firstDraftAndSecondDraftFailP11OnFDAndH2() {
+    fun firstDraftFailsP11OnFDAndSecondDraftOnH2() {
         val failures = mutableListOf<String>()
-        for (rules in listOf(FirstDraftRules, SecondDraftRules(readingB = false))) {
-            for (c in listOf(Cx.fd, Cx.h2)) {
-                val run = c.run ?: fail("${c.label} has no honest run")
-                if (p11(rules, c.statements, run) == null) failures += "$rules passes P11 on ${c.label}"
-                p11(CandidateRules, c.statements, run)?.let { failures += "the candidate fails P11 on ${c.label}: $it" }
-            }
+        for ((rules, c) in listOf(FirstDraftRules to Cx.fd, SecondDraftRules(readingB = false) to Cx.h2)) {
+            val run = c.run ?: fail("${c.label} has no honest run")
+            if (p11(rules, c.statements, run) == null) failures += "$rules passes P11 on ${c.label}"
+        }
+        for (c in listOf(Cx.fd, Cx.h2)) {
+            val run = c.run ?: fail("${c.label} has no honest run")
+            p11(SixRules(), c.statements, run)?.let { failures += "the six rules fail P11 on ${c.label}: $it" }
         }
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
@@ -119,7 +151,7 @@ class PersonaModelCheckerTest {
     @Test
     fun thirdDraftFailsB3OnP3() {
         control(Cx.b3, ThirdDraftRules, Property.P3)
-        val v = CandidateRules.valid(Cx.b3.statements)
+        val v = TenRules.valid(Cx.b3.statements)
         assertTrue(v.keys.isEmpty() && !v.retired, "the candidate gives ${v.keys} on B3, not ∅")
     }
 
@@ -131,8 +163,8 @@ class PersonaModelCheckerTest {
 
     @Test
     fun k5IsAllowedUnderTheNarrowedP6AndP8AndRejectedUnderTheFullOnes() {
-        val narrowed = PersonaModelChecker.checkGraph(CandidateRules, Cx.k5.statements, Cx.k5.cast)
-        val full = PersonaModelChecker.checkGraph(CandidateRules, Cx.k5.statements, Cx.k5.cast, full = true)
+        val narrowed = PersonaModelChecker.checkGraph(TenRules, Cx.k5.statements, Cx.k5.cast)
+        val full = PersonaModelChecker.checkGraph(TenRules, Cx.k5.statements, Cx.k5.cast, full = true)
         assertTrue(!narrowed.breaks(Property.P6) && !narrowed.breaks(Property.P8), "K5 breaks the narrowed P6/P8:\n$narrowed")
         assertTrue(full.breaks(Property.P6) || full.breaks(Property.P8), "K5 passes the full P6/P8:\n$full")
     }
@@ -181,7 +213,7 @@ class PersonaModelCheckerTest {
     fun anOrdinaryKeysMissingCoSignatureVoidsNothingUnderV2AndV3() {
         val n = 6
         val c = Cx.ordinaryCoSigner
-        assertTrue(n !in CandidateRules.valid(c.statements).keys, "the candidate already counts the amendment")
+        assertTrue(n !in TenRules.valid(c.statements).keys, "the candidate already counts the amendment")
         for (rules in listOf(RuleMutants.candidateV2(false), RuleMutants.candidateV2(true), RuleMutants.CandidateV3)) {
             val v = rules.valid(c.statements)
             assertTrue(v.keys[n] == Rank.Trusted, "$rules gives ${v.keys}")
@@ -199,7 +231,7 @@ class PersonaModelCheckerTest {
     fun aDeviceCoSignatureOnARecoveryRevocationVoidsAnAmendmentUnderTheCascade() {
         val c = Cx.coSignedRecoveryRevocation
         fun p2(rules: RuleSet) = PersonaModelChecker.checkGraph(rules, c.statements, c.cast).violations[Property.P2]
-        for (rules in listOf(CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3)) {
+        for (rules in listOf(TenRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3)) {
             assertTrue(p2(rules) != null, "$rules holds P2 on ${c.label}")
         }
         assertTrue(p2(RuleMutants.CandidateV3b) == null, "CandidateV3b still breaks P2 on ${c.label}: ${p2(RuleMutants.CandidateV3b)}")
@@ -240,7 +272,7 @@ class PersonaModelCheckerTest {
     @Test
     fun aConcurrentlyEndorsedRevokerLeavesTheThiefARecoveryMethod() {
         val variants = listOf(
-            CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3b, RuleMutants.candidateV3c(true),
+            TenRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3b, RuleMutants.candidateV3c(true),
             RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true), RuleMutants.candidateV3e(false),
         )
         for (c in listOf(Cx.concurrentRevokerX, Cx.concurrentRevokerT)) {
@@ -274,9 +306,9 @@ class PersonaModelCheckerTest {
      */
     @Test
     fun actsReportsARecoveryMethodThatCannotAnswer() {
-        val candidate = Cx.n5(CandidateRules)
+        val candidate = Cx.n5(TenRules)
         val v3c = RuleMutants.candidateV3c(true)
-        val under = PersonaModelChecker.checkGraph(CandidateRules, candidate.statements, candidate.cast).violations[Property.Acts]
+        val under = PersonaModelChecker.checkGraph(TenRules, candidate.statements, candidate.cast).violations[Property.Acts]
         val after = PersonaModelChecker.checkGraph(v3c, Cx.n5(v3c).statements, Cx.n5(v3c).cast)
         assertTrue(under != null && "recovery method 7 cannot act" in under, "the candidate's RM acts on N5: $under\n$candidate")
         assertTrue(!after.breaks(Property.Acts) && Property.Acts in after.met, "$v3c: $after")
@@ -298,7 +330,7 @@ class PersonaModelCheckerTest {
             statements
         }
         val cast = mapOf(1 to KeyRole.Owner, 2 to KeyRole.Stolen, 3 to KeyRole.Owner, 4 to KeyRole.Owner)
-        val verdict = PersonaModelChecker.checkGraph(CandidateRules, g, cast)
+        val verdict = PersonaModelChecker.checkGraph(TenRules, g, cast)
         assertTrue(Property.P10 in verdict.met && !verdict.breaks(Property.P10), "$verdict")
     }
 
@@ -310,13 +342,13 @@ class PersonaModelCheckerTest {
         val v2 = RuleMutants.candidateV2(readingOne = true)
         val v3 = RuleMutants.CandidateV3
         val expected = listOf(
-            Triple(Cx.n1, CandidateRules, Property.P3),
-            Triple(Cx.n2, CandidateRules, Property.P10),
+            Triple(Cx.n1, TenRules, Property.P3),
+            Triple(Cx.n2, TenRules, Property.P10),
             Triple(Cx.n2, v2, Property.P10),
             Triple(Cx.n4a, v2, Property.P5),
             Triple(Cx.n4b, v2, Property.P5),
-            Triple(Cx.n5(CandidateRules), CandidateRules, Property.P5),
-            Triple(Cx.p4Rule7, CandidateRules, Property.P4),
+            Triple(Cx.n5(TenRules), TenRules, Property.P5),
+            Triple(Cx.p4Rule7, TenRules, Property.P4),
             Triple(Cx.p4Rule7Narrow, RuleMutants.candidateV3d(true), Property.P4),
             Triple(Cx.p8Cascade, v2, Property.P8),
             Triple(Cx.f2, v3, Property.P8),
@@ -329,7 +361,7 @@ class PersonaModelCheckerTest {
 
     private fun matrix(): String = buildString {
         val sets = listOf(
-            CandidateRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
+            TenRules, RuleMutants.candidateV2(true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
             RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true),
         )
         val graphs = listOf(Cx.fd, Cx.h2, Cx.c3, Cx.c3Returns, Cx.c4, Cx.c4Second, Cx.c2, Cx.f2, Cx.f3, Cx.f4, Cx.n1, Cx.n2, Cx.n4a, Cx.n4b, Cx.p4Rule7, Cx.p4Rule7Narrow, Cx.p8Cascade, Cx.coSignedRecoveryRevocation, Cx.ordinaryCoSigner, Cx.requiredSignerStrip, Cx.concurrentRevokerX, Cx.concurrentRevokerT)
@@ -342,13 +374,13 @@ class PersonaModelCheckerTest {
     // ---- the engine copy ----
 
     @Test
-    fun configurableRulesWithNoKnobAgreeWithTheCandidate() {
+    fun configurableRulesWithNoKnobAgreeWithTheTenRules() {
         for (c in Cx.all) {
-            val want = CandidateRules.valid(c.statements)
+            val want = TenRules.valid(c.statements)
             val got = RuleMutants.Baseline.valid(c.statements)
             assertTrue(want.keys == got.keys && want.retired == got.retired && want.counted == got.counted && want.forks == got.forks, "${c.label}: $want vs $got")
         }
-        val report = PersonaModelChecker.check(RuleMutants.Baseline, SMOKE_BOUND, Property.entries.toSet(), baseline = CandidateRules)
+        val report = PersonaModelChecker.check(RuleMutants.Baseline, SMOKE_BOUND, Property.entries.toSet(), baseline = TenRules)
         assertTrue(report.violations.isEmpty(), "the copy differs from the candidate:\n" + report.violations.joinToString("\n"))
     }
 

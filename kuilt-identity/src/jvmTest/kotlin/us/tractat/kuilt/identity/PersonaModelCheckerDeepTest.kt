@@ -24,7 +24,7 @@ class PersonaModelCheckerDeepTest {
 
     // ---- full runs ----
 
-    @Test fun candidateSatisfiesEveryProperty() = satisfiesEverything(CandidateRules, bound)
+    @Test fun candidateSatisfiesEveryProperty() = satisfiesEverything(TenRules, bound)
 
     @Test fun candidateV2ReadingOneSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV2(readingOne = true), bound)
 
@@ -41,7 +41,7 @@ class PersonaModelCheckerDeepTest {
     @Test
     fun variantTable() {
         val variants = listOf(
-            CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
+            TenRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
             RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true),
         )
         val runs = variants.flatMap { r -> listOf(r to bound.copy(graceWindows = true), r to bound.copy(graceWindows = false)) }
@@ -73,7 +73,7 @@ class PersonaModelCheckerDeepTest {
     @Test
     fun countTable() {
         val variants = listOf(
-            CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3e(true),
+            TenRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3e(true),
         )
         // ALLOW-selfSkipGate: drops the scenario rows; the bound rows always run
         val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else Scenario.original
@@ -109,7 +109,7 @@ class PersonaModelCheckerDeepTest {
         val shapes = System.getProperty("persona.modelcheck.shapes").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.map { Feature.valueOf(it) }.toSet()
         // ALLOW-selfSkipGate: picks the scenario bound, never whether the run happens
         val scenarioBound = System.getProperty("persona.modelcheck.scenarioBound").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.map { it.toInt() }
-        val v1 = bound.copy(graceWindows = false, v1Only = true, shapes = shapes.ifEmpty { Feature.v1Shapes })
+        val v1 = bound.copy(graceWindows = false, v1Only = true, shapes = shapes.ifEmpty { SixRulesRuns.v1Bound.shapes })
         fun scenarioBoundOf(s: Scenario): ModelBound {
             val b = SixRulesRuns.boundOf(s)
             val sized = if (scenarioBound.size == 2) b.copy(keys = scenarioBound[0], statements = scenarioBound[1]) else b

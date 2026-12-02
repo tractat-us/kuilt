@@ -71,7 +71,7 @@ internal class ConfigurableRules(val knobs: Knobs, private val name: String) : R
 }
 
 internal object RuleMutants {
-    /** The candidate, rebuilt from switches: must agree with [CandidateRules] everywhere. */
+    /** The candidate, rebuilt from switches: must agree with [TenRules] everywhere. */
     val Baseline = ConfigurableRules(Knobs(), "Baseline")
 
     /**
