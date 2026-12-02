@@ -948,4 +948,27 @@ public suspend fun revokeALostDeviceSample(admission: HostAdmission, lost: DidKe
 }
 ```
 
+**A persona's name:** `PersonaId`. One face a person shows to rooms, the same on every device they own, and you are reaching for a "profile id" or account handle you mint, a hash of a public key, or a hand-rolled signed record of which keys speak for someone. A persona is named by its first statement, the `Inception`: its first key signs it, and `PersonaId` is `persona:z` followed by base58btc of the SHA-256 of that statement's signed bytes, so no one can choose a name another persona has. `PersonaId.parse` reads a name from outside, `null` for anything else. `PersonaStatement.decode` reads a statement's bytes back, `null` on anything malformed, and `verifiedSigners()` answers which keys signed it: empty when the proposer's (first) signature is bad, since such a statement is evidence of nothing, while a bad co-signature drops only itself. The hash covers the signed layout and not the signatures, so every copy of one statement has one name. `Inception.create` is `@IdentityInternalApi`, as `StatementSigner.sign` is: it signs raw bytes, and `DeviceKey.asStatementSigner()` refuses any layout that is not a persona statement's.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIncept -->
+```kotlin
+internal suspend fun sampleIncept() {
+    // A new persona: its first key signs its first statement, the inception, and the hash of that
+    // statement is the persona's name.
+    val first = DeviceKey.generate()
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val inception = Inception.create(first.asStatementSigner(), sealing, recoveryKeys = emptyList(), witnessKeys = emptyList())
+    val persona: PersonaId = inception.persona
+    check(persona.value.startsWith("persona:z"))
+
+    // The inception travels as bytes. Anyone can read it back and check who signed it.
+    val received = checkNotNull(PersonaStatement.decode(inception.wire))
+    check(received is Inception && received.persona == persona)
+    check(received.verifiedSigners() == setOf(first.id))
+
+    // A name read from outside parses back to the same persona; anything else is refused.
+    check(PersonaId.parse(persona.value) == persona)
+    check(PersonaId.parse("persona:not-a-hash") == null)
+}```
+
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.

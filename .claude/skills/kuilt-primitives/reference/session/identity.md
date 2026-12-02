@@ -1,6 +1,6 @@
 # kuilt-primitives — session: device identity and return
 
-Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, and the device id a join sends.
+Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, the device id a join sends, and a persona's name.
 The other session routes are in `rejoin.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
@@ -11,3 +11,4 @@ Rows pair `;`-separated groups in order.
 |proving a device's key to a server before any room — a signed query param on a WebSocket upgrade, a "sign this nonce" endpoint, a `signApp` context of your own|`DeviceProof.sign` (audience from the dialled URL) → `wire`; server: `DeviceProofGate.verify` → `DeviceProofVerdict.Proven` (only `pass == GrantVerdict.Valid` is a known device)|`session.md#device-identity--return`|
 |a server's nonce table, a timestamp nonce, an unbounded "seen" set for one-time proofs|`ProofNonces.create` → `issue`, `check` → `NonceCheck.Fresh` → `spend` (`Spent`/`Replayed`/`Expired`/`Overloaded`)|`session.md#device-identity--return`|
 |a device id passed per join, or a wrapper forcing one; a host-only device|`SeamRoomFactory(…, deviceId = { … })`; `SeamHostRoomFactory`|`session.md#device-identity--return`|
+|a persona — one face across a person's devices: a profile id or handle you mint, a hash of a key, a signed record of which keys speak for someone|`Inception` → `PersonaId` (`parse`); `PersonaStatement.decode` + `verifiedSigners` (empty if the proposer's signature fails)|`session.md#device-identity--return`|
