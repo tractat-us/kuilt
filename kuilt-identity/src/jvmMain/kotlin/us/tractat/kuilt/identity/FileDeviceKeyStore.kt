@@ -80,7 +80,9 @@ public class FileDeviceKeyStore internal constructor(
     private val beforeKeyIsMade: suspend () -> Unit,
     /** The self-test's verify: the provider's, or a test's that fails where the provider will not. */
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
-) : DeviceKeyStore {
+    /** Called before each persona key file is renamed into place: the persona key suite's failed write. */
+    beforePersonaKeyRename: () -> Unit = {},
+) : DeviceKeyStore, PersonaKeyStore {
     /** A store over [directory]. */
     public constructor(directory: Path) : this(directory, {})
 
@@ -93,6 +95,8 @@ public class FileDeviceKeyStore internal constructor(
 
     /** Shared by every store over this directory in this process; [FileChannel.lock] orders processes. */
     private val inProcess: Mutex = DIRECTORY_MUTEXES.computeIfAbsent(this.directory.toRealPath()) { Mutex() }
+
+    private val personaKeys = FilePersonaKeys(this.directory, ::ownerOnly, beforePersonaKeyRename)
 
     @Volatile
     private var key: DeviceKey? = null
@@ -121,6 +125,14 @@ public class FileDeviceKeyStore internal constructor(
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey = error("not yet")
+
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = error("not yet")
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = error("not yet")
+
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = error("not yet")
 
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = keep(grant, fresh = true)
