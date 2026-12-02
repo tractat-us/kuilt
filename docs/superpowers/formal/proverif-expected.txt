@@ -34,3 +34,28 @@ admission-v2.pv DP_SIGN_PERSONA=false FTTTFFTFFFFF
 admission-v2.pv DP_SIGN_SUBJECT=false FTTTFFTFFFFF
 admission-v2.pv DP_SIGN_AUDIENCE=false FTTTFFTFFFFF
 admission-v2.pv DP_SIGN_RESOURCE=false FTTTFFTFFFFF
+#
+# passkey-recovery.pv: R1h R1 R2 S1 S2
+# shipped is wall 1.3's amended ruling with an attacker page on an origin that may claim the rpId;
+# ATTACKER_ON_RP=false is the ruling's "dedicated rpId", which no verifier can check.
+passkey-recovery.pv shipped FFTFF
+passkey-recovery.pv ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=true TTTFF
+passkey-recovery.pv LAYOUT_HASH_CHECKED=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv LAYOUT_HASH_CHECKED=false,ORIGIN_IS_RP=true FFTFF
+passkey-recovery.pv PERSONA_IN_LAYOUT=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv ORIGIN_COMMITTED=true TFTFF
+passkey-recovery.pv DOMAIN_SEP=true FFTFF
+passkey-recovery.pv DOMAIN_SEP=true,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv RP_ID_CHECKED=false FFTFF
+passkey-recovery.pv RP_ID_CHECKED=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false TFTFF
+passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv AUTH_SCOPES_RP=false,ORIGIN_IS_RP=true TFTFF
+passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ORIGIN_IS_RP=true FFTFF
+passkey-recovery.pv SPC_ENABLED=true,ATTACKER_ON_RP=false TTTFF
+passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false,ORIGIN_IS_RP=true TTTFF
+passkey-recovery.pv UP_CHECKED=false FFFFF
+passkey-recovery.pv UP_CHECKED=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ATTACKER_ON_SIGN_ORIGIN=true,ORIGIN_IS_RP=true FFTFF
