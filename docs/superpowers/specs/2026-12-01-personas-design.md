@@ -78,8 +78,8 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     its own hello, server token and seat keys too; an app that keeps one id there links its personas
     above kuilt, whatever kuilt does.
 17. **A device with no persona joins as itself (*my call*).** Its behaviour is today's. Its source
-    is not: choosing who to act as becomes a required argument (§ Rooms), and the wire change means
-    every peer upgrades together, as admission spec Decided 10 already requires.
+    is not: choosing who to act as becomes a required argument (§ Rooms). Its wire stays readable
+    for the whole epic (Decided 30).
 18. **Ephemeral personas for one-off use (Iain, bee).** "Set up a whiteboard and go": people open a
     link and are in, anonymously, with nothing saved anywhere. An ephemeral persona is minted in
     memory, is never written to any store, cannot be paired, endorsed or recovered, and is gone when
@@ -145,6 +145,17 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     devices stolen after it was added; a device stolen earlier can understate its context and
     retire or destroy the persona. bee's scoped boards get theirs at creation (Decided 23).
 
+30. **Versions overlap until the wire chain ends (Iain, 2026-12-01, after both consumers' reviews).**
+    Each wire PR still bumps `ProtocolVersion` by one, but the oldest accepted version stays at 9,
+    and today's v1 `Challenge`, proof and `DeviceProof` stay readable for a device acting as itself,
+    for the whole epic. One final bump drops them when the chain ends. This suspends admission spec
+    Decided 10 (no mixed versions) for that span, so fireworks-compose's TestFlight builds and
+    rarely-deployed server, and bee's installed bridges, are not stranded at every step.
+31. **The browser creates and signs with a passkey in phase 1 (Iain, 2026-12-01).** bee's board
+    owner is prompted at creation (Decided 23), so phase 1 adds a wasmJs WebAuthn path: create a
+    passkey, turn its public key into a recovery key, and sign statements with it. Native passkeys
+    stay in phase 4. A WebAuthn relying party cannot be an IP address, so a board served on a LAN
+    IP can never hold a passkey; only `localhost` and hosted boards can, and the app says so.
 ## Goals
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on
@@ -359,7 +370,8 @@ frame is designed with the wire (slice 5).
   inceptions buys no space. A revocation or retirement for a cached persona is merged even from a
   joiner the host refuses. A **retirement tombstone** (the statement and its signer's path) is never
   evicted, and replaces the rest of that persona's entry. A bee server deleting many boards grows by
-  one tombstone each; that is stated, not hidden. The host records which personas it issued passes
+  one tombstone each; that is stated, not hidden. (A bee host serves exactly one board and ends
+  with it, so for bee retirement is local: it must work offline, telling no host.) The host records which personas it issued passes
   to, a set of ids, since it keeps no grants (`RevocationList.kt:28`), so the never-evict rule has
   something to read.
 - **The persona's devices carry its news.** Each presents the persona's revocations and retirement
@@ -386,11 +398,19 @@ frame is designed with the wire (slice 5).
   one device. (An earlier draft cited fireworks-compose#3862 here; f-c has one server, and #3862
   puts cross-device out of scope, so Decided 22 rests on bee and on hosting from either of your own
   devices.)
-- **Hub links.** `DeviceProof` gains a v2 with the persona and its graph part, and the hub's
-  principal becomes the persona (`KtorDeviceProof.kt:70`). `DeviceProofDialer` proves the persona
+- **Hub links.** `DeviceProof` gains a v2 with the persona, and the hub's principal becomes the
+  persona (`KtorDeviceProof.kt:70`). A browser cannot set headers on a WebSocket upgrade, so the
+  proof rides in the query string, and a server's request line is small (Netty's default is
+  4 KiB). The URL therefore carries only the persona id, the key, the pass and the nonce signature;
+  the graph part goes in the first frame after the upgrade, or comes from the host's cache. v1
+  stays readable through the epic (Decided 30), since bee's board gate is built on it. `DeviceProofDialer` proves the persona
   device key, the keyed peer id is built from it (Decided 24), and each persona gets its own link.
 - **`deviceId` and peer ids are derived, not passed** (Decided 16 and 24). The `deviceId` is the
-  persona's `localDeviceId`. A peer id is **deterministic per (persona, room)**, derived from the
+  persona's `localDeviceId`. An explicit peer id from the caller always wins, and the derived one
+  is exposed before any configuration needs it (bee's claims link sets its Raft learner id to its
+  peer id). On a keyed hub link the key part comes from the persona and the label stays the
+  caller's, so bee can keep dialling every weave under a fresh label, which its gossip dedup needs.
+  Otherwise a peer id is **deterministic per (persona, room)**, derived from the
   persona device key and the room, so it survives a process restart (fireworks-compose re-attaches
   after a relaunch by peer id), and it is chosen through `weave` per room rather than by one loom
   per persona, so switching persona does not tear down a fabric's advertiser or hub link. Elections
@@ -428,7 +448,11 @@ frame is designed with the wire (slice 5).
   which personas. It is how kuilt answers "the recovery methods that served only this persona"
   (Decided 23) without a shared key appearing in any inception (Decided 26).
 - **Ephemeral personas (Decided 18)** use an in-memory key and graph, and are a distinct type, so
-  pairing, endorsement and passes refuse them by type. Two browser tabs each mint their own, so in a
+  pairing, endorsement, and passes the persona would issue or keep durably refuse them by type. An
+  ephemeral joiner still receives and holds a host's pass in memory, since a room gives newcomers
+  one. Where the browser has no `SubtleCrypto` (a LAN page over plain HTTP, the most natural "set up
+  a whiteboard and go"), the key is a software P-256 key; non-extractability means nothing for a
+  key that is never stored. A page reload ends the persona: a reload is a new stranger. Two browser tabs each mint their own, so in a
   one-off room two tabs are two strangers, unlike a stored persona, which every tab of an origin
   shares.
 - **Forgetting (#3863)** gains a per-persona form that drops the persona's keys and graph and
@@ -464,7 +488,10 @@ These constrain phase 1; each gets its own design pass before building.
 - **3. Delegation and agents.** An agent persona is its own persona. The person's persona signs a
   delegation naming it, a list of opaque scopes, and a `notAfter`, in `Grant`'s reserved
   parent-grant-id slot (the capability chain). The agent's key stays on its machine; the delegation
-  renews silently. Approval is a hook the app answers; auto mode answers yes for agents attested as
+  renews silently, or, where no device of the person is reliably online, carries no expiry and is
+  cut off through the `RevocationList` (bee settled against passes renewed while connected). An
+  agent with no machine of its own, such as a Claude reached over HTTP, has its key held on its
+  behalf by the host; Grant v2's parent slot must allow both. Approval is a hook the app answers; auto mode answers yes for agents attested as
   local, through a local-only channel or a SPIFFE/SPIRE workload attestation plug-in. The linked
   view ("Iain's agent") is the link statement, published where the person chooses.
 - **4. Recovery methods and witnesses.** A recovery method or a witness is committed in the
