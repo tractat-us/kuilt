@@ -78,6 +78,23 @@ abstract interface us.tractat.kuilt.identity/KeyScheme { // us.tractat.kuilt.ide
     }
 }
 
+abstract interface us.tractat.kuilt.identity/PersonaDeviceKey : us.tractat.kuilt.identity/DeviceKey { // us.tractat.kuilt.identity/PersonaDeviceKey|null[0]
+    abstract val handle // us.tractat.kuilt.identity/PersonaDeviceKey.handle|{}handle[0]
+        abstract fun <get-handle>(): us.tractat.kuilt.identity/PersonaKeyHandle // us.tractat.kuilt.identity/PersonaDeviceKey.handle.<get-handle>|<get-handle>(){}[0]
+    abstract val sealingKey // us.tractat.kuilt.identity/PersonaDeviceKey.sealingKey|{}sealingKey[0]
+        abstract fun <get-sealingKey>(): us.tractat.kuilt.identity/PersonaSealingKey // us.tractat.kuilt.identity/PersonaDeviceKey.sealingKey.<get-sealingKey>|<get-sealingKey>(){}[0]
+
+    abstract suspend fun lastSigned(): kotlin/ByteArray? // us.tractat.kuilt.identity/PersonaDeviceKey.lastSigned|lastSigned(){}[0]
+    abstract suspend fun signNext(kotlin.coroutines/SuspendFunction2<kotlin/Long, us.tractat.kuilt.identity/StatementHash?, kotlin/ByteArray>, kotlin/Function2<kotlin/ByteArray, us.tractat.kuilt.identity/StatementSignature, kotlin/ByteArray>): us.tractat.kuilt.identity/SignedNext // us.tractat.kuilt.identity/PersonaDeviceKey.signNext|signNext(kotlin.coroutines.SuspendFunction2<kotlin.Long,us.tractat.kuilt.identity.StatementHash?,kotlin.ByteArray>;kotlin.Function2<kotlin.ByteArray,us.tractat.kuilt.identity.StatementSignature,kotlin.ByteArray>){}[0]
+}
+
+abstract interface us.tractat.kuilt.identity/PersonaKeyStore { // us.tractat.kuilt.identity/PersonaKeyStore|null[0]
+    abstract suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/PersonaKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    abstract suspend fun newPersonaKey(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/PersonaKeyStore.newPersonaKey|newPersonaKey(){}[0]
+    abstract suspend fun personaKey(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.identity/PersonaDeviceKey? // us.tractat.kuilt.identity/PersonaKeyStore.personaKey|personaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    abstract suspend fun personaKeyHandles(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaKeyStore.personaKeyHandles|personaKeyHandles(){}[0]
+}
+
 abstract interface us.tractat.kuilt.identity/StatementSigner { // us.tractat.kuilt.identity/StatementSigner|null[0]
     abstract val key // us.tractat.kuilt.identity/StatementSigner.key|{}key[0]
         abstract fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/StatementSigner.key.<get-key>|<get-key>(){}[0]
@@ -611,6 +628,17 @@ final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.
     final suspend fun keepGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keepGrant|keepGrant(us.tractat.kuilt.identity.Grant){}[0]
 }
 
+final class us.tractat.kuilt.identity/InMemoryPersonaKeyStore : us.tractat.kuilt.identity/PersonaKeyStore { // us.tractat.kuilt.identity/InMemoryPersonaKeyStore|null[0]
+    constructor <init>() // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.<init>|<init>(){}[0]
+    constructor <init>(us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>) // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.toString|toString(){}[0]
+    final suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    final suspend fun newPersonaKey(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.newPersonaKey|newPersonaKey(){}[0]
+    final suspend fun personaKey(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.identity/PersonaDeviceKey? // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.personaKey|personaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    final suspend fun personaKeyHandles(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.personaKeyHandles|personaKeyHandles(){}[0]
+}
+
 final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Inception|null[0]
     final val causal // us.tractat.kuilt.identity/Inception.causal|{}causal[0]
         final fun <get-causal>(): us.tractat.kuilt.identity/CausalFields.Device // us.tractat.kuilt.identity/Inception.causal.<get-causal>|<get-causal>(){}[0]
@@ -658,6 +686,17 @@ final class us.tractat.kuilt.identity/PersonaId { // us.tractat.kuilt.identity/P
     final object Companion { // us.tractat.kuilt.identity/PersonaId.Companion|null[0]
         final fun parse(kotlin/String): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/PersonaId.Companion.parse|parse(kotlin.String){}[0]
     }
+}
+
+final class us.tractat.kuilt.identity/PersonaKeyHandle { // us.tractat.kuilt.identity/PersonaKeyHandle|null[0]
+    constructor <init>(kotlin/String) // us.tractat.kuilt.identity/PersonaKeyHandle.<init>|<init>(kotlin.String){}[0]
+
+    final val value // us.tractat.kuilt.identity/PersonaKeyHandle.value|{}value[0]
+        final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/PersonaKeyHandle.value.<get-value>|<get-value>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaKeyHandle.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaKeyHandle.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaKeyHandle.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.identity/PersonaSealingKey|null[0]
@@ -752,6 +791,17 @@ final class us.tractat.kuilt.identity/RevocationList { // us.tractat.kuilt.ident
         final fun inMemory(): us.tractat.kuilt.identity/RevocationList // us.tractat.kuilt.identity/RevocationList.Companion.inMemory|inMemory(){}[0]
         final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/RevocationList // us.tractat.kuilt.identity/RevocationList.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.store.StoreKey){}[0]
     }
+}
+
+final class us.tractat.kuilt.identity/SignedNext { // us.tractat.kuilt.identity/SignedNext|null[0]
+    constructor <init>(kotlin/ByteArray, us.tractat.kuilt.identity/StatementSignature) // us.tractat.kuilt.identity/SignedNext.<init>|<init>(kotlin.ByteArray;us.tractat.kuilt.identity.StatementSignature){}[0]
+
+    final val layout // us.tractat.kuilt.identity/SignedNext.layout|{}layout[0]
+        final fun <get-layout>(): kotlin/ByteArray // us.tractat.kuilt.identity/SignedNext.layout.<get-layout>|<get-layout>(){}[0]
+    final val signature // us.tractat.kuilt.identity/SignedNext.signature|{}signature[0]
+        final fun <get-signature>(): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/SignedNext.signature.<get-signature>|<get-signature>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/SignedNext.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/StatementHash : kotlin/Comparable<us.tractat.kuilt.identity/StatementHash> { // us.tractat.kuilt.identity/StatementHash|null[0]
