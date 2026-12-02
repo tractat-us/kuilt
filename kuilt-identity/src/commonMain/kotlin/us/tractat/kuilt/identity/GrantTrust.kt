@@ -57,9 +57,11 @@ public sealed interface GrantVerdict {
  * it is not dated in the future, and that it has not run out. [verify] answers with the first check that fails, in that order, or
  * [GrantVerdict.Valid]:
  *
- * 1. [GrantVerdict.UntrustedIssuer] — [Grant.issuer] is not [hostKey].
+ * 1. [GrantVerdict.UntrustedIssuer] — [Grant.issuer] is not [hostKey] as itself
+ *    ([GrantAuthority.Key]). A pass issued in a persona's name is untrusted here.
  * 2. [GrantVerdict.BadSignature] — the signature is not [hostKey]'s over the grant's terms.
- * 3. [GrantVerdict.WrongSubject] — [Grant.subject] is not the presenting device's key.
+ * 3. [GrantVerdict.WrongSubject] — [Grant.subject] is not the presenting device's key
+ *    ([GrantSubject.Key]). A pass to a persona is the wrong subject here.
  * 4. [GrantVerdict.WrongScope] — a [GrantScope.Room] for another room id.
  *    [GrantScope.AnyRoomOfIssuer] is good in every room [hostKey] hosts.
  * 5. [GrantVerdict.Revoked] — [Grant.issuedAt] is before the subject's [RevocationList.notBefore].
@@ -110,11 +112,11 @@ public class GrantTrust @IdentityInternalApi constructor(
      * when this platform's cryptographic provider cannot run at all.
      */
     public suspend fun verify(grant: Grant, subject: DidKey, roomId: String, now: Long): GrantVerdict = when {
-        grant.issuer != hostKey -> GrantVerdict.UntrustedIssuer
+        grant.issuer != GrantAuthority.Key(hostKey) -> GrantVerdict.UntrustedIssuer
         !grant.isSignedByIssuer(scheme) -> GrantVerdict.BadSignature
-        grant.subject != subject -> GrantVerdict.WrongSubject
+        grant.subject != GrantSubject.Key(subject) -> GrantVerdict.WrongSubject
         !grant.scope.covers(roomId) -> GrantVerdict.WrongScope
-        grant.isRevoked() -> GrantVerdict.Revoked
+        grant.isRevoked(subject) -> GrantVerdict.Revoked
         grant.isPostDatedAt(now) -> GrantVerdict.NotYetValid
         grant.isExpiredAt(now) -> GrantVerdict.Expired
         else -> GrantVerdict.Valid
@@ -128,7 +130,8 @@ public class GrantTrust @IdentityInternalApi constructor(
         GrantScope.AnyRoomOfIssuer -> true
     }
 
-    private fun Grant.isRevoked(): Boolean {
+    /** Whether this grant, already known to name [subject], was issued before [subject]'s cutoff. */
+    private fun Grant.isRevoked(subject: DidKey): Boolean {
         val cutoff = revocations.notBefore(subject) ?: return false
         return issuedAt < cutoff
     }
