@@ -56,7 +56,9 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.session.admit.AdmissionDecision
@@ -3657,7 +3659,7 @@ internal class SeamRoom(
      * check on a pass that cannot apply.
      */
     private fun Grant.mayApply(hostKey: DidKey, subject: DidKey, roomId: String, now: Long): Boolean =
-        issuer == hostKey && this.subject == subject && coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
+        issuer == GrantAuthority.Key(hostKey) && this.subject == GrantSubject.Key(subject) && coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
 
     /** Whether this pass's scope covers [roomId]: a pass for that room, or for every room of its issuer. */
     private fun Grant.coversRoom(roomId: String): Boolean = when (val scope = scope) {
@@ -3710,7 +3712,7 @@ internal class SeamRoom(
      * unanswered, and the failure is logged.
      */
     private suspend fun passesFrom(issuer: DidKey, roomId: String, signer: DidKey): List<ByteArray> = try {
-        device.store.grants().filter { it.issuer == issuer && it.subject == signer && it.coversRoom(roomId) }.map { it.wire }
+        device.store.grants().filter { it.issuer == GrantAuthority.Key(issuer) && it.subject == GrantSubject.Key(signer) && it.coversRoom(roomId) }.map { it.wire }
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "room.pass.read-failed" }
@@ -3865,8 +3867,8 @@ internal class SeamRoom(
         val grant = Grant.decode(pass.wire)
         val fault = when {
             grant == null -> "it does not decode"
-            grant.issuer != pass.hostKey -> "another key issued it"
-            grant.subject != device.key.id -> "it names another device"
+            grant.issuer != GrantAuthority.Key(pass.hostKey) -> "another key issued it"
+            grant.subject != GrantSubject.Key(device.key.id) -> "it names another device"
             else -> null
         }
         if (grant == null || fault != null) {

@@ -7,7 +7,9 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import kotlin.io.encoding.Base64
 
 /**
@@ -98,7 +100,7 @@ public class DeviceProofDialer(
      */
     private suspend fun passFor(signer: DidKey): Grant? =
         keyStore.grants()
-            .filter { it.issuer == issuer && it.subject == signer && it.covers(roomId) }
+            .filter { it.issuer == GrantAuthority.Key(issuer) && it.subject == GrantSubject.Key(signer) && it.covers(roomId) }
             .maxByOrNull { it.issuedAt }
 
     internal companion object {
