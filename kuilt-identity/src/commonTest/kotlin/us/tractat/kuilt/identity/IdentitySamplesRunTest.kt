@@ -61,8 +61,8 @@ class IdentitySamplesRunTest {
     fun checkInceptionSampleRuns(): TestResult = runTest {
         val first = DeviceKey.generate()
         val sealing = PersonaSealingKey(first.id.compressedPoint())
-        val inception = Inception.create(first.asStatementSigner(), sealing, emptyList(), emptyList())
-        val other = Inception.create(first.asStatementSigner(), sealing, emptyList(), emptyList())
+        val inception = Inception.create(first.asStatementSigner(), sealing, emptyList())
+        val other = Inception.create(first.asStatementSigner(), sealing, emptyList())
         val tampered = inception.wire.also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
         val accepted = sampleCheckInception(inception.persona.value, inception.wire)
         val wrongName = sampleCheckInception(other.persona.value, inception.wire)

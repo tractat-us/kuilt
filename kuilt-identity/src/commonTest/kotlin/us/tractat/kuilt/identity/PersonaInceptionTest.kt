@@ -88,7 +88,7 @@ class PersonaInceptionTest {
     @Test
     fun inceptionCausalFieldsAreTheFirstKeysFirstDot() = runTest {
         val first = DeviceKey.generate()
-        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), countingBytes(0, 16))
         val causal = inception.causal
         assertAll(
             { assertEquals(Dot(first.id.replica, 1), causal.dot) },
@@ -102,7 +102,7 @@ class PersonaInceptionTest {
     @Test
     fun reservedFieldMustBeEmpty() = runTest {
         val first = DeviceKey.generate()
-        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), countingBytes(0, 16))
         val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
         val signer = first.asStatementSigner()
 
@@ -121,7 +121,7 @@ class PersonaInceptionTest {
     fun dotReplicaMustBeTheProposer() = runTest {
         val first = DeviceKey.generate()
         val thief = DeviceKey.generate()
-        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), countingBytes(0, 16))
         val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
 
         // The same layout, proposed by another key that signs it properly.
@@ -136,7 +136,7 @@ class PersonaInceptionTest {
         val otherFirstWire = PersonaStatementCodec.wire(otherFirstLayout, listOf(first.asStatementSigner().sign(otherFirstLayout)))
         // A signer claiming the first key while signing as another cannot build one either.
         val misnamed = assertFailsWith<IllegalArgumentException> {
-            Inception.incept(thief.asStatementSigner().claiming(first.id), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+            Inception.incept(thief.asStatementSigner().claiming(first.id), SEALING_KEY, emptyList(), countingBytes(0, 16))
         }
         assertAll(
             { assertNotNull(PersonaStatement.decode(inception.wire)) },
@@ -151,7 +151,7 @@ class PersonaInceptionTest {
     fun inceptionDotMustBeSeqOneWithEmptyPrevAndContext() = runTest {
         val first = DeviceKey.generate()
         val signer = first.asStatementSigner()
-        val inception = Inception.incept(signer, SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val inception = Inception.incept(signer, SEALING_KEY, emptyList(), countingBytes(0, 16))
         val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
         val point = StatementCodec.key(first.id)
         val entry = point + ByteArray(8).also { it[7] = 1 } + ByteArray(32) { 0x11 }
