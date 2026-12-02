@@ -1,0 +1,355 @@
+/*
+ * Persona graph rules 1-10, from docs/superpowers/specs/2026-12-01-personas-design.md
+ * (§ Persona graph), as a small Alloy model. It searches the rules for counterexamples; it is not
+ * built by Gradle and proves nothing beyond the scopes its commands state. See README.md.
+ *
+ * Where the spec leaves an order or a reading open, the model takes the engine's working assumption
+ * (#3970, #3971 E-K), and a rule variant (a Flag) switches to the alternative or to a proposed fix.
+ *
+ * Abstractions, all of which only widen what an adversary can do:
+ *  - no dots, prev chains or forks: a statement's causal past is its `ctx` alone, a strict,
+ *    down-closed prefix of the graph (rule 9's evidence is out of scope);
+ *  - no abandon statements, and no holding: every statement in the instance has arrived;
+ *  - a witness gives each statement at most one receipt, and its clock is free.
+ */
+module personas
+
+abstract sig Rank {}
+one sig Trusted, Ordinary extends Rank {}
+
+abstract sig Key {}
+sig Device, Recovery, Witness extends Key {}
+
+/* The keys a thief holds. Every key outside it is the owner's. */
+sig Adv in Key {}
+
+// ---------------------------------------------------------------------------------------------
+// Rule variants
+// ---------------------------------------------------------------------------------------------
+
+abstract sig Flag {}
+one sig
+    Reading1,          // #3971 A, Reading 1: validity passes through a removed key along kept edges
+    F2Cascade,         // F2 candidate fix: a recovery-signed statement counts only if its signer is committed in X
+    F3InceptionOnly,   // F3 ruling: rule 8 reads witnesses from the inception only
+    F4NoLongerTrusted, // F4 ruling: the honest write drops statements that show its key no longer trusted
+    TrustedCoSigners   // ruling: an amendment needs every *trusted* key, not every valid key
+  extends Flag {}
+
+one sig Cfg { on: set Flag }
+
+pred flag[f: Flag] { f in Cfg.on }
+
+// ---------------------------------------------------------------------------------------------
+// Statements
+// ---------------------------------------------------------------------------------------------
+
+abstract sig Stmt {
+  proposer: one Key,
+  cosigners: set Key,
+  ctx: set Stmt,      // the statement's context, closed under contexts
+  cp: one Point,      // the judgement of ctx
+  dp: one Point       // the judgement of ctx + itself (its "own causal past, itself included")
+}
+
+one sig Inception extends Stmt {
+  first: one Device,
+  incRec: set Recovery,
+  incWit: set Witness
+}
+
+sig Endorse extends Stmt { ekey: one Device, rank: one Rank }
+sig Revoke extends Stmt { rkey: one (Device + Recovery), keep: set Device }
+sig Amend extends Stmt {
+  addRec, remRec: set Recovery,
+  addWit, remWit: set Witness
+}
+sig Retire extends Stmt {}
+
+/* A witness receipt. Outside the causal order; never in a context. */
+sig Receipt { by: one Witness, of: one Stmt, time: one Int }
+
+/* The inception's grace window; none means v1, with no rule 8 at all. */
+one sig Grace { window: lone Int }
+
+fact wellFormed {
+  // contexts are strict prefixes, closed under contexts
+  all s: Stmt | s not in s.ctx and s.ctx.ctx in s.ctx
+  no Inception.ctx
+  Inception.proposer = Inception.first and no Inception.cosigners
+  all s: Stmt - Inception | Inception in s.ctx
+  // device-signed or recovery-signed; witnesses only receipt
+  Stmt.proposer in Device + Recovery
+  all s: Stmt | s.cosigners in (Device + Recovery) - s.proposer
+  // a recovery-signed statement is signed by recovery methods only
+  all s: Stmt | s.proposer in Recovery => s.cosigners in Recovery
+  // one receipt per witness per statement; the window is non-negative
+  all w: Witness, s: Stmt | lone r: Receipt | r.by = w and r.of = s
+  all g: Grace.window | g >= 0
+  all r: Receipt | r.time >= 0
+}
+
+fun signers[s: Stmt]: set Key { s.proposer + s.cosigners }
+
+pred recSigned[s: Stmt] { s.proposer in Recovery }
+
+/* Keys a set mentions: the first key, every endorsed key, every committed key. */
+fun appears[S: set Stmt]: set Key {
+  (S & Inception).(first + incRec + incWit) + (S & Endorse).ekey + (S & Amend).(addRec + addWit)
+}
+
+/* Every key a set ever committed as a recovery method, counted or not. */
+fun everRec[S: set Stmt]: set Key { (S & Inception).incRec + (S & Amend).addRec }
+
+/* Endorsement edges endorser -> endorsed, for a set of endorsements. */
+fun edges[E: set Endorse]: Key -> Key { ~(E <: proposer).(E <: ekey) }
+
+// ---------------------------------------------------------------------------------------------
+// Judgements: valid(X) for every context, every own-causal-past, and the whole graph (Top)
+// ---------------------------------------------------------------------------------------------
+
+sig Point {
+  mem: set Stmt,
+  live: set Stmt,            // authorised and not late (rule 8)
+  amends: set Amend,         // live amendments that rule 6 leaves standing
+  recCommitted: set Recovery,
+  witnesses: set Witness,
+  recRooted: set Key,        // reachable from a recovery root, cuts ignored (rule 7)
+  counted: set Stmt,
+  removed: set Key,
+  valid: set Device,
+  trusted: set Device
+}
+sig Ret in Point {}           // a counted retirement (rule 10)
+one sig Top in Point {}
+
+fact points {
+  all s: Stmt | s.cp.mem = s.ctx and s.dp.mem = s.ctx + s
+  Top.mem = Stmt
+  all p, q: Point | p.mem = q.mem => p = q
+  Point = Stmt.cp + Stmt.dp + Top
+}
+
+/* Stratum 1, rule 2: a statement's signers meet its row's requirement in valid(context). */
+sig Auth in Stmt {}
+
+pred byRec[s: Stmt] { recSigned[s] and some signers[s] & s.cp.recCommitted }
+pred byTrusted[s: Stmt] { s.proposer in Device and s.proposer in s.cp.trusted }
+
+pred everyKeySigned[s: Amend] {
+  let need = (flag[TrustedCoSigners] => s.cp.trusted else s.cp.valid) |
+    s.proposer in Device and some need and need in signers[s]
+}
+
+pred authorised[s: Stmt] {
+  s not in Inception
+  s.cp not in Ret
+  s in Endorse => (byRec[s] or byTrusted[s])
+  s in Revoke => {
+    byRec[s] or (byTrusted[s] and s.rkey not in everRec[s.ctx])
+    s.rkey in appears[s.ctx]
+    s.keep in appears[s.ctx]
+  }
+  s in Amend => {
+    let recAmong = (recSigned[s] => byRec[s] else some signers[s] & s.cp.recCommitted) |
+      (some s.remRec) => recAmong else (recAmong or everyKeySigned[s])
+  }
+  s in Retire => ((some s.cp.recCommitted) => byRec[s] else byTrusted[s])
+}
+
+fact stratum1 { all s: Stmt | s in Auth iff authorised[s] }
+
+/* Rule 8: a listed witness ordered a revocation of the proposer more than the window before it. */
+pred late[s: Stmt, W: set Witness, R: set Revoke] {
+  some Grace.window
+  some w: W, r: R - s {
+    r.rkey = s.proposer
+    s not in r.ctx
+    some rr: Receipt | rr.by = w and rr.of = r and {
+      (no sr: Receipt | sr.by = w and sr.of = s) or
+      (some sr: Receipt | sr.by = w and sr.of = s and sr.time > rr.time and sr.time.minus[rr.time] > Grace.window)
+    }
+  }
+}
+
+fun revokers[r: Stmt]: set Key { recSigned[r] => signers[r] else r.proposer }
+
+/* Rule 6: a signer removed, from outside the amendment's context, by a context key that did not sign. */
+pred falls[a: Amend, R: set Revoke] {
+  some r: R | r.rkey in signers[a] and r not in a.ctx and some (revokers[r] & appears[a.ctx]) - signers[a]
+}
+
+fun commitRec[A: set Amend]: set Recovery { (Inception.incRec + A.addRec) - A.remRec }
+
+/* The path rule (rules 3-5), for one point. */
+pred paths[p: Point, roots: set Key, E: set Endorse, R: set Revoke] {
+  let removed = R.rkey,
+      cut = { x, k: Key | some r: R | r.rkey = x and k not in r.keep },
+      ge0 = edges[E] - cut,
+      trustedE = edges[E & rank.Trusted] - cut,
+      // Reading 2 (default): a removed key may start a path (a root) but never sit inside one.
+      ge = (flag[Reading1] => ge0 else ge0 :> (Key - removed)),
+      te = (flag[Reading1] => trustedE else trustedE :> (Key - removed)),
+      carriers = roots.*te {
+    p.valid = (((roots - removed) + carriers.ge) & Device) - removed
+    p.trusted = (((roots - removed) + carriers.te) & Device) - removed
+  }
+}
+
+fact judge {
+  all p: Point | Inception not in p.mem => {
+    no p.live and no p.amends and no p.recCommitted and no p.witnesses and no p.recRooted
+    no p.counted and no p.removed and no p.valid and no p.trusted and p not in Ret
+  } else {
+    let st = p.mem - Inception,
+        authd = st & Auth,
+        aAmends = authd & Amend,
+        aRevokes = authd & Revoke {
+      // Stratum 2, rule 8
+      p.witnesses = (flag[F3InceptionOnly] => Inception.incWit
+                     else (Inception.incWit + aAmends.addWit) - aAmends.remWit)
+      p.live = authd - { s: st | late[s, p.witnesses, aRevokes] }
+      // Stratum 3, rule 6; stratum 4, commitments and recovery roots (rule 1)
+      let amends0 = { a: aAmends & p.live | not falls[a, aRevokes & p.live] },
+          rec0 = commitRec[amends0],
+          // F2 fix: a recovery-signed statement counts only if a signer is committed in X itself
+          dropped = (flag[F2Cascade] => { s: p.live | recSigned[s] and no signers[s] & rec0 } else none),
+          amends1 = amends0 - dropped,
+          live1 = p.live - dropped {
+        p.amends = amends1
+        p.recCommitted = commitRec[amends1]
+        let recRoots = p.recCommitted & signers[st],
+            E = live1 & Endorse {
+          // Stratum 5, rule 7 (recovery paths ignore cuts)
+          p.recRooted = recRoots.*(edges[E])
+          let R = { r: live1 & Revoke | r.rkey not in p.recRooted or recSigned[r] or r.proposer in p.recRooted },
+              T = live1 & Retire {
+            // Stratum 6, rules 3-5 and 10
+            p.removed = R.rkey
+            (some T) iff p in Ret
+            p.counted = Inception + E + R + amends1 + T
+            some T => (no p.valid and no p.trusted)
+                 else paths[p, Inception.first + recRoots, E, R]
+          }
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The honest write (spec § How an honest device writes)
+// ---------------------------------------------------------------------------------------------
+
+/* Statement t's own causal past shows key k revoked, under the reading in force. */
+pred showsRevoked[k: Key, t: Stmt] {
+  flag[F4NoLongerTrusted] =>
+    // no longer trusted: trusted in some earlier prefix, not trusted here
+    (k not in t.dp.trusted and some u: t.ctx | k in u.dp.trusted)
+  else k in t.dp.removed
+}
+
+/* h's context is the largest one, over what its signer had seen, in which k still has authority. */
+pred honestCtx[h: Stmt, k: Key, seen: set Stmt] {
+  seen.ctx in seen
+  h not in seen
+  no s: seen | h in s.ctx
+  let remaining = { t: seen | not showsRevoked[k, t] } |
+    h.ctx = { t: remaining | t.ctx in remaining }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The theft scenario: an owner, a stolen trusted key T, and the owner's honest answer
+// ---------------------------------------------------------------------------------------------
+
+/* What the owner had seen when it answered. A free relation: the solver picks it. */
+one sig Seen { s: set Stmt }
+
+/*
+ * The owner holds the first key, every recovery method and witness in the inception, and any key
+ * an honest endorsement names. Honest endorsements are made before the theft (their contexts hold
+ * only honest statements). The owner's answer is one revocation of T by an owner key that was
+ * trusted in some context, written by the honest rule. Every other statement is the thief's.
+ */
+pred theft[t: Device, ans: Revoke] {
+  t in Adv
+  Inception.first not in Adv
+  no (Inception.incRec + Inception.incWit) & Adv
+  // the theft: the owner once endorsed T as trusted
+  some e: Endorse | e.proposer not in Adv and e.ekey = t and e.rank = Trusted
+  // honest endorsements: by an owner key, of an owner key or of T, made before the theft
+  all e: Endorse | e.proposer not in Adv => {
+    e.ekey not in Adv or e.ekey = t
+    e.ctx.proposer not in Adv
+  }
+  // the answer: one revocation of T by an owner device key trusted in some context, written honestly
+  ans.proposer in Device - Adv and ans.rkey = t and no ans.cosigners and no ans.keep
+  ans.proposer in Inception.first + { e: Endorse | e.proposer not in Adv }.ekey
+  some u: Seen.s | ans.proposer in u.dp.trusted
+  honestCtx[ans, ans.proposer, Seen.s]
+  // the owner has seen its own endorsements
+  { e: Endorse | e.proposer not in Adv } in Seen.s
+  // every other statement is the thief's
+  all s: Stmt - Inception - Endorse - ans | s.proposer in Adv
+}
+
+/* P3 / P10 in this scenario: after the owner's answer, no key the thief holds is valid. */
+pred thiefKeepsNothing { no Top.valid & Adv }
+
+/*
+ * The thief holds every recovery method and witness the inception does not list, and can forge no
+ * owner signature: a statement the thief proposes is signed by thief keys only, and the owner never
+ * asks a thief key to co-sign.
+ */
+fact adversary {
+  (Recovery + Witness) - Inception.(incRec + incWit) in Adv
+  no Inception.(first + incRec + incWit) & Adv
+  all s: Stmt | s.proposer in Adv => s.cosigners in Adv else no s.cosigners & Adv
+}
+
+// ---------------------------------------------------------------------------------------------
+// The recovery scenario (P5): a recovery method in the inception revokes T and endorses N
+// ---------------------------------------------------------------------------------------------
+
+pred recovery[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
+  rm in Inception.incRec
+  t in Adv
+  Inception.first not in Adv and rm not in Adv and en.ekey not in Adv
+  // the owner once endorsed T
+  some e: Endorse | e.proposer = Inception.first and e.ekey = t and e.rank = Trusted and e in rev.ctx
+  // the recovery method answers: it revokes T, then endorses N
+  rev.proposer = rm and no rev.cosigners and rev.rkey = t and no rev.keep
+  en.proposer = rm and no en.cosigners and en.rank = Trusted and rev in en.ctx
+  en.ekey not in appears[Stmt - en] + (Stmt - en).(proposer + cosigners) + Revoke.(rkey + keep)  // a new key
+  // the first key's only statements endorse T; every other statement is the thief's
+  all s: Stmt - Inception - rev - en |
+    s.proposer in Adv or (s in Endorse and s.proposer = Inception.first and s.ekey = t)
+}
+
+/* P5 in this scenario: N stays valid. */
+pred recoveredKeyStands[n: Device] { n in Top.valid }
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------------
+
+pred P5 { all t: Device, rm: Recovery, rev: Revoke, en: Endorse | recovery[t, rm, rev, en] => recoveredKeyStands[en.ekey] }
+pred P3P10 { all t: Device, a: Revoke | theft[t, a] => thiefKeepsNothing }
+
+/* Non-vacuity: an honest graph with a revocation that keeps a key, and both scenarios, exist. */
+run honestKeep {
+  some r: Revoke | some r.keep and r in Top.counted and r.keep in Top.valid
+  no Adv
+} for 4 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+run theftExists { some t: Device, a: Revoke | theft[t, a] and a in Top.counted }
+  for 4 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+run recoveryExists { some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recovery[t, rm, rev, en] and en.ekey in Top.valid }
+  for 4 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+
+// Positive control: each hole, under the rules as written, with the other holes closed.
+check F2_asWritten { (no Cfg.on and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check F3_asWritten { (Cfg.on = F4NoLongerTrusted and some Grace.window and no Inception.(incWit + incRec)) => P3P10 }
+  for 5 but 6 Stmt, 13 Point, 2 Receipt, 4 Int
+check F4_asWritten { (no Cfg.on and no Grace.window and no Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 13 Point, 0 Receipt, 4 Int
