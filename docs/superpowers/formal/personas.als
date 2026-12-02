@@ -37,7 +37,8 @@ one sig
     F4OwnPath,         // F4, tightened here: judge each statement together with the writer's own endorsement path
     R7Narrow,          // proposed here: rule 7 bars only a key a recovery method revoked, and the keys it endorsed
     RecHonestWrite,    // proposed here: a recovery method also signs from the largest context in which it is committed
-    F2Grounded         // proposed here, replacing F2Cascade: a recovery-signed statement stands only if a signer is committed by standing amendments in its own context
+    F2Grounded,        // proposed here, replacing F2Cascade: a recovery-signed statement stands only if a signer is committed by standing amendments in its own context
+    Rule8ReceiptedOnly // 0.2's fix (#3977): a statement is late only once the witness has receipted it, past the window
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -177,7 +178,8 @@ pred late[s: Stmt, W: set Witness, R: set Revoke] {
     r.rkey = s.proposer
     s not in r.ctx
     some rr: Receipt | rr.by = w and rr.of = r and {
-      (no sr: Receipt | sr.by = w and sr.of = s) or
+      // 0.2's fix (#3977) drops this arm: late only once the witness has receipted the statement
+      (not flag[Rule8ReceiptedOnly] and no sr: Receipt | sr.by = w and sr.of = s) or
       (some sr: Receipt | sr.by = w and sr.of = s and sr.time > rr.time and sr.time.minus[rr.time] > Grace.window)
     }
   }
@@ -481,3 +483,59 @@ run theftAnswerCounts { Cfg.on = Proposed and no Grace.window and
 run recoveryStands { Cfg.on = Proposed and no Grace.window and
   some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recovery[t, rm, rev, en] and some (Adv & Stmt.proposer - Device) }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+
+// ---------------------------------------------------------------------------------------------
+// Cross-check of the model checker's findings on #3977
+// ---------------------------------------------------------------------------------------------
+
+/* The #3977 graph: inc(O, witness W); O->T; O revokes T; T revokes O keep{T}, concurrently. */
+pred q1Graph[rcpt: lone Receipt] {
+  #Stmt = 4 and #Endorse = 1 and #Revoke = 2 and no Amend and no Retire
+  one Inception.incWit and no Inception.incRec
+  some Grace.window
+  let o = Inception.first, t = Endorse.ekey, w = Inception.incWit {
+    t != o and Endorse.proposer = o and Endorse.rank = Trusted and no Endorse.cosigners
+    some a, b: Revoke {
+      a.proposer = o and a.rkey = t and no a.keep and no a.cosigners
+      b.proposer = t and b.rkey = o and b.keep = t and no b.cosigners
+      a.ctx = Inception + Endorse and b.ctx = Inception + Endorse
+      Receipt = rcpt
+      some rcpt => (rcpt.by = w and rcpt.of = b)
+    }
+  }
+}
+run Q1_noReceipt { no Cfg.on and q1Graph[none] } for 5 but 4 Stmt, 9 Point, 1 Receipt, 4 Int
+run Q1_receipted { no Cfg.on and some r: Receipt | q1Graph[r] } for 5 but 4 Stmt, 9 Point, 1 Receipt, 4 Int
+run Q1_receipted_fix { Cfg.on = Rule8ReceiptedOnly and some r: Receipt | q1Graph[r] } for 5 but 4 Stmt, 9 Point, 1 Receipt, 4 Int
+
+/* P3 with an inception witness under 0.2's rule 8 fix and every other proposal. */
+check Q1_fix_P3 {
+  (Cfg.on = Proposed + Rule8ReceiptedOnly and some Grace.window and some Inception.incWit and no Inception.incRec) => P3P10
+} for 5 but 6 Stmt, 19 Point, 2 Receipt, 4 Int
+
+/* P4 and P8 between nested contexts, any graph, no grace window (v1). */
+pred P4nested { all p, q: Point | p.mem in q.mem => p.removed in q.removed }
+pred P8nested { all p, q: Point | (p.mem in q.mem and p in Ret) => (q in Ret and no q.valid) }
+check Q1_v1_P4_asWritten { (no Cfg.on and no Grace.window) => P4nested } for 5 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+check Q1_v1_P4_rulings { (Cfg.on = Rulings and no Grace.window) => P4nested } for 5 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+check Q1_v1_P4_proposed { (Cfg.on = Proposed and no Grace.window) => P4nested } for 5 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+check Q1_v1_P8_rulings { (Cfg.on = Rulings and no Grace.window) => P8nested } for 5 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+check Q1_v1_P8_proposed { (Cfg.on = Proposed and no Grace.window) => P8nested } for 5 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
+
+/* #3971 A: O->T->X, then O revokes T keeping X. Honest, no recovery, no witness. */
+pred q3Graph {
+  no Adv and no Amend and no Retire and no Inception.(incRec + incWit) and no Stmt.cosigners
+  #Endorse = 2 and #Revoke = 1
+  let o = Inception.first {
+    some e1, e2: Endorse, r: Revoke {
+      e1.proposer = o and e1.ekey != o and e1.rank = Trusted and e1.ctx = Inception
+      e2.proposer = e1.ekey and e2.rank = Trusted and e2.ctx = Inception + e1
+      e2.ekey not in o + e1.ekey
+      r.proposer = o and r.rkey = e1.ekey and r.keep = e2.ekey and r.ctx = Inception + e1 + e2
+    }
+  }
+}
+run Q3_reading2_keptKeyValid { no Cfg.on and no Grace.window and q3Graph and Revoke.keep in Top.valid }
+  for 5 but 4 Stmt, 9 Point, 0 Receipt, 4 Int
+run Q3_reading1_keptKeyValid { Cfg.on = Reading1 and no Grace.window and q3Graph and Revoke.keep in Top.valid }
+  for 5 but 4 Stmt, 9 Point, 0 Receipt, 4 Int
