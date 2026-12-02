@@ -87,6 +87,9 @@ kotlin {
             // DelayedWovenSeam's close-once latch (#2328). `implementation`: the atomic is private,
             // so no consumer of this module sees it.
             implementation(libs.kotlinx.atomicfu)
+            // PersonaKeyStoreConformanceSuite checks each `prev` against SHA-256 of the layout before
+            // it, computed here rather than through the store's own (internal) hash.
+            implementation(libs.kotlincrypto.hash.sha2)
         }
         // JVM & Android resolve kotlin.test.Test via a JUnit typealias — supply it.
         jvmMain.dependencies { api(kotlin("test-junit")) }

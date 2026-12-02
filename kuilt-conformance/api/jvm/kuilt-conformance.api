@@ -448,6 +448,36 @@ public final class us/tractat/kuilt/conformance/PassPlanting$Unsupported : us/tr
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBackup {
+	public abstract fun restore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public fun <init> ()V
+	public final fun concurrentSignNextInOneProcessNeverSharesASeq ()V
+	public final fun damagedKeyRecordIsRefusedListedKeptAndForgettable ()V
+	public final fun deviceKeyIsUntouchedByPersonaKeys ()V
+	public final fun failedHeadWriteReturnsNoStatement ()V
+	public final fun forgetErasesEveryPersonaKeyAndHead ()V
+	public final fun forgettingOneHandleLeavesTheOthers ()V
+	public final fun headAndKeyRestoreTogether ()V
+	public final fun keyReadsBackAfterReopenAndSignsForTheSameName ()V
+	protected abstract fun newFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun newKeyHasAFreshRandomHandle ()V
+	public final fun sealingKeyIsDistinctFromTheSigningKey ()V
+	public final fun signNextRefusesALayoutThatIsNotAPersonaStatement ()V
+	public final fun signNextTakesConsecutiveSeqAndChainsPrev ()V
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreFixture {
+	public abstract fun damageKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun deviceKeyStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun failNextWrite ()V
+	public abstract fun newStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun reopen (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun snapshot (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/conformance/PlantedPassRig {
 	public abstract fun hostPass-iCRWAGs (Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun newDevice (Lus/tractat/kuilt/conformance/PassPlanter;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

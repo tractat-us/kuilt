@@ -1,0 +1,210 @@
+package us.tractat.kuilt.identity
+
+import dev.whyoleg.cryptography.algorithms.EC
+import dev.whyoleg.cryptography.algorithms.ECDH
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CompletableDeferred
+
+/**
+ * A [PersonaKeyStore] that keeps everything in memory, and forgets everything with the process.
+ *
+ * Its keys are made in software, and are gone when the process ends, so a persona minted on this
+ * store cannot be signed for after a restart. That is right for tests; an app that wants its personas
+ * kept uses a platform store.
+ *
+ * Safe under a multi-threaded dispatcher. One atomicfu lock guards the records and is never held
+ * across a suspension. [PersonaDeviceKey.signNext] takes a per-handle in-flight gate under that lock,
+ * so one call at a time per key composes and signs, with the suspending work outside the lock; every
+ * key object for one handle shares the gate.
+ */
+public class InMemoryPersonaKeyStore private constructor(
+    private val medium: Medium,
+    private val scheme: KeyScheme,
+    private val newSealingKey: suspend () -> SealingHalves,
+) : PersonaKeyStore {
+    /** A store whose keys are [DeviceKey.generate]'s, with P-256 ECDH sealing keys. */
+    public constructor() : this(Medium(), KeyScheme.P256, ::p256SealingKey)
+
+    /**
+     * A store whose signing keys are [scheme]'s and whose sealing keys are [newSealingKey]'s, which
+     * must return a point distinct from every signing key's. For tests on a fake scheme: it takes
+     * any scheme, and the opt-in is the only fence.
+     */
+    @IdentityInternalApi
+    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey) :
+        this(Medium(), scheme, { SealingHalves(newSealingKey(), privateKey = null) })
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey {
+        val key = scheme.generate()
+        val sealing = newSealingKey()
+        val record = Record(key, sealing, head = null)
+        val handle = medium.add(record)
+        return StoredPersonaKey(handle, record)
+    }
+
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? =
+        medium.read(handle)?.let { StoredPersonaKey(handle, it.usable(handle)) }
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = medium.handles()
+
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = medium.remove(handle)
+
+    override fun toString(): String = "InMemoryPersonaKeyStore"
+
+    /**
+     * One handle's key as this store hands it out. [record] is the record it was read from, for its
+     * name and sealing key; the head is always read from [medium], so every object for one handle
+     * agrees.
+     */
+    private inner class StoredPersonaKey(override val handle: PersonaKeyHandle, record: Record) : PersonaDeviceKey {
+        private val key: DeviceKey = record.key
+
+        override val id: DidKey get() = key.id
+
+        override val sealingKey: PersonaSealingKey = record.sealing.publicKey
+
+        @IdentityInternalApi
+        override suspend fun sign(message: ByteArray): ByteArray = key.sign(message)
+
+        override suspend fun lastSigned(): ByteArray? = medium.read(handle)?.usable(handle)?.head?.wire()
+
+        override suspend fun signNext(
+            compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
+            wire: (layout: ByteArray, signature: StatementSignature) -> ByteArray,
+        ): SignedNext = medium.exclusive(handle) {
+            val stored = medium.read(handle)?.usable(handle) ?: throw forgotten()
+            val head = stored.head
+            val seq = (head?.seq ?: 0L) + 1
+            check(seq > 0) { "kuilt-identity: persona key $handle has signed its last seq" }
+            val layout = compose(seq, head?.hash).copyOf()
+            val signature = key.asStatementSigner().sign(layout)
+            val next = Head(seq, StatementHash.of(layout), wire(layout.copyOf(), signature))
+            medium.replace(handle, expected = stored, with = stored.withHead(next))
+            SignedNext(layout, signature)
+        }
+
+        override fun toString(): String = "InMemoryPersonaKeyStore.Key(${handle.value}, ${key.id.value})"
+
+        private fun forgotten() = IllegalStateException("kuilt-identity: persona key $handle has been forgotten")
+    }
+
+    /** A key's chain head: its last seq, that statement's layout hash, and its wire form. */
+    internal class Head(val seq: Long, val hash: StatementHash, wire: ByteArray) {
+        private val wireBytes: ByteArray = wire.copyOf()
+
+        fun wire(): ByteArray = wireBytes.copyOf()
+    }
+
+    /** A sealing key: the public half a statement names, and the private half, where this store keeps one. */
+    internal class SealingHalves(val publicKey: PersonaSealingKey, val privateKey: ECDH.PrivateKey?)
+
+    /**
+     * One handle's record. Immutable, so a backup can hold it as it is. [damaged] is the conformance
+     * suite's damaged record: nothing in memory can corrupt, so only [Medium.damage] sets it.
+     */
+    internal class Record(val key: DeviceKey, val sealing: SealingHalves, val head: Head?, val damaged: Boolean = false) {
+        fun withHead(head: Head): Record = Record(key, sealing, head, damaged)
+
+        /** This record, or a refusal when it is [damaged]: what a platform store does with one that fails its read-back. */
+        fun usable(handle: PersonaKeyHandle): Record {
+            check(!damaged) { "kuilt-identity: the persona key record under $handle fails its read-back" }
+            return this
+        }
+    }
+
+    /**
+     * Where an [InMemoryPersonaKeyStore] keeps its records. Every store built [over] one medium sees
+     * the same keys, heads and gates, as two stores over one directory would.
+     *
+     * [lock] guards every field and is never held across a suspension.
+     */
+    internal class Medium {
+        private val lock = reentrantLock()
+        private var records: Map<PersonaKeyHandle, Record> = emptyMap()
+        private val gates = HashMap<PersonaKeyHandle, CompletableDeferred<Unit>>()
+        private var failNext = false
+
+        fun read(handle: PersonaKeyHandle): Record? = lock.withLock { records[handle] }
+
+        fun handles(): List<PersonaKeyHandle> = lock.withLock { records.keys.toList() }
+
+        /** Keeps [record] under a fresh handle, and returns the handle. */
+        fun add(record: Record): PersonaKeyHandle = lock.withLock {
+            var handle = PersonaKeyHandle.random()
+            while (handle in records) handle = PersonaKeyHandle.random()
+            write { records + (handle to record) }
+            handle
+        }
+
+        /**
+         * Writes [with] under [handle] in one write, if [expected] is still what the handle holds.
+         *
+         * @throws IllegalStateException when the handle has been forgotten or restored since [expected]
+         *   was read, or the write fails.
+         */
+        fun replace(handle: PersonaKeyHandle, expected: Record, with: Record): Unit = lock.withLock {
+            check(records[handle] === expected) { "kuilt-identity: persona key $handle was forgotten or restored while it signed" }
+            write { records + (handle to with) }
+        }
+
+        fun remove(handle: PersonaKeyHandle): Unit = lock.withLock { write { records - handle } }
+
+        /** A copy of every record, which [restore] puts back. */
+        fun snapshot(): Map<PersonaKeyHandle, Record> = lock.withLock { records }
+
+        fun restore(snapshot: Map<PersonaKeyHandle, Record>): Unit = lock.withLock { records = snapshot }
+
+        /**
+         * Marks the record under [handle] as one that fails its read-back, as a truncated file or a
+         * corrupted Keychain item would: the test seam that lets the reference reach that state.
+         */
+        fun damage(handle: PersonaKeyHandle): Unit = lock.withLock {
+            val record = checkNotNull(records[handle]) { "no record under $handle to damage" }
+            records = records + (handle to Record(record.key, record.sealing, record.head, damaged = true))
+        }
+
+        /** Makes the next write throw and change nothing: a test's full disk. */
+        fun failNextWrite(): Unit = lock.withLock { failNext = true }
+
+        /** Runs [block] holding [handle]'s gate, waiting for any holder to finish first. */
+        suspend fun <T> exclusive(handle: PersonaKeyHandle, block: suspend () -> T): T {
+            val mine = CompletableDeferred<Unit>()
+            while (true) {
+                val holder = lock.withLock { gates[handle].also { if (it == null) gates[handle] = mine } }
+                if (holder == null) break
+                holder.await()
+            }
+            try {
+                return block()
+            } finally {
+                lock.withLock { gates.remove(handle) }
+                mine.complete(Unit)
+            }
+        }
+
+        /** Commits [next] as the records, or throws and commits nothing. Under [lock]. */
+        private inline fun write(next: () -> Map<PersonaKeyHandle, Record>) {
+            if (failNext) {
+                failNext = false
+                throw IllegalStateException("kuilt-identity: the in-memory medium refused a write")
+            }
+            records = next()
+        }
+    }
+
+    internal companion object {
+        /** A store over [medium], with real P-256 keys: the conformance suite's reopen. */
+        fun over(medium: Medium): InMemoryPersonaKeyStore = InMemoryPersonaKeyStore(medium, KeyScheme.P256, ::p256SealingKey)
+    }
+}
+
+/** A P-256 ECDH key pair from the platform's provider, its public half compressed. */
+private suspend fun p256SealingKey(): InMemoryPersonaKeyStore.SealingHalves {
+    val pair = providerCall(::sealingFailed) { platformProvider().get(ECDH).keyPairGenerator(EC.Curve.P256).generateKey() }
+    val point = providerCall(::sealingFailed) { pair.publicKey.encodeToByteArray(EC.PublicKey.Format.RAW.Compressed) }
+    return InMemoryPersonaKeyStore.SealingHalves(PersonaSealingKey(point), pair.privateKey)
+}
+
+private fun sealingFailed(failureClass: String) =
+    IllegalStateException("kuilt-identity: the platform provider failed to make a P-256 sealing key ($failureClass)")

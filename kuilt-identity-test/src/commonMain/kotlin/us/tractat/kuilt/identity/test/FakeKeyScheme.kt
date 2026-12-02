@@ -10,7 +10,10 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.InMemoryPersonaKeyStore
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaKeyStore
+import us.tractat.kuilt.identity.PersonaSealingKey
 import kotlin.random.Random
 
 /**
@@ -166,6 +169,22 @@ private class FakeDeviceKeyStore(
 
     override fun toString(): String = "fakeKeyStore($index)"
 }
+
+/**
+ * A [PersonaKeyStore] whose persona keys are [scheme]'s: a fake device's persona keys, which sign and
+ * check without waiting on the platform's provider, so a persona test on wasmJs stays on virtual time.
+ * It keeps keys and heads in memory, by the same rules as [InMemoryPersonaKeyStore], which it is.
+ *
+ * Each new key is a [FakeKeyScheme.generate] draw, and so is its sealing key: the sealing key's point
+ * is a second draw's, so it is never the signing key's. Both draws run [scheme]'s `before` hook with
+ * [FakeKeyOperation.Generate], and replay the same way for the same seed.
+ *
+ * @param scheme the scheme the keys sign with. There is no default index here, as there is for
+ *   [fakeKeyStore]: pass a scheme on a seeded `Random`.
+ */
+@TestOnlyKeyScheme
+public fun fakePersonaKeyStore(scheme: FakeKeyScheme): PersonaKeyStore =
+    InMemoryPersonaKeyStore(scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
 
 /**
  * The fixed fake key numbered [index], made without suspending: the same key in every run and on every

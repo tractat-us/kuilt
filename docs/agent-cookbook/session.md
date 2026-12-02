@@ -965,4 +965,34 @@ internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolea
 }
 ```
 
+**A persona's key, and the chain it signs:** `PersonaKeyStore`. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in the same write as the key before it returns. A crash or a failed write keeps nothing, and a restore from backup rewinds the key and the head together. Test a store of your own with `PersonaKeyStoreConformanceSuite`.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaKeySamples.kt#samplePersonaKeyStore -->
+```kotlin
+internal suspend fun samplePersonaKeyStore() {
+    // One persona key per persona, under a random local handle. An app uses a platform store;
+    // this one forgets with the process.
+    val store: PersonaKeyStore = InMemoryPersonaKeyStore()
+    val key = store.newPersonaKey()
+    check(key.lastSigned() == null)
+
+    // signNext hands compose the next seq and the hash of the last layout, signs what compose
+    // returns, and keeps the wire form as the key's head before returning it.
+    val first = key.signNext(
+        compose = { seq, prev -> personaLayout(seq, prev) },
+        wire = { layout, signature -> layout + signature.value },
+    )
+    check(first.signature.signer == key.id)
+    check(key.lastSigned().contentEquals(first.layout + first.signature.value))
+
+    // The same handle, read back, is the same key with the same head.
+    val again = checkNotNull(store.personaKey(key.handle))
+    check(again.id == key.id && again.lastSigned().contentEquals(key.lastSigned()))
+
+    // Forgetting the handle erases the key and its head.
+    store.forgetPersonaKey(key.handle)
+    check(store.personaKey(key.handle) == null && store.personaKeyHandles().isEmpty())
+}
+```
+
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.

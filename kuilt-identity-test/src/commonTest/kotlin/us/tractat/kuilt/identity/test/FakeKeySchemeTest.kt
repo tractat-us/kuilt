@@ -16,6 +16,8 @@ import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.StatementHash
+import us.tractat.kuilt.identity.StatementSignature
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.Continuation
@@ -355,5 +357,35 @@ class FakeKeySchemeTest {
         val NONCE_B = ByteArray(Challenge.NONCE_SIZE) { 2 }
         const val FIXED_KEY_ZERO = "did:key:zDnaeXhvSC6Vo7tUVhkmLV6sfZpLLZSH9MsDtXBAc5cvUy4fY"
 
+        /** `u16 13 ‖ "kuilt/persona" ‖ version 1`: the header every persona statement opens with. */
+        val PERSONA_HEADER: ByteArray = byteArrayOf(0, 13) + "kuilt/persona".encodeToByteArray() + 1
+    }
+
+    /**
+     * The fake persona store's keys sign persona statements the fake scheme verifies, take their dots
+     * in order, and keep the sealing key apart from the signing key.
+     */
+    @Test
+    fun personaKeyStoreSignsInTheFakeScheme() = runTest {
+        val store = fakePersonaKeyStore(scheme)
+        val key = store.newPersonaKey()
+        val seqs = mutableListOf<Long>()
+        val compose: suspend (Long, StatementHash?) -> ByteArray = { seq, _ ->
+            seqs += seq
+            PERSONA_HEADER + seq.toByte()
+        }
+        val wire = { layout: ByteArray, signature: StatementSignature -> layout + signature.value }
+        val first = key.signNext(compose, wire)
+        key.signNext(compose, wire)
+        val verifies = scheme.verify(key.id, first.layout, first.signature.value)
+        val sameKeyBack = store.personaKey(key.handle)?.id
+
+        assertAll(
+            { assertTrue(verifies, "the fake scheme verifies the persona key's signature") },
+            { assertEquals(key.id, first.signature.signer) },
+            { assertEquals(listOf(1L, 2L), seqs, "dots run 1, 2") },
+            { assertFalse(key.sealingKey.compressedPoint().contentEquals(key.id.compressedPoint()), "the sealing key is its own key") },
+            { assertEquals(key.id, sameKeyBack, "the store keeps the key under its handle") },
+        )
     }
 }

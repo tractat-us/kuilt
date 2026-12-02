@@ -469,6 +469,16 @@ public final class us/tractat/kuilt/identity/InMemoryDeviceKeyStore : us/tractat
 	public fun keepGrant (Lus/tractat/kuilt/identity/Grant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/InMemoryPersonaKeyStore : us/tractat/kuilt/identity/PersonaKeyStore {
+	public fun <init> ()V
+	public fun <init> (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/jvm/functions/Function1;)V
+	public fun forgetPersonaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun newPersonaKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun personaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/Inception : us/tractat/kuilt/identity/PersonaScopedStatement {
 	public static final field Companion Lus/tractat/kuilt/identity/Inception$Companion;
 	public static final field SALT_SIZE I
@@ -556,6 +566,13 @@ public final class us/tractat/kuilt/identity/NonceSpend$Spent : us/tractat/kuilt
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/identity/PersonaDeviceKey : us/tractat/kuilt/identity/DeviceKey {
+	public abstract fun getHandle ()Lus/tractat/kuilt/identity/PersonaKeyHandle;
+	public abstract fun getSealingKey ()Lus/tractat/kuilt/identity/PersonaSealingKey;
+	public abstract fun lastSigned (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun signNext (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/identity/PersonaId {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaId$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -566,6 +583,21 @@ public final class us/tractat/kuilt/identity/PersonaId {
 
 public final class us/tractat/kuilt/identity/PersonaId$Companion {
 	public final fun parse (Ljava/lang/String;)Lus/tractat/kuilt/identity/PersonaId;
+}
+
+public final class us/tractat/kuilt/identity/PersonaKeyHandle {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/identity/PersonaKeyStore {
+	public abstract fun forgetPersonaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun newPersonaKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun personaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/identity/PersonaScopedStatement : us/tractat/kuilt/identity/PersonaStatement {
@@ -664,6 +696,13 @@ public final class us/tractat/kuilt/identity/SignatureKind : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/SignatureKind;
 	public static fun values ()[Lus/tractat/kuilt/identity/SignatureKind;
+}
+
+public final class us/tractat/kuilt/identity/SignedNext {
+	public fun <init> ([BLus/tractat/kuilt/identity/StatementSignature;)V
+	public final fun getLayout ()[B
+	public final fun getSignature ()Lus/tractat/kuilt/identity/StatementSignature;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/StatementHash : java/lang/Comparable {
