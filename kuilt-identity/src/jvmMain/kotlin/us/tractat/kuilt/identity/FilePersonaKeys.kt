@@ -2,6 +2,7 @@ package us.tractat.kuilt.identity
 
 import com.ionspin.kotlin.bignum.integer.BigInteger
 import com.ionspin.kotlin.bignum.integer.Sign
+import io.github.oshai.kotlinlogging.KotlinLogging
 import dev.whyoleg.cryptography.algorithms.EC
 import dev.whyoleg.cryptography.algorithms.ECDH
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,16 +46,26 @@ import kotlin.io.encoding.Base64
  * change is one whole file written to a temporary file, forced, and renamed over the old one, so the
  * file holds the key and the head that go with it, or the file before.
  *
+ * **The rename is the commit point.** A failure up to and including it leaves the old file, and the
+ * write throws. Once the new file is renamed into place the write has happened, whatever follows: a
+ * directory force that fails afterwards (`EINVAL` on some FUSE, SMB and network mounts), or a lock
+ * that fails to release, is logged and does not throw, since a throw there would tell the caller
+ * nothing was kept while the head on disk had already moved, and the next statement would name a
+ * `prev` the caller never received.
+ *
  * @param directory the store's directory, which must exist.
  * @param ownerOnly the attributes a new file is created with: owner-only where the file system has
  *   POSIX modes.
  * @param beforeRename called after a new file is written and forced and before it is renamed into
  *   place: the conformance suite's failed write. A throw from it leaves the old file as it was.
+ * @param beforeDirectoryForce called after the rename, before the directory is forced: a test's
+ *   failing directory force. A throw from it is logged like the force's own.
  */
 internal class FilePersonaKeys(
     directory: Path,
     private val ownerOnly: () -> Array<FileAttribute<*>>,
     private val beforeRename: () -> Unit,
+    private val beforeDirectoryForce: () -> Unit,
 ) : PersonaKeyStore {
     private val directory: Path = directory.toAbsolutePath()
 
@@ -76,7 +87,8 @@ internal class FilePersonaKeys(
                 if (Files.exists(keyFile(handle), NOFOLLOW_LINKS)) {
                     false
                 } else {
-                    write(handle, record)
+                    commit(handle, record)
+                    settle()
                     true
                 }
             }
@@ -132,7 +144,7 @@ internal class FilePersonaKeys(
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = exclusively(handle) {
         deleteLeftovers(handle)
         Files.deleteIfExists(keyFile(handle))
-        forceDirectory()
+        settle()
     }
 
     /**
@@ -171,11 +183,14 @@ internal class FilePersonaKeys(
             val signature = key.asStatementSigner().sign(layout)
             val next = PersonaKeyRecord.Head(seq, StatementHash.of(layout), wire(layout.copyOf(), signature))
             try {
-                write(handle, stored.withHead(next))
+                commit(handle, stored.withHead(next))
             } catch (e: IOException) {
-                // The interface's word for a store that cannot write. The file is the one before.
+                // `commit` throws only up to and including the rename, so the file still holds the old
+                // head and the statement never leaves: the interface's word for a store that cannot write.
                 throw IllegalStateException("kuilt-identity: persona key $handle could not keep its head; nothing was signed", e)
             }
+            // The head is kept from here on, so a failure after the rename must not throw.
+            settle()
             SignedNext(layout, signature)
         }
 
@@ -202,22 +217,35 @@ internal class FilePersonaKeys(
      * process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes. The mutex comes
      * first because a JVM holds file locks for the whole process: a second channel locking the same
      * file in one JVM throws rather than waits.
+     *
+     * Releasing the lock and closing its channel never throw: by then [block] has done its work or
+     * thrown its own failure, and either is what the caller must see. A failure there is logged.
      */
     private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T {
         val lockFile = realDirectory.resolve("$PREFIX${handle.value}$LOCK_SUFFIX")
         return HANDLE_MUTEXES.computeIfAbsent(lockFile) { Mutex() }.withLock {
-            FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly()).use { channel ->
-                channel.lock().use { block() }
+            val channel = FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly())
+            try {
+                val lock = channel.lock()
+                try {
+                    block()
+                } finally {
+                    quietly("release the lock on $lockFile") { lock.release() }
+                }
+            } finally {
+                quietly("close $lockFile") { channel.close() }
             }
         }
     }
 
     /**
      * Clears [handle]'s crash leftovers, writes [record] to a fresh owner-only temporary file, forces it,
-     * renames it over the key file and forces the directory. Under [handle]'s lock, so no other writer's
+     * and renames it over the key file: the commit. Under [handle]'s lock, so no other writer's
      * temporary file for it is live.
+     *
+     * @throws IOException only when the rename has not happened, so the old file is what is kept.
      */
-    private fun write(handle: PersonaKeyHandle, record: PersonaKeyRecord) {
+    private fun commit(handle: PersonaKeyHandle, record: PersonaKeyRecord) {
         deleteLeftovers(handle)
         val target = keyFile(handle)
         val temp = Files.createTempFile(directory, "${target.fileName}.", TEMP_SUFFIX, *ownerOnly())
@@ -236,7 +264,17 @@ internal class FilePersonaKeys(
             bytes.fill(0)
             if (!renamed) Files.deleteIfExists(temp)
         }
-        forceDirectory()
+    }
+
+    /**
+     * Forces the directory after a rename or a delete, so the change survives a power cut. Never throws:
+     * the change has already happened, and a file system that cannot force a directory still holds it.
+     */
+    private fun settle() {
+        quietly("force the directory $directory after a persona key change") {
+            beforeDirectoryForce()
+            forceDirectory()
+        }
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
@@ -247,6 +285,15 @@ internal class FilePersonaKeys(
 
     private fun forceDirectory() {
         if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }
+    }
+
+    /** Runs [action], logging an [IOException] as a warning instead of throwing it. */
+    private inline fun quietly(what: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: IOException) {
+            logger.warn { "kuilt-identity: could not $what (${e::class.simpleName}); the persona key change it follows stands" }
+        }
     }
 
     private fun keyFile(handle: PersonaKeyHandle): Path = directory.resolve("$PREFIX${handle.value}$SUFFIX")
@@ -274,6 +321,8 @@ internal class FilePersonaKeys(
         private val HANDLE_MUTEXES = ConcurrentHashMap<Path, Mutex>()
     }
 }
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceKeyStore")
 
 /** One persona key file's contents. The private halves are JWK objects, kept as the file held them. */
 internal class PersonaKeyRecord(val signing: JsonObject, val sealing: JsonObject, val head: Head?) {

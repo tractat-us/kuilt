@@ -78,7 +78,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  * carrying `x`, `y` and `d`, and the key's chain head (the last seq, the hash of its layout and its
  * wire form) once it has signed. [PersonaDeviceKey.signNext] writes the whole file again, head
  * included, to a temporary file that is forced and renamed over the old one, so the key and its head
- * are one write and a crash leaves the file before or the file after.
+ * are one write and a crash leaves the file before or the file after. The rename is the commit: a
+ * failure before it throws and keeps the old head, and a failure after it (forcing the directory,
+ * releasing the lock) is logged and the statement is returned, since its head is already kept.
  *
  * [personaKey] reads a file back with a self-test of both halves: the signing key signs for the name
  * its `x` and `y` give, as the device key does, and the sealing key agrees the same secret with a
@@ -109,6 +111,8 @@ public class FileDeviceKeyStore internal constructor(
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
     /** Called before each persona key file is renamed into place: the persona key suite's failed write. */
     beforePersonaKeyRename: () -> Unit = {},
+    /** Called after a persona key file is renamed into place, before the directory is forced: a test's failing force. */
+    beforePersonaKeyDirectoryForce: () -> Unit = {},
 ) : DeviceKeyStore, PersonaKeyStore {
     /** A store over [directory]. */
     public constructor(directory: Path) : this(directory, {})
@@ -123,7 +127,7 @@ public class FileDeviceKeyStore internal constructor(
     /** Shared by every store over this directory in this process; [FileChannel.lock] orders processes. */
     private val inProcess: Mutex = DIRECTORY_MUTEXES.computeIfAbsent(this.directory.toRealPath()) { Mutex() }
 
-    private val personaKeys = FilePersonaKeys(this.directory, ::ownerOnly, beforePersonaKeyRename)
+    private val personaKeys = FilePersonaKeys(this.directory, ::ownerOnly, beforePersonaKeyRename, beforePersonaKeyDirectoryForce)
 
     @Volatile
     private var key: DeviceKey? = null
