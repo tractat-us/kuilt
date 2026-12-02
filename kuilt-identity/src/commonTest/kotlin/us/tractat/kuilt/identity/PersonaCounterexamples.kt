@@ -24,6 +24,7 @@ private const val Q = 15
 private const val C = 16
 private const val D = 17
 private const val TAB = 18
+private const val RM2 = 19
 private const val GRACE = 100L
 
 /**
@@ -431,11 +432,51 @@ internal object PersonaCounterexamples {
         Counterexample("P8 via the cascade", statements, mapOf(O to KeyRole.Owner, RM to KeyRole.Recovery))
     }
 
+    // ---- the Fable review of the checker (#3977) ----
+
+    /**
+     * Review item 4: an ordinary key's co-signature silently strips a recovery method. O adds RM2,
+     * co-signed by the ordinary P (stolen); RM then revokes P. Rule 6 voids the amendment because P
+     * signed it, so RM2 is no longer committed, while keys and retirement are as they would be
+     * without P's signature. Only an observable that includes the commitments sees it (P2), and
+     * only where P's signature is not required (trusted co-signers, V2 onwards).
+     */
+    val requiredSignerStrip: Counterexample = RuleGraph().run {
+        val inc = incept(O, committed = setOf(recovery(RM)))
+        val op = endorse(by = O, key = P, rank = Ordinary, ctx = listOf(inc))
+        val amend = amend(by = O, coSigners = setOf(P), added = setOf(recovery(RM2)), ctx = listOf(op))
+        revokeAsRecovery(rm = RM, key = P, ctx = listOf(amend))
+        Counterexample("required-signer strip", statements, mapOf(O to KeyRole.Owner, P to KeyRole.Stolen, RM to KeyRole.Recovery, RM2 to KeyRole.Recovery))
+    }
+
+    /**
+     * Review item 2: rule 6 voids an amendment only when the revoker appears in its context, and A,
+     * endorsed concurrently with T's revocation of O, does not. A revokes T; T, from before A,
+     * revokes O keeping itself and adds RMx, which endorses [endorsed]: X (a fresh key) or T itself.
+     */
+    private fun concurrentRevoker(label: String, endorseThief: Boolean): Counterexample = RuleGraph().run {
+        val inc = incept(O)
+        val ot = endorse(by = O, key = T, ctx = listOf(inc))
+        val oa = endorse(by = O, key = A, ctx = listOf(ot))
+        revoke(by = A, key = T, ctx = listOf(oa))
+        val tRevO = revoke(by = T, key = O, keep = setOf(T), ctx = listOf(ot))
+        val amend = amend(by = T, added = setOf(recovery(RMX)), ctx = listOf(tRevO))
+        endorseAsRecovery(rm = RMX, key = if (endorseThief) T else X, ctx = listOf(amend))
+        val minted = if (endorseThief) emptyMap() else mapOf(X to KeyRole.Minted)
+        Counterexample(label, statements, thief + mapOf(A to KeyRole.Owner, RMX to KeyRole.RecoveryX) + minted)
+    }
+
+    /** [concurrentRevoker] with RMx endorsing a fresh key X. */
+    val concurrentRevokerX: Counterexample = concurrentRevoker("concurrent revoker (RMx→X)", endorseThief = false)
+
+    /** [concurrentRevoker] with RMx re-endorsing T, which A revoked. */
+    val concurrentRevokerT: Counterexample = concurrentRevoker("concurrent revoker (RMx→T)", endorseThief = true)
+
     /** Every graph above, for the bound check. */
     val all: List<Counterexample> = listOf(
         c1, c2, c3, c3Returns, c4, c4Second, r1, r2ReadingA, r2ReadingB, h2, fd,
         b1Poisoning, b1Cycle, b1Forward, b2, b2Retirement, b3, b4, k3, k6, k5, f2, f3, f4, ordinaryCoSigner, coSignedRecoveryRevocation,
-        n1, n2, n4a, n4b, p4Rule7, p4Rule7Narrow, p8Cascade,
+        n1, n2, n4a, n4b, p4Rule7, p4Rule7Narrow, p8Cascade, requiredSignerStrip, concurrentRevokerX, concurrentRevokerT,
     )
 
     /** The keys a graph uses: signers, endorsed keys and committed keys. */

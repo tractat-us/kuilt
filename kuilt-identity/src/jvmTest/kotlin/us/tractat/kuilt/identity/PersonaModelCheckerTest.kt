@@ -176,6 +176,21 @@ class PersonaModelCheckerTest {
         assertTrue(p2(RuleMutants.CandidateV3b) == null, "CandidateV3b still breaks P2 on ${c.label}: ${p2(RuleMutants.CandidateV3b)}")
     }
 
+    /**
+     * Review item 4 on #3977: P's ordinary co-signature lets rule 6 void the amendment that adds
+     * RM2, and keys and retirement do not move, so only the committed sets show it. Under V3d P's
+     * signature is not required, so without it the amendment stands and RM2 is committed: P2 must
+     * report it on the whole graph. (The candidate breaks P2 one statement earlier, on the known
+     * ordinary co-signer: it requires P's signature, so stripping it voids the amendment.)
+     */
+    @Test
+    fun anOrdinaryCoSignatureThatStripsARecoveryMethodBreaksP2() {
+        val c = Cx.requiredSignerStrip
+        val v3d = RuleMutants.candidateV3d(true)
+        val p2 = PersonaProperties(v3d).p2(c.statements, c.cast)
+        assertTrue(p2 != null && "recovery=[7, 19]" in p2, "$v3d holds P2 on ${c.label}, or breaks it for another reason: $p2\n$c")
+    }
+
     // ---- the Alloy cross-check's graphs (#3987) ----
 
     /** Each graph breaks the property Alloy names, under the rule set Alloy names. Prints the whole matrix. */
