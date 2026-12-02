@@ -55,6 +55,7 @@ abstract fun interface us.tractat.kuilt.conformance/ReusedIdRig { // us.tractat.
 
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
     abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
+    abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun deviceKeyStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.deviceKeyStore|deviceKeyStore(){}[0]
     abstract suspend fun newStore(): us.tractat.kuilt.identity/PersonaKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
     abstract suspend fun reopen(): us.tractat.kuilt.identity/PersonaKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
@@ -970,6 +971,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     final fun concurrentSignNextInOneProcessNeverSharesASeq() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
 
     // Targets: [apple]
+    final fun damagedKeyRecordIsRefusedListedKeptAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.damagedKeyRecordIsRefusedListedKeptAndForgettable|damagedKeyRecordIsRefusedListedKeptAndForgettable(){}[0]
+
+    // Targets: [apple]
     final fun deviceKeyIsUntouchedByPersonaKeys() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.deviceKeyIsUntouchedByPersonaKeys|deviceKeyIsUntouchedByPersonaKeys(){}[0]
 
     // Targets: [apple]
@@ -1001,6 +1005,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
 
     // Targets: [wasmJs]
     final fun concurrentSignNextInOneProcessNeverSharesASeq(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
+
+    // Targets: [wasmJs]
+    final fun damagedKeyRecordIsRefusedListedKeptAndForgettable(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.damagedKeyRecordIsRefusedListedKeptAndForgettable|damagedKeyRecordIsRefusedListedKeptAndForgettable(){}[0]
 
     // Targets: [wasmJs]
     final fun deviceKeyIsUntouchedByPersonaKeys(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.deviceKeyIsUntouchedByPersonaKeys|deviceKeyIsUntouchedByPersonaKeys(){}[0]
