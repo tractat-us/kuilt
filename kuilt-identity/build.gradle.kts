@@ -91,8 +91,9 @@ kotlin {
             // FileChannelDurableStore). The one kuilt module this depends on; it brings only
             // coroutines and atomicfu, which this module already uses.
             api(project(":kuilt-store"))
-            // The primitives are cryptography-kotlin's; this module composes them and owns no
-            // cryptographic math beyond decompressing a point (ionspin, below).
+            // The primitives are cryptography-kotlin's, except SHA-256, which is KotlinCrypto's
+            // (below); this module composes them and owns no cryptographic math beyond
+            // decompressing a point (ionspin, below).
             // `implementation`, not `api`: no cryptography-kotlin type appears in the public surface.
             implementation(libs.cryptography.core)
             // `api`: the device's `DidKey` name is `@Serializable` in the public surface.
