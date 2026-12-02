@@ -121,7 +121,8 @@ private fun canonical(entries: List<ContextEntry>): List<ContextEntry> {
 
 /** Whether [entries] is strictly increasing in [ContextEntry.ORDER] with at most one device entry per key. */
 internal fun isCanonical(entries: List<ContextEntry>): Boolean = entries.zipWithNext().all { (a, b) ->
-    ContextEntry.ORDER.compare(a, b) < 0 && !(a.replica == b.replica && b.seq >= 1)
+    // One key's entries sit together, seq 0 first, so two device entries for one key are neighbours.
+    ContextEntry.ORDER.compare(a, b) < 0 && !(a.replica == b.replica && a.seq >= 1 && b.seq >= 1)
 }
 
 /**
