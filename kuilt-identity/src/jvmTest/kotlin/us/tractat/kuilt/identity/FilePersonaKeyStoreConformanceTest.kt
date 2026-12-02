@@ -57,6 +57,7 @@ import kotlin.time.Duration.Companion.seconds
  *   rest and writing the copies;
  * - **failed write:** the store's own hook throws once, after the new file is written and forced and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
+ * - **damaged key:** the key file truncated to half its length, so it no longer parses;
  * - **device key store:** a new [FileDeviceKeyStore] over the same directory on every call, since a
  *   store caches the device key it read and would hide damage to it.
  */
@@ -81,6 +82,13 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
             }
 
             override fun failNextWrite() = failNext.set(true)
+
+            /** The key file truncated to half its length, so it is no longer JSON: a crash mid-copy, say. */
+            override suspend fun damageKey(handle: PersonaKeyHandle) {
+                val file = keyFile(directory, handle)
+                check(Files.exists(file, NOFOLLOW_LINKS)) { "rig: no key file under $handle to damage" }
+                file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
+            }
 
             override suspend fun deviceKeyStore(): DeviceKeyStore = open()
         }
