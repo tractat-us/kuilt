@@ -8,7 +8,7 @@
 
 **Tech Stack:** Kotlin Multiplatform (JVM, Android, iOS, macOS, wasmJs). `:kuilt-crdt` (`ReplicaId`, `Dot`). org.kotlincrypto `hash:sha2` (synchronous SHA-256 on every target; already in the catalog as `libs.kotlincrypto.hash.sha2`, used by `:kuilt-deal`). cryptography-kotlin (ECDSA and ECDH P-256, as `:kuilt-identity` already uses). `:kuilt-store` (`DurableStore`). `:kuilt-conformance` suites. `:kuilt-identity-test` (`FakeKeyScheme`, `fakeKeyStore`). `:kuilt-test` (`assertAll`).
 
-**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` at `0fa2630c81` or later (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–29 are binding. Rules are 1–10 and properties P1–P11. The earlier rule sets the checker's positive control must reject are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c`, and the third draft (bare `VersionVector` contexts, `keep` re-roots, equivocation removes) at `47112945ce`.
+**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` at `1162536868` or later (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–31 are binding. Rules are 1–10 and properties P1–P11. The earlier rule sets the checker's positive control must reject are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c`, and the third draft (bare `VersionVector` contexts, `keep` re-roots, equivocation removes) at `47112945ce`.
 
 ## Rulings for this plan (Iain, 2026-12-01, from the dispatch arguments)
 
@@ -21,6 +21,19 @@
 7. **Local gate:** `./gradlew jvmTest macosArm64Test rootGuards --no-watch-fs`, plus `checkKotlinAbi` for cinterop modules.
 8. **Dots, contexts and hash chains (Decided 27).** The checker models `dot`, `context` and `prev`. Layouts carry them. A key's chain head is stored durably before a statement leaves the device.
 9. **Equivocation alerts, never removes (Decided 28). A recovery method added after creation protects only against devices stolen after it (Decided 29).**
+11. **Versions overlap (Decided 30).** Every wire PR still bumps `ProtocolVersion` by one, but `MIN_SUPPORTED` stays 9. The v1 `Challenge`, admission proof and `DeviceProof` stay readable for `ActAs.Device` for the whole epic. One final task (10.1) drops them.
+12. **Browser passkeys in phase 1 (Decided 31).** A wasmJs task creates a passkey, converts its COSE P-256 key to a recovery `DidKey`, and signs statements with it as a `StatementSigner` (8.3). Native passkeys stay in phase 4. A board on a LAN IP cannot hold one.
+13. **Consumer reviews (fireworks-compose, bee), folded into the spec at `1162536868`:**
+    - `localDeviceId` is kuilt's;
+    - `actAs` is a provider;
+    - peer ids are derived per (persona, room);
+    - every member sees `Member.persona`;
+    - a whole-device `forget()` erases everything;
+    - the hub URL budget;
+    - ephemeral keys over insecure HTTP;
+    - retirement works offline;
+    - `RevocationList` keeps writing v1 until it must;
+    - `GrantTrust` takes sealed inputs.
 10. **Full documentation write-up (Iain).** Slice 9 adds:
     - a guide section and a narrative vision doc with diagrams, both for the `technical-writer` agent;
     - `module.md` and `@sample` coverage;
@@ -102,10 +115,14 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
 - **Orphan handles are marked pending, never deleted on absence** (spec § Storage). On `open`, a handle whose stored last statement names a persona this store knows is re-bound. Any other unmapped handle is `pending`. Pending handles are reclaimed only by an explicit `PersonaStore.reclaimPending(handle)` the app calls after its own check.
 - **Expected refusals are results, not throws:** `PersonaWrite.Refused(reason)`.
 - **`Grant.decode` reads v1 and v2; `issue` writes v2 only**, so a device that upgrades keeps the passes it stored.
-- **`Challenge` and `AdmissionProof` v2 land beside v1 in `:kuilt-identity` (5.1).** v1 is removed only in 5.2, together with session's switch, so no PR leaves whole-project `jvmTest` red.
+- **v2 statements land beside v1 (5.1, 7.1), and v1 stays readable for `ActAs.Device` until 10.1 (Decided 30).** No PR in between removes a v1 path, so whole-project `jvmTest` never goes red on a removal.
 - **`PersonaCache` mirrors `RevocationList`:** `PersonaCache.inMemory(bound)` and `PersonaCache.open(store, bound)`.
-- **The acting-as choice is a sealed `ActAs`** (`Device`, `Persona`, and `Ephemeral` from 8.1). Its exact placement is 6.1's design wall.
-- **Under `ActAs.Ephemeral` no device id is sent, and the provider is not called.**
+- **The acting-as choice is a sealed `ActAs`** (`Device`, `Persona`, and `Ephemeral` from 8.1). Every room factory takes it as `actAs: () -> ActAs`, read at each join, host and election, and a room keeps it for life (spec § Rooms).
+- **The device id and peer id are derived from `ActAs`, never passed per persona.**
+  - `Device` uses the factory's existing `deviceId` provider.
+  - `Persona` uses `StoredPersona.localDeviceId`.
+  - `Ephemeral` sends no id.
+  - The peer id is derived per (persona, room), unless the caller passes one explicitly.
 - **Persona statements are tagged `kuilt/persona*`, v1.** They use the existing `Layout` header and `u16` framing. The signer list is a trailing framed list.
 
 ## Global Constraints
@@ -122,7 +139,8 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
 - A key's last signed statement is stored **with the key, in one write, before** the statement leaves the device.
 - An ephemeral persona is never written to any store (Decided 18).
 - The persona choice is **required** wherever a room is made or joined, never defaulted.
-- **Wire PRs form one chain**, so no two `ProtocolVersion` bumps can merge as the same number: 5.2 → 5.3 → 5.5 → 7.2 → 6.3 (if its fabric change touches a frame). Each one moves `ProtocolVersion.CURRENT`, `MIN_SUPPORTED` and `MAX_SUPPORTED` up by one over its predecessor. They are 9 today.
+- **Wire PRs form one chain**, so no two `ProtocolVersion` bumps can merge as the same number: 5.2 → 5.3 → 5.5 → 6.4 (if a lobby frame changes) → 7.2 → 6.3 (if a frame changes) → 10.1. Each one moves `CURRENT` and `MAX_SUPPORTED` up by one over its predecessor. **`MIN_SUPPORTED` stays 9 until 10.1** (Decided 30). All three are 9 today.
+- v1 `Challenge`, admission proof and `DeviceProof` stay readable for `ActAs.Device` until 10.1. Each wire PR keeps a replayed-v1 test green.
 - Every PR that changes public API runs `./gradlew updateKotlinAbi`, commits the dumps, and says in its body which change they record.
 - Every public primitive, in the same PR, gets:
   - KDoc with an `@sample` from `src/commonSamples`;
@@ -178,26 +196,28 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 
 | Task | Depends on | | Task | Depends on |
 |---|---|---|---|---|
-| 9.0 | — | | 3.9 | 3.2, 3.8, 4.1, 6.1 |
-| 0.0 | — | | 3.10 | 3.2 |
-| 0.1 | — | | 4.1 freeze | 0.2, 1.1 |
-| 0.2 (gate; expect wall) | 0.0, 0.1 | | 4.2 | 4.1 |
-| 1.0 | — | | 4.3 | 2.1, 4.2 |
-| 1.1 freeze | 0.2, 1.0, 9.0 | | 5.0 wall | 2.2 |
-| 1.2 freeze | 1.1 | | 5.1 freeze | 0.2, 1.1 |
-| 1.3 freeze, wall | 1.1 | | 6.1 wall | 3.2 |
-| 2.1 | 1.2 | | 5.2 PV | 5.0, 5.1, 6.1 |
-| 2.2 | 2.1 | | 5.3 PV | 5.2 |
-| 2.3 | 2.1, 3.1 | | 5.4 | 5.3, 4.3 |
-| 2.4 wall | 2.3 | | 5.5 wall, PV | 5.4 |
-| 3.1 | 1.1 | | 6.2 | 6.1, 5.2 |
-| 3.2 | 2.3, 3.1 | | 6.3 wall | 6.2, 7.2 if PV |
-| 3.3, 3.4, 3.5, 3.7 | 3.1 | | 7.1 freeze | 0.2, 2.2 |
+| 9.0 | — | | 3.10 | 3.2, 3.9 |
+| 0.0 | — | | 4.1 freeze | 0.2, 1.1 |
+| 0.1 | — | | 4.2 | 4.1 |
+| 0.2 (gate; expect wall) | 0.0, 0.1 | | 4.3 | 2.5, 4.2 |
+| 1.0 | — | | 5.0 wall | 2.2 |
+| 1.1 freeze | 0.2, 1.0, 9.0 | | 5.1 freeze | 0.2, 1.1 |
+| 1.2 freeze | 1.1 | | 6.1 | 3.2 |
+| 1.3 freeze, wall | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1 |
+| 2.1 | 1.2 | | 5.3 PV | 5.2 |
+| 2.2 | 2.1 | | 5.4 | 5.3, 2.5, 4.3 |
+| 2.3 | 2.1, 3.1 | | 5.5 wall, PV | 5.4 |
+| 2.4 wall | 2.3 | | 6.2 | 6.1, 3.2, 5.2 |
+| 2.5 | 2.1 | | 6.4 (PV if a frame changes) | 6.1, 5.5 for the chain |
+| 3.1 | 1.1 | | 6.3 wall | 6.2, 6.4, 7.2 if PV |
+| 3.2 | 2.3, 3.1 | | 6.5 | 6.2, 6.3 |
+| 3.3, 3.4, 3.5, 3.7 | 3.1 | | 7.1 freeze | 0.2, 2.5, 5.0 |
 | 3.6 wall | 3.1 | | 7.2 PV | 7.1, 6.1, 5.5 |
-| 3.8 | 3.3–3.7 | | 8.1 | 6.1, 2.3, 5.4 |
-| | | | 8.2 | 8.1, 3.10, 5.4 |
-| | | | 9.1, 9.2, 9.3, 9.4 | see each |
-
+| 3.8 | 3.3–3.7 | | 8.1 | 6.1, 6.2, 2.3, 5.4 |
+| 3.9 | 3.2, 3.8, 4.1, 6.1 | | 8.2 | 8.1, 3.10, 5.4 |
+| | | | 8.3 | 1.3, 2.3, 3.10, 8.2 |
+| | | | 10.1 (Iain's go, PV) | 5.5, 6.3, 6.4, 7.2, 8.1–8.3 |
+| | | | 9.1–9.4 | see each |
 ---
 
 ## Slice 9 prep
@@ -379,6 +399,13 @@ A receipt generator emits witness receipts in every relative order to revocation
     - the fixed graph breaks the named property under the rejected rules and satisfies it under the candidate;
     - `check(rejected, DEFAULT_BOUND)` reports at least one violation of that property.
   - `firstDraftAndSecondDraftFailP11OnFDAndH2`: the over-removals are caught by liveness.
+  - **Third-draft control** (`ThirdDraftRules`, `47112945ce`, including its merged-context write path), from the table above:
+    - `thirdDraftFailsB1OnP1`, covering retroactive poisoning, the context cycle and the forward reference;
+    - `…B2OnP4` and `…B2RetirementOnP8`;
+    - `…B3OnP3`, where the candidate gives `∅`;
+    - `…B4OnP10`;
+    - `…K3OnP5` and `…K6OnP5`;
+    - `k5IsAllowedUnderTheNarrowedP6AndP8AndRejectedUnderTheFullOnes` (Decided 29). This test keeps the full P6/P8 as test-only properties.
   - **Mutation controls**, one per rule: `mutatingRule<N>RedsSomeProperty` for N = 1…10. Each runs the candidate with that rule disabled or weakened through `RuleMutants` and asserts at least one violation, naming the property it reddened.
 - [ ] **Step 2:** Run `./gradlew :kuilt-identity:jvmTest --tests "*PersonaModelChecker*"`. Expected: FAIL.
 - [ ] **Step 3:** Implement the enumerator, the pruning, the receipt generator, the eleven properties, the counters and the mutants.
@@ -676,6 +703,37 @@ The pending amendment is publishable at any point; signatures union on merge (§
 - [ ] **Step 4:** Implement it.
 - [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the skill row and cookbook entry, then `G`. Commit: `identity: amendments signed by every valid key, and abandoning one (#3907)`.
 
+
+### Task 2.5: `PersonaCache`, a host's bounded view of other people's personas
+
+`GrantTrust` (4.3) and the hub (7.2) both read the cache, so it lands in `:kuilt-identity` before them. 5.4 wires it into rooms.
+
+**Files:**
+- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaCache.kt`.
+- Test: `PersonaCacheTest.kt`.
+
+**Depends on:** 2.1.
+
+**Interfaces:**
+- `public class PersonaCache`. `companion { public fun inMemory(bound: Int): PersonaCache; public suspend fun open(store: DurableStore, bound: Int, scheme: KeyScheme): PersonaCache }`.
+- `suspend fun merge(statements, admittedOrIssued: Boolean): PersonaMerge?`.
+- `fun graph(persona): PersonaGraph?`.
+- `suspend fun recordPassIssuedTo(persona)`.
+- `fun isRetired(persona): Boolean`.
+
+Forks for a cached persona are kept as evidence. The bound and eviction are the builder's, within the spec's two never-rules.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `throwawayInceptionsBuyNoSpace`.
+  - `revocationForACachedPersonaIsMergedFromAnyone`.
+  - `tombstoneIsNeverEvictedAndReplacesTheEntry`.
+  - `revocationForAPersonaWithIssuedPassesIsNeverEvicted`.
+  - `issuedSetSurvivesReopen`.
+  - `inMemoryCacheWritesNothing`, which 8.1 relies on.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement it.
+- [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the skill row, then `G`. Commit: `identity: PersonaCache, a host's bounded view of personas (#3907)`.
+
 ---
 
 ## Slice 3: storage
@@ -715,11 +773,12 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - `failedHeadWriteReturnsNoStatement`: `failNextWrite()` makes `signNext` throw, and `lastSigned` is unchanged.
   - `concurrentSignNextInOneProcessNeverSharesASeq`.
   - `deviceKeyIsUntouchedByPersonaKeys`.
+  - `forgetErasesEveryPersonaKeyAndHead`: this property becomes part of `DeviceKeyStoreConformanceSuite` at the fold (3.8).
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement the interface, `InMemoryPersonaKeyStore` (an atomicfu `reentrantLock` per key, with the suspend sign kept outside the locked section through a per-key in-flight gate), and the fake.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi` for `:kuilt-identity` and `:kuilt-conformance`, add the skill row, then `G`. Commit: `identity: per-persona keys with their chain head, and their suite (#3907)`.
 
-### Task 3.2: `PersonaStore`: this device's personas, handles and graphs
+### Task 3.2: `PersonaStore`: this device's personas, handles, graphs and local device ids
 
 **Files:**
 - Create: `PersonaStore.kt`, `PersonaStoreLayout.kt`.
@@ -728,7 +787,7 @@ The pending amendment is publishable at any point; signatures union on merge (§
 **Depends on:** 2.3, 3.1.
 
 **Interfaces:**
-- `public class StoredPersona(public val id: PersonaId, public val key: PersonaDeviceKey, public val generation: Int)`.
+- `public class StoredPersona(public val id: PersonaId, public val key: PersonaDeviceKey, public val generation: Int, public val localDeviceId: String)`. The `localDeviceId` follows Decided 16: 16 random bytes as 32 lowercase hex, minted with the persona, kept in the persona store and forgotten with it. It never derives from the `PersonaId`, the key or any other persona's id.
 - `public class PersonaStore`, with these members:
   - `companion { public suspend fun open(store: DurableStore, keys: PersonaKeyStore, scheme: KeyScheme): PersonaStore }`
   - `mint(random): StoredPersona`
@@ -743,15 +802,17 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - `mintedPersonaSurvivesReopen`.
   - `twoMintsAreTwoPersonasWithDistinctHandles`.
   - `handleIsNotDerivedFromThePersonaId`.
+  - `localDeviceIdIsRandomPerPersonaAndSurvivesReopen`: two personas get two ids, and neither appears in any statement.
+  - `adoptKeepsThePersonasLocalDeviceIdAcrossGenerations`.
   - `mergeIsKeptAndReadBack`.
   - `adoptAfterRevocationIsTheNextGeneration`.
-  - `unmappedHandleWithAHeadIsReBoundFromIt`: the iOS-reinstall case. The Keychain kept the key and its head, and the files are gone.
+  - `unmappedHandleWithAHeadIsReBoundFromIt`.
   - `unmappedHandleWithoutAHeadIsPendingNotDeleted`.
-  - `degradedListingNeverDeletesAKey`: a `DurableStore` fake whose listing omits an entry.
+  - `degradedListingNeverDeletesAKey`.
   - `reclaimPendingIsTheOnlyDelete`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Write the key, then the inception through `signNext`, then the mapping.
-- [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the `@sample` and a cookbook entry ("an identity with no sign-up" routes to `PersonaStore.mint`), then `G`. Commit: `identity: PersonaStore, a device's personas and their graphs (#3907)`.
+- [ ] **Step 3:** Implement. The write order is: the key, then the inception through `signNext`, then the mapping together with the `localDeviceId`.
+- [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the `@sample` and a cookbook entry ("an identity with no sign-up, and a per-persona device id" routes to `PersonaStore.mint` and `StoredPersona.localDeviceId`), then `G`. Commit: `identity: PersonaStore, a device's personas and their graphs (#3907)`.
 
 ### Task 3.3: The JVM file store keeps persona keys and heads
 
@@ -852,32 +913,42 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - `passesFromOffersAPersonaPassOnlyToThatPersonasKeys`: selected by the acting `ActAs`.
   - `dialerOffersOnlyThisPersonasPasses`.
   - `retirementPrunesPassesNamingThePersona`.
+  - `forgetErasesPersonaPasses`, a conformance property.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Key `keeping` by `(issuer, scope, subject)`, and teach both filters about `GrantSubject.Persona`.
 - [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi`. Commit: `identity: passes per persona (#3907)`.
 
-### Task 3.10: The local recovery index and forgetting one persona
+### Task 3.10: The local recovery index, forgetting one persona, and forgetting everything
 
 **Files:**
 - Modify: `PersonaStore.kt`.
 - Test: `PersonaStoreForgetTest.kt`.
 
-**Depends on:** 3.2.
+**Depends on:** 3.2, 3.9.
 
 **Interfaces:**
-- `recordRecovery(persona, method: DidKey)`.
+- `recordRecovery(persona, method: DidKey, credentialId: ByteArray?)`. A WebAuthn method keeps its credential id (8.3).
 - `recoveryMethodsServingOnly(persona): List<DidKey>`.
-- `forget(persona)`: drops every generation's key, with its head, and the graph. A retired persona keeps its tombstone.
+- `forget(persona)`: drops every generation's key with its head, the graph and the `localDeviceId`. A retired persona keeps its tombstone.
+- `forgetAll()`: the whole-device form (spec § Storage). It erases:
+  - every persona key and head, through `PersonaKeyStore.forget…`;
+  - the handle map, pending handles and graphs;
+  - the recovery index;
+  - persona passes;
+  - tombstones.
+
+  After it, nothing on the device names any persona. `DeviceKeyStore.forget()` (today's contract) erases persona keys, heads and passes, and the suite covers that (3.8, 3.9).
 
 - [ ] **Step 1: Write the failing tests.**
   - `methodServingTwoPersonasIsNotOnlyEither`.
   - `indexIsLocalAndNeverInAStatement`.
-  - `forgetDropsEveryGenerationsKeyAndHead`.
+  - `forgetDropsEveryGenerationsKeyHeadAndLocalDeviceId`.
   - `forgetKeepsARetiredPersonasTombstone`.
   - `forgetPublishesNothing`.
+  - `forgetAllLeavesNothingNamingAnyPersona`: after `forgetAll()`, the `DurableStore` and the key store hold no entry, and no persona id appears in any remaining byte.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
-- [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi` and add the skill row. Commit: `identity: the recovery index and forgetting one persona (#3907)`.
+- [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi` and add the skill row. Commit: `identity: the recovery index, and forgetting one persona or all of them (#3907)`.
 
 ---
 
@@ -909,6 +980,9 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - `v1GrantStillDecodesAsKeyToKey`.
   - `issueWritesV2Only`.
   - `parentSlotMustBeEmpty`.
+  - `noExpiryGrantToAPersonaSubjectIsCutOffByRevocation` (`notAfter = NO_EXPIRY`, then `RevocationList`).
+
+  **Phase-3 constraint on the layout:** the parent slot is a variable-length framed field, so it can later hold a delegation that has no expiry and is cut off through the `RevocationList`. The subject names a key or persona, never the device that holds the key, so a host can hold an agent's key on its behalf. Neither is built here; the freeze must not preclude them.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement, and migrate the callers mechanically.
 - [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi` on every touched module, and name the ABI break in the PR body. Commit: `identity: Grant v2, key-or-persona subject and issuer (#3907)`.
@@ -921,37 +995,48 @@ The pending amendment is publishable at any point; signatures union on merge (§
 
 **Depends on:** 4.1.
 
+The list **keeps writing the v1 persisted layout until a persona subject is first revoked**. An older build that reads the file would otherwise throw on unreadable revocations (spec § Rooms, bee's rollback), so a host that only ever revokes keys stays readable by the build before it.
+
 - [ ] **Step 1: Write the failing tests.**
   - `revokingAPersonaCutsOffItsPasses`.
   - `keyAndPersonaCutoffsAreIndependent`.
   - `v1PersistedLayoutStillReads`.
+  - `keyOnlyListIsWrittenAsV1`: assert the bytes equal today's encoder's output.
+  - `firstPersonaRevocationSwitchesToV2`.
   - `monotoneForPersonaSubjects`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Change to `revoke(subject: GrantSubject, notBefore)`, with persisted layout v2.
+- [ ] **Step 3:** Implement `revoke(subject: GrantSubject, notBefore)`, with the layout version chosen on each write.
 - [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi`. Commit: `identity: revocation by key or persona (#3907)`.
 
 ### Task 4.3: `GrantTrust` for persona subjects and issuers, with its callers
 
 **Files:**
-- Modify: `GrantTrust.kt`, `DeviceProofGate.kt`.
-- Modify the callers:
+- Create: `GrantHost.kt`, `GrantPresenter.kt`.
+- Modify: `GrantTrust.kt`, `DeviceProofGate.kt`, and the callers:
   - `kuilt-session/…/SeamRoom.kt:1158`
   - `kuilt-session/…/admit/GrantChecks.kt`
   - `kuilt-websocket/src/jvmAndAndroidMain/…/KtorDeviceProof.kt`
 - Test: `GrantTrustTest.kt`, plus the callers' existing tests unchanged.
 
-**Depends on:** 2.1, 4.2.
+**Depends on:** 2.5, 4.2.
 
-**Interfaces:**
-- `GrantTrust(host: GrantAuthority, revocations, scheme)`.
-- `verify(grant, presenter: DidKey, presenterGraph: PersonaGraph?, hostGraph: PersonaGraph?, scope, now)`.
-- A persona authority is trusted only when `hostGraph.isValid(grant.issuer.signer)` **now**.
-- Callers hosting as a device pass `GrantAuthority.Key` and `null` graphs, so their behaviour is unchanged.
+**Interfaces.** These replace the two nullable graphs of the earlier draft:
+- `public sealed interface GrantHost`, with two arms:
+  - `Key(key: DidKey)`
+  - `Persona(persona: PersonaId, cache: PersonaCache)`
+- `public sealed interface GrantPresenter`, with two arms:
+  - `Key(key: DidKey)`
+  - `PersonaKey(key: DidKey, graph: PersonaGraph)`
+- `GrantTrust(host: GrantHost, revocations, scheme)` and `verify(grant, presenter: GrantPresenter, scope, now)`.
+
+A persona-issued pass is trusted only when `cache.graph(persona)?.isValid(grant.issuer.signer)` holds **now**. A persona subject matches only a `PersonaKey` presenter whose graph shows the key valid. Callers hosting as a device pass `GrantHost.Key` and `GrantPresenter.Key`, so their behaviour is unchanged.
 
 - [ ] **Step 1: Write the failing tests.**
   - `personaPassAdmitsASecondDeviceOfThatPersona`.
+  - `devicePassToPersonaAdmitsItsSecondDevice`: a device host issued the pass to a persona subject.
   - `passSignedByARevokedSiblingIsUntrusted`.
   - `personaPassFromSkewedSiblingHonouredWithinAllowance` and `…refusedPastAllowance`.
+  - `personaSubjectPresentedByAKeyPresenterIsWrongSubject`.
   - `keyPassesBehaveAsBefore`.
   - `checkOrderUnchanged`.
 - [ ] **Step 2:** Run. Expected: FAIL.
@@ -962,7 +1047,7 @@ The pending amendment is publishable at any point; signatures union on merge (§
 
 ## Slice 5: the wire
 
-### Task 5.0: Proof sizing and chunking
+### Task 5.0: Proof sizing, chunking, and the hub URL budget
 
 **Design wall.** The spec defers chunking to this slice. The deliverable is a measurement and a proposal.
 
@@ -977,8 +1062,9 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - 50 revocations;
   - a removed key's 1,000 junk revocations.
 
-  Compare against the admission frame's limit and the 64 KiB field cap.
-- [ ] **Step 2:** Post a proposal for where the proof rides: in the Proof itself, or in a frame beside it, which the spec leaves to the builder. Include the budget passed to `proofFor`, and whether news is chunked over later frames or dropped. Stop.
+  Compare them against the admission frame's limit and the 64 KiB field cap.
+- [ ] **Step 2:** Measure the hub URL that 7.1 will build: the persona id, the key, a v2 pass and the nonce signature, base64url in the query string. Compare it against a 4 KiB request line (Netty's default initial-line limit) with today's path and other parameters included. The spec puts only these four items in the URL; the graph goes in the first frame or comes from the cache.
+- [ ] **Step 3:** Post the proposal. It decides where the admission proof rides: in the Proof, or in a frame beside it. It also gives the `budgetBytes` passed to `proofFor`, whether news is chunked over later frames or dropped, and the URL's measured headroom. Stop.
 
 ### Task 5.1: Challenge v2 and admission proof v2, beside v1
 
@@ -1002,22 +1088,25 @@ There is no wire change here: v1 stays decodable, and session is untouched.
 
 **Files:**
 - Modify in `kuilt-session/…/`: `admit/AdmitMessage.kt`, `admit/KeyAdmission.kt`, `admit/AdmissionPolicy.kt`, `Member.kt`, `SeamRoom.kt`, `RoomDevice.kt`, `admit/ProtocolVersion.kt`.
-- Modify: `Challenge.kt`, `AdmissionProof.kt` (remove v1).
-- Test: `PersonaAdmissionTest.kt`.
+- Test: `PersonaAdmissionTest.kt`, `RoomConformanceSuite.kt`.
 
 **Depends on:** 5.0, 5.1, 6.1.
 
+v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
+
 - [ ] **Step 1: Write the failing tests.**
   - `joinerAsPersonaAppearsWithItsPersonaOnTheRoster`.
+  - `aThirdMemberSeesTheJoinersPersona`: member C's roster view carries `Member.persona` for joiner B, not only the host's `AdmissionRequest`.
   - `policySeesThePersona`.
   - `keyValidOnlyInAnotherPersonaIsRefused`.
   - `proofNotShowingTheKeyValidIsRejected`.
   - `oversizedProofIsRejected`.
   - `joinerAsDeviceIsUnchanged`.
-  - `v1ChallengeIsNoLongerDecoded`.
+  - `v9DeviceJoinerIsAdmittedByThisHost`: a recorded v1 Hello, Challenge reply and Proof from today's build, replayed.
+  - Room conformance: `everyMemberSeesMemberPersona`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement it, following the 5.0 ruling. Bump `ProtocolVersion` by 1, and add the new `RejectCode`s.
-- [ ] **Step 4:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`, then add the skill row and a cookbook entry ("recognise a person, not a device" routes to `Member.persona`). Commit: `session: join a room as a persona (#3907)`.
+- [ ] **Step 3:** Implement it, following the 5.0 ruling. Bump `ProtocolVersion.CURRENT` and `MAX_SUPPORTED` by 1, and add the new `RejectCode`s.
+- [ ] **Step 4:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`. Add the skill row and a cookbook entry: "recognise a person, not a device: merge rows on `member.persona ?: member.key`". Commit: `session: join a room as a persona (#3907)`.
 
 ### Task 5.3: A host proves its persona in the Welcome (PV)
 
@@ -1036,35 +1125,22 @@ There is no wire change here: v1 stays decodable, and session is untouched.
 - [ ] **Step 3:** Implement it, and bump `ProtocolVersion` by 1.
 - [ ] **Step 4:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`. Commit: `session: a host proves its persona in the Welcome (#3907)`.
 
-### Task 5.4: The host's persona cache, tombstones and fork evidence
+### Task 5.4: Rooms keep a persona cache, with tombstones and fork evidence
 
 **Files:**
-- Create: `kuilt-identity/…/PersonaCache.kt`.
 - Modify: `kuilt-session/…/admit/AdmissionPolicy.kt` (`HostAdmission` gains `personas: PersonaCache`), `SeamRoom.kt`.
-- Test: `PersonaCacheTest.kt`, `PersonaCacheRoomTest.kt`, and `RoomConformanceSuite.kt`.
+- Test: `PersonaCacheRoomTest.kt`, `RoomConformanceSuite.kt`.
 
-**Depends on:** 5.3, 4.3.
-
-**Interfaces:**
-- `PersonaCache.inMemory(bound)` and `PersonaCache.open(store, bound, scheme)`.
-- `merge(statements, admittedOrIssued: Boolean)`.
-- `graph(persona)`.
-- `recordPassIssuedTo(persona)`.
-- `isRetired(persona)`.
-
-Forks for a cached persona are kept as evidence. The bound and eviction are the builder's, within the spec's two never-rules.
+**Depends on:** 5.3, 2.5, 4.3.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `throwawayInceptionsBuyNoSpace`.
   - `revocationFromARefusedJoinerIsStillMerged`.
-  - `tombstoneIsNeverEvictedAndReplacesTheEntry`.
-  - `issuedSetSurvivesReopen`.
   - `retiredPersonaIsRefusedAtAdmission`.
-  - `revokedPersonaKeyIsRefusedOnceTheHostHeardTheRevocation`, which was moved here from 5.2 because it needs the cache.
+  - `revokedPersonaKeyIsRefusedOnceTheHostHeardTheRevocation`.
   - Room conformance: `revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
-- [ ] **Step 4:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi` and add the skill row. Commit: `session: the host's persona cache and retirement tombstones (#3907)`.
+- [ ] **Step 4:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`. Commit: `session: rooms keep a persona cache and its tombstones (#3907)`.
 
 ### Task 5.5: A persona hosts: persona-keyed tables and persona passes (PV if a frame changes)
 
@@ -1091,60 +1167,133 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 
 ## Slice 6: choosing a persona, and ids per persona
 
-### Task 6.1: `ActAs`, a required choice on every join and host
+### Task 6.1: `ActAs`, a required provider on every room factory and cluster entry point
 
-**Design wall.** The proposal to post: `public sealed interface ActAs`, with two arms:
-- `data object Device`
-- `class Persona(val persona: StoredPersona)`
-
-It is a required last parameter on:
-- `RoomFactory.join`;
-- `HostRoomFactory.host`;
-- the adopt entry points;
-- every `RoomHost`: `LoomRoomHost`, `NwRoomHost`, `MultipeerRoomHost` and `KtorRoomHost`.
-
-There is **no** overload taking a bare `PersonaId`: a room needs the key, and an id-only overload would invite a lookup default. `RoomDevice.of(store, actAs)` picks the signing key.
+The spec now fixes the shape (§ Rooms, *Choosing a persona*), so this task has no design wall.
 
 **Files:**
 - Create: `kuilt-session/…/ActAs.kt`.
-- Modify: `Room.kt`, `SeamRoom.kt`, `RoomHost.kt`, `RoomDevice.kt`, `kuilt-nw/…/NwRoomHost.kt`, `kuilt-multipeer/…/MultipeerRoomHost.kt`, `kuilt-websocket/…/KtorRoomHost.kt`, plus every caller in tests, samples and `:examples`.
+- Modify:
+  - `Room.kt`, `SeamRoom.kt` (`SeamRoomFactory`, `SeamHostRoomFactory`, `electLobby` at `:325`), `election/ElectionLobby.kt` (`awaitRoom` at `:173`), `RoomHost.kt`, `RoomDevice.kt`;
+  - `kuilt-nw/…/NwRoomHost.kt`, `kuilt-multipeer/…/MultipeerRoomHost.kt`, `kuilt-websocket/…/KtorRoomHost.kt`;
+  - `kuilt-cluster/src/commonMain/…/ClusterClient.kt` (`CoroutineScope.clusterClient`, `:264`), `kuilt-cluster/src/jvmAndAndroidMain/…/ServerCluster.kt` (the factories at `:282`, `:314`, `:369`);
+  - every caller in tests, samples and `:examples`.
 
 **Depends on:** 3.2.
 
-- [ ] **Step 1:** Post the proposal. Stop.
-- [ ] **Step 2 (after the ruling): Write the failing test.** `actAsDeviceIsTodaysBehaviour`: a join and host round trip sends frames byte-identical to `main`'s, captured as a fixture before the change.
-- [ ] **Step 3:** Implement it, and migrate every caller to `ActAs.Device`.
-- [ ] **Step 4:** Run `G` + `checkKotlinAbi` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`, and confirm in the dump diff that no entry point defaults `actAs`. Add the skill row and cookbook entry. Commit: `session: choosing who to act as is required on every join and host (#3907)`.
+**Interfaces:**
+- `public sealed interface ActAs`, with two arms:
+  - `public data object Device`
+  - `public class Persona(public val persona: StoredPersona)`
 
-### Task 6.2: `deviceId` per persona
+  8.1 adds `Ephemeral`. There is no overload taking a bare `PersonaId`.
+- Every room factory takes `actAs: () -> ActAs` as a required constructor parameter. It is read once at each `join`, `host` and `electLobby`; the election reads it before deciding host or joiner.
+- A room keeps the `ActAs` it was made with for every adopt, resume and readmit.
+- `clusterClient(…, actAs: ActAs)` and the `serverCluster` factories take a required `actAs`.
+- `RoomDevice.of(store, actAs)` picks the signing key.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `actAsDeviceIsTodaysBehaviour`: a join and host round trip sends frames byte-identical to `main`'s, captured as a fixture first.
+  - `providerIsReadOncePerJoinHostAndElection`.
+  - `switchingPersonaMidRoomNeverReadmitsTheSeatAsSomeoneElse`: the provider changes after join, then a resume and a readmit both keep the original `ActAs`.
+  - `electionFixesTheChoiceBeforeDecidingRole`.
+  - `clusterClientCarriesItsActAs`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement it, and migrate every caller to `{ ActAs.Device }`.
+- [ ] **Step 4:** Run `G` + `checkKotlinAbi` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`, and confirm in the dump diff that no entry point defaults `actAs`. Add the skill row and cookbook entry. Commit: `session: who to act as is a required provider on every room and cluster entry point (#3907)`.
+
+### Task 6.2: `deviceId` derived from `ActAs`
+
+Decided 16 has been rewritten: kuilt owns the per-persona id, and there is no per-persona provider.
 
 **Files:**
-- Modify: `SeamRoom.kt` (`SeamRoomFactory.deviceId: (ActAs) -> String`), the `Member.kt` KDoc.
+- Modify: `SeamRoom.kt` (`joiningDevice()`), the `Member.kt` KDoc.
 - Test: `PersonaDeviceIdTest.kt`.
 
-**Depends on:** 6.1, 5.2.
+**Depends on:** 6.1, 3.2, 5.2.
 
-- [ ] **Step 1: Write the failing tests.** `providerIsAskedForThisPersonasId`, `deviceActAsStillGetsTheDeviceId`. The KDoc says a shared id links personas.
+The id sent comes from the `ActAs`:
+- `ActAs.Device`: the factory's existing `deviceId: () -> String` provider, unchanged.
+- `ActAs.Persona`: `persona.localDeviceId`, and the provider is not called.
+- `ActAs.Ephemeral` (8.1): no id.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `personaJoinSendsItsLocalDeviceIdAndNeverCallsTheProvider`.
+  - `twoPersonasSendTwoIds`.
+  - `deviceJoinStillCallsTheProvider`.
+  - The KDoc says an app that keeps one id in its own frames links its personas above kuilt.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
-- [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi`. Commit: `session: the device id is asked per persona (#3907)`.
+- [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: the device id comes from the persona (#3907)`.
 
-### Task 6.3: Peer ids per (persona, room), and the unlinkability check
+### Task 6.4: An explicit election priority
 
-**Design wall.** The proposal to post, from the third review: the room derives a per-session `selfId` from `(persona device key, room)` and passes it through `Loom.weave`. A per-session `selfId` on `Rendezvous` is the candidate. Size the fabric change first: list every `Loom` whose `selfId` is fixed at construction (`KtorClientLoom.selfPeerId`, `NwLoom.selfId`, …) and what each needs. The alternative is one loom per persona, with KDoc only.
+A key-derived peer id removes the lever apps use today to bias an election by peer-id prefix (spec § Rooms). So the explicit input must land before 6.3 changes the ids.
+
+**Files:**
+- Modify: `election/SeamElectionLobby.kt`, `election/LobbyMessage.kt` (if the priority travels), `SeamRoom.kt` (`electLobby`).
+- Test: `ElectionPriorityTest.kt`.
+
+**Depends on:** 6.1.
+
+**Interfaces:** `electLobby(pattern, priority: Int)`. The priority is required and has no default; existing callers pass `0`. A higher priority wins, and ties fall back to today's rule.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `higherPriorityBecomesHost`.
+  - `tieFallsBackToTodaysRule`.
+  - `priorityIsIndependentOfPeerId`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement it. Bump `ProtocolVersion` if a lobby frame changes, in the chain after 5.5.
+- [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: an explicit election priority (#3907)`.
+
+### Task 6.3: Peer ids per (persona, room), chosen through `weave`
+
+**Design wall, on the fabric change only.** The spec settles the behaviour. The peer id is:
+- deterministic per (persona, room), so it survives a restart;
+- chosen through `weave`, not by building a loom per persona;
+- always overridden by an explicit caller peer id;
+- exposed before any configuration needs it.
+
+On a keyed hub link, the label stays the caller's. Step 1 sizes the change and posts it:
+- list every `Loom` whose `selfId` is fixed at construction (`KtorClientLoom.selfPeerId`, `NwLoom.selfId`, …) and what each needs;
+- propose a per-session `selfId` on `Rendezvous`;
+- propose the derivation, for example base58 of the first 16 bytes of `SHA-256(persona device key ‖ room id or tag)`, prefixed so it never collides with `freshPeerId()`.
 
 **Files:** per the ruling.
-- Test: `RoomConformanceSuite.kt` (`twoPersonasOnOneDeviceSendNothingInCommon`).
+- Test: `PersonaPeerIdTest.kt`.
 
-**Depends on:** 6.2. It also waits on 7.2 in the `ProtocolVersion` chain, if a frame changes.
+**Depends on:** 6.2, 6.4. It also waits on 7.2 in the `ProtocolVersion` chain if a frame changes.
+
+**Interfaces:**
+- `SeamRoomFactory.derivedPeerId(actAs: ActAs, room: RoomId): PeerId`, exposed before join so a caller can configure with it.
+- `join(…, peerId: PeerId?)`. The explicit id wins. This is the one nullable here, and it selects between two values rather than gating behaviour.
 
 - [ ] **Step 1:** Post the sizing and the proposal. Stop.
-- [ ] **Step 2 (after the ruling): Write the failing test**, `twoPersonasOnOneDeviceSendNothingInCommon`. One device joins room 1 as A and room 2 as B, and an unrelated device C joins both. Capture every byte A, B and C send through admission and one app frame. Assert that no 8-byte run, at any offset, appears in both A's and B's captures unless it also appears in C's. C's capture excludes protocol constants without a hand-written list.
-- [ ] **Step 3: Positive controls.**
-  - `sharedDeviceIdIsCaught`: the provider returns one id for both personas, and the check reds.
-  - `sharedPeerIdIsCaught`: one `selfId` for both, and the check reds.
-- [ ] **Step 4:** Run. Expected: the main test FAILS before the change, and both controls red.
-- [ ] **Step 5:** Implement the ruled option, then run. Expected: the main test passes and both controls still red. Run `G` + `checkKotlinAbi` if `:kuilt-nw` moved + `:examples:test`. Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: peer ids per persona and room (#3907)`.
+- [ ] **Step 2 (after the ruling): Write the failing tests.**
+  - `derivedPeerIdIsStableAcrossARestart`: a new factory over the same stores gives the same id.
+  - `twoPersonasInOneRoomGetDifferentIds`.
+  - `onePersonaInTwoRoomsGetsDifferentIds`.
+  - `explicitPeerIdAlwaysWins`.
+  - `derivedIdIsAvailableBeforeJoin`.
+  - `switchingPersonaDoesNotTearDownTheFabric`: the loom's advertiser and hub link stay up.
+  - `keyedHubLabelStaysTheCallers`.
+- [ ] **Step 3:** Run. Expected: FAIL.
+- [ ] **Step 4:** Implement the ruled change.
+- [ ] **Step 5:** Run `G` + `checkKotlinAbi` if `:kuilt-nw` moved + `:examples:test` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: peer ids per persona and room (#3907)`.
+
+### Task 6.5: Two personas on one device send nothing in common
+
+**Files:**
+- Test: `kuilt-conformance/…/RoomConformanceSuite.kt` (`twoPersonasOnOneDeviceSendNothingInCommon`).
+
+**Depends on:** 6.2, 6.3.
+
+- [ ] **Step 1: Write the test.** One device joins room 1 as A and room 2 as B, and an unrelated device C joins both. Capture every byte A, B and C send through admission and one app frame. Assert that no 8-byte run, at any offset, appears in both A's and B's captures unless it also appears in C's.
+- [ ] **Step 2: Positive controls.**
+  - `sharedDeviceIdIsCaught`: an `ActAs.Persona` whose two personas share a `localDeviceId`, through a test-only constructor; the check reds.
+  - `sharedPeerIdIsCaught`: one explicit peer id for both; the check reds.
+- [ ] **Step 3:** Run. Expected: the main test PASSES on the 6.2/6.3 code, and both controls red. Revert 6.2's derivation locally, confirm the main test reds, and restore it.
+- [ ] **Step 4:** Run `G`. Commit: `conformance: two personas on one device send nothing in common (#3907)`.
 
 ---
 
@@ -1156,13 +1305,17 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 - Modify: `DeviceProof.kt`, `DeviceProofGate.kt`.
 - Test: `DeviceProofTest.kt`, `DeviceProofGateTest.kt`.
 
-**Depends on:** 0.2, 2.2.
+**Depends on:** 0.2, 2.5, 5.0.
+
+The v2 layout carries the persona id, the key, the pass and the nonce signature, and **no graph**. The graph arrives in the first frame after the upgrade, or comes from the host's `PersonaCache` (spec § Rooms, *Hub links*). v1 stays readable (Decided 30).
 
 - [ ] **Step 1: Write the failing tests.**
   - Golden v2 vectors, with and without a persona.
-  - `gateProvesAPersonaWhenTheProofShowsTheKeyValid`.
+  - `v2UrlFitsTheRequestLineBudget`, measured against 5.0's figure.
+  - `gateProvesAPersonaWhenTheGraphShowsTheKeyValid`.
+  - `gateUsesTheCacheWhenNoGraphFrameArrives`.
   - `gateRefusesARevokedPersonaKey`.
-  - `deviceProofWithoutPersonaUnchanged`.
+  - `v1DeviceProofStillAccepted`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it. `DeviceProofVerdict.Proven` gains `persona: PersonaId?`.
 - [ ] **Step 4:** Run `G` (PASS). Run `updateKotlinAbi`. Commit: `identity: DeviceProof v2 carries the persona (#3907)`.
@@ -1178,10 +1331,12 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 - [ ] **Step 1: Write the failing tests.**
   - `hubPrincipalIsThePersona`.
   - `dialerProvesThePersonaDeviceKey`.
-  - `keyedPeerIdIsBuiltFromThePersonaDeviceKey`.
+  - `graphPartIsTheFirstFrameAfterUpgrade`.
+  - `keyedPeerIdKeyIsThePersonaDeviceKeyAndLabelIsTheCallers`.
   - `eachPersonaGetsItsOwnLink`.
+  - `v1DialerStillAdmittedAsDevice`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement it, and bump `ProtocolVersion` by 1 over 5.5's number.
+- [ ] **Step 3:** Implement it. Bump `ProtocolVersion.CURRENT` and `MAX_SUPPORTED` by 1 over 5.5's number.
 - [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi`, then add the skill row and cookbook entry. Commit: `websocket: hub links prove a persona (#3907)`.
 
 ---
@@ -1223,7 +1378,10 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 - `hostsToTell: List<GrantAuthority>`
 - `recoveryMethodsToOffer: List<DidKey>`
 
+Retirement completes locally with no host reachable. A bee host serves exactly one board and ends with it (spec § Rooms).
+
 - [ ] **Step 1: Write the failing tests.**
+  - `retireWorksOfflineWithNoHostToTell`: no network, an empty `hostsToTell`, and the tombstone is kept.
   - `retirementKeepsATombstoneOnTheOwnersDevices`.
   - `retirementPrunesPassesNamingThePersona`.
   - `hostsToTellAreEveryIssuerOfAHeldPass`.
@@ -1233,6 +1391,43 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
 - [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `identity: retiring a persona, with its tombstone and clean-up answer (#3907)`.
+
+### Task 8.3: Browser passkeys as a recovery method (wasmJs, Decided 31)
+
+**Files:**
+- Create: `kuilt-identity/src/wasmJsMain/…/BrowserPasskeys.kt`, `commonMain/…/CosePublicKey.kt` (internal: COSE_Key EC2 P-256 to `DidKey`).
+- Modify: `kuilt-identity/build.gradle.kts`, for the virtual-authenticator task.
+- Test: `CosePublicKeyTest.kt`, `wasmJsTest/…/BrowserPasskeysTest.kt`, `BrowserPasskeysVirtualAuthenticatorTest.kt`.
+
+**Depends on:** 1.3 (its ruling), 2.3, 3.10, 8.2.
+
+**Interfaces:**
+- `public sealed interface PasskeyAvailability`, with these arms:
+  - `Available`
+  - `RpIdIsAnIpAddress`, because a WebAuthn RP ID cannot be an IP, so a LAN-IP board never holds a passkey
+  - `InsecureContext`
+  - `Unsupported`
+- `public object BrowserPasskeys`, with three members:
+  - `availability(rpId: String): PasskeyAvailability`;
+  - `suspend fun create(rpId: String, userName: String): BrowserPasskey`, through `navigator.credentials.create`, ES256 only;
+  - `recoveryKeySource(rpId, userName): RecoveryKeySource`.
+- `public class BrowserPasskey(public val credentialId: ByteArray, override val key: DidKey) : StatementSigner`. Its `sign` calls `navigator.credentials.get` with the unpadded base64url of the layout's hash as the challenge, and returns a `SignatureKind.WebAuthn` signature.
+
+Native passkeys stay in phase 4.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `coseEc2P256ConvertsToTheSameDidKeyAsTheRawPoint`: fixtures from a real attestation.
+  - `coseWithAnotherCurveOrAlgorithmIsRefused`.
+  - `ipRpIdIsUnavailable`: both IPv4 and IPv6.
+  - `localhostIsAvailable`.
+  - In wasmJs, over a fake `navigator.credentials`:
+    - `createReturnsTheCredentialsKey`
+    - `signProducesAWebAuthnSignatureThatVerifies`
+    - `inceptWithABrowserPasskeyCommitsItAndARecoverySignedRetireCounts`
+- [ ] **Step 2: The real browser.** Register `:kuilt-identity:wasmJsBrowserPasskeyTest`, which exists only under `-Pidentity.webauthn.tests=true`. It installs a CDP virtual authenticator (`WebAuthn.addVirtualAuthenticator`) before the run, and its test first asserts the authenticator is present (the rig fired).
+- [ ] **Step 3:** Run them. Expected: FAIL.
+- [ ] **Step 4:** Implement it. `recordRecovery` stores the credential id (3.10).
+- [ ] **Step 5:** Run `G` + `:kuilt-identity:wasmJsTest`, then the virtual-authenticator task once; paste its count. Run `updateKotlinAbi`, then add the skill row and a cookbook entry ("protect a board with Touch ID or a passkey" routes to `BrowserPasskeys`). Commit: `identity: browser passkeys as a persona recovery method (#3907)`.
 
 ---
 
@@ -1248,7 +1443,7 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
   - `Writerside/topics/overview.md` and `README.md`, only if personas change what kuilt is for, which the worker judges and states in the PR;
   - `llms.txt`.
 
-**Depends on:** 8.2, 6.3, 7.2.
+**Depends on:** 8.3, 6.5, 7.2, 10.1.
 
 - [ ] **Step 1:** Write the section top-down, following AGENTS.md's "Write top-down" and `docs/voice.md`.
   - **The first screen is plain language** and carries two stories:
@@ -1258,7 +1453,8 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
     - devices and ranks (trusted and ordinary);
     - pairing and recovery, as coming phases;
     - revocation, with what it does and does not protect, taken from the spec's section of that name;
-    - ephemeral and scoped personas.
+    - ephemeral and scoped personas, including a board served over plain HTTP on a LAN;
+    - protecting a board with a browser passkey, and why a LAN-IP board cannot hold one.
   - Section names stay plain.
   - Every code block cites a compiled test or sample with `<!-- verbatim from … -->`.
 - [ ] **Step 2:** Run these, and expect all clean:
@@ -1296,7 +1492,7 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 **Files:**
 - Modify: `kuilt-identity/module.md`, `kuilt-session/module.md`, `kuilt-identity/src/commonSamples/…/IdentitySamples.kt`, `kuilt-session/src/commonSamples/…`.
 
-**Depends on:** 8.2, 6.3, 7.2.
+**Depends on:** 8.3, 6.5, 7.2, 10.1.
 
 - [ ] **Step 1:** List every public type that phase 1 added, from the ABI dump diff against the epic's base, `git diff <base> -- '*/api/*'`. For each, confirm its KDoc and that it has a fully qualified `@sample` starting its own line.
 - [ ] **Step 2:** Add any missing samples. Add a "Personas" section to each `module.md`, inlining sample bodies under `<!-- verbatim from … -->` (a `module.md` cannot use `@sample`).
@@ -1321,6 +1517,24 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 
 ---
 
+## Slice 10: closing the wire chain
+
+### Task 10.1: Drop the v1 wire (Decided 30's final bump)
+
+**Gate: Iain's explicit go.** Dropping v1 strands every consumer that has not moved, so the PR body states each consumer's status in plain words, without linking other repositories (AGENTS.md references policy).
+
+**Files:**
+- Modify: `Challenge.kt`, `AdmissionProof.kt`, `DeviceProof.kt` (remove v1 decode), `ProtocolVersion.kt` (`MIN_SUPPORTED` = `MAX_SUPPORTED` = `CURRENT`, each +1), and the session and websocket paths that still accept v1.
+- Test: the v1 tests flip, from `…StillDecodes` / `…StillAdmitted` to `…IsRefused`.
+
+**Depends on:** 5.5, 6.3, 6.4, 7.2, 8.1, 8.2, 8.3. It is the last link of the `ProtocolVersion` chain.
+
+- [ ] **Step 1:** Flip the v1 tests. Expected: FAIL.
+- [ ] **Step 2:** Remove the v1 paths and bump.
+- [ ] **Step 3:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi`, and note the dump change in the PR. Commit: `session: drop the v1 admission and hub proofs (#3907)`.
+
+---
+
 ## Self-review notes
 
 ### Spec coverage
@@ -1337,7 +1551,19 @@ There is **no** overload taking a bare `PersonaId`: a room needs the key, and an
 | Decided 23 | 3.10, 8.2 |
 | Decided 28 | rule 9 tests in 0.1; 2.3 `twoProcessesOnOneKeyForkAndTheForkIsReported` |
 | Decided 29 | P6 in 0.2 |
-| § Testing's three room-conformance checks | 5.4, 5.5, 6.3 |
+| § Testing's three room-conformance checks | 5.4, 5.5, 6.5 |
+| Decided 16 (kuilt-owned `localDeviceId`) | 3.2, 6.2 |
+| Decided 24 and § Rooms on peer ids, and the election priority | 6.3, 6.4 |
+| Decided 30 (overlap, then one drop) | the constraints, 5.2, 7.1, 7.2, 10.1 |
+| Decided 31 (browser passkeys) | 8.3 |
+| `Member.persona` on every roster | 5.2 |
+| Whole-device `forget()` | 3.8, 3.9, 3.10 |
+| Hub URL budget, graph in the first frame | 5.0, 7.1, 7.2 |
+| Ephemeral over insecure HTTP; a pass held in memory | 8.1 |
+| Retirement offline | 8.2 |
+| `RevocationList` writes v1 until it must | 4.2 |
+| Sealed `GrantTrust` inputs | 2.5, 4.3 |
+| Phase-3 room in Grant v2's parent slot | 4.1 |
 
 Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link statements (phase 3), compaction (reserved).
 
@@ -1354,13 +1580,37 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
   - 4.3 lists its callers;
   - 3.9 depends on 3.2, 3.8 and 6.1;
   - 6.2 no longer waits on 5.5;
-  - the `ProtocolVersion` chain is serialised (5.2 → 5.3 → 5.5 → 7.2 → 6.3);
+  - the `ProtocolVersion` chain is serialised (5.2 → 5.3 → 5.5 → 6.4 → 7.2 → 6.3 → 10.1);
   - 2.1 is split from the proof (2.2).
 - `revokedPersonaKeyIsRefused` moved to 5.4.
 - 6.3 has positive controls and an 8-byte window at any offset.
 - 3.2 follows the spec's pending-handle rule.
 - The design-wall answers are written in as proposals.
 - The freeze issues are settled: no root `dot` or `persona` on `PersonaStatement`, and the grace window comes from the inception.
+
+### Consumer-review revision (spec `1162536868`), what changed
+
+- **Revised tasks:**
+  - 3.2: `localDeviceId`.
+  - 3.10: `forgetAll`.
+  - 4.2: v1 writes.
+  - 4.3: sealed `GrantHost` and `GrantPresenter`.
+  - 5.0: the URL budget.
+  - 5.2: the third member sees the persona; a v9 replay.
+  - 6.1: an `actAs` provider; `electLobby` and `awaitRoom`; the cluster entry points. No longer a design wall, since the spec fixes the shape.
+  - 6.2: derived ids, no provider.
+  - 6.3: deterministic, through `weave`; an explicit id wins.
+  - 7.1 and 7.2: the URL carries four items; the graph comes in the first frame or from the cache; v1 is kept.
+  - 8.1: a software key without `SubtleCrypto`; a pass held in memory; a reload is a stranger.
+  - 8.2: offline.
+- **New tasks:**
+  - 2.5: `PersonaCache` moves to `:kuilt-identity` ahead of 4.3, which needs the type.
+  - 6.4: the election priority.
+  - 6.5: the unlinkability check, split from 6.3.
+  - 8.3: browser passkeys.
+  - 10.1: drop v1.
+- **Rationale removed:** the plan carries no fireworks-compose#3862 or server-pool rationale.
+
 
 ### Gaps found
 
@@ -1378,3 +1628,8 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 12. **Where the proof rides, and chunking** (5.0).
 
 Gaps 6–12 are design walls, each with a proposal written in.
+13. **The derived peer id's room input is unsettled.** The spec says per (persona, room). A host making a new room from a `Pattern` has no tag until `weave`, and `RoomId` is optional, so what "room" means for the derivation is left to 6.3's wall.
+14. **`ActAs.Device` keeps the app's own `deviceId` provider.** The spec's Decided 16 speaks only of personas; the plan keeps today's behaviour for a device acting as itself (Decided 17).
+15. **10.1 strands consumers that have not moved.** The spec says "when the chain ends" but names no condition, so the plan makes it Iain's explicit go.
+16. **The test rigs for 8.1 and 8.3 are unproven.** 8.1's real insecure-context run needs Karma served over HTTP on a non-loopback address, and 8.3's real-browser run needs a CDP virtual authenticator under Karma. Both are task-gated, and each must assert its rig fired. If Karma cannot reach CDP, the fallback is a Playwright-driven page, which `:kuilt-identity`'s WebKit task already pulls in.
+17. **Whether the election priority travels in a lobby frame** decides whether 6.4 bumps `ProtocolVersion`.
