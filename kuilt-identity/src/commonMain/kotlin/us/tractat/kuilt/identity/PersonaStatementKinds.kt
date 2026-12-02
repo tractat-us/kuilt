@@ -423,11 +423,9 @@ public class Abandoned private constructor(
  * previous statement, `(proposer, seq - 1, prev)`, and no other statement of the proposer's; at seq
  * 1 it names none. A recovery-signed one has no dot, so neither rule applies to it.
  *
- * The [proposer] is the first listed signer. For a device-signed statement the dot fixes it, so it
- * is the layout's. A recovery-signed layout names no signer, so there it is only list order: a copy
- * that lists another key first has the same hash and another proposer, and with a garbage signature
- * by that key, [verifiedSigners] finds no proposer and the copy counts for nothing. Naming the
- * signer in the recovery causal form closes that; the form lives in [PersonaStatementCodec] alone.
+ * The [proposer] is the key the layout names ([PersonaStatementCodec.proposerOf]): the dot's key,
+ * or the recovery signer. It is under the hash, so every copy of one statement has the same
+ * proposer, and a signer list led by any other key does not decode.
  */
 internal class ScopedEnvelope private constructor(
     val persona: PersonaId,
@@ -437,7 +435,7 @@ internal class ScopedEnvelope private constructor(
 ) {
     val hash: StatementHash = StatementHash.of(layoutBytes)
 
-    val proposer: DidKey get() = signatures.first().signer
+    val proposer: DidKey get() = PersonaStatementCodec.proposerOf(causal)
 
     fun layout(): ByteArray = layoutBytes.copyOf()
 
@@ -458,10 +456,10 @@ internal class ScopedEnvelope private constructor(
          * The envelope of [arm] under [tag], signed by each of [signers] in order, the first being the
          * proposer. A co-signer signs the same layout and spends no dot.
          *
-         * @throws IllegalArgumentException when [signers] is empty or names one key twice, a signer
-         *   returns a signature naming another key, [causal] is device-signed at a dot that is not the
-         *   proposer's or with a context that does not name exactly the proposer's previous
-         *   statement, or a field does not fit.
+         * @throws IllegalArgumentException when [signers] is empty or names one key twice, the first
+         *   signer is not the key [causal] names (the dot's, or the recovery signer), a signer returns
+         *   a signature naming another key, [causal] is device-signed with a context that does not
+         *   name exactly the proposer's previous statement, or a field does not fit.
          */
         suspend fun sign(
             tag: String,
@@ -472,9 +470,9 @@ internal class ScopedEnvelope private constructor(
         ): ScopedEnvelope {
             require(signers.isNotEmpty()) { "a statement has at least its proposer's signature" }
             require(signers.map { it.key }.distinct().size == signers.size) { "a signer is listed once: ${signers.map { it.key.value }}" }
-            require(fits(causal, signers.first().key)) {
-                "a device-signed statement is at its proposer's dot, and its context names exactly the proposer's previous statement: $causal"
-            }
+            val proposer = PersonaStatementCodec.proposerOf(causal)
+            require(signers.first().key == proposer) { "the first signer is the proposer the layout names, ${proposer.value}, not ${signers.first().key.value}" }
+            require(fits(causal)) { "a device-signed statement's context names exactly the proposer's previous statement: $causal" }
             val layout = Layout.encode(tag, VERSION, listOf(personaBytes(persona)) + PersonaStatementCodec.causal(causal) + arm)
             val signatures = signers.map { signer ->
                 val signature = signer.sign(layout)
@@ -486,8 +484,8 @@ internal class ScopedEnvelope private constructor(
 
         /**
          * The envelope [wire] holds under [tag] with [armFields] fields of the arm's own, and those
-         * fields, or `null` unless the layout and signer list are well formed and the causal fields
-         * [fits] the proposer. [wire] is the caller's own copy.
+         * fields, or `null` unless the layout and signer list are well formed, the list is led by the
+         * proposer the layout names, and the causal fields [fits]. [wire] is the caller's own copy.
          */
         fun decode(wire: ByteArray, tag: String, armFields: Int): Pair<ScopedEnvelope, List<ByteArray>>? {
             val causalFields = causalFieldCount(wire) ?: return null
@@ -497,8 +495,8 @@ internal class ScopedEnvelope private constructor(
             val fields = Layout.decode(layout, tag, VERSION, count) ?: return null
             val persona = personaOrNull(fields[0]) ?: return null
             val causal = PersonaStatementCodec.causalOrNull(fields.subList(CAUSAL_AT, CAUSAL_AT + causalFields)) ?: return null
-            val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize) ?: return null
-            if (!fits(causal, signatures.first().signer)) return null
+            if (!fits(causal)) return null
+            val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize, PersonaStatementCodec.proposerOf(causal)) ?: return null
             return ScopedEnvelope(persona, causal, layout, signatures) to fields.subList(CAUSAL_AT + causalFields, count)
         }
 
@@ -514,18 +512,16 @@ internal class ScopedEnvelope private constructor(
         }
 
         /**
-         * Whether [causal] can be [proposer]'s: always for a recovery-signed statement; for a
-         * device-signed one, when its dot is [proposer]'s and the only entry its context has for
-         * [proposer] at seq 1 or more is `(seq - 1, prev)`, with none at seq 1.
+         * Whether [causal]'s context fits its own proposer: always for a recovery-signed statement;
+         * for a device-signed one, when the only entry its context has for the dot's key at seq 1 or
+         * more is `(seq - 1, prev)`, with none at seq 1.
          */
-        private fun fits(causal: CausalFields, proposer: DidKey): Boolean = when (causal) {
+        private fun fits(causal: CausalFields): Boolean = when (causal) {
             is CausalFields.Recovery -> true
             is CausalFields.Device -> {
-                val replica = proposer.replica
-                val own = causal.context.filter { it.replica == replica && it.seq >= 1 }
+                val own = causal.context.filter { it.replica == causal.dot.replica && it.seq >= 1 }
                 val prev = causal.prev
-                causal.dot.replica == replica &&
-                    if (prev == null) own.isEmpty() else own.singleOrNull()?.let { it.seq == causal.dot.seq - 1 && it.hash == prev } == true
+                if (prev == null) own.isEmpty() else own.singleOrNull()?.let { it.seq == causal.dot.seq - 1 && it.hash == prev } == true
             }
         }
 

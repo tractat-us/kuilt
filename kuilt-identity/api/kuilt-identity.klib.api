@@ -316,7 +316,7 @@ final class us.tractat.kuilt.identity/Abandoned : us.tractat.kuilt.identity/Pers
     final val abandoned // us.tractat.kuilt.identity/Abandoned.abandoned|{}abandoned[0]
         final fun <get-abandoned>(): us.tractat.kuilt.identity/StatementHash // us.tractat.kuilt.identity/Abandoned.abandoned.<get-abandoned>|<get-abandoned>(){}[0]
     final val causal // us.tractat.kuilt.identity/Abandoned.causal|{}causal[0]
-        final fun <get-causal>(): us.tractat.kuilt.identity/CausalFields // us.tractat.kuilt.identity/Abandoned.causal.<get-causal>|<get-causal>(){}[0]
+        final fun <get-causal>(): us.tractat.kuilt.identity/CausalFields.Device // us.tractat.kuilt.identity/Abandoned.causal.<get-causal>|<get-causal>(){}[0]
     final val hash // us.tractat.kuilt.identity/Abandoned.hash|{}hash[0]
         final fun <get-hash>(): us.tractat.kuilt.identity/StatementHash // us.tractat.kuilt.identity/Abandoned.hash.<get-hash>|<get-hash>(){}[0]
     final val layout // us.tractat.kuilt.identity/Abandoned.layout|{}layout[0]

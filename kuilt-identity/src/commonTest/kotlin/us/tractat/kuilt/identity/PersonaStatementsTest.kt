@@ -49,15 +49,15 @@ class PersonaStatementsTest {
 
     @Test
     fun recoverySignedRevocationGoldenVector() = runTest {
-        // A recovery method has no counter: causal tag 0x02 and a context, with no dot and no prev.
-        val causal = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
+        // A recovery method has no counter: causal tag 0x02, the signer, and a context; no dot, no prev.
+        val causal = CausalFields.Recovery(EVEN_KEY, listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
         val statement = Revocation.signed(PERSONA, causal, GENERATOR_KEY, emptyList(), listOf(FIXED_EVEN))
         val decoded = assertGolden(
             statement,
             "00146b75696c742f706572736f6e612d7265766f6b6501" + PERSONA_FIELD +
-                "000102" + "0049" + GENERATOR_COMPRESSED_HEX + "0000000000000002" + "55".repeat(32) +
+                "000102" + "0021" + EVEN_POINT_HEX + "0049" + GENERATOR_COMPRESSED_HEX + "0000000000000002" + "55".repeat(32) +
                 "0021" + GENERATOR_COMPRESSED_HEX + "0000",
-            "88f857f3cf1010a9f1272400783eecf4d67965ff1323a6b364eaa00716924367",
+            "16bdfa66a3dc718bac9198883cd4ef6947cc427fd98fd272837baeea5d58cd89",
             EVEN_POINT_HEX,
         )
         val revocation = assertIs<Revocation>(decoded)
@@ -178,13 +178,44 @@ class PersonaStatementsTest {
     fun recoverySignedContextHasNoProposerRule() = runTest {
         // A recovery method keeps no counter, so its context need not name any statement of its own.
         val recovery = DeviceKey.generate()
-        val causal = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
+        val causal = CausalFields.Recovery(recovery.id, listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
         val revocation = Revocation.signed(PERSONA, causal, GENERATOR_KEY, emptyList(), listOf(recovery.asStatementSigner()))
         val decoded = assertIs<Revocation>(PersonaStatement.decode(revocation.wire))
         val verified = decoded.verifiedSigners(KeyScheme.P256)
         assertAll(
             { assertEquals(revocation, decoded) },
             { assertEquals(setOf(recovery.id), verified) },
+        )
+    }
+
+    @Test
+    fun recoverySignedProposerIsTheLayoutsSigner() = runTest {
+        val recovery = DeviceKey.generate()
+        val other = DeviceKey.generate()
+        val stranger = DeviceKey.generate()
+        val context = listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55)))
+        val causal = CausalFields.Recovery(recovery.id, context)
+        val revocation = Revocation.signed(PERSONA, causal, stranger.id, emptyList(), listOf(recovery.asStatementSigner()))
+        val decoded = assertIs<Revocation>(PersonaStatement.decode(revocation.wire))
+        // A garbage signature by another key, listed first: the copy that once kept the hash and lost its proposer.
+        val garbage = StatementSignature(stranger.id, SignatureKind.P256, ByteArray(64) { 7 })
+        val relisted = PersonaStatement.decode(PersonaStatementCodec.wire(revocation.layout, listOf(garbage) + revocation.signatures))
+        // A co-signer listed first is refused the same way, though its signature is good.
+        val coSigned = Revocation.signed(PERSONA, causal, stranger.id, emptyList(), listOf(recovery.asStatementSigner(), other.asStatementSigner()))
+        val swapped = PersonaStatement.decode(PersonaStatementCodec.wire(coSigned.layout, coSigned.signatures.reversed()))
+        // The same body under another recovery key is another statement.
+        val byOther = Revocation.signed(PERSONA, CausalFields.Recovery(other.id, context), stranger.id, emptyList(), listOf(other.asStatementSigner()))
+        val misnamed = refusesArgument { Revocation.signed(PERSONA, causal, stranger.id, emptyList(), listOf(other.asStatementSigner())) }
+        val verified = decoded.verifiedSigners(KeyScheme.P256)
+        assertAll(
+            { assertEquals(recovery.id, decoded.proposer) },
+            { assertEquals(recovery.id, assertIs<CausalFields.Recovery>(decoded.causal).signer) },
+            { assertEquals(setOf(recovery.id), verified) },
+            { assertNull(relisted, "a list led by a key the layout does not name") },
+            { assertNull(swapped, "a co-signer listed first") },
+            { assertTrue(byOther.hash != revocation.hash, "two recovery keys, one body, one hash") },
+            { assertEquals(other.id, byOther.proposer) },
+            { assertTrue(misnamed, "the builder refuses a first signer the layout does not name") },
         )
     }
 
@@ -289,7 +320,8 @@ class PersonaStatementsTest {
     @Test
     fun abandonedIsNeverRecoverySigned() = runTest {
         val key = DeviceKey.generate()
-        val recovery = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
+        // Named as the recovery signer, so every refusal below is the abandon's own and not the proposer check.
+        val recovery = CausalFields.Recovery(key.id, listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
         val arm = listOf(ByteArray(32) { 0x66 })
         val device = PersonaStatement.decode(resigned(key, Abandoned.TAG, PersonaStatementCodec.causal(firstDot(key)), arm))
         val recoverySigned = PersonaStatement.decode(resigned(key, Abandoned.TAG, PersonaStatementCodec.causal(recovery), arm))
@@ -400,7 +432,7 @@ class PersonaStatementsTest {
         val key = DeviceKey.generate()
         val signer = listOf(key.asStatementSigner())
         val causal = CausalFields.Device(Dot(key.id.replica, 2), hash(0x44), listOf(ContextEntry(key.id.replica, 1, hash(0x44))))
-        val recovery = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
+        val recovery = CausalFields.Recovery(key.id, listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
         val wires = listOf(
             Endorsement.signed(PERSONA, causal, OTHER_KEY, SEALING_KEY, DeviceRank.Trusted, signer).wire,
             Revocation.signed(PERSONA, recovery, OTHER_KEY, listOf(EVEN_KEY), signer).wire,
@@ -529,8 +561,8 @@ class PersonaStatementsTest {
             val own = ARMS.firstOrNull { it.first == tag }?.second?.size ?: return null
             val causalTagAt = Layout.prefixLength(layout, 0)?.let { it + Layout.U16_SIZE + 32 + Layout.U16_SIZE } ?: return null
             val causal = when (layout[causalTagAt]) {
-                0x01.toByte() -> 4
-                0x02.toByte() -> 2
+                PersonaStatementCodec.CAUSAL_DEVICE -> PersonaStatementCodec.DEVICE_CAUSAL_FIELDS
+                PersonaStatementCodec.CAUSAL_RECOVERY -> PersonaStatementCodec.RECOVERY_CAUSAL_FIELDS
                 else -> return null
             }
             return 1 + causal + own
