@@ -166,7 +166,9 @@ class PersonaInceptionTest {
         val seqTwo = resigned(fields.withField(1, point + ByteArray(8).also { it[7] = 2 }).withField(2, ByteArray(32) { 0x11 }))
         val withPrev = resigned(fields.withField(2, ByteArray(32) { 0x11 }))
         val withContext = resigned(fields.withField(3, entry))
-        val recovery = resigned(listOf(byteArrayOf(0x02), byteArrayOf()) + fields.drop(4))
+        // Ten fields like the control, so only the causal arm differs: the recovery tag, the first key
+        // as its signer, an empty context, and a fourth field the recovery arm has no room for.
+        val recovery = resigned(listOf(byteArrayOf(0x02), point, byteArrayOf(), byteArrayOf()) + fields.drop(4))
         val control = resigned(fields)
         assertAll(
             { assertNotNull(PersonaStatement.decode(control)) },
@@ -222,22 +224,77 @@ class PersonaInceptionTest {
     }
 
     @Test
-    fun recoveryCausalCarriesContextOnly() {
+    fun recoverySignedLayoutNamesItsSigner() {
         val entry = ContextEntry(GENERATOR_KEY.replica, 2, StatementHash(ByteArray(32) { 0x11 }))
-        val recovery = CausalFields.Recovery(listOf(entry))
+        val recovery = CausalFields.Recovery(EVEN_KEY, listOf(entry))
         val encoded = PersonaStatementCodec.causal(recovery)
+        val decoded = assertIs<CausalFields.Recovery>(PersonaStatementCodec.causalOrNull(encoded))
+        val device = CausalFields.Device(Dot(GENERATOR_KEY.replica, 1), null, emptyList())
         assertAll(
+            // Computed in Python: the tag, the signer's 33-byte point, then the context.
             {
                 assertEquals(
-                    listOf("02", GENERATOR_COMPRESSED_HEX + "0000000000000002" + "11".repeat(32)),
+                    listOf(
+                        "02",
+                        "020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+                        "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" +
+                            "0000000000000002" + "11".repeat(32),
+                    ),
                     encoded.map { it.toHexString() },
                 )
             },
-            { assertEquals(listOf(entry), assertIs<CausalFields.Recovery>(PersonaStatementCodec.causalOrNull(encoded)).context) },
+            { assertEquals(EVEN_KEY, decoded.signer) },
+            { assertEquals(listOf(entry), decoded.context) },
+            { assertEquals(recovery, decoded) },
+            { assertEquals(EVEN_KEY, PersonaStatementCodec.proposerOf(recovery)) },
+            { assertEquals(GENERATOR_KEY, PersonaStatementCodec.proposerOf(device)) },
+            // The old two-field form, with no signer, is refused.
+            { assertNull(PersonaStatementCodec.causalOrNull(listOf(encoded[0], encoded[2])), "no signer") },
+            { assertNull(PersonaStatementCodec.causalOrNull(encoded.withField(1, encoded[1].copyOf(32))), "a short signer") },
+            {
+                val notAPoint = ("04" + encoded[1].toHexString().drop(2)).hexToByteArray()
+                assertNull(PersonaStatementCodec.causalOrNull(encoded.withField(1, notAPoint)), "a signer that is not a point")
+            },
             // A device arm's four fields under the recovery tag are refused, and the reverse.
-            { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x02)) + encoded.drop(1) + listOf(byteArrayOf(), byteArrayOf()))) },
+            { assertNull(PersonaStatementCodec.causalOrNull(encoded + listOf(byteArrayOf())), "a fourth field") },
             { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x01)) + encoded.drop(1))) },
             { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x03)) + encoded.drop(1))) },
+        )
+    }
+
+    @Test
+    fun aGarbageCopyCannotDropARecoverySignedStatement() {
+        // A recovery-signed layout with one body field. Its proposer is the signer the layout names,
+        // so every copy that shares its hash shares its proposer.
+        val causal = CausalFields.Recovery(EVEN_KEY, emptyList())
+        val layout = recoveryLayout(causal)
+        val proposer = PersonaStatementCodec.proposerOf(causal)
+        fun listed(vararg signers: DidKey): List<StatementSignature>? = PersonaStatementCodec.signaturesOrNull(
+            PersonaStatementCodec.wire(layout, signers.map { StatementSignature(it, SignatureKind.P256, PLACEHOLDER_SIGNATURE) }),
+            layout.size,
+            proposer,
+        )
+        // Claiming another recovery key as proposer means writing that key into the layout, which
+        // is another statement with another hash, not a copy of this one.
+        val claimed = recoveryLayout(CausalFields.Recovery(OTHER_KEY, emptyList()))
+        assertAll(
+            { assertEquals(EVEN_KEY, proposer) },
+            { assertEquals(listOf(EVEN_KEY), listed(EVEN_KEY)?.map { it.signer }) },
+            { assertEquals(listOf(EVEN_KEY, OTHER_KEY), listed(EVEN_KEY, OTHER_KEY)?.map { it.signer }) },
+            { assertNull(listed(OTHER_KEY), "another recovery key listed as proposer") },
+            { assertNull(listed(OTHER_KEY, EVEN_KEY), "the layout's signer listed second") },
+            { assertTrue(StatementHash.of(layout) != StatementHash.of(claimed), "another proposer is another statement") },
+        )
+    }
+
+    @Test
+    fun twoRecoveryKeysSigningTheSameBodyGiveTwoHashes() {
+        val context = listOf(ContextEntry(GENERATOR_KEY.replica, 2, StatementHash(ByteArray(32) { 0x11 })))
+        fun hashBy(signer: DidKey): String = StatementHash.of(recoveryLayout(CausalFields.Recovery(signer, context))).bytesUnsafe().toHexString()
+        assertAll(
+            // Computed in Python over the layout: tag, version 1, the causal fields, then the body.
+            { assertEquals("b534f378e3c1eede7d7f81238cd57ac7b64b8d4a9daaaaa5a4e8189c1ab5997e", hashBy(EVEN_KEY)) },
+            { assertEquals("833ae54d4319ea780c3cd6cd260d58bf18620abe91baa7ac6a67497d599ce0ca", hashBy(OTHER_KEY)) },
         )
     }
 
@@ -254,7 +311,10 @@ class PersonaInceptionTest {
             { assertFailsWith<IllegalArgumentException> { ContextEntry(GENERATOR_KEY.replica, -1, hash) } },
             {
                 assertFailsWith<IllegalArgumentException> {
-                    CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 1, hash), ContextEntry(GENERATOR_KEY.replica, 1, hash)))
+                    CausalFields.Recovery(
+                        EVEN_KEY,
+                        listOf(ContextEntry(GENERATOR_KEY.replica, 1, hash), ContextEntry(GENERATOR_KEY.replica, 1, hash)),
+                    )
                 }
             },
         )
@@ -265,6 +325,13 @@ class PersonaInceptionTest {
 
         const val EVEN_POINT_HEX: String = "02" + "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
         val EVEN_KEY: DidKey = DidKey.ofCompressedPoint(EVEN_POINT_HEX.hexToByteArray())
+        /** A statement body after the causal fields, the same in every layout that uses it. */
+        val BODY: ByteArray = "c0ffee".hexToByteArray()
+
+        /** A recovery-signed layout: [causal]'s fields, then [BODY]. */
+        fun recoveryLayout(causal: CausalFields.Recovery): ByteArray =
+            Layout.encode(Inception.TAG, Inception.VERSION, PersonaStatementCodec.causal(causal) + listOf(BODY))
+
         val OTHER_KEY: DidKey = DidKey.ofCompressedPoint(("02" + "77".repeat(32)).hexToByteArray())
         val THIRD_KEY: DidKey = DidKey.ofCompressedPoint(("03" + "78".repeat(32)).hexToByteArray())
 
