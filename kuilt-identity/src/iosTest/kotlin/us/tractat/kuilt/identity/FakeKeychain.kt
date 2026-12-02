@@ -98,9 +98,6 @@ internal class FakeKeychain : KeychainBackend {
      */
     fun failNextWrite(): Unit = lock.withLock { failNext = true }
 
-    /** Whether a [failNextWrite] is still waiting for its write. */
-    val failurePending: Boolean get() = lock.withLock { failNext }
-
     /** A copy of every item, which [restore] puts back: a backup of the whole Keychain. */
     fun snapshot(): Map<Pair<String, String>, ByteArray> = lock.withLock { items.mapValues { it.value.copyOf() } }
 

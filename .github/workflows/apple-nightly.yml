@@ -200,13 +200,13 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
 
-      # The iOS Keychain DeviceKeyStore's TCK against the REAL Keychain (#3310). Every other run of
-      # it, the PR build's included, goes through a fake Keychain, because the default simulator
-      # spawn has no Keychain (-25291). This one links a second test binary with
-      # keychain-access-groups and spawns it into a simulator booted here; without the entitlement
-      # a booted simulator answers -34018, and every row goes red (measured locally: 17 of 17).
-      # The task exists only under -Pidentity.keychain.tests=true, and fails itself unless the suite
-      # reported rows, none skipped. The assert step below is for the case the task cannot see: the
+      # The iOS Keychain store's two TCKs against the REAL Keychain: the DeviceKeyStore suite (#3310)
+      # and the PersonaKeyStore suite (#3933). Every other run of them, the PR build's included, goes
+      # through a fake Keychain, because the default simulator spawn has no Keychain (-25291). This
+      # one links a second test binary with keychain-access-groups and spawns it into a simulator
+      # booted here; without the entitlement a booted simulator answers -34018, and every row goes
+      # red (measured locally: 17 of 17). The task exists only under -Pidentity.keychain.tests=true,
+      # and fails itself unless each suite reported rows, none skipped. The assert step below is for the case the task cannot see: the
       # task not running at all. After the full step and the konan save, as the probe above is.
       - name: Boot a simulator for the real-Keychain run (iosSimulatorArm64)
         id: keychain-sim
