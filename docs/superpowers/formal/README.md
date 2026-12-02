@@ -130,11 +130,8 @@ container, and each run uses the same image:
 curl -LO https://proverif.inria.fr/proverif2.05.tar.gz && tar xzf proverif2.05.tar.gz -C $SCRATCH
 timeout 900 docker run --rm -v $SCRATCH/proverif2.05:/w -w /w ocaml/opam:debian-12-ocaml-4.14 \
   sh -c 'sudo chown -R opam /w; ./build -nointeract'
-cat > $SCRATCH/pvd <<'SH'
-#!/bin/sh
-exec docker run --rm -v $SCRATCH/proverif2.05:/pv:ro -v "$(dirname "$1")":/m:ro \
-  ocaml/opam:debian-12-ocaml-4.14 /pv/proverif "/m/$(basename "$1")"
-SH
+printf '#!/bin/sh\nexec docker run --rm -v %s/proverif2.05:/pv:ro -v "$(dirname "$1")":/m:ro %s "/m/$(basename "$1")"\n' \
+  "$SCRATCH" 'ocaml/opam:debian-12-ocaml-4.14 /pv/proverif' > $SCRATCH/pvd
 chmod +x $SCRATCH/pvd
 ```
 
