@@ -121,7 +121,7 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
   4. Writes the key record with the new last statement as **one** write.
   5. Returns the result.
 
-  A restore rewinds key and head together. Each store takes a cross-process lock where its platform has one: a JVM `FileChannel.lock`, macOS `flock`, wasmJs `navigator.locks`. Where it has none (iOS Keychain, Android), it says so in KDoc. A fork that escapes the lock is an alert under Decided 28, not a loss.
+  A restore rewinds key and head together. Each store takes a cross-process lock where its platform has one: a JVM or Android `FileChannel.lock` (Android keeps the head in a file, as `DeviceKeyStore` already does), macOS `flock`, wasmJs `navigator.locks`. Only the iOS Keychain has none, and that store says so in KDoc. A fork that escapes the lock is an alert under Decided 28, not a loss.
 - **Orphan handles are marked pending, never deleted on absence** (spec § Storage). On `open`, a handle whose stored last statement names a persona this store knows is re-bound. Any other unmapped handle is `pending`. Pending handles are reclaimed only by an explicit `PersonaStore.reclaimPending(handle)` the app calls after its own check.
 - **Expected refusals are results, not throws:** `PersonaWrite.Refused(reason)`.
 - **`Grant.decode` reads v1 and v2; `issue` writes v1 for a key-to-key pass and v2 only when a persona is the subject or issuer** (ruling on #4020, replacing "v2 only"), so a device that upgrades keeps the passes it stored, and a rolled-back host or a device not yet upgraded still reads every key-to-key pass. `StoredGrants` skips a stored pass it cannot decode rather than dropping the whole record.
@@ -932,7 +932,7 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 - [ ] **Step 1:** Confirm `android-minSdk` is 31 on your base, and that no `SDK_INT` branch below 31 remains in `:kuilt-identity`.
 - [ ] **Step 2:** Subclass the suite on both.
 - [ ] **Step 3:** Run `./gradlew :kuilt-identity:testDebugUnitTest --tests "*AndroidKeystorePersonaKeyStore*"`. Expected: FAIL.
-- [ ] **Step 4:** Implement with alias = handle. Both halves, the signing key and the sealing key, are Keystore keys, made first and never rewritten. The head goes in one file per handle under `noBackupFilesDir`, written atomically (temp file and rename) as one write. Say in KDoc that there is no cross-process lock.
+- [ ] **Step 4:** Implement with alias = handle. Both halves, the signing key and the sealing key, are Keystore keys, made first and never rewritten. The head goes in one file per handle under `noBackupFilesDir`, written atomically (temp file and rename) as one write, under a `FileChannel.lock` on that file across the sign, as the JVM store does.
 - [ ] **Step 5:** Run it (PASS), plus the instrumented suite on a device; paste the counts. Run `updateKotlinAbi` and `G`. Commit: `identity: the Android Keystore store keeps persona keys and their heads (#3907)`.
 
 ### Task 3.7: The wasmJs WebCrypto store keeps persona keys and heads
@@ -1718,7 +1718,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 2. **§ Rooms contradicts § Size.** § Rooms still says a joiner presents "every revocation … it knows". § Size says a minimal proof, never every revocation. The plan follows § Size (2.2, 5.0).
 3. **Stale wording in the spec.** § Testing and § *Left to the builder* still say "the two earlier rule sets" and "the two reviews"; there are now three. § Rejected's second-draft entry still says "rules 1–9".
 4. **What "a check" means before reclaiming an orphan handle.** The spec does not say. The plan re-binds a handle from its stored head and otherwise leaves reclaiming to an explicit app call (3.2).
-5. **No cross-process lock on iOS Keychain or Android.** A fork there is an alert under Decided 28; the KDoc states it.
+5. **No cross-process lock on the iOS Keychain.** A fork there is an alert under Decided 28; the KDoc states it. Android keeps the head in a file and locks it with `FileChannel.lock` (3.6).
 6. **WebAuthn field checks** (1.3).
 7. **Amendment signature collection** (2.4, moved to phase 4).
 8. **Android's sealing key below API 31** (3.6).
