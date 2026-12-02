@@ -145,6 +145,34 @@ internal fun entryOf(s: RuleStatement<Int, Int>): Entry<Int, Int> = when (val c 
     is RuleCausal.Recovery -> Entry(s.proposer, 0L, s.hash)
 }
 
+/**
+ * What P1, P2, P7 and P9 compare between two graphs: the valid keys, retirement, and the recovery
+ * methods and witnesses the counted amendments leave committed. Without the commitments, a change
+ * that silently strips a recovery method (an ordinary co-signature that lets rule 6 void an
+ * amendment, the review on #3977) leaves keys and retirement as they were and reads as no change.
+ */
+internal data class Observed(val keys: Map<Int, Rank>, val retired: Boolean, val recovery: Set<Int>, val witnesses: Set<Int>) {
+    override fun toString(): String = "keys=$keys retired=$retired recovery=${recovery.sorted()} witnesses=${witnesses.sorted()}"
+}
+
+/**
+ * [Observed] for [statements] under verdict [v], projected on the checker side from what [v]
+ * counts, so every rule set is observed alike: the inception's commitments, plus what the counted
+ * amendments add, minus what they remove. A retired persona commits nothing.
+ */
+internal fun observe(statements: List<St>, v: Validity<Int, Int>): Observed {
+    val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash }
+    if (v.retired || inc == null) return Observed(v.keys, v.retired, emptySet(), emptySet())
+    val amends = statements.filterIsInstance<RuleStatement.Amend<Int, Int>>().filter { it.hash in v.counted }.distinctBy { it.hash }
+    val committed = (inc.committed + amends.flatMap { it.added }) - amends.flatMap { it.removed }.toSet()
+    return Observed(
+        v.keys,
+        false,
+        committed.filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet(),
+        committed.filter { it.role == Committed.Role.Witness }.map { it.key }.toSet(),
+    )
+}
+
 /** Keys revoked by a revocation the verdict counts: rule 3's removed set. */
 internal fun removedByCountedRevocations(statements: List<St>, v: Validity<Int, Int>): Set<Int> =
     statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { it.hash in v.counted }.map { it.key }.toSet()
@@ -208,7 +236,8 @@ internal class PersonaProperties(private val rules: RuleSet) {
 
     private fun isHonestStatement(s: St, cast: Map<Int, KeyRole>) = cast[s.proposer]?.honest == true
 
-    private fun same(a: Validity<Int, Int>, b: Validity<Int, Int>) = a.keys == b.keys && a.retired == b.retired
+    /** The two graphs look the same from outside: [Observed], commitments included. */
+    private fun same(sa: List<St>, a: Validity<Int, Int>, sb: List<St>, b: Validity<Int, Int>) = observe(sa, a) == observe(sb, b)
 
     /**
      * P1, order. Through arrival order (reversed), the merge path (every signature its own copy,
@@ -221,15 +250,24 @@ internal class PersonaProperties(private val rules: RuleSet) {
         rules.fixedPoints(statements)?.let { points ->
             if (points.size != 1) return "${points.size} consistent answers: ${points.map { it.keys to it.retired }}"
         }
-        val reversed = rules.valid(statements.reversed())
-        if (!same(v, reversed) || v.counted != reversed.counted) return "arrival order: ${v.keys}/${v.retired} forward, ${reversed.keys}/${reversed.retired} reversed"
+        val reversedStatements = statements.reversed()
+        val reversed = rules.valid(reversedStatements)
+        if (!same(statements, v, reversedStatements, reversed) || v.counted != reversed.counted) {
+            return "arrival order: ${observe(statements, v)} forward, ${observe(reversedStatements, reversed)} reversed"
+        }
         val split = statements.flatMap(::splitSigners)
-        val merged = rules.valid(split.filterIndexed { i, _ -> i % 2 == 0 } + split.filterIndexed { i, _ -> i % 2 == 1 })
-        if (!same(v, merged) || v.counted != merged.counted) return "merge of split signer copies: ${v.keys}/${v.retired} vs ${merged.keys}/${merged.retired}"
+        val mergedStatements = split.filterIndexed { i, _ -> i % 2 == 0 } + split.filterIndexed { i, _ -> i % 2 == 1 }
+        val merged = rules.valid(mergedStatements)
+        if (!same(statements, v, mergedStatements, merged) || v.counted != merged.counted) {
+            return "merge of split signer copies: ${observe(statements, v)} vs ${observe(mergedStatements, merged)}"
+        }
         val maxHash = statements.maxOf { it.hash } + 1
-        val relabelled = rules.valid(statements.map { relabel(it) { h -> maxHash - h } })
+        val relabelledStatements = statements.map { relabel(it) { h -> maxHash - h } }
+        val relabelled = rules.valid(relabelledStatements)
         val back = relabelled.counted.map { maxHash - it }.toSet()
-        if (!same(v, relabelled) || v.counted != back) return "hash relabelling: ${v.keys}/${v.retired} vs ${relabelled.keys}/${relabelled.retired}"
+        if (!same(statements, v, relabelledStatements, relabelled) || v.counted != back) {
+            return "hash relabelling: ${observe(statements, v)} vs ${observe(relabelledStatements, relabelled)}"
+        }
         return null
     }
 
@@ -243,14 +281,20 @@ internal class PersonaProperties(private val rules: RuleSet) {
             if (s is RuleStatement.Inception || s is RuleStatement.Receipt) continue
             if (s.proposer in ordinary && s.hash !in named && s.coSigners.isEmpty()) {
                 met()
-                val without = rules.valid(statements.filter { it !== s && !(it is RuleStatement.Receipt && it.of == s.hash) })
-                if (!same(v, without)) return "statement #${s.hash} by ordinary key ${s.proposer} changes ${without.keys}/${without.retired} into ${v.keys}/${v.retired}"
+                val withoutStatements = statements.filter { it !== s && !(it is RuleStatement.Receipt && it.of == s.hash) }
+                val without = rules.valid(withoutStatements)
+                if (!same(statements, v, withoutStatements, without)) {
+                    return "statement #${s.hash} by ordinary key ${s.proposer} changes ${observe(withoutStatements, without)} into ${observe(statements, v)}"
+                }
             }
             val ordinaryCo = s.coSigners.filter { it in ordinary }
             if (ordinaryCo.isNotEmpty()) {
                 met()
-                val stripped = rules.valid(statements.map { if (it === s) withSigners(it, it.proposer, it.coSigners - ordinaryCo.toSet()) else it })
-                if (!same(v, stripped)) return "ordinary co-signature ${ordinaryCo} on #${s.hash} changes ${stripped.keys}/${stripped.retired} into ${v.keys}/${v.retired}"
+                val strippedStatements = statements.map { if (it === s) withSigners(it, it.proposer, it.coSigners - ordinaryCo.toSet()) else it }
+                val stripped = rules.valid(strippedStatements)
+                if (!same(statements, v, strippedStatements, stripped)) {
+                    return "ordinary co-signature $ordinaryCo on #${s.hash} changes ${observe(strippedStatements, stripped)} into ${observe(statements, v)}"
+                }
             }
         }
         return null
@@ -363,7 +407,7 @@ internal class PersonaProperties(private val rules: RuleSet) {
             met()
             val rest = statements.filter { it is RuleStatement.Receipt && it.of != s.hash || it !is RuleStatement.Receipt && s.hash !in closures.down(it.hash) }
             val without = rules.valid(rest)
-            if (!same(v, without)) return "late statement #${s.hash} changes ${without.keys}/${without.retired} into ${v.keys}/${v.retired}"
+            if (!same(statements, v, rest, without)) return "late statement #${s.hash} changes ${observe(rest, without)} into ${observe(statements, v)}"
         }
         return null
     }
@@ -430,11 +474,14 @@ internal class PersonaProperties(private val rules: RuleSet) {
             val top = ownHeads.maxWith(compareBy<St> { seq(it) }.thenBy { -it.hash })
             val freshHash = statements.maxOf { it.hash } + 1
             val unforked = withCausal(b, freshHash, RuleCausal.Device(seq(top) + 1, top.hash, b.causal.context))
-            val u = rules.valid(statements.map { if (it === b) unforked else it })
+            val unforkedStatements = statements.map { if (it === b) unforked else it }
+            val u = rules.valid(unforkedStatements)
             val others = (v.keys.keys + u.keys.keys).filter { it != b.proposer }.sorted()
             val diff = others.filter { v.keys[it] != u.keys[it] }
-            if (diff.isNotEmpty() || v.retired != u.retired) {
-                return "fork #${b.hash} of key ${b.proposer} changes keys $diff (retired ${u.retired}→${v.retired}) by being a fork: ${u.keys} unforked vs ${v.keys}"
+            val ov = observe(statements, v)
+            val ou = observe(unforkedStatements, u)
+            if (diff.isNotEmpty() || ov.retired != ou.retired || ov.recovery != ou.recovery || ov.witnesses != ou.witnesses) {
+                return "fork #${b.hash} of key ${b.proposer} changes keys $diff by being a fork: $ou unforked vs $ov"
             }
         }
         return null
