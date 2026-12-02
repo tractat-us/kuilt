@@ -303,9 +303,9 @@ statements and pages, in the symbolic model, with the switches as set.
 | `ORIGIN_IS_RP=true` | all true | positive control: with origin binding on, the attack fails |
 | `LAYOUT_HASH_CHECKED=false`, dedicated rpId | R1h, R1 false | positive control: with the layout hash unbound, one honest signature counts for any statement |
 | `PERSONA_IN_LAYOUT=false`, dedicated rpId | R1h false | an assertion for one persona would count for another the passkey protects |
-| as shipped | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (P1) |
+| as shipped | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
 | `ATTACKER_ON_RP=false` | all true | with a dedicated rpId, the ruling holds |
-| `ORIGIN_COMMITTED=true` | R1h true, R1 false | a committed origin protects the person's own personas only; an attacker persona commits its own origin (P2) |
+| `ORIGIN_COMMITTED=true` | R1h true, R1 false | a committed origin protects the person's own personas only; an attacker persona commits its own origin (K2) |
 | `DOMAIN_SEP=true` | R1h, R1 false | a prefix in the challenge does not help: the attacker computes it too |
 | `RP_ID_CHECKED=false`, dedicated rpId | all true | the authenticator's own scoping carries it |
 | `AUTH_SCOPES_RP=false`, dedicated rpId | R1h true, R1 false | the rpId check matters only against a non-conforming authenticator, and then for the person's own personas only |
