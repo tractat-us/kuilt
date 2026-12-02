@@ -962,6 +962,7 @@ internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolea
     // The inception founds the persona its own hash names, and its first key must have signed it.
     // verifiedSigners() is empty when no signature by the proposer checks out.
     return inception.persona == persona && inception.firstKey in inception.verifiedSigners()
-}```
+}
+```
 
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.
