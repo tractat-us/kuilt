@@ -130,7 +130,10 @@ jobs:
           set -euo pipefail
           case "${{ github.event_name }}" in
             pull_request)
-              FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD 2>/dev/null || echo "")
+              # HEAD is GitHub's test merge of the PR into main; HEAD^1 is main at merge time,
+              # so this diff is exactly the PR's own changes. pull_request.base.sha can be an
+              # older main, which would count everything main gained since as this PR's (#3965).
+              FILES=$(git diff --name-only HEAD^1 HEAD 2>/dev/null || echo "")
               ;;
             push)
               BEFORE="${{ github.event.before }}"
