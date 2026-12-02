@@ -126,13 +126,20 @@ public class FileDeviceKeyStore internal constructor(
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
 
-    override suspend fun newPersonaKey(): PersonaDeviceKey = error("not yet")
+    override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
 
-    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = error("not yet")
+    /**
+     * The key kept under [handle], self-tested as the device key is.
+     *
+     * @throws IllegalStateException when its file is there and fails the self-test. Unlike the device
+     *   key, it is not replaced or moved: a new key would not be the persona's.
+     * @throws java.io.IOException when its file cannot be read for any reason but its absence.
+     */
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
 
-    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = error("not yet")
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
 
-    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = error("not yet")
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = personaKeys.forgetPersonaKey(handle)
 
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = keep(grant, fresh = true)
