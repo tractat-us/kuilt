@@ -57,7 +57,9 @@ internal data class HonestRun(val actions: List<HonestAction>) {
  * and that "replacing the first device keeps the others' edges". Read literally, rule 5 would make
  * every kept edge useless, since every one of them starts at a removed key. So this reference reads
  * rule 5 as: a removed key is never itself valid, and validity passes through it only along the
- * edges its revocations kept. The H2 fixture needs exactly that reading.
+ * edges its revocations kept. H2 forces only the root case. Passing validity (and trust) through a
+ * removed non-root key along kept edges is this reference's choice, pending a spec ruling (see the
+ * decision issue linked in the PR).
  */
 internal object HonestReference {
     fun valid(run: HonestRun): Map<Int, ReferenceRank> {
@@ -176,7 +178,7 @@ internal object HonestReference {
         private fun requireTrustedDevice(step: Int, by: Int, action: HonestAction) {
             require(by !in recovery) { "step $step: $action: a recovery method signs only as recovery" }
             require(valid()[by] == ReferenceRank.TRUSTED) {
-                "step $step: $action: $by is not a valid trusted key, so it has no authority (rules 2, 19)"
+                "step $step: $action: $by is not a valid trusted key, so it has no authority (rule 2, Decided 19)"
             }
         }
 

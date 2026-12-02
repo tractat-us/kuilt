@@ -11,6 +11,7 @@ import us.tractat.kuilt.identity.ReferenceRank.RECOVERY
 import us.tractat.kuilt.identity.ReferenceRank.TRUSTED
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -33,7 +34,10 @@ class HonestReferenceTest {
         assertAll(
             // The rig: X is valid through T before T is revoked.
             { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, X to TRUSTED), valid(before)) },
-            // Rule 4: `keep` spares T's edge to X, so X stays valid though T is removed.
+            // Rule 4: `keep` spares T's edge to X, so X stays valid though T is removed. T is not a
+            // root, so this arm rests on the reference's choice to pass validity and trust through
+            // a removed non-root key along a kept edge, pending a spec ruling; H2 forces only the
+            // root case.
             { assertEquals(mapOf(O to TRUSTED, X to TRUSTED), valid(before + Revoke(O, T, keep = setOf(X)))) },
             // Without `keep` the edge is cut and X falls with T.
             { assertEquals(mapOf(O to TRUSTED), valid(before + Revoke(O, T))) },
@@ -179,7 +183,7 @@ class HonestReferenceTest {
             { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, P to ORDINARY), valid(base)) },
             { assertFailsWith<IllegalArgumentException> { valid(listOf(Endorse(O, T, trusted = true))) } },
             { refused(Incept(X)) },
-            // Rule 19: an ordinary key neither endorses nor revokes.
+            // Decided 19: an ordinary key neither endorses nor revokes.
             { refused(Endorse(P, X, trusted = false)) },
             { refused(Revoke(P, T)) },
             // A removed key signs nothing, and nothing brings it back (rule 3).
@@ -191,7 +195,14 @@ class HonestReferenceTest {
             // Rule 7: a device rooted only in the inception cannot revoke a key recovery restored.
             { refused(RecoverEndorse(R, N), Revoke(O, N)) },
             // Rule 6: no device-signed revocation names a recovery method.
-            { refused(RecoverEndorse(R, N), Revoke(N, R)) },
+            // R is never a known device key, so the unseen-key guard would refuse this too: assert
+            // the refusal names rule 6, so deleting rule 6's own guard reds this arm.
+            {
+                val refusal = assertFailsWith<IllegalArgumentException> {
+                    valid(base + RecoverEndorse(R, N) + Revoke(N, R))
+                }
+                assertContains(refusal.message.orEmpty(), "(rule 6)")
+            },
             // Decided 23: a persona with a recovery method is retired only by one.
             { refused(Retire(T)) },
             // A recovery method the inception does not commit is no recovery method.
