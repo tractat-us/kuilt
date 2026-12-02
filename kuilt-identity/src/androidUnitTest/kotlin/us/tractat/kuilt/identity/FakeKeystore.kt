@@ -9,6 +9,7 @@ import java.security.Signature
 import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.KeyAgreement
 
 /**
  * A [KeystoreBackend] over JCA's software EC keys that answers the way AOSP's `AndroidKeyStore` does,
@@ -25,15 +26,28 @@ import java.util.concurrent.ConcurrentHashMap
  *   alias's signatures throw for good, as a damaged key does.
  * - **[legacyOutage]** makes [getKey] and [getCertificatePublicKey] answer `null`, as Android 11 and
  *   earlier do when the Keystore fails: their "is it there?" check answers "no" on an error.
- * - **[generateFault]** is thrown once by the next [generate], before anything is stored: a key that was
- *   never made, as a crash or a failure mid-generation leaves.
+ * - **[generateFault]** is thrown once by the next [generate] or [generateSealing], before anything is
+ *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
+ *
+ * A key holds to its purpose as a Keystore key does: one made by [generate] signs and does not agree,
+ * and one made by [generateSealing] agrees and does not sign; the wrong use throws. [agree] answers
+ * the faults as [getKey] does, and [signFault] and [damage] fail an agreement as they fail a signature.
  *
  * What it cannot be: the Keystore. It signs in the JVM's own provider, it makes keys the JVM's way rather
  * than from a [android.security.keystore.KeyGenParameterSpec], and the exception each fault carries is
  * AOSP's code as read, not as observed.
  */
 internal class FakeKeystore : KeystoreBackend {
-    private class Held(val publicKey: PublicKey?, val privateKey: PrivateKey?, val damage: (() -> Exception)? = null)
+    /**
+     * One alias's entry. [agreement] is a key made by [generateSealing]: it agrees and does not sign, and
+     * a key made by [generate] signs and does not agree, as the Keystore holds a key to its purposes.
+     */
+    private class Held(
+        val publicKey: PublicKey?,
+        val privateKey: PrivateKey?,
+        val damage: (() -> Exception)? = null,
+        val agreement: Boolean = false,
+    )
 
     private val held = ConcurrentHashMap<String, Held>()
 
@@ -65,6 +79,7 @@ internal class FakeKeystore : KeystoreBackend {
         return KeystoreSigner { message ->
             signFault?.let { throw it() }
             entry.damage?.let { throw it() }
+            if (entry.agreement) throw InvalidKeyException("Keystore operation failed: incompatible purpose")
             Signature.getInstance(SIGNATURE_ALGORITHM).run {
                 initSign(key)
                 update(message)
@@ -86,11 +101,53 @@ internal class FakeKeystore : KeystoreBackend {
         held[alias] = Held(pair.public, pair.private)
     }
 
+    override fun generateSealing(alias: String) {
+        generateFault?.let { fault ->
+            generateFault = null
+            throw fault()
+        }
+        generated++
+        val pair = newPair()
+        held[alias] = Held(pair.public, pair.private, agreement = true)
+    }
+
+    override fun agree(alias: String, peer: PublicKey): ByteArray? {
+        loadFault?.let { throw it() }
+        if (legacyOutage) return null
+        val entry = held[alias] ?: return null
+        val key = entry.privateKey ?: return null
+        signFault?.let { throw it() }
+        entry.damage?.let { throw it() }
+        if (!entry.agreement) throw InvalidKeyException("Keystore operation failed: incompatible purpose")
+        return KeyAgreement.getInstance(AGREEMENT_ALGORITHM).run {
+            init(key)
+            doPhase(peer, true)
+            generateSecret()
+        }
+    }
+
     override fun delete(alias: String) {
         held.remove(alias)
     }
 
     fun holds(alias: String): Boolean = held.containsKey(alias)
+
+    /** How many aliases hold an entry now. */
+    fun heldCount(): Int = held.size
+
+    /** Every alias held now, and a way to put exactly those entries back: a test's backup and restore. */
+    fun snapshot(): () -> Unit {
+        val copy = HashMap(held)
+        return {
+            held.clear()
+            held.putAll(copy)
+        }
+    }
+
+    /** Holds [privateKey] for agreement under [alias] beside [publicKey], whatever they are. */
+    fun plantSealing(alias: String, publicKey: PublicKey?, privateKey: PrivateKey?) {
+        held[alias] = Held(publicKey, privateKey, agreement = true)
+    }
 
     /** Holds [publicKey] and [privateKey] under [alias], either possibly `null`, whatever they are. */
     fun plant(alias: String, publicKey: PublicKey?, privateKey: PrivateKey?) {

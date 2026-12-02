@@ -97,13 +97,24 @@ internal class AndroidKeystoreDeviceKeyStore(
     private val sdkInt: Int,
     private val now: () -> Long,
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
+    beforePersonaHeadRename: () -> Unit = {},
+    beforePersonaDirectoryForce: () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore {
+) : DeviceKeyStore, PersonaKeyStore {
     private val directory: File = directory.absoluteFile
 
     // Constructed first: it creates the directory.
     private val store = FileChannelDurableStore(this.directory)
     private val lockFile = File(this.directory, LOCK_FILE)
+
+    private val personaKeys = AndroidKeystorePersonaKeys(
+        alias,
+        this.directory,
+        backend,
+        selfTestVerifier,
+        beforePersonaHeadRename,
+        beforePersonaDirectoryForce,
+    )
 
     /** Shared by every store over this alias in this process; the file lock orders processes. */
     private val inProcess: Mutex = ALIAS_MUTEXES.computeIfAbsent(alias) { Mutex() }
@@ -136,6 +147,14 @@ internal class AndroidKeystoreDeviceKeyStore(
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
+
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
+
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = personaKeys.forgetPersonaKey(handle)
 
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = keep(grant, fresh = true)
@@ -433,7 +452,7 @@ internal fun platformStore(appId: String, noBackupDir: File, backend: KeystoreBa
         "appId must be one segment of letters, digits, '.', '_' and '-', and not '.' or '..': \"$appId\""
     }
     val name = "kuilt-identity-$appId"
-    return AndroidKeystoreDeviceKeyStore(name, File(noBackupDir, name), backend, sdkInt, now) {}
+    return AndroidKeystoreDeviceKeyStore(name, File(noBackupDir, name), backend, sdkInt, now, beforeKeyIsMade = {})
 }
 
 private val APP_ID = Regex("[A-Za-z0-9._-]+")

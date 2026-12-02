@@ -9,6 +9,7 @@ import java.security.PublicKey
 import java.security.Signature
 import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
+import javax.crypto.KeyAgreement
 
 /**
  * The Android Keystore, one member per JCA call the store makes and nothing more, so every decision
@@ -50,6 +51,19 @@ internal interface KeystoreBackend {
     /** Makes a new key under [alias] from [keyGenSpec], replacing anything held there. */
     fun generate(alias: String)
 
+    /**
+     * Makes a new key under [alias] from [sealingKeyGenSpec], for key agreement alone, replacing
+     * anything held there: a persona's sealing key.
+     */
+    fun generateSealing(alias: String)
+
+    /**
+     * The ECDH secret the key under [alias] agrees with [peer]: `KeyAgreement` "ECDH" in the Keystore
+     * over `KeyStore.getKey(alias, null)`. `null` where [getKey] would answer `null`, with the meaning
+     * it gives that answer; throws where the Keystore refuses, a key not made for agreement included.
+     */
+    fun agree(alias: String, peer: PublicKey): ByteArray?
+
     /** `KeyStore.deleteEntry(alias)`. */
     fun delete(alias: String)
 }
@@ -79,6 +93,19 @@ internal fun keyGenSpec(alias: String): KeyGenParameterSpec =
         .setDigests(KeyProperties.DIGEST_SHA256)
         .build()
 
+/**
+ * What a persona's sealing key is made from: EC P-256, for key agreement alone (`PURPOSE_AGREE_KEY`,
+ * which the Keystore has from Android 12, API 31, kuilt's `minSdk`). As with [keyGenSpec], nothing
+ * asks for user authentication, an unlocked screen or StrongBox.
+ */
+internal fun sealingKeyGenSpec(alias: String): KeyGenParameterSpec =
+    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_AGREE_KEY)
+        .setAlgorithmParameterSpec(ECGenParameterSpec(P256_CURVE_NAME))
+        .build()
+
+/** The JCA key agreement a sealing key runs. */
+internal const val AGREEMENT_ALGORITHM: String = "ECDH"
+
 /** The real Android Keystore. Loaded on first use, so opening a store touches nothing. */
 internal object AndroidKeystoreBackend : KeystoreBackend {
     // A failed load is not cached: `lazy` runs its initializer again on the next access.
@@ -105,6 +132,23 @@ internal object AndroidKeystoreBackend : KeystoreBackend {
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE).run {
             initialize(keyGenSpec(alias))
             generateKeyPair()
+        }
+    }
+
+    override fun generateSealing(alias: String) {
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE).run {
+            initialize(sealingKeyGenSpec(alias))
+            generateKeyPair()
+        }
+    }
+
+    override fun agree(alias: String, peer: PublicKey): ByteArray? {
+        val key = keyStore.getKey(alias, null) ?: return null
+        val privateKey = key as? PrivateKey ?: throw UnrecoverableKeyException("not a private key (${key.algorithm})")
+        return KeyAgreement.getInstance(AGREEMENT_ALGORITHM, ANDROID_KEYSTORE).run {
+            init(privateKey)
+            doPhase(peer, true)
+            generateSecret()
         }
     }
 
