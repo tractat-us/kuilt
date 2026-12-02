@@ -495,7 +495,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 - `public interface StatementSigner { public val key: DidKey; public suspend fun sign(layout: ByteArray): StatementSignature }`, and `public fun DeviceKey.asStatementSigner(): StatementSigner`.
 - `public sealed interface PersonaStatement { val hash: StatementHash; val layout: ByteArray; val proposer: DidKey; val signatures: List<StatementSignature>; val wire: ByteArray }`. `companion { public fun decode(wire: ByteArray): PersonaStatement? }`.
 - `public sealed interface PersonaScopedStatement : PersonaStatement { val persona: PersonaId; val causal: CausalFields }`.
-- `public class Inception : PersonaScopedStatement`, holding `firstKey`, `firstSealingKey`, `recoveryCommitments`, `witnessCommitments` and `salt` (16 bytes). Its causal fields are `Device(dot = (firstKey.replica, 1), prev = null, context = [])`. The reserved field must be empty. The `persona` of an inception is its own id.
+- `public class Inception : PersonaScopedStatement`, holding `firstKey`, `firstSealingKey`, `recoveryCommitments` and `salt` (16 bytes). It has no witness-commitments field (#3971, ruling S3): witnesses would arrive in a later version through the reserved field. Its causal fields are `Device(dot = (firstKey.replica, 1), prev = null, context = [])`. The reserved field must be empty. The `persona` of an inception is its own id.
 - `public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey>`. It returns an empty set when no listed signature by the proposer verifies.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -503,6 +503,7 @@ A receipt generator emits witness receipts in every relative order to revocation
   - `idIgnoresSignatures`.
   - `inceptionRoundTripsAndRefusesEveryTamperedField`.
   - `reservedFieldMustBeEmpty`.
+  - `aLayoutStillCarryingAWitnessCommitmentsFieldDoesNotDecode`.
   - `contextEntriesEncodeSortedWithHashes`: golden hex.
   - `decodeRefusesUnsortedOrDuplicateContextEntries`.
   - `recoveryCausalNamesItsSignerAndCarriesTheContext`: the layout is `0x02 · signer point(33) · context`, and decode requires the first listed signer to be that key.
@@ -677,7 +678,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 **Interfaces:**
 - `public fun interface RecoveryKeySource { public suspend fun keyFor(salt: ByteArray): DidKey }`.
 - `public sealed interface PersonaWrite<out S> { public class Written<S>(public val statement: S); public class Refused(public val reason: String) }`.
-- `public suspend fun incept(first: PersonaDeviceKey, recovery: List<RecoveryKeySource>, witnesses: List<DidKey>, random: Random): PersonaGraph`.
+- `public suspend fun incept(first: PersonaDeviceKey, recovery: List<RecoveryKeySource>, random: Random): PersonaGraph`.
 - `public suspend fun PersonaGraph.endorse(by: PersonaDeviceKey, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): PersonaWrite<PersonaStatement.Endorsement>`, and the same shape for `revoke(by, key, keep)` and `retire(by)`.
 - `public suspend fun PersonaGraph.endorseAsRecovery(by: StatementSigner, …)`, and the same for revoke and retire. These are recovery-signed: the layout names the signing recovery key (`0x02 · signer · context`) and carries no dot, so no counter is needed. The proposer is that signer.
 
