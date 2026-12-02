@@ -130,8 +130,9 @@ class PersonaModelCheckerDeepTest {
                 val rep = run()
                 val text = buildString {
                     appendLine("SIX $name | states=${rep.states} ms=${rep.millis} | " + rep.violationCounts.entries.joinToString(" ") { "${it.key}=${it.value}" } +
-                        " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" } + " | P11 causes ${rep.causes}")
+                        " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" } + " | causes ${rep.causes}")
                     rep.violations.groupBy { it.property }.forEach { (p, vs) -> appendLine("SHORTEST $name $p\n${vs.minBy { it.graph.size }}") }
+                    rep.unexplained.forEach { appendLine("UNEXPLAINED $name\n$it") }
                 }
                 synchronized(this) { println(text); System.out.flush() }
             }
