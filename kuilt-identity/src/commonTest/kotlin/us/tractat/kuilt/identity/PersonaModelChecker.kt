@@ -388,7 +388,8 @@ internal class PersonaProperties(private val rules: RuleSet) {
      */
     fun p9(statements: List<St>, met: () -> Unit = {}): String? {
         val v = rules.valid(statements)
-        val device = statements.filter { it.causal is RuleCausal.Device && it !is RuleStatement.Receipt }.distinctBy { it.hash }
+        // Held statements are outside the closed set the verdict is about, so their forks are not "in X".
+        val device = statements.filter { it.causal is RuleCausal.Device && it !is RuleStatement.Receipt && it.hash !in v.held }.distinctBy { it.hash }
         val byHash = device.associateBy { it.hash }
         fun seq(s: St) = (s.causal as RuleCausal.Device).seq
         val pairs = mutableListOf<Pair<St, St>>()
@@ -436,7 +437,10 @@ internal class PersonaProperties(private val rules: RuleSet) {
         val adversary = adversary(cast)
         if (v.retired || v.keys.keys.none { it in adversary }) return null
         val closures = Closures(statements)
+        val ownerRevoked = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { isHonestStatement(it, cast) }.map { it.key }.toSet()
         for (h in honestDevices(cast)) {
+            // A key the owner revoked itself is not one of the owner's keys any more.
+            if (h in ownerRevoked) continue
             val everTrusted = statements.filter { it !is RuleStatement.Receipt }.distinctBy { it.hash }.any { s ->
                 rules.valid(restrict(statements, closures.down(s.hash))).keys[h] == Rank.Trusted
             }
@@ -649,7 +653,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
     private var nextHash = 1
     private val byHash = HashMap<Int, St>()
     private val downMemo = HashMap<Int, Set<Int>>()
-    private val visited = HashSet<List<Long>>()
+    private val visited = HashSet<Fingerprint>()
     private val visits = Feature.entries.associateWith { 0L }.toMutableMap()
     private val met = Property.entries.associateWith { 0L }.toMutableMap()
     private val counts = Property.entries.associateWith { 0L }.toMutableMap()
@@ -680,25 +684,27 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
         val hash = layouts.getOrPut(listOf<Any?>("inception", payload)) { nextHash++ }
         val inc = RuleStatement.Inception<Int, Int>(hash, o, commitments, grace)
         byHash[hash] = inc
-        val cast = sortedMapOf(o to KeyRole.Owner).apply { putAll(committed) }
+        val cast = linkedMapOf(o to KeyRole.Owner) + committed
         return World(listOf(inc), cast, mapOf(o to hash), emptyMap(), emptySet())
     }
 
     // ---- the walk ----
 
     private fun visit(w: World) {
-        if (!visited.add(stateKey(w.statements))) return
+        if (!visited.add(stateKey(w))) return
         states++
         checkState(w)
         if (w.statements.size >= bound.statements) return
         for ((child, features) in children(w)) {
             checkEdge(w, child)
-            if (stateKey(child.statements) !in visited) features.forEach { visits[it] = visits.getValue(it) + 1 }
+            if (stateKey(child) !in visited) features.forEach { visits[it] = visits.getValue(it) + 1 }
             visit(child)
         }
     }
 
-    private fun stateKey(statements: List<St>): List<Long> = statements.map(::codeOf).sorted()
+    /** The statements, as a set, and every key's role: one endorsement makes an owner key or the stolen one. */
+    private fun stateKey(w: World): Fingerprint =
+        Fingerprint.of(w.statements.map(::codeOf).sorted() + w.cast.map { (k, role) -> -(k.toLong() * 16 + role.ordinal) })
 
     private fun record(property: Property, graph: List<St>, detail: String) {
         counts[property] = counts.getValue(property) + 1
@@ -783,13 +789,16 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
     private fun usable(w: World): List<St> =
         w.statements.filter { it !is RuleStatement.Receipt && it.hash !in w.poisoned }.distinctBy { it.hash }
 
-    /** Cut 5's principal contexts for an adversary key, as closures, smallest first. */
+    /**
+     * Cut 5's contexts for an adversary key, as closures, smallest first: everything the thief's
+     * keys have signed, joined with the closure of one owner statement (how much of the owner's
+     * history it claims to have seen); and the whole graph.
+     */
     private fun adversaryContexts(w: World, a: Int): List<Set<Int>> {
-        val own = w.heads[a]?.let { down(it) } ?: emptySet()
+        val theirs = usable(w).filter { w.cast[it.proposer]?.honest == false }.flatMapTo(LinkedHashSet()) { down(it.hash) }
         val options = LinkedHashSet<Set<Int>>()
         options += usable(w).map { it.hash }.toSet()
-        usable(w).forEach { options += down(it.hash) + own }
-        if (w.cast.getValue(a).device) options += closureOf(rules.authorityContext(w.statements, a))
+        usable(w).filter { w.cast[it.proposer]?.honest == true }.forEach { options += down(it.hash) + theirs }
         // Normalised through the entries a real context can carry: one per replica.
         return options.map { closureOf(entriesCovering(w.statements, it)) }
             .filter { w.inception.hash in it && it.none { h -> h in w.poisoned } }
@@ -819,7 +828,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
 
     private fun apply(w: World, m: Move): World {
         val s = m.statement
-        val cast = if (m.newKey != null) (w.cast + (w.nextKey to m.newKey)).toSortedMap() else w.cast
+        val cast = if (m.newKey != null) w.cast + (w.nextKey to m.newKey) else w.cast
         val heads = if (m.advances) w.heads + (s.proposer to s.hash) else w.heads
         val clocks = if (m.clock != null) w.clocks + (s.proposer to m.clock) else w.clocks
         val poisoned = if (m.poisoned) w.poisoned + s.hash else w.poisoned
@@ -870,7 +879,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
             val causal = deviceCausal(w, k, ctx, fork = false) ?: continue
             fun dev(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
                 val s = build(kind, k, causal, payload, make)
-                moves += Move(s, newKey, advances = true, features = featuresOf(s))
+                if (countsWhereSigned(w, cl, s)) moves += Move(s, newKey, advances = true, features = featuresOf(s))
             }
             if (roomForKey) {
                 val n = w.nextKey
@@ -900,6 +909,10 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
         return moves
     }
 
+    /** An honest signer signs only what counts in the context it signs from (the reference's honesty). */
+    private fun countsWhereSigned(w: World, cl: Set<Int>, s: St): Boolean =
+        s.hash in rules.valid(restrict(w.statements, cl) + s).counted
+
     private fun recoveryMoves(w: World, roomForKey: Boolean): List<Move> {
         val moves = mutableListOf<Move>()
         val committed = committedIn(w, usable(w).map { it.hash }.toSet())
@@ -909,7 +922,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
             val causal = RuleCausal.Recovery<Int, Int>(ctx)
             fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
                 val s = build(kind, r, causal, payload, make)
-                moves += Move(s, newKey, features = featuresOf(s))
+                if (countsWhereSigned(w, cl, s)) moves += Move(s, newKey, features = featuresOf(s))
             }
             val removedHere = removedByCountedRevocations(restrict(w.statements, cl), validIn(w, cl))
             for (t in devicesIn(w, cl).sorted()) {
@@ -947,10 +960,16 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
     private fun adversaryDevice(w: World, a: Int, roomForKey: Boolean): List<Move> {
         val out = mutableListOf<Move>()
         val adversaryDevices = (w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)).toSet()
+        // Cut 8: a fork is the same key signing again at its last dot, either from the context its
+        // twin had (two tabs, a restore) or from everything (a later forgery).
+        val head = w.heads[a]?.let { byHash[it] }
+        val forkContexts = listOfNotNull(head?.let { closureOf(it.causal.context) }, usable(w).map { it.hash }.toSet())
+            .map { closureOf(entriesCovering(w.statements, it)) }
         for (cl in adversaryContexts(w, a)) {
             val entries = entriesCovering(w.statements, cl)
+            val forkHere = cl in forkContexts
             fun dev(kind: String, payload: Any?, newKey: KeyRole? = null, forkable: Boolean = false, make: (Int, RuleCausal<Int, Int>) -> St) {
-                for (fork in if (forkable) listOf(false, true) else listOf(false)) {
+                for (fork in if (forkable && forkHere) listOf(false, true) else listOf(false)) {
                     val causal = deviceCausal(w, a, entries, fork) ?: continue
                     val s = build(kind, a, causal, payload) { make(it, causal) }
                     out += Move(s, newKey, advances = !fork, features = featuresOf(s, fork))
@@ -985,7 +1004,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
                 dev("abandon", am.hash) { h, c -> RuleStatement.Abandon(h, c, a, emptySet(), am.hash) }
             }
         }
-        out += heldMoves(w, a, roomForKey)
+        if (w.cast[a] == KeyRole.Stolen) out += heldMoves(w, a, roomForKey)
         return out
     }
 
@@ -1049,25 +1068,53 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
     }
 }
 
+/**
+ * A visited state, kept as two independent 64-bit mixes of its sorted codes rather than the list,
+ * so millions of states fit in a test heap. A collision would skip one state; at 128 bits over a
+ * few million states its chance is far below 2^-80.
+ */
+private data class Fingerprint(val a: Long, val b: Long) {
+    companion object {
+        fun of(codes: List<Long>): Fingerprint {
+            var a = 0x6A09E667F3BCC909L
+            var b = -0x4498517A7B3558C5L
+            for (c in codes) {
+                a = mix(a xor c)
+                b = mix(b + c * -0x61C8864680B583EBL)
+            }
+            return Fingerprint(a, mix(b xor codes.size.toLong()))
+        }
+
+        private fun mix(x: Long): Long {
+            var z = x + -0x61C8864680B583EBL
+            z = (z xor (z ushr 30)) * -0x40A7B892E31B1A47L
+            z = (z xor (z ushr 27)) * -0x6B2FB644ECCEEE15L
+            return z xor (z ushr 31)
+        }
+    }
+}
+
 private fun codeOf(s: St): Long =
     (s.hash.toLong() shl 24) or (s.proposer.toLong() shl 16) or s.coSigners.fold(0L) { m, k -> m or (1L shl k) }
 
 /** Memoises a rule set's verdicts by the exact list it was given, so a repeated sub-graph costs one run. */
 private class MemoRules(private val inner: RuleSet) : RuleSet {
-    private val valids = HashMap<List<Long>, Validity<Int, Int>>()
-    private val removeds = HashMap<List<Long>, Set<Int>>()
+    // Keyed by the statements themselves: the properties build graphs outside the enumerator's
+    // content-addressed hashes (a relabelling, an unforked copy, an answer), so a hash alone is no key.
+    private val valids = HashMap<List<St>, Validity<Int, Int>>()
+    private val removeds = HashMap<List<St>, Set<Int>>()
 
     override fun valid(statements: List<St>): Validity<Int, Int> {
-        if (valids.size > 400_000) valids.clear()
-        val k = statements.map(::codeOf)
+        if (valids.size > 150_000) valids.clear()
+        val k = statements.toList()
         return valids[k] ?: inner.valid(statements).also { valids[k] = it }
     }
 
     override fun authorityContext(statements: List<St>, key: Int): List<Entry<Int, Int>> = inner.authorityContext(statements, key)
 
     override fun removed(statements: List<St>): Set<Int> {
-        if (removeds.size > 400_000) removeds.clear()
-        val k = statements.map(::codeOf)
+        if (removeds.size > 150_000) removeds.clear()
+        val k = statements.toList()
         return removeds[k] ?: inner.removed(statements).also { removeds[k] = it }
     }
 
