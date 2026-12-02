@@ -219,13 +219,24 @@ private suspend fun PersonaStatement.verifiedEntries(scheme: KeyScheme): List<St
  * [SignatureKind.P256] for a device-signed statement, whose dot is a device key's, and `null` for a
  * recovery-signed one, whose signer may be a passkey or a P-256 recovery key.
  */
-private val PersonaStatement.proposerKind: SignatureKind?
+internal val PersonaStatement.proposerKind: SignatureKind?
     get() = when (this) {
         is PersonaScopedStatement -> when (causal) {
             is CausalFields.Device -> SignatureKind.P256
             is CausalFields.Recovery -> null
         }
     }
+
+/**
+ * Whether this entry is a good signature over [statement] in [scheme], as [verifiedSigners] judges one:
+ * a P-256 value over the layout, a WebAuthn assertion over the layout's hash. Says nothing about
+ * whether its signer is one the statement wants; a persona graph asks that of the proposer alone.
+ *
+ * @throws IllegalStateException as [verifiedSigners] does.
+ */
+@IdentityInternalApi
+internal suspend fun StatementSignature.verifies(statement: PersonaStatement, scheme: KeyScheme): Boolean =
+    verifiesOver(statement.layout, statement.hash, scheme)
 
 @IdentityInternalApi
 private suspend fun StatementSignature.verifiesOver(layout: ByteArray, hash: StatementHash, scheme: KeyScheme): Boolean =

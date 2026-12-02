@@ -142,6 +142,14 @@ public class Inception private constructor(
 
     override val wire: ByteArray get() = PersonaStatementCodec.wire(layoutBytes, signatures)
 
+    /**
+     * This inception stored with [signature] alone, which must be its first key's: the form a
+     * persona graph keeps (ruling B on #3971). Built through the init-checked constructor, so a
+     * signature by any other key throws rather than making a malformed statement.
+     */
+    internal fun withOnly(signature: StatementSignature): Inception =
+        Inception(firstKey, firstSealingKey, recoveryCommitments, saltBytes, layoutBytes, listOf(signature))
+
     override fun equals(other: Any?): Boolean =
         other is Inception && layoutBytes.contentEquals(other.layoutBytes) && signatures == other.signatures
 
