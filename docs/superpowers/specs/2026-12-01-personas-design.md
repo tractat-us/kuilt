@@ -118,16 +118,28 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 25. **Persona statements carry no timestamps (*my call*, Fable review).** Causal order replaces
     them, and a millisecond stamp shared by statements of two personas, from one pairing or one theft,
     links them. Passes keep their `issuedAt` and `notAfter`, since expiry needs a clock.
-27. **Causality by dots, integrity by hash chains (Iain, 2026-12-01).** Every signing key, device or
-    recovery method, is a `ReplicaId` in `:kuilt-crdt`'s sense, and each statement it signs takes
-    the next `Dot(replica, seq)`. A statement names its context as a `VersionVector`, and carries
-    the hash of its signer's previous statement, so each key's statements form a hash chain. The
-    persona graph is then a `Causal<DotFun<Statement>>` that `Quilter` replicates in phase 2, and two
-    statements signed under one dot are proof that the key **equivocated**, which removes it.
 26. **Recovery methods and witnesses are listed blinded (*my call*, Fable review).** A persona
     names each by a commitment salted with its own random bytes, and reveals the key the first time
     it signs. One recovery code protects every persona without linking them: each persona's key is
     derived from the code and that persona's salt.
+27. **Causality by dots, integrity by hash chains (Iain, 2026-12-01).** Every signing key, device or
+    recovery method, is a `ReplicaId` in `:kuilt-crdt`'s sense, and each statement it signs takes
+    the next `Dot(replica, seq)`. A statement names its context as a `VersionVector`, and carries
+    the hash of its signer's previous statement, so each key's statements form a hash chain.
+    *Revised after the third Fable review:* each context entry also carries the hash of that
+    replica's statement at that seq, so a context names exactly one prefix of each chain, never a
+    slot that a later fork could fill. The graph is stored as a grow-only map keyed by layout hash,
+    not as a `Causal<DotFun<…>>`, whose join keeps one value per dot and deletes what a peer's
+    context claims to cover.
+28. **Equivocation alerts; it does not remove (Iain, 2026-12-01).** Two statements under one dot are
+    kept as evidence and reported to the person's devices, the same signal as an unknown device.
+    With hash-pinned contexts a fork gives an attacker nothing two different seqs would not, so
+    removal bought no safety and would have turned honest accidents (two tabs on one key, a restore
+    from backup, a passkey used from two devices) into key loss.
+29. **A recovery method added after creation makes a narrower promise (Iain, 2026-12-01).** Only a
+    recovery method present in the inception protects fully. One added later protects against
+    devices stolen after it was added; a device stolen earlier can understate its context and
+    retire or destroy the persona. bee's scoped boards get theirs at creation (Decided 23).
 
 ## Goals
 
@@ -165,9 +177,9 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 - **Protected by a recovery method in the inception, or by a witness:** a stolen **trusted** device.
   Without either, its holder can at any later time revoke the owner's trusted devices as if in a
   race, which leaves the persona with no valid device: destroyed, not kept (Decided 20). A recovery
-  method **added later** protects against devices stolen after it was added; against a device
-  stolen earlier it needs a witness too, since a forged race can still void the amendment that
-  added it (§ Persona graph, property P6).
+  method **added later** protects only against devices stolen after it was added (Decided 29).
+- **The owner can always answer.** However a thief's statements arrive, an owner device that was
+  trusted can still sign a revocation that leaves no thief key valid (property P10).
 - **With a witness, a race inside the grace window is still mutual.** A thief who revokes first and
   is revoked within the window destroys the persona; past the window, its statements count against
   nobody.
@@ -199,101 +211,130 @@ The rest of this document is for the builder.
 ## Statements
 
 Same conventions as the admission spec's *Signed statements*: a length-prefixed ASCII tag, a
-version byte, `u16`-length-prefixed fields. Three changes, all from the Fable review:
+version byte, `u16`-length-prefixed fields.
 
 - **Signatures are listed, with their signers.** A statement's wire form is its layout followed by
-  a list of `(signer key, signature kind, signature)`, so a verifier never tries every key in turn,
-  and a statement can carry several signatures. The kinds are raw P-256 and WebAuthn, whose
-  signature is over `authenticatorData ‖ SHA-256(clientDataJSON)` with the layout's hash as the
-  challenge.
-- **A statement's hash is SHA-256 of its layout only**, never of its signatures. ECDSA signatures
-  are malleable, so a hash over them would give one inception two `PersonaId`s.
-- **Every statement carries its dot, its context and its chain link** (Decided 27): `dot`, the
-  signer's `Dot(replica, seq)`, where the replica is derived from the signer's key and `seq` counts
-  from 1; `context`, the `VersionVector` of what the signer had seen; and `prev`, the hash of the
-  signer's statement at `seq - 1`, empty at 1. A statement with several signers takes the dot of
-  the one who proposed it; the others sign its layout without advancing their own counters.
+  a list of `(signer key, signature kind, signature)`. The first signer is the **proposer**. The
+  kinds are raw P-256 and WebAuthn, whose signature is over
+  `authenticatorData ‖ SHA-256(clientDataJSON)` with the layout's hash as the challenge. A statement
+  whose proposer signature is missing or invalid is dropped whole, and is never evidence of
+  anything; an invalid co-signature is discarded on its own.
+- **A statement's hash is SHA-256 of its layout only.** ECDSA signatures are malleable, so a hash
+  over them would give one statement many names. For the same reason, the stored form keeps one
+  signature per signer, chosen deterministically (the smallest bytes), and merging unions the
+  signer lists of statements with one layout hash.
+- **Causal fields (Decided 27).** A device-signed statement carries `dot`, the proposer's
+  `Dot(replica, seq)`, with the replica derived from the key and `seq` counting from 1; `prev`, the
+  hash of the proposer's statement at `seq - 1`, empty at 1; and `context`, one
+  `(replica, seq, hash)` entry per replica the proposer had seen, sorted, naming the hash of that
+  replica's statement at that seq. A **recovery-signed** statement has no counter to keep, so it
+  carries a `context` and no `dot` or `prev`. Co-signers sign the layout without advancing their
+  own counters.
+- **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
+  later version can give new personas a per-persona setting, such as a witness grace window,
+  without a new statement tag. A persona cannot change its inception, so nothing is added to an
+  existing one this way.
 
 | Statement | Tag | Fields | Signed by |
 |---|---|---|---|
-| Inception | `kuilt/persona` v1 | the first key's dot (seq 1, empty context, empty prev), first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes | the first key |
-| Endorsement | `kuilt/persona-endorse` v1 | persona id, dot, context, prev, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
-| Revocation | `kuilt/persona-revoke` v1 | persona id, dot, context, prev, revoked key, `keep` (keys this revocation re-roots) | a valid trusted key, or a recovery method |
-| Amendment | `kuilt/persona-amend` v1 | persona id, dot, context, prev, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method |
-| Retirement | `kuilt/persona-retire` v1 | persona id, dot, context, prev | a recovery method when the persona has one; otherwise a valid trusted key |
+| Inception | `kuilt/persona` v1 | the first key's dot (seq 1, empty context and prev), first key (trusted) and its sealing key, recovery commitments, witness commitments (both may be empty), 16 random bytes, reserved | the first key |
+| Endorsement | `kuilt/persona-endorse` v1 | persona id, causal fields, endorsed key and its sealing key, rank | a valid trusted key, or a recovery method |
+| Revocation | `kuilt/persona-revoke` v1 | persona id, causal fields, revoked key, `keep` (keys whose endorsement by the revoked key survives) | a valid trusted key, or a recovery method |
+| Amendment | `kuilt/persona-amend` v1 | persona id, causal fields, commitments added, commitments removed | every key valid in its context (Decided 21), or a recovery method; removing a recovery commitment needs a recovery method |
+| Retirement | `kuilt/persona-retire` v1 | persona id, causal fields | a recovery method when its context holds one; otherwise a valid trusted key |
+| Abandoned | `kuilt/persona-abandon` v1 | persona id, causal fields, the abandoned layout's hash | the proposer of an amendment that never gathered its signatures, so its dot is spent publicly and never re-used |
 | Receipt (phase 4) | `kuilt/persona-receipt` v1 | statement hash, witness sequence number, witness time | a listed witness |
-| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, a dot, context and prev in each graph | one key of each persona |
+| Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, causal fields in each graph | one key of each persona |
 
 `PersonaId` is `persona:z` + base58btc of the inception's hash. A commitment is
-`SHA-256(key ‖ the inception's random bytes)`.
+`SHA-256(key ‖ the inception's random bytes)`. Every hash here is computed synchronously on every
+target, wasmJs included, so persona tests stay on virtual time.
 
 ## Persona graph
 
 **Status:** the rules below are the candidate. The properties after them are normative. Phase 1's
-first slice is a model checker that runs the rules against the properties over every graph within
-a bound, and no statement format is frozen (no golden vector) until it passes. Two reviews broke
-two earlier versions of these rules, which is why.
+first slice is a model checker that runs the rules against the properties, and no statement format
+is frozen (no golden vector) until it passes. Three reviews broke three earlier versions of these
+rules, which is why.
 
-The **context** of a statement is every statement its `VersionVector` covers: for each replica
-`r` at `n`, `r`'s statements 1 to `n`.
-Every rule judges a statement against its context, never against the whole graph, so "valid when
-it was made" has one meaning with no clock. A statement whose ancestors have not all arrived is held,
-not judged. For a set `X` closed under contexts, `valid(X)` is computed as follows. The recursion is
-well founded, since every context is smaller than the set it sits in.
+The **context** of a statement is, for each entry `(r, n, h)`, replica `r`'s statements 1 to `n`,
+where the statement at `n` must hash to `h`; with the per-key chain, that names one exact prefix.
+A statement is **held** until every statement its context names has arrived, and a context naming a
+hash nobody holds keeps it held for ever, which costs the forger, not the graph. Hash-pinning makes
+a cycle of contexts impossible, and a later fork never enters an older context. A holder bounds how
+many held statements it keeps per persona. For a set `X` closed under contexts, `valid(X)` is
+computed as follows; the recursion is well founded because every context is a strict prefix.
 
 1. **Roots:** the inception key, and each recovery method that is committed in `X` and revealed.
 2. **A statement counts in `X`** when its signers meet its row's requirement in `valid(context)`,
-   when every key it revokes or keeps appears in its context, and when it is not voided by rules 6,
-   7 or 8.
-3. **Removed keys:** every key that a counted revocation in `X` revokes. Removal is permanent. No
-   later statement brings a removed key back; a device whose key was removed makes a new generation.
-4. **Re-rooting:** each key in a counted revocation's `keep` becomes a root, unless it is itself
-   removed. Replacing the first device keeps the others, so their endorsements survive it.
-5. **Valid keys:** those reachable from a root through counted endorsements, along a path that
-   passes no removed key, where every endorser on the path is trusted. A key's rank is the highest
-   rank on any such path. Keys endorsed by a revoked key fall with it unless another path reaches
-   them.
+   when every key it revokes or keeps appears in its context, and when rules 6, 7 or 10 do not void
+   it.
+3. **Removed keys:** every key that a counted revocation in `X` revokes. Removal is permanent: no
+   later statement brings a removed key back, and a device whose key was removed makes a new
+   generation.
+4. **`keep` spares edges; it never makes roots.** A counted revocation of `R` cuts every endorsement
+   edge from `R`, except edges to keys in its `keep`. An edge from `R` survives only if every
+   counted revocation of `R` keeps it. Replacing the first device keeps the others' edges; a revoked
+   thief cannot re-root a key it made.
+5. **Valid keys:** those reachable from a root along uncut edges of counted endorsements, through no
+   removed key, where every endorser on the path is trusted. A key's rank is the highest rank on any
+   such path.
 6. **Amendments stand or fall with their signers.** An amendment stops counting when one of its
-   signers is removed by a key that was in its context and did not sign it. A forged race cannot
-   keep the recovery method it added: the owner's revocation of the forger voids it.
-7. **Recovery outranks devices.** A key that a recovery method revokes loses all authority over any
-   key whose path runs from a recovery-method root. A recovery method's endorsement makes such a
-   path, so devices restored by recovery cannot be revoked by the key recovery removed.
+   signers is removed by a key that was in its context and did not sign it. Only a recovery method
+   removes a recovery commitment, and no device-signed revocation names a recovery method.
+7. **Recovery outranks devices.** A key with a path from a recovery-method root can be revoked only
+   by a recovery method or by another key with such a path. So a device restored by recovery
+   cannot be revoked by the key recovery removed, or by anything that key endorsed.
 8. **Witness order (phase 4).** Each witness orders what it receipted, and witnesses are never
    compared with each other. A statement counts against nobody when some witness receipted a
    revocation of its signer more than the **grace window** before the statement, or receipted that
    revocation while the statement has no receipt from that witness at all. A race inside the window
    stays mutual.
-9. **Equivocation removes the key (Decided 27).** Two different statements under one dot, or a
-   statement whose `prev` is not the hash of its signer's statement at `seq - 1`, are evidence. The
-   key is removed in every `X` containing the evidence, and both statements stop counting. Anyone
-   holding the pair can present it, so a thief who shows one version to one host and another to a
-   second turns its best trick into its own revocation.
+9. **Equivocation is evidence, not removal (Decided 28).** Two device-signed statements with one
+   persona id and one dot but different layouts, or a `prev` that does not match, are kept together
+   as evidence and reported. Each fork is judged against its own context like any other statement.
 10. **Retirement is final.** A counted retirement leaves no key valid and voids every pass the
-   persona issued or holds. Because it is judged against its context, a later revocation of its
-   signer cannot uncount it.
+    persona issued or holds. Being judged against its context, a later revocation of its signer
+    cannot uncount it.
+
+**How an honest device writes.** It signs from the largest context in which it still has authority:
+everything it holds, minus statements whose own context shows it was revoked, back to its own last
+statement at `seq - 1`. A device whose trusted key a thief revoked can therefore still revoke the
+thief, which keeps the race mutual instead of handing it to whoever moved first. Its contexts need
+not grow monotonically.
 
 **Properties the model checker proves** (each phrased so a failure prints the graph that broke it):
 
-- **P1, order:** `valid(X)` depends only on `X`.
+- **P1, order:** `valid(X)` depends only on `X`. Checked through the real `merge`, by arrival
+  order, and by uniqueness of the result; permuting an input the engine sorts proves nothing.
 - **P2, ordinary devices:** no statement signed by an ordinary key changes `valid(X)`.
-- **P3, never kept:** if the owner's devices revoke a key `T`, no graph `T` can add, with any
-  context, leaves a key `T` controls valid. The owner may lose the persona, but `T` never keeps it.
+- **P3, never kept:** if the owner's devices revoke a key `T`, no set of statements `T` can add, with
+  any contexts, leaves a key `T` controls valid. The owner may lose the persona; `T` never keeps it.
 - **P4, removal sticks:** a key removed in `X` is removed in every superset of `X`.
 - **P5, recovery:** with a recovery method in the inception, after it revokes `T` and endorses a new
-  key `N`, `N` stays valid in every superset `T` can add to.
-- **P6, late amendment:** a recovery method added by a counted amendment satisfies P5 against any
-  key stolen after the amendment. Against a key stolen before it, it satisfies P3 only.
+  key `N`, `N` stays valid in every superset `T`, or any key `T` endorsed, can add to.
+- **P6, late recovery (Decided 29):** a recovery method added by a counted amendment satisfies P5
+  against any key stolen after the amendment, and P3 against one stolen before it.
 - **P7, witness:** with a witness, a statement by `T` receipted more than the grace window after a
   receipted revocation of `T` changes nothing.
-- **P9, equivocation:** a key with two statements under one dot is removed in every superset that
-  holds both, and neither statement counts.
 - **P8, retirement:** once a retirement counts, `valid(X)` is empty in every superset. With a
-  recovery method in the persona, no key-signed retirement counts.
+  recovery method in the inception, no device-signed retirement counts.
+- **P9, equivocation:** a fork never changes the verdict on any other key's validity by being a fork,
+  and every fork in `X` is reported.
+- **P10, the owner answers:** for every `X`, an owner key that was trusted in some context can add
+  statements that leave no adversary key valid.
+- **P11, liveness:** on honest runs (no adversary keys), `valid(X)` equals what an independently
+  written reference computes, so a rule set that answers "nobody" cannot pass.
 
-**Unknown devices (Decided 4):** every endorsement reaches all of the persona's devices as the
-graph syncs (phase 2). A device seeing an endorsement it did not make tells the app, which says
-"*a new device was added to <persona>*" in its own words.
+**Unknown devices (Decided 4):** every endorsement, and every fork (Decided 28), reaches all of the
+persona's devices as the graph syncs (phase 2). A device seeing one it did not make tells the app,
+which says "*a new device was added to <persona>*" or "*something odd happened on <device>*" in its
+own words.
+
+**Size.** A removed key can sign many revocations of junk keys it endorsed earlier. What a member
+presents is therefore a **minimal proof** (its own path, and the revocations and retirement that
+touch keys the host has seen) plus prioritised news, never "every revocation". Chunking past one
+frame is designed with the wire (slice 5).
 
 ## Rooms
 
@@ -352,6 +393,14 @@ graph syncs (phase 2). A device seeing an endorsement it did not make tells the 
   is a **random local handle**, never derived from the `PersonaId`. The id is the hash of a
   statement the key must sign first, and an Android Keystore alias cannot be renamed. A
   `DurableStore` maps handles to persona ids, and holds the graphs and this device's personas.
+  A handle the map no longer names is marked pending and reclaimed only after a check, never
+  deleted on absence: an iOS reinstall keeps the Keychain and loses the files, and a degraded
+  store can omit what it holds.
+- **The chain head lives with the key.** Each key's last signed statement is kept in the key store
+  beside the key, in one write, before the statement leaves the device. A restore from backup then
+  rewinds key and head together or neither, and a crash between signing and keeping cannot strand a
+  `prev` nobody holds. Two processes on one key (two tabs, two JVMs) can still fork; under
+  Decided 28 that is an alert, and stores lock across processes where the platform allows.
 - **Passes per persona.** `keeping` is keyed by issuer and scope (`DeviceKeyStore.kt:128`), so two
   personas' passes from one host would overwrite each other. It becomes keyed by issuer, scope and
   subject. `passesFrom` and the dialer's `subject == signer` filters (`SeamRoom.kt:3703`,
@@ -380,8 +429,13 @@ These constrain phase 1; each gets its own design pass before building.
   and a way to reach it (a kuilt `Tag`). The new device dials, both sides derive the channel key from
   ECDH plus the secret, and the old device endorses the new device's freshly made persona device
   keys, one per persona the person chooses to bring. The person's devices then share a private room
-  among themselves that replicates the persona graphs (a `GSet` under `Quilter`), the hosting
-  `RevocationList`s, and passes. The server path relays the same exchange and sees only sealed
+  among themselves that replicates the persona graphs, the hosting `RevocationList`s, and passes.
+  The graph's replicated form is a grow-only map keyed by layout hash, treated as an untrusted
+  mailbox from which each device derives its verified graph: `Quilter` applies deltas synchronously
+  with no hook to verify a signature, trusts a delta's sender field, and carries no chunking, so a
+  lying device can still add garbage, grow the state past one frame, or delay an honest delta,
+  though never delete or alter a signed statement. Phase 2's design settles a validating front or
+  the mailbox. The server path relays the same exchange and sees only sealed
   bytes. Endorsements across personas made in one pairing must not share anything a room can
   compare: no timestamps (Decided 25), and dots and contexts from each persona's own graph.
   `Quilter` assumes honest replicas, and a stolen device is not one: every statement is checked on
@@ -424,9 +478,16 @@ These constrain phase 1; each gets its own design pass before building.
   secret or calling Yubico, so they are server-bound plug-ins. WebAuthn takes the YubiKey's place
   offline.
 - **The name *anchor*** (Decided 11).
-- **Hash parents for the causal context** (Iain chose dots, Decided 27). Dots are smaller, are
-  already `:kuilt-crdt`'s, and give `Quilter` replication for free; the per-key hash chain keeps the
-  tamper-evidence hash parents had.
+- **Hash parents for the causal context** (Iain chose dots, Decided 27). Dots are smaller and
+  already `:kuilt-crdt`'s; the per-key hash chain keeps the tamper-evidence hash parents had.
+- **A bare `VersionVector` context** (third Fable review). A dot names a slot, so a later fork
+  entered older contexts, contexts could form cycles, and a statement could be judged against
+  history its signer never saw. Each entry now pins a hash.
+- **Equivocation removes the key** (Iain, Decided 28).
+- **`keep` re-roots kept keys** (third Fable review). A revoked thief re-rooted a key it made and
+  kept the persona.
+- **The graph as `Causal<DotFun<Statement>>`** (third Fable review). The join drops a fork and
+  deletes statements a lying peer's context claims to cover.
 - **Second-draft revocation rule, judged over an unordered set** (Fable review). Amendments had no
   single answer, a witness let the first mover keep the persona, revoked keys could jointly mint a
   live trusted key, and recovery-endorsed keys counted as everybody's descendants. Replaced by the
@@ -480,18 +541,10 @@ These constrain phase 1; each gets its own design pass before building.
 
 ## Equivocation by accident
 
-Removal on equivocation punishes honest mistakes too, so these must be impossible or deliberate:
-
-- **A device's counter must survive restarts.** `seq` and the last hash per key live in the device's
-  `DurableStore`, written before the statement leaves the device.
-- **A copied key is two replicas.** Platform stores keep keys non-exportable, but the desktop JVM
-  file store can be copied; a copy that signs is removed, which is the right answer for a key that
-  left its device, and the KDoc says so.
-- **A recovery method has no counter of its own.** A passkey or a recovery code signs whatever the
-  composing device hands it, so two of the owner's devices using one recovery method concurrently
-  would equivocate for it. The device composing a recovery statement takes the next `seq` from the
-  merged graph, and a recovery statement is composed only on a device holding the persona's whole
-  graph; whether that suffices before phase 2 syncs devices is a question for phase 4's design.
+Under Decided 28 an accidental fork costs an alert, not a key, but the person sees the alert, so
+the common causes are designed out: the chain head is kept with the key (§ Storage); a recovery
+method signs without a counter (§ Statements); and an amendment's proposer spends its dot publicly
+with an **abandoned** statement when the signatures never arrive.
 
 ## To verify before phase 4
 
