@@ -1,7 +1,7 @@
 package us.tractat.kuilt.identity
 
-// ALLOW-realDispatcher: realThreadsOnTwoStoresTakeEverySeqOnce races signNext on real threads, which no test dispatcher can do.
 import kotlinx.coroutines.CompletableDeferred
+// ALLOW-realDispatcher: realThreadsOnTwoStoresTakeEverySeqOnce races signNext on real threads, which no test dispatcher can do.
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
