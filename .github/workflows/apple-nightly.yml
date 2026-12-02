@@ -228,23 +228,25 @@ jobs:
           -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
-      - name: Assert the real-Keychain suite ran (#3310)
+      - name: Assert the real-Keychain suites ran (#3310, #3933)
         if: ${{ !cancelled() && matrix.target == 'iosSimulatorArm64' }}
         run: |
           set -euo pipefail
           DIR=kuilt-identity/build/test-results/iosSimulatorArm64RealKeychainTest
-          SUITE=us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest
           if ! ls "$DIR"/*.xml >/dev/null 2>&1; then
             echo "::error::$DIR has no results — the real-Keychain run did not happen."
             exit 1
           fi
-          ROWS=$(grep -oh "<testcase [^>]*classname=\"[^\"]*$SUITE\"" "$DIR"/*.xml | wc -l | tr -d ' ')
           SKIPPED=$(cat "$DIR"/*.xml | sed -n 's/.*<testsuite [^>]*skipped="\([0-9]*\)".*/\1/p' | awk '{t+=$1} END {print t+0}')
-          echo "Real-Keychain run: $SUITE rows=$ROWS skipped=$SKIPPED" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ]; then
-            echo "::error::$SUITE reported $ROWS rows ($SKIPPED skipped): it did not run against the Keychain."
-            exit 1
-          fi
+          for SUITE in us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest \
+                       us.tractat.kuilt.identity.RealKeychainPersonaKeyStoreConformanceTest; do
+            ROWS=$(grep -oh "<testcase [^>]*classname=\"[^\"]*$SUITE\"" "$DIR"/*.xml | wc -l | tr -d ' ')
+            echo "Real-Keychain run: $SUITE rows=$ROWS skipped=$SKIPPED" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ]; then
+              echo "::error::$SUITE reported $ROWS rows ($SKIPPED skipped): it did not run against the Keychain."
+              exit 1
+            fi
+          done
 
       - name: Delete the real-Keychain simulator
         if: ${{ always() && steps.keychain-sim.outputs.udid != '' }}

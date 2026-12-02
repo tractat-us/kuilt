@@ -1,0 +1,141 @@
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import platform.Security.errSecInteractionNotAllowed
+import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * What the iOS store promises for persona keys beyond the shared contract
+ * ([KeychainPersonaKeyStoreConformanceTest]): where each key lives in the Keychain, that the head goes
+ * in the key's own item in one update, and that a Keychain which cannot answer is never read as one
+ * holding no keys. Over [FakeKeychain].
+ */
+class KeychainPersonaKeyStoreTest {
+
+    /**
+     * A persona key is one item, account = its handle, in the device key's service: made by one add,
+     * and every `signNext` after is exactly one update of that item and nothing else. One update is the
+     * whole write, so a crash leaves the key with its old head or its new one, never a key without its
+     * head.
+     */
+    @Test
+    fun keyAndHeadAreOneItemWrittenByOneUpdate() = runTest {
+        val keychain = FakeKeychain()
+        val appId = freshAppId()
+        val service = KEYCHAIN_SERVICE_PREFIX + appId
+        val support = freshDirectory("kuilt-keychain-persona")
+        val store = keychainDeviceKeyStore(appId, support, keychain) {}
+
+        val key = store.newPersonaKey()
+        val addsAfterMint = keychain.adds
+        val itemAfterMint = keychain.held(service, key.handle.value)
+        val writes = (1..SIGNS).map {
+            val adds = keychain.adds
+            val updates = keychain.updates
+            val deletes = keychain.deletes
+            val signed = key.signNext({ seq, _ -> personaLayout(seq) }, { layout, signature -> layout + signature.value })
+            Triple(keychain.adds - adds, keychain.updates - updates, keychain.deletes - deletes) to signed
+        }
+        val item = assertNotNull(keychain.held(service, key.handle.value), "the key's item is under its handle")
+        val head = keychainDeviceKeyStore(appId, support, keychain) {}.personaKey(key.handle)?.lastSigned()
+        val lastWire = writes.last().second.let { it.layout + it.signature.value }
+
+        assertAll(
+            { assertEquals(1, addsAfterMint, "a new key is one add") },
+            { assertNotNull(itemAfterMint, "under account = handle, in the app's service") },
+            { assertTrue(writes.all { it.first == Triple(0, 1, 0) }, "each signNext is one update and nothing else: ${writes.map { it.first }}") },
+            { assertTrue(item.decodeToString().contains("\"head\""), "the head is in the key's own item") },
+            { assertContentEquals(lastWire, head, "and reads back as the last statement's wire") },
+        )
+    }
+
+    /**
+     * A Keychain that cannot answer (before the first unlock after a restart) is never read as one that
+     * holds no persona keys: listing and reading throw, rather than answer none. A caller that took an
+     * empty listing at its word would mint a second persona over keys it could not see.
+     */
+    @Test
+    fun aKeychainThatCannotAnswerIsNeverReadAsEmpty() = runTest {
+        val keychain = FakeKeychain()
+        val appId = freshAppId()
+        val support = freshDirectory("kuilt-keychain-persona")
+        val made = keychainDeviceKeyStore(appId, support, keychain) {}.newPersonaKey()
+        val store = keychainDeviceKeyStore(appId, support, keychain) {}
+        val listedBefore = store.personaKeyHandles()
+
+        keychain.refusing = errSecInteractionNotAllowed
+        val listing = thrownBy { store.personaKeyHandles() }
+        val reading = thrownBy { store.personaKey(made.handle) }
+        val minting = thrownBy { store.newPersonaKey() }
+        keychain.refusing = null
+        val listedAfter = store.personaKeyHandles()
+
+        assertAll(
+            { assertEquals(listOf(made.handle), listedBefore, "precondition: the key is listed while the Keychain answers") },
+            { assertIs<IllegalStateException>(listing, "listing throws rather than answer none") },
+            { assertIs<IllegalStateException>(reading, "reading throws rather than answer no key") },
+            { assertIs<IllegalStateException>(minting, "minting throws") },
+            { assertEquals(listOf(made.handle), listedAfter, "and the key is there once it answers, alone") },
+        )
+    }
+
+    /**
+     * [DeviceKeyStore.forget] erases the device key's item and its grants and leaves every persona key
+     * and its head, as the macOS file store does.
+     */
+    @Test
+    fun forgettingTheDeviceKeyLeavesThePersonaKeys() = runTest {
+        val keychain = FakeKeychain()
+        val appId = freshAppId()
+        val support = freshDirectory("kuilt-keychain-persona")
+        val store = keychainDeviceKeyStore(appId, support, keychain) {}
+        val device = store.deviceKey()
+        val key = store.newPersonaKey()
+        val signed = key.signNext({ seq, _ -> personaLayout(seq) }, { layout, signature -> layout + signature.value })
+
+        store.forget()
+        val reopened = keychainDeviceKeyStore(appId, support, keychain) {}
+        val deviceItem = keychain.held(KEYCHAIN_SERVICE_PREFIX + appId, KEYCHAIN_ACCOUNT)
+        val listed = reopened.personaKeyHandles()
+        val back = reopened.personaKey(key.handle)
+        val backHead = back?.lastSigned()
+        val newDevice = reopened.deviceKey()
+
+        assertAll(
+            { assertNull(deviceItem, "the device key is erased") },
+            { assertEquals(listOf(key.handle), listed, "the persona key is still listed") },
+            { assertEquals(key.id, back?.id, "and is the same key") },
+            { assertContentEquals(signed.layout + signed.signature.value, backHead, "with its head") },
+            { assertNotEquals(device.id, newDevice.id, "precondition: the device key really was forgotten") },
+        )
+    }
+
+    private suspend fun thrownBy(block: suspend () -> Unit): Throwable? = try {
+        block()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        e
+    }
+
+    private companion object {
+        const val SIGNS = 3
+    }
+}
+
+/** A persona-tagged layout carrying [seq], distinct per seq: the header every persona statement opens with. */
+internal fun personaLayout(seq: Long): ByteArray {
+    val tag = "kuilt/persona-ios-test".encodeToByteArray()
+    return byteArrayOf(0, tag.size.toByte()) + tag + 1 + byteArrayOf(0, Long.SIZE_BYTES.toByte()) +
+        ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (Long.SIZE_BYTES - 1 - it))).toByte() }
+}

@@ -155,6 +155,9 @@ private class RefusingKeychain(private val delegate: KeychainBackend) : Keychain
     override fun copy(service: String, account: String): KeychainCopy =
         refusing?.let { KeychainCopy(it, null) } ?: delegate.copy(service, account)
 
+    override fun accounts(service: String): KeychainAccounts =
+        refusing?.let { KeychainAccounts(it, emptyList()) } ?: delegate.accounts(service)
+
     override fun add(service: String, account: String, data: ByteArray): Int =
         refusing ?: delegate.add(service, account, data)
 
@@ -165,7 +168,7 @@ private class RefusingKeychain(private val delegate: KeychainBackend) : Keychain
         refusing ?: delegate.delete(service, account)
 }
 
-private fun checkStatus(status: Int, what: String) =
+internal fun checkStatus(status: Int, what: String) =
     check(status == errSecSuccess) { "precondition: $what in the real Keychain answered OSStatus $status" }
 
 private fun heldKey(service: String): ByteArray {
@@ -184,8 +187,8 @@ private fun deleteItem(service: String): Int {
 }
 
 /** The item's attributes, keyed and valued as Foundation bridges them. */
-private fun itemAttributes(service: String): Map<Any?, Any?> = memScoped {
-    val query = itemQuery(service)
+internal fun itemAttributes(service: String, account: String = KEYCHAIN_ACCOUNT): Map<Any?, Any?> = memScoped {
+    val query = itemQuery(service, account)
     CFDictionaryAddValue(query, kSecReturnAttributes, kCFBooleanTrue)
     CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitOne)
     val result = alloc<CFTypeRefVar>()
@@ -200,15 +203,15 @@ private fun itemAttributes(service: String): Map<Any?, Any?> = memScoped {
 }
 
 /** A Security constant as Foundation bridges it, retained first so the bridge's release balances. */
-private fun bridged(constant: CFTypeRef?): Any? = CFBridgingRelease(CFRetain(constant))
+internal fun bridged(constant: CFTypeRef?): Any? = CFBridgingRelease(CFRetain(constant))
 
-private fun itemQuery(service: String): CFMutableDictionaryRef {
+private fun itemQuery(service: String, account: String = KEYCHAIN_ACCOUNT): CFMutableDictionaryRef {
     val query = checkNotNull(
         CFDictionaryCreateMutable(null, 0, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr),
     ) { "CoreFoundation could not allocate a dictionary" }
     CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
     putBridged(query, kSecAttrService, service as NSString)
-    putBridged(query, kSecAttrAccount, KEYCHAIN_ACCOUNT as NSString)
+    putBridged(query, kSecAttrAccount, account as NSString)
     return query
 }
 
