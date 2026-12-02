@@ -45,6 +45,7 @@ class PersonaInceptionTest {
             val wire = PersonaStatementCodec.wire(Layout.encode(Inception.TAG, Inception.VERSION, changed), signatures)
             what to PersonaStatement.decode(wire)?.verifiedSigners(KeyScheme.P256).orEmpty()
         }
+        val untouched = decoded.verifiedSigners(KeyScheme.P256)
         assertAll(
             { assertEquals(inception, decoded) },
             { assertContentEquals(inception.wire, decoded.wire) },
@@ -57,7 +58,7 @@ class PersonaInceptionTest {
             { assertContentEquals(salt, decoded.salt) },
             { assertEquals(inception.persona, decoded.persona) },
             // The control: the untouched statement verifies, so an empty set below is the tamper's doing.
-            { assertEquals(setOf(first.id), decoded.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id), untouched) },
             { assertEquals(2 * Inception.FIELD_COUNT - EMPTY_FIELDS, verdicts.size) },
             *verdicts.map { (what, signers) -> { assertTrue(signers.isEmpty(), "$what still verifies as $signers") } }.toTypedArray(),
         )
@@ -112,22 +113,16 @@ class PersonaInceptionTest {
         val otherFirst = fields.withField(4, StatementCodec.key(thief.id))
         val otherFirstLayout = Layout.encode(Inception.TAG, Inception.VERSION, otherFirst)
         val otherFirstWire = PersonaStatementCodec.wire(otherFirstLayout, listOf(first.asStatementSigner().sign(otherFirstLayout)))
+        // A signer claiming the first key while signing as another cannot build one either.
+        val misnamed = assertFailsWith<IllegalArgumentException> {
+            Inception.incept(thief.asStatementSigner().claiming(first.id), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        }
         assertAll(
             { assertNotNull(PersonaStatement.decode(inception.wire)) },
             { assertNull(PersonaStatement.decode(stolen), "proposed by a key that is not the dot's") },
             { assertNull(PersonaStatement.decode(otherDotWire), "a dot naming another key") },
             { assertNull(PersonaStatement.decode(otherFirstWire), "a first key that is not the dot's") },
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    Inception.incept(
-                        thief.asStatementSigner().claiming(first.id),
-                        SEALING_KEY,
-                        emptyList(),
-                        emptyList(),
-                        countingBytes(0, 16),
-                    )
-                }
-            },
+            { assertTrue("proposer" in misnamed.message.orEmpty()) },
         )
     }
 
@@ -148,8 +143,9 @@ class PersonaInceptionTest {
         val withPrev = resigned(fields.withField(2, ByteArray(32) { 0x11 }))
         val withContext = resigned(fields.withField(3, entry))
         val recovery = resigned(listOf(byteArrayOf(0x02), byteArrayOf()) + fields.drop(4))
+        val control = resigned(fields)
         assertAll(
-            { assertNotNull(PersonaStatement.decode(resigned(fields))) },
+            { assertNotNull(PersonaStatement.decode(control)) },
             { assertNull(PersonaStatement.decode(seqTwo), "seq 2") },
             { assertNull(PersonaStatement.decode(withPrev), "a prev at seq 1") },
             { assertNull(PersonaStatement.decode(withContext), "a context") },

@@ -23,12 +23,13 @@ class SignerListTest {
         val coSignature = coSigner.asStatementSigner().sign(inception.layout)
         val decoded = assertIs<Inception>(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, inception.signatures + coSignature)))
         val wire = decoded.wire
+        val verified = decoded.verifiedSigners(KeyScheme.P256)
         assertAll(
             { assertEquals(first.id, inception.proposer) },
             { assertEquals(first.id, inception.signatures.single().signer) },
             { assertEquals(first.id, decoded.proposer) },
             { assertEquals(listOf(first.id, coSigner.id), decoded.signatures.map { it.signer }) },
-            { assertEquals(setOf(first.id, coSigner.id), decoded.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id, coSigner.id), verified) },
             // On the wire: the layout, a u16 count of two, then the proposer's point first.
             { assertContentEquals(inception.layout, wire.copyOfRange(0, inception.layout.size)) },
             { assertEquals("0002", wire.copyOfRange(inception.layout.size, inception.layout.size + 2).toHexString()) },
@@ -51,10 +52,13 @@ class SignerListTest {
         val broken = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, listOf(bad, coSignature))))
         // The proposer's valid signature listed again after its bad one does not rescue it.
         val rescued = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, listOf(bad, coSignature, good))))
+        val controlSigners = control.verifiedSigners(KeyScheme.P256)
+        val brokenSigners = broken.verifiedSigners(KeyScheme.P256)
+        val rescuedSigners = rescued.verifiedSigners(KeyScheme.P256)
         assertAll(
-            { assertEquals(setOf(first.id, coSigner.id), control.verifiedSigners(KeyScheme.P256)) },
-            { assertEquals(emptySet(), broken.verifiedSigners(KeyScheme.P256)) },
-            { assertEquals(emptySet(), rescued.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id, coSigner.id), controlSigners) },
+            { assertEquals(emptySet(), brokenSigners) },
+            { assertEquals(emptySet(), rescuedSigners) },
         )
     }
 
@@ -78,11 +82,14 @@ class SignerListTest {
         val unverifiable = assertNotNull(
             PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, inception.signatures + webAuthn)),
         )
+        val controlSigners = control.verifiedSigners(KeyScheme.P256)
+        val brokenSigners = broken.verifiedSigners(KeyScheme.P256)
+        val unverifiableSigners = unverifiable.verifiedSigners(KeyScheme.P256)
         assertAll(
-            { assertEquals(setOf(first.id, good.id, forged.id), control.verifiedSigners(KeyScheme.P256)) },
-            { assertEquals(setOf(first.id, good.id), broken.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id, good.id, forged.id), controlSigners) },
+            { assertEquals(setOf(first.id, good.id), brokenSigners) },
             { assertEquals(3, broken.signatures.size) },
-            { assertEquals(setOf(first.id), unverifiable.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id), unverifiableSigners) },
             { assertEquals(SignatureKind.WebAuthn, unverifiable.signatures[1].kind) },
         )
     }
@@ -99,10 +106,12 @@ class SignerListTest {
         val decoded = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, listed)))
         // One bad copy beside a good one: the good one counts.
         val mixed = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, inception.signatures + broken + once)))
+        val decodedSigners = decoded.verifiedSigners(KeyScheme.P256)
+        val mixedSigners = mixed.verifiedSigners(KeyScheme.P256)
         assertAll(
             { assertEquals(4, decoded.signatures.size) },
-            { assertEquals(setOf(first.id, coSigner.id), decoded.verifiedSigners(KeyScheme.P256)) },
-            { assertEquals(setOf(first.id, coSigner.id), mixed.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(first.id, coSigner.id), decodedSigners) },
+            { assertEquals(setOf(first.id, coSigner.id), mixedSigners) },
         )
     }
 
