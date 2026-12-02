@@ -80,6 +80,30 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * the grants the other kept. A store remembers the key it read, so a key replaced by another store
  * afterwards is seen at the next launch.
  *
+ * ## Persona keys
+ *
+ * It is also a [PersonaKeyStore]. Each persona key is two Keystore keys and one file. The signing key
+ * is an EC P-256 key for signing alone, under `<alias>-persona-<handle>-signing`; the sealing key is an
+ * EC P-256 key for key agreement alone (`PURPOSE_AGREE_KEY`, from Android 12, kuilt's `minSdk`), under
+ * `<alias>-persona-<handle>-sealing`. Both are made when the key is, and never rewritten; neither ever
+ * leaves the Keystore. Beside the grants, `persona-<handle>.head` holds the key's chain head, and its
+ * presence is what makes the handle a key of this store. [PersonaDeviceKey.signNext] writes it whole to
+ * a temporary file that is forced and renamed over the old one, so the head moves in one write. The
+ * rename is the commit: a failure before it throws and keeps the old head, and a failure after it
+ * (forcing the directory) is logged and the statement is returned, since its head is already kept.
+ *
+ * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
+ * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
+ * fresh key in the Keystore as its certificate's public half does in software. A key that fails
+ * either, a key missing from the Keystore, or a head file that is not one is refused with
+ * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
+ * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
+ * the Android version.
+ *
+ * **There is no lock across processes for persona keys.** `signNext` holds a mutex per handle shared
+ * by every store in this process, and nothing more. Two processes of one app signing for one key at
+ * once can take the same seq; the persona sees a fork and raises an alert, and loses nothing.
+ *
  * @param alias the Keystore alias the key is kept under.
  * @param directory where the grants, the failing-since time, the marker and the lock file live.
  * @param backend the Keystore itself; a seam only so the store can be tested off a device.
@@ -87,6 +111,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * @param now the time in epoch milliseconds, read when a failure of unknown cause starts or continues.
  * @param selfTestVerifier the self-test's verify, which runs in the software provider, not the
  *   Keystore: the provider's own, or a test's that fails where the provider will not.
+ * @param beforePersonaHeadRename called before each persona head file is renamed into place: the
+ *   persona key suite's failed write.
+ * @param beforePersonaDirectoryForce called after a persona head file is renamed into place, before
+ *   the directory is forced: a test's failing force.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
  */
