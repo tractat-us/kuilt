@@ -67,11 +67,12 @@ class PersonaGraphTest {
         // The control: the same endorsement without the unheld entry counts.
         val control = endorse(p, o, device(o, inception), a.id)
         val graph = graphOf(inception).with(forged).with(endorse(p, o, device(o, inception), b.id))
+        val controlCounts = graphOf(inception).with(control).isValid(a.id)
         assertAll(
             { assertEquals(listOf(forged.hash), graph.held.map { it.hash }) },
             { assertFalse(graph.isValid(a.id)) },
             { assertTrue(graph.isValid(b.id), "the rest of the graph is judged as usual") },
-            { assertTrue(graphOf(inception).with(control).isValid(a.id)) },
+            { assertTrue(controlCounts) },
         )
     }
 
@@ -105,12 +106,13 @@ class PersonaGraphTest {
         // The control: the same endorsement in this persona is taken in.
         val own = endorse(inception.persona, o, device(o, inception), a.id)
         val merge = graphOf(inception).merge(listOf(foreign, other), scheme)
+        val ownCounts = graphOf(inception).with(own).isValid(a.id)
         assertAll(
             { assertNotEquals(inception.persona, other.persona) },
             { assertEquals(listOf(foreign.hash, other.hash), merge.refused.map { it.hash }) },
             { assertEquals(listOf(inception.hash), merge.graph.statements.map { it.hash }) },
             { assertFalse(merge.graph.isValid(a.id)) },
-            { assertTrue(graphOf(inception).with(own).isValid(a.id)) },
+            { assertTrue(ownCounts) },
         )
     }
 
@@ -133,10 +135,11 @@ class PersonaGraphTest {
         // Either order of the two good copies stores the same bytes.
         val otherOrder = assertNotNull(PersonaGraph.of(relisted(inception, listOf(two)) as Inception, KeyScheme.P256))
             .merge(listOf(relisted(inception, listOf(one))), KeyScheme.P256).graph.statements.single()
+        val noGoodProposer = PersonaGraph.of(relisted(inception, listOf(garbage, strangers)) as Inception, KeyScheme.P256)
         assertAll(
             { assertNotEquals(one, two, "the rig: two good signatures that differ") },
             { assertEquals(listOf(one), graph.statements.single().signatures, "a garbage entry never displaces a good one") },
-            { assertNull(PersonaGraph.of(relisted(inception, listOf(garbage, strangers)) as Inception, KeyScheme.P256), "no good proposer signature, no persona") },
+            { assertNull(noGoodProposer, "no good proposer signature, no persona") },
             { assertEquals(listOf(smaller), stored.signatures, "of two good ones, the smaller; no stranger's") },
             { assertEquals(stored.wire.toHexString(), otherOrder.wire.toHexString()) },
             { assertTrue(merged.refused.isEmpty(), "a garbage copy of a held statement is not news, and not refused") },
@@ -220,10 +223,11 @@ class PersonaGraphTest {
         val p256Inception = incept(1, recovery = listOf(CommittedKey(passkey.key, SignatureKind.P256, "")))
         val p256Causal = CausalFields.Recovery(passkey.key, listOf(entryOf(p256Inception)))
         val p256Copy = Endorsement.signed(p256Inception.persona, p256Causal, a.id, Graphs.sealing(2), DeviceRank.Trusted, listOf(passkey))
+        val p256Revealed = graphOf(p256Inception).with(p256Copy).isValid(a.id)
         assertAll(
             { assertEquals(SignatureKind.WebAuthn, byPasskey.signatures.single().kind) },
             { assertEquals(mapOf(o.id to DeviceRank.Trusted, a.id to DeviceRank.Trusted), graph.validKeys) },
-            { assertFalse(graphOf(p256Inception).with(p256Copy).isValid(a.id)) },
+            { assertFalse(p256Revealed) },
             { assertTrue(graph.authorityContext(passkey.key).isNotEmpty(), "the recovery method has authority, by its key") },
         )
     }
@@ -238,12 +242,15 @@ class PersonaGraphTest {
         val byPasskey = Endorsement.signed(p, causal, a.id, Graphs.sealing(2), DeviceRank.Trusted, listOf(passkey))
         // The control: the same body signed as the committed kind.
         val byKey = Endorsement.signed(p, causal, a.id, Graphs.sealing(2), DeviceRank.Trusted, listOf(recoveryKey.asStatementSigner()))
+        val passkeyCounts = graphOf(inception).with(byPasskey).isValid(a.id)
+        val keyCounts = graphOf(inception).with(byKey).isValid(a.id)
+        val bothCount = graphOf(inception).with(byPasskey, byKey).isValid(a.id)
         assertAll(
             { assertEquals(passkey.key, recoveryKey.id, "the rig: one point, two kinds") },
             { assertEquals(byKey.hash, byPasskey.hash) },
-            { assertFalse(graphOf(inception).with(byPasskey).isValid(a.id)) },
-            { assertTrue(graphOf(inception).with(byKey).isValid(a.id)) },
-            { assertTrue(graphOf(inception).with(byPasskey, byKey).isValid(a.id), "the committed kind is the stored entry") },
+            { assertFalse(passkeyCounts) },
+            { assertTrue(keyCounts) },
+            { assertTrue(bothCount, "the committed kind is the stored entry") },
         )
     }
 
@@ -350,11 +357,12 @@ class PersonaGraphTest {
         val graph = graphOf(inception).with(oa)
         val context = graph.authorityContext(o.id)
         val next = endorse(p, o, CausalFields.Device(Dot(o.id.replica, 3), oa.hash, context), b.id)
+        val nextCounts = graph.with(next).isValid(b.id)
         assertAll(
             { assertEquals(oa.hash, graph.lastOf(o.id)?.hash) },
             { assertNull(graph.lastOf(b.id)) },
             { assertEquals(listOf(entryOf(oa)), context) },
-            { assertTrue(graph.with(next).isValid(b.id), "a statement signed from the authority context is judged at once") },
+            { assertTrue(nextCounts, "a statement signed from the authority context is judged at once") },
         )
     }
 }
