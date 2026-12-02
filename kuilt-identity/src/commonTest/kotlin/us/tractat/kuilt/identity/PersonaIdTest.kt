@@ -31,13 +31,29 @@ class PersonaIdTest {
     }
 
     @Test
+    fun aLayoutStillCarryingAWitnessCommitmentsFieldDoesNotDecode() = runTest {
+        val signatures = goldenInception().signatures
+        // The golden layout as it was before the witness-commitments field was dropped: one more
+        // empty field between the recovery commitments and the salt.
+        val withWitnessField = GOLDEN_LAYOUT.replace(
+            "0000" + "0010" + "000102030405060708090a0b0c0d0e0f",
+            "0000" + "0000" + "0010" + "000102030405060708090a0b0c0d0e0f",
+        )
+        assertAll(
+            { assertEquals(GOLDEN_LAYOUT.length + 4, withWitnessField.length, "rig: exactly one empty field was added") },
+            // The control: the same signer list behind the current layout decodes.
+            { assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(GOLDEN_LAYOUT.hexToByteArray(), signatures))) },
+            { assertNull(PersonaStatement.decode(PersonaStatementCodec.wire(withWitnessField.hexToByteArray(), signatures))) },
+        )
+    }
+
+    @Test
     fun idIgnoresSignatures() = runTest {
         val placeholder = goldenInception()
         val other = Inception.incept(
             FixedDeviceKey(GENERATOR_KEY, ByteArray(Layout.SIGNATURE_SIZE) { 0x33 }).asStatementSigner(),
             PersonaSealingKey(GENERATOR_COMPRESSED_HEX.hexToByteArray()),
             recoveryCommitments = emptyList(),
-            witnessCommitments = emptyList(),
             salt = countingBytes(0, Inception.SALT_SIZE),
         )
         assertAll(
@@ -140,7 +156,6 @@ class PersonaIdTest {
             goldenKey.asStatementSigner(),
             PersonaSealingKey(GENERATOR_COMPRESSED_HEX.hexToByteArray()),
             recoveryCommitments = emptyList(),
-            witnessCommitments = emptyList(),
             salt = countingBytes(0, Inception.SALT_SIZE),
         )
 
@@ -154,13 +169,12 @@ class PersonaIdTest {
                 "0021" + GENERATOR_COMPRESSED_HEX + // the first key
                 "0021" + GENERATOR_COMPRESSED_HEX + // its sealing key
                 "0000" + // recovery commitments: none
-                "0000" + // witness commitments: none
                 "0010" + "000102030405060708090a0b0c0d0e0f" + // the 16 random bytes
                 "0000" // reserved: empty
 
-        const val GOLDEN_HASH: String = "d8143a44734457e6b73c75e39d026e0dccd15e18b9b95c5c8fbdee05cfdef882"
+        const val GOLDEN_HASH: String = "824a716bfe727e22ea6d598014c20381dc7a18dd955840a5643a1dde4746503b"
 
-        const val GOLDEN_ID: String = "persona:zFYUxDuymKGdq6ZTLoyuR6cpnAtDMSoukCRPyvBgHp6Ts"
+        const val GOLDEN_ID: String = "persona:z9mbqdnydzaqvpZCkD7CB3BuJvkSorSPFDcVnEhY7P78W"
 
         /** SHA-256 of `G`'s compressed point, `0000` (an empty rpId), then the bytes 0 to 15. */
         const val GOLDEN_P256_COMMITMENT: String = "65e2c22340a138b0de5573e1eec71f9bdae1511aeb7d7df2bcd481464c86cf68"

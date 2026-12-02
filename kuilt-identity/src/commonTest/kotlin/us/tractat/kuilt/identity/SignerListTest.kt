@@ -223,7 +223,6 @@ class SignerListTest {
         first.asStatementSigner(),
         PersonaSealingKey(GENERATOR_COMPRESSED_HEX.hexToByteArray()),
         recoveryCommitments = emptyList(),
-        witnessCommitments = emptyList(),
         salt = countingBytes(0, Inception.SALT_SIZE),
     )
 }

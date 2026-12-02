@@ -51,10 +51,10 @@ public class CommittedKey(
  * then its rpId as a `u16` big-endian length and that many bytes of UTF-8 (just `0x0000` for a key
  * with none), then the inception's [Inception.SALT_SIZE] random bytes.
  *
- * A persona lists its recovery methods and witnesses this way, blinded, so its statements do not say
- * which keys can recover it until one of them is used. The salt is the persona's own, so one recovery
- * key committed by two personas gives two unrelated commitments, and nobody can link them. A passkey's
- * commitment covers its rpId too, so one passkey under two relying parties gives two commitments
+ * A persona lists its recovery methods this way, blinded, so its statements do not say which keys can
+ * recover it until one of them is used. The salt is the persona's own, so one recovery key committed
+ * by two personas gives two unrelated commitments, and nobody can link them. A passkey's commitment
+ * covers its rpId too, so one passkey under two relying parties gives two commitments
  * (see [CommittedKey]); every kind is hashed in the same shape, an empty rpId for the rest.
  *
  * Two commitments are equal when their bytes are. They sort by their bytes, unsigned, which is the

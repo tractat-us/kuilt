@@ -74,9 +74,9 @@ public sealed interface PersonaScopedStatement : PersonaStatement {
  * A persona's first statement, which names it: the [persona]'s id is the hash of this layout.
  *
  * It names the persona's first key ([firstKey], always trusted) and its [firstSealingKey], the
- * recovery methods and witnesses the persona commits to, blinded as [Commitment]s (both lists may be
- * empty), and [salt], the [SALT_SIZE] random bytes that blind those commitments and make two
- * personas with the same first key different. It is signed by the first key, at that key's first
+ * recovery methods the persona commits to, blinded as [Commitment]s (the list may be empty), and
+ * [salt], the [SALT_SIZE] random bytes that blind those commitments and make two personas with the
+ * same first key different. It is signed by the first key, at that key's first
  * dot: `(firstKey.replica, 1)`, with no `prev` and an empty context.
  *
  * A persona cannot change its inception, so a setting a later version gives new personas goes in
@@ -94,7 +94,6 @@ public sealed interface PersonaScopedStatement : PersonaStatement {
  * | first key | its 33-byte compressed point |
  * | first sealing key | its 33-byte compressed point |
  * | recovery commitments | 32 bytes each, sorted, no repeats |
- * | witness commitments | 32 bytes each, sorted, no repeats |
  * | salt | [SALT_SIZE] bytes |
  * | reserved | empty |
  *
@@ -107,8 +106,6 @@ public class Inception private constructor(
     public val firstSealingKey: PersonaSealingKey,
     /** The recovery methods the persona commits to, sorted. */
     public val recoveryCommitments: List<Commitment>,
-    /** The witnesses the persona commits to, sorted. */
-    public val witnessCommitments: List<Commitment>,
     private val saltBytes: ByteArray,
     private val layoutBytes: ByteArray,
     override val signatures: List<StatementSignature>,
@@ -119,7 +116,7 @@ public class Inception private constructor(
         require(signatures.first().signer == firstKey) {
             "an inception's dot is its first key's, so its proposer is ${firstKey.value}, not ${signatures.first().signer.value}"
         }
-        require(isStrictlySorted(recoveryCommitments) && isStrictlySorted(witnessCommitments)) { "commitments are sorted, with no repeats" }
+        require(isStrictlySorted(recoveryCommitments)) { "commitments are sorted, with no repeats" }
     }
 
     override val hash: StatementHash = StatementHash.of(layoutBytes)
@@ -152,18 +149,17 @@ public class Inception private constructor(
 
         internal const val TAG = PERSONA_TAG
         internal const val VERSION = 1
-        internal const val FIELD_COUNT = 10
+        internal const val FIELD_COUNT = 9
         private const val FIRST_KEY = 4
         private const val SEALING_KEY = 5
         private const val RECOVERY = 6
-        private const val WITNESS = 7
-        private const val SALT = 8
-        private const val RESERVED = 9
+        private const val SALT = 7
+        private const val RESERVED = 8
 
         /**
          * A new persona whose first key is [first], committing to [recoveryKeys] (a passkey with its
-         * rpId, see [CommittedKey]) and to the P-256 [witnessKeys] under a fresh random salt from the
-         * platform's cryptographically secure source.
+         * rpId, see [CommittedKey]) under a fresh random salt from the platform's cryptographically
+         * secure source.
          *
          * **Not a supported way to mint a persona.** It makes the statement and nothing more: it
          * does not store [first]'s chain head, its last signed statement, beside the key before the
@@ -184,14 +180,12 @@ public class Inception private constructor(
             first: StatementSigner,
             sealingKey: PersonaSealingKey,
             recoveryKeys: List<CommittedKey>,
-            witnessKeys: List<DidKey>,
         ): Inception {
             val salt = CryptographyRandom.Default.nextBytes(SALT_SIZE)
             return incept(
                 first,
                 sealingKey,
                 recoveryKeys.map { Commitment.of(it, salt) },
-                witnessKeys.map { Commitment.of(it, salt) },
                 salt,
             )
         }
@@ -207,13 +201,11 @@ public class Inception private constructor(
             first: StatementSigner,
             sealingKey: PersonaSealingKey,
             recoveryCommitments: List<Commitment>,
-            witnessCommitments: List<Commitment>,
             salt: ByteArray,
         ): Inception {
             require(salt.size == SALT_SIZE) { "an inception salt is $SALT_SIZE bytes, not ${salt.size}" }
             val firstKey = first.key
             val recovery = recoveryCommitments.distinct().sorted()
-            val witness = witnessCommitments.distinct().sorted()
             val causal = CausalFields.Device(Dot(firstKey.replica, 1), prev = null, context = emptyList())
             val layout = Layout.encode(
                 TAG,
@@ -222,12 +214,11 @@ public class Inception private constructor(
                     StatementCodec.key(firstKey),
                     sealingKey.compressedPoint(),
                     PersonaStatementCodec.commitments(recovery),
-                    PersonaStatementCodec.commitments(witness),
                     salt.copyOf(),
                     ByteArray(0),
                 ),
             )
-            return Inception(firstKey, sealingKey, recovery, witness, salt.copyOf(), layout, listOf(first.sign(layout)))
+            return Inception(firstKey, sealingKey, recovery, salt.copyOf(), layout, listOf(first.sign(layout)))
         }
 
         /** The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy. */
@@ -241,12 +232,11 @@ public class Inception private constructor(
             if (causal.dot.replica != firstKey.replica) return null
             val sealingKey = StatementCodec.keyOrNull(fields[SEALING_KEY])?.let { PersonaSealingKey(fields[SEALING_KEY]) } ?: return null
             val recovery = PersonaStatementCodec.commitmentsOrNull(fields[RECOVERY]) ?: return null
-            val witness = PersonaStatementCodec.commitmentsOrNull(fields[WITNESS]) ?: return null
             val salt = fields[SALT]
             if (salt.size != SALT_SIZE || fields[RESERVED].isNotEmpty()) return null
             // The dot belongs to its signer: an inception proposed by any key but its first is not one.
             val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize, PersonaStatementCodec.proposerOf(causal)) ?: return null
-            return Inception(firstKey, sealingKey, recovery, witness, salt, layout, signatures)
+            return Inception(firstKey, sealingKey, recovery, salt, layout, signatures)
         }
 
         private fun isStrictlySorted(commitments: List<Commitment>): Boolean = commitments.zipWithNext().all { (a, b) -> a < b }

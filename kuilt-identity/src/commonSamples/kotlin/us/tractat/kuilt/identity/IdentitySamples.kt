@@ -267,7 +267,7 @@ internal suspend fun sampleIncept() {
     // statement is the persona's name.
     val first = DeviceKey.generate()
     val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
-    val inception = Inception.create(first.asStatementSigner(), sealing, recoveryKeys = emptyList(), witnessKeys = emptyList())
+    val inception = Inception.create(first.asStatementSigner(), sealing, recoveryKeys = emptyList())
     val persona: PersonaId = inception.persona
     check(persona.value.startsWith("persona:z"))
 

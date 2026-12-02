@@ -26,7 +26,6 @@ class PersonaInceptionTest {
             first.asStatementSigner(),
             SEALING_KEY,
             recoveryCommitments = listOf(Commitment.of(OTHER_KEY, salt)),
-            witnessCommitments = listOf(Commitment.of(THIRD_KEY, salt)),
             salt = salt,
         )
         val decoded = assertIs<Inception>(PersonaStatement.decode(inception.wire))
@@ -54,7 +53,6 @@ class PersonaInceptionTest {
             { assertEquals(first.id, decoded.proposer) },
             { assertEquals(SEALING_KEY, decoded.firstSealingKey) },
             { assertEquals(listOf(Commitment.of(OTHER_KEY, salt)), decoded.recoveryCommitments) },
-            { assertEquals(listOf(Commitment.of(THIRD_KEY, salt)), decoded.witnessCommitments) },
             { assertContentEquals(salt, decoded.salt) },
             { assertEquals(inception.persona, decoded.persona) },
             // The control: the untouched statement verifies, so an empty set below is the tamper's doing.
@@ -71,7 +69,6 @@ class PersonaInceptionTest {
             DeviceKey.generate().asStatementSigner(),
             SEALING_KEY,
             recoveryCommitments = listOf(Commitment.of(OTHER_KEY, salt)),
-            witnessCommitments = emptyList(),
             salt = salt,
         ).wire
         // Every byte inverted, and every prefix: decode answers a statement or null, and never throws.
@@ -333,7 +330,6 @@ class PersonaInceptionTest {
             Layout.encode(Inception.TAG, Inception.VERSION, PersonaStatementCodec.causal(causal) + listOf(BODY))
 
         val OTHER_KEY: DidKey = DidKey.ofCompressedPoint(("02" + "77".repeat(32)).hexToByteArray())
-        val THIRD_KEY: DidKey = DidKey.ofCompressedPoint(("03" + "78".repeat(32)).hexToByteArray())
 
         /** The inception's fields that are empty: prev, context and reserved, which cannot be flipped. */
         const val EMPTY_FIELDS = 3
