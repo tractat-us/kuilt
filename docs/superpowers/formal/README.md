@@ -75,7 +75,32 @@ Each `Flag` switches one rule. `Rulings` is Iain's rulings on #3971 plus F2's ca
 
 Every hole that #3971 recorded fits inside these scopes.
 
-## Results
+## Results (2026-12-01, Alloy 6.2.0, glucose)
 
-See the PR that added this directory (#3994) and the comments on #3987. Each counterexample is the
-solver's own; none was hand-built.
+Every counterexample below is the solver's own; none was hand-built. Each finding has its full
+graph in a comment on #3987. A run "timed out" when it passed the 900 s fence on a loaded machine;
+it has no verdict.
+
+| Command | Result | Meaning |
+|---|---|---|
+| `F2_asWritten`, `F3_asWritten`, `F4_asWritten` | SAT | the positive control: all three holes reproduce |
+| `F2_fixed`, `All_R2_P5`, `All_R1_P5` | SAT | F2's cascade leaves P5 open (N4) |
+| `F2_grounded` | SAT | the recovery method has no honest-write rule (N5) |
+| `F2_grounded_recHonest`, `Grounded_R1_P5`, `Grounded_R2_P5`, `Grounded_R2_P5_narrow` | UNSAT | the grounded F2 fix plus the recovery method's honest write closes P5 here |
+| `F4_fixed` | SAT | F4's ruling, applied statement by statement, misses a concurrent endorsement (N2) |
+| `F4_ownPath` | UNSAT | judging with the writer's own path closes it |
+| `R7_recoveryEndorsedDevice` | SAT | rule 7 stops the inception device revoking a recovery-endorsed device (N1) |
+| `R7_narrow` | UNSAT | narrowing rule 7 closes it |
+| `W1_inceptionWitness`, `Q1_fix_P3` | SAT | with a witness, a thief who revokes first keeps the persona, under 0.2's rule 8 fix too (N3) |
+| `Proposed_R2_P5`, `Proposed_R1_P5`, `Proposed_R2_P3P10` | UNSAT | every proposal together |
+| `Proposed_R1_P3P10` | timed out | no verdict |
+| `Q1_noReceipt`, `Q1_receipted`, `Q1_receipted_fix` | as on #3977 | rule 8 isn't monotone; 0.2's fix closes that graph |
+| `Q1_v1_P4_*` | SAT | rule 7 un-removes a key in v1, under every rule set |
+| `Q1_v1_P8_*` | SAT | each F2 fix un-counts a retirement in v1 |
+| `Q3_reading1_keptKeyValid` / `Q3_reading2_keptKeyValid` | SAT / UNSAT | Reading 1 keeps X, Reading 2 drops it |
+
+Known gaps:
+- `F2Cascade` is applied in one pass, where 0.2 iterates it to a fixpoint. N4's two shapes hold
+  under both.
+- The honest write's own `prev` entry is not modelled.
+- P1, P2, P6, P7, P9 and P11 are not encoded.
