@@ -2454,17 +2454,26 @@ so read those two by ratio.
 
 1. **The indexed pick costs a third to three fifths of the scan's**: 0.32–0.48
    of it on the JVM, about half on macOS, 0.57–0.59 in the browser.
-2. **It misses the ~2 ms target on the JVM**, at 2.1 ms with no history and
-   2.75 ms beside 5,000 served retired edges. What it still pays for is the step
-   before the pick, which builds a `PolicyEdge` per child and observes each. That
-   is the third slice's second part. This part does not trade correctness for
-   the target.
-3. **Keeping the index costs about what the delegation's own `piece` costs.**
-   Against the probe's `delegatePiece` row, in the same run, column by column:
-   252, 76 and 106 µs against 235, 76 and 79 on the JVM's first run; 5,345,
-   1,772 and 1,734 against 5,129, 1,664 and 1,672 on macOS; 520, 160 and 140
-   against 540, 140 and 140 in the browser. So the 250 µs beside served history
-   is the ledger's piece, not the index.
+2. **On the JVM it sits at the ~2 ms target with no history and over it beside
+   served history.** Three later JVM runs at `c9ad0187c3`, with the box at
+   290–890 of 1,600, read it at 1,568–1,637 µs with no retired edges,
+   1,657–2,305 beside 50,000 bare ones and 2,256–2,939 beside 5,000 served. What
+   it still pays for is the step before the pick, which builds a `PolicyEdge`
+   per child and observes each. That is the third slice's second part. This
+   part does not trade correctness for the target.
+3. **Most of an advance is the ledger's own `piece`.** Those three runs time
+   `advancePiece` too: the same delta pieced into the same ledger with no index
+   beside it. The index's share is the difference.
+
+| JVM, three runs, µs | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| `indexAdvance` | 318–413 | 89–142 | 92–113 |
+| `advancePiece` | 198–249 | 57–95 | 65–72 |
+| the index's share, run by run | 175, 88, 120 | 47, 36, 32 | 20, 30, 48 |
+
+The index adds 20–50 µs to a delegation without served history and 90–175 µs
+beside it. Why served history makes the index's share larger is not measured
+here.
 
 **Who else reads the front.**
 
