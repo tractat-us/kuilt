@@ -614,8 +614,9 @@ These constrain phase 1; each gets its own design pass before building.
 3. Keys per persona and generation in `DeviceKeyStore`, one slice per platform plus the
    conformance suite; passes per persona; the local recovery index; per-persona forgetting.
 4. Grant v2 and `GrantTrust` for persona subjects and persona issuers.
-5. The wire: Challenge v2, proof v2, the signed `Welcome` and its host graph, the host's cache and tombstones,
-   `Member.persona`, `AdmissionRequest.persona`, persona-keyed host tables, `ProtocolVersion` + 1.
+5. The wire: Challenge v2, proof v2, the signed `Welcome` and its host graph, the host's cache
+   and tombstones, `Member.persona`, `AdmissionRequest.persona`, persona-keyed host tables,
+   `ProtocolVersion` + 1.
 6. Per-persona `deviceId` and peer ids, and the required persona choice on join and host.
 7. Hub links: `DeviceProof` v2, the dialer and keyed peer ids.
 8. Ephemeral personas, and retirement with its tombstone push and recovery-method answer.
