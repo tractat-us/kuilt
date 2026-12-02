@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -169,7 +170,12 @@ internal class FilePersonaKeys(
             val layout = compose(seq, head?.hash).copyOf()
             val signature = key.asStatementSigner().sign(layout)
             val next = PersonaKeyRecord.Head(seq, StatementHash.of(layout), wire(layout.copyOf(), signature))
-            write(handle, stored.withHead(next))
+            try {
+                write(handle, stored.withHead(next))
+            } catch (e: IOException) {
+                // The interface's word for a store that cannot write. The file is the one before.
+                throw IllegalStateException("kuilt-identity: persona key $handle could not keep its head; nothing was signed", e)
+            }
             SignedNext(layout, signature)
         }
 
