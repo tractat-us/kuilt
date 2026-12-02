@@ -250,13 +250,14 @@ public abstract class PersonaKeyStoreConformanceSuite {
         val results = signed.awaitAll()
         val bySeq = calls.sortedBy { it.seq }
         val head = made.lastSigned()
+        val highest = results.firstOrNull { it.layout.contentEquals(bySeq.last().layout) }?.let(::wireOf)
 
         assertAll(
             { assertEquals(0, overlaps, "no two composes ran at once") },
             { assertEquals((1L..CALLERS).toList(), bySeq.map { it.seq }, "every seq from 1 to $CALLERS once") },
             { assertTrue(bySeq.zipWithNext().all { (a, b) -> b.prev == hashOf(a.layout) }, "one chain, each naming the one before") },
             { assertEquals(CALLERS, results.map { it.layout.toList() }.toSet().size, "every caller got its own statement") },
-            { assertContentEquals(wireOf(bySeq.last().layout, results), head, "the head is the highest seq's") },
+            { assertContentEquals(highest, head, "the head is the highest seq's") },
         )
     }
 
@@ -370,9 +371,6 @@ public abstract class PersonaKeyStoreConformanceSuite {
         layout + signature.signer.compressedPoint() + signature.value
 
     private fun wireOf(signed: SignedNext): ByteArray = wireOf(signed.layout, signed.signature)
-
-    private fun wireOf(layout: ByteArray, among: List<SignedNext>): ByteArray =
-        wireOf(among.single { it.layout.contentEquals(layout) })
 
     private fun hashOf(layout: ByteArray): StatementHash = StatementHash(SHA256().digest(layout))
 
