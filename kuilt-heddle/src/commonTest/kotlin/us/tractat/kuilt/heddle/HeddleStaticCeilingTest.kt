@@ -52,10 +52,12 @@ class HeddleStaticCeilingTest {
     /** Delegate holdings down to both lanes on peer [i], through its own `schedule`, so holdings never bind. */
     private fun StaticCluster.fund(i: Int) {
         val node = peers[i].node
-        node.advertise(eTeam, Demand(targetOutstanding = 400L, maximumUsefulGrant = 400L))
+        // Demand is the edge's whole outstanding, every peer's grants included, so each peer funded asks for more.
+        val scale = (i + 1).toLong()
+        node.advertise(eTeam, Demand(targetOutstanding = 400L * scale, maximumUsefulGrant = 400L))
         node.schedule(root)
-        node.advertise(eA, Demand(targetOutstanding = 200L, maximumUsefulGrant = 200L))
-        node.advertise(eB, Demand(targetOutstanding = 200L, maximumUsefulGrant = 200L))
+        node.advertise(eA, Demand(targetOutstanding = 200L * scale, maximumUsefulGrant = 200L))
+        node.advertise(eB, Demand(targetOutstanding = 200L * scale, maximumUsefulGrant = 200L))
         node.schedule(team)
         pump()
         check(node.ledger.value.holdings(a, node.self) >= 10L && node.ledger.value.holdings(b, node.self) >= 10L) {
