@@ -200,13 +200,13 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
 
-      # The iOS Keychain DeviceKeyStore's TCK against the REAL Keychain (#3310). Every other run of
-      # it, the PR build's included, goes through a fake Keychain, because the default simulator
-      # spawn has no Keychain (-25291). This one links a second test binary with
-      # keychain-access-groups and spawns it into a simulator booted here; without the entitlement
-      # a booted simulator answers -34018, and every row goes red (measured locally: 17 of 17).
-      # The task exists only under -Pidentity.keychain.tests=true, and fails itself unless the suite
-      # reported rows, none skipped. The assert step below is for the case the task cannot see: the
+      # The iOS Keychain store's two TCKs against the REAL Keychain: the DeviceKeyStore suite (#3310)
+      # and the PersonaKeyStore suite (#3933). Every other run of them, the PR build's included, goes
+      # through a fake Keychain, because the default simulator spawn has no Keychain (-25291). This
+      # one links a second test binary with keychain-access-groups and spawns it into a simulator
+      # booted here; without the entitlement a booted simulator answers -34018, and every row goes
+      # red (measured locally: 17 of 17). The task exists only under -Pidentity.keychain.tests=true,
+      # and fails itself unless each suite reported rows, none skipped. The assert step below is for the case the task cannot see: the
       # task not running at all. After the full step and the konan save, as the probe above is.
       - name: Boot a simulator for the real-Keychain run (iosSimulatorArm64)
         id: keychain-sim
@@ -228,23 +228,25 @@ jobs:
           -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
-      - name: Assert the real-Keychain suite ran (#3310)
+      - name: Assert the real-Keychain suites ran (#3310, #3933)
         if: ${{ !cancelled() && matrix.target == 'iosSimulatorArm64' }}
         run: |
           set -euo pipefail
           DIR=kuilt-identity/build/test-results/iosSimulatorArm64RealKeychainTest
-          SUITE=us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest
           if ! ls "$DIR"/*.xml >/dev/null 2>&1; then
             echo "::error::$DIR has no results — the real-Keychain run did not happen."
             exit 1
           fi
-          ROWS=$(grep -oh "<testcase [^>]*classname=\"[^\"]*$SUITE\"" "$DIR"/*.xml | wc -l | tr -d ' ')
           SKIPPED=$(cat "$DIR"/*.xml | sed -n 's/.*<testsuite [^>]*skipped="\([0-9]*\)".*/\1/p' | awk '{t+=$1} END {print t+0}')
-          echo "Real-Keychain run: $SUITE rows=$ROWS skipped=$SKIPPED" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ]; then
-            echo "::error::$SUITE reported $ROWS rows ($SKIPPED skipped): it did not run against the Keychain."
-            exit 1
-          fi
+          for SUITE in us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest \
+                       us.tractat.kuilt.identity.RealKeychainPersonaKeyStoreConformanceTest; do
+            ROWS=$(grep -oh "<testcase [^>]*classname=\"[^\"]*$SUITE\"" "$DIR"/*.xml | wc -l | tr -d ' ')
+            echo "Real-Keychain run: $SUITE rows=$ROWS skipped=$SKIPPED" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ]; then
+              echo "::error::$SUITE reported $ROWS rows ($SKIPPED skipped): it did not run against the Keychain."
+              exit 1
+            fi
+          done
 
       - name: Delete the real-Keychain simulator
         if: ${{ always() && steps.keychain-sim.outputs.udid != '' }}

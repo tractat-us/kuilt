@@ -42,7 +42,11 @@ val assembleKarmaWebkitConfig = tasks.register<Sync>("assembleKarmaWebkitConfig"
 // `:kuilt-identity:iosSimulatorArm64RealKeychainTest` is "task not found", never a green skip.
 // apple-nightly.yml boots the simulator and runs it.
 val runRealKeychainTests = providers.gradleProperty("identity.keychain.tests").orNull == "true"
-val realKeychainSuite = "us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest"
+// The device key's TCK and the persona keys' (#3933), each over the real Keychain.
+val realKeychainSuites = listOf(
+    "us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest",
+    "us.tractat.kuilt.identity.RealKeychainPersonaKeyStoreConformanceTest",
+)
 
 kotlin {
     if (runRealKeychainTests) {
@@ -237,10 +241,10 @@ if (runWebkitTests) {
     }
 }
 
-// The real-Keychain suite needs a booted device and an entitled binary, so the default run, which
-// has neither, leaves it out. It still COMPILES there, in every PR build.
+// The real-Keychain suites need a booted device and an entitled binary, so the default run, which
+// has neither, leaves them out. It still COMPILES there, in every PR build.
 tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") {
-    filter.excludeTestsMatching(realKeychainSuite)
+    realKeychainSuites.forEach { filter.excludeTestsMatching(it) }
 }
 
 if (runRealKeychainTests) {
@@ -252,32 +256,35 @@ if (runRealKeychainTests) {
         // `simctl spawn <udid>` into the booted device, not KGP's default `--standalone`, which has
         // no Keychain.
         standalone.set(false)
-        filter.includeTestsMatching(realKeychainSuite)
+        realKeychainSuites.forEach { filter.includeTestsMatching(it) }
         // The Keychain is state outside the build: the same inputs are no evidence that it still
         // answers as it did, so the task never counts as up to date.
         outputs.upToDateWhen { false }
         // The receipt is the XML, not the green: a filter matching nothing, or a suite whose rows
-        // all came back skipped, exits 0. Count the suite's rows in this run's results, after
+        // all came back skipped, exits 0. Count each suite's rows in this run's results, after
         // clearing the last run's so a stale file cannot answer for this one.
         val results = reports.junitXml.outputLocation.get().asFile
-        val suite = realKeychainSuite
+        val suites = realKeychainSuites
         doFirst { results.deleteRecursively() }
         doLast {
             val text = results.listFiles { file -> file.extension == "xml" }.orEmpty().joinToString("") { it.readText() }
-            // KGP prefixes the classname with the test run's task name
-            // (`iosSimulatorArm64RealKeychainTest.us.tractat…`), so match the suite as its suffix.
-            val rows = Regex(
-                """<testcase\b[^>]*\bclassname="(?:[^"]*\.)?${Regex.escape(suite)}"[^>]*?(?:/>|>.*?</testcase>)""",
-                RegexOption.DOT_MATCHES_ALL,
-            ).findAll(text).map { it.value }.toList()
-            val skipped = rows.count { "<skipped" in it }
-            if (rows.isEmpty() || skipped > 0) {
-                throw GradleException(
-                    "real-Keychain run: $suite reported ${rows.size} rows, $skipped of them skipped, in $results. " +
-                        "The suite did not run against the Keychain.",
-                )
+            // Each suite must report rows of its own: one suite's rows do not answer for the other's.
+            suites.forEach { suite ->
+                // KGP prefixes the classname with the test run's task name
+                // (`iosSimulatorArm64RealKeychainTest.us.tractat…`), so match the suite as its suffix.
+                val rows = Regex(
+                    """<testcase\b[^>]*\bclassname="(?:[^"]*\.)?${Regex.escape(suite)}"[^>]*?(?:/>|>.*?</testcase>)""",
+                    RegexOption.DOT_MATCHES_ALL,
+                ).findAll(text).map { it.value }.toList()
+                val skipped = rows.count { "<skipped" in it }
+                if (rows.isEmpty() || skipped > 0) {
+                    throw GradleException(
+                        "real-Keychain run: $suite reported ${rows.size} rows, $skipped of them skipped, in $results. " +
+                            "The suite did not run against the Keychain.",
+                    )
+                }
+                logger.lifecycle("real-Keychain run: $suite executed ${rows.size} rows against the Keychain")
             }
-            logger.lifecycle("real-Keychain run: $suite executed ${rows.size} rows against the Keychain")
         }
     }
 }
