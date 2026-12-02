@@ -24,6 +24,13 @@ public class PersonaId private constructor(
 
     override fun toString(): String = value
 
+    /**
+     * The [StatementHash.SIZE] bytes of the inception hash this name spells: what a layout carries
+     * where it names a persona. A fresh copy.
+     */
+    internal fun hashBytes(): ByteArray =
+        checkNotNull(Base58.decode(value.substring(PREFIX.length), StatementHash.SIZE)) { "a PersonaId that passed parse no longer decodes" }
+
     public companion object {
         private const val PREFIX = "persona:z"
 
