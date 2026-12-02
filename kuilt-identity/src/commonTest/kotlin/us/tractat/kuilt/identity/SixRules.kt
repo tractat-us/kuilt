@@ -367,6 +367,8 @@ internal fun v1Admissible(statements: List<SxSt>): List<SxSt> = statements.filte
  *   contexts joined. Removing the revoker afterwards does not revive it: the recovery method has to
  *   revoke the revoker first, then endorse.
  * - `recovery method`: a recovery method's fresh endorsement does not count.
+ * - `the honest write's union`: every statement in the writer's context passes the honest write
+ *   alone, and their union leaves it untrusted (`SixRulesGraphs.honestWriteUnion`).
  * - `other`: none of these, and so a finding.
  */
 internal fun actsCause(rules: RuleSet, six: SixRules, graph: List<SxSt>, cast: Map<Int, KeyRole>, beforeTheft: Set<Int>, detail: String): String {
@@ -381,8 +383,20 @@ internal fun actsCause(rules: RuleSet, six: SixRules, graph: List<SxSt>, cast: M
             "trusted only by the thief"
         revocations.any { it.causal is RuleCausal.Recovery } -> "removed by recovery"
         reEndorsedWhileRevokerStood(six, graph, key, revocations, cast, beforeTheft) -> "re-endorsed while its revoker stood"
+        honestWriteUnion(six, graph, key, cast, beforeTheft) -> "the honest write's union"
         else -> "other"
     }
+}
+
+/**
+ * The honest write keeps each statement the writer is trusted beside, one at a time, as the Alloy
+ * model's `wp = t.ctx + t + Own.path` does. Two statements can each pass alone and, together, leave
+ * the writer with no live path: its context is not empty, yet the writer is not trusted in it.
+ */
+private fun honestWriteUnion(six: SixRules, graph: List<SxSt>, key: Int, cast: Map<Int, KeyRole>, beforeTheft: Set<Int>): Boolean {
+    val own = graph.filter { it is RuleStatement.Endorse && it.key == key && (cast[it.proposer]?.honest == true || it.hash in beforeTheft) }.map { it.hash }.toSet()
+    val cl = Closures(graph).ofEntries(six.authorityContext(graph, key, own))
+    return cl.isNotEmpty() && six.valid(graph.filter { it.hash in cl }).keys[key] != Rank.Trusted
 }
 
 private fun reEndorsedWhileRevokerStood(
