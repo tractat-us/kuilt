@@ -54,7 +54,38 @@ class MultiNodeRaftNetworkTest {
         )
     }
 
-    /** Once a node is unregistered, a send to it returns at once and goes nowhere. */
+    /**
+     * The drop must not swallow the sender's own cancellation. A sender cancelled while parked on a
+     * full inbox stops there: were the catch in `offer` to drop that cancellation too, the loop would
+     * carry on past the parked send and through every send after it.
+     */
+    @Test
+    fun cancellingAParkedSender_stopsItAtTheParkedSend() = runTest(StandardTestDispatcher()) {
+        val network = MultiNodeRaftNetwork()
+        val a = NodeId("a")
+        val b = NodeId("b")
+        val fromA = network.transport(a)
+        network.transport(b) // registered, never drained
+        var sent = 0
+        val sender = launch {
+            repeat(DeliveryPolicy.DEFAULT_CAPACITY + 2) {
+                fromA.sendTo(b, byteArrayOf(it.toByte()))
+                sent++
+            }
+        }
+        runCurrent()
+        assertTrue(sender.isActive, "rig: the sender must be parked on b's full inbox")
+
+        sender.cancel()
+        runCurrent()
+
+        assertAll(
+            { assertTrue(sender.isCancelled, "the sender's own cancellation must propagate") },
+            { assertEquals(DeliveryPolicy.DEFAULT_CAPACITY, sent, "the sender must stop at the parked send") },
+        )
+    }
+
+    /** Once a node is unregistered, a send to it returns at once, without parking, and goes nowhere. */
     @Test
     fun unregister_dropsLaterSends() = runTest(StandardTestDispatcher()) {
         val network = MultiNodeRaftNetwork()
@@ -63,9 +94,14 @@ class MultiNodeRaftNetworkTest {
         val fromA = network.transport(a)
         network.transport(b)
         network.unregister(b)
+        val overfill = DeliveryPolicy.DEFAULT_CAPACITY + 1
 
-        repeat(DeliveryPolicy.DEFAULT_CAPACITY + 1) { fromA.sendTo(b, byteArrayOf(it.toByte())) }
+        val sender = launch { repeat(overfill) { fromA.sendTo(b, byteArrayOf(it.toByte())) } }
+        runCurrent()
 
-        assertEquals(DeliveryPolicy.DEFAULT_CAPACITY + 1L, network.sendsAttemptedTo(b))
+        assertAll(
+            { assertTrue(sender.isCompleted, "more sends than b's inbox holds must all return at once") },
+            { assertEquals(overfill.toLong(), network.sendsAttemptedTo(b)) },
+        )
     }
 }
