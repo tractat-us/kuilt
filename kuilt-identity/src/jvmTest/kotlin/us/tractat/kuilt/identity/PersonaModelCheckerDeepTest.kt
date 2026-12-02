@@ -1,0 +1,56 @@
+package us.tractat.kuilt.identity
+
+import us.tractat.kuilt.identity.ModelCheckControls.enumerated
+import us.tractat.kuilt.identity.ModelCheckControls.holeEnumerated
+import us.tractat.kuilt.identity.ModelCheckControls.mutant
+import us.tractat.kuilt.identity.ModelCheckControls.satisfiesEverything
+import us.tractat.kuilt.identity.PersonaCounterexamples as Cx
+import kotlin.test.Test
+
+/**
+ * The model checker's heavy runs: each takes minutes at [DEFAULT_BOUND] and more above it, so
+ * `jvmTest` excludes this class. It runs only in `personaModelCheckDeep`, which exists only under
+ * `-Ppersona.modelcheck.deep=true` and passes the bound in `persona.modelcheck.bound`
+ * (`keys,statements`); `persona.modelcheck.graceWindows=false` gives v1's null-grace space.
+ */
+class PersonaModelCheckerDeepTest {
+    private val bound: ModelBound = run {
+        val (k, s) = System.getProperty("persona.modelcheck.bound")?.split(",")?.map { it.trim().toInt() }
+            ?: listOf(DEFAULT_BOUND.keys, DEFAULT_BOUND.statements)
+        ModelBound(k, s, graceWindows = System.getProperty("persona.modelcheck.graceWindows") != "false")
+    }
+
+    // ---- full runs ----
+
+    @Test fun candidateSatisfiesEveryProperty() = satisfiesEverything(CandidateRules, bound)
+
+    @Test fun candidateV2ReadingOneSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV2(readingOne = true), bound)
+
+    @Test fun candidateV2ReadingTwoSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV2(readingOne = false), bound)
+
+    @Test fun candidateV3SatisfiesEveryProperty() = satisfiesEverything(RuleMutants.CandidateV3, bound)
+
+    @Test fun candidateV3bSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.CandidateV3b, bound)
+
+    // ---- the slow mutants ----
+
+    @Test fun mutatingRule1RedsSomeProperty() = mutant(1, bound)
+
+    @Test fun mutatingRule7RedsSomeProperty() = mutant(7, bound)
+
+    @Test fun mutatingRule8RedsSomeProperty() = mutant(8, bound)
+
+    // ---- enumeration arms of the counterexamples DEFAULT_BOUND cannot hold ----
+
+    @Test fun secondDraftC3P3IsEnumerated() = enumerated(SecondDraftRules(readingB = false), Property.P3, bound)
+
+    @Test fun secondDraftC3P4IsEnumerated() = enumerated(SecondDraftRules(readingB = false), Property.P4, bound)
+
+    @Test fun secondDraftC4P5IsEnumerated() = enumerated(SecondDraftRules(readingB = false), Property.P5, bound)
+
+    @Test fun thirdDraftB2P4IsEnumerated() = enumerated(ThirdDraftRules, Property.P4, bound)
+
+    @Test fun thirdDraftK3K6P5IsEnumerated() = enumerated(ThirdDraftRules, Property.P5, bound)
+
+    @Test fun f2IsEnumerated() = holeEnumerated(Cx.f2, Property.P5, Knobs(cascade = true), bound)
+}

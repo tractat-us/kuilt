@@ -17,6 +17,17 @@ private typealias MuSt = RuleStatement<Int, Int>
  *   causal past shows the key no longer trusted, not only removed.
  * - [trustedCoSigners]: (Iain, #3971) an amendment needs every *trusted* key valid in its context,
  *   not every valid key: an ordinary key's missing co-signature voids nothing.
+ * - [madeKeyTrust]: F4's fix as refined after V2: a device's authority context drops every
+ *   statement that, joined with the statements that made the device a key, leaves it not trusted.
+ *   [noLongerTrusted] reads only the statement's own past, which misses a revocation concurrent
+ *   with the device's endorsement.
+ * - [receiptedLateOnly]: rule 8's timing fix: a statement is late only once the witness has
+ *   receipted it, more than the grace window after a receipted revocation of its signer. A
+ *   statement the witness has not yet receipted is not late.
+ * - [signerRevokes]: the P2 residue's fix. For rule 6, a recovery-signed revocation's revoker is
+ *   its signer, the recovery key its 1.1 layout names; a device's co-signature on it adds no
+ *   revoker. Without it, any device key in an amendment's context (an ordinary one, a revoked one)
+ *   voids the amendment by co-signing a copy of the recovery method's revocation.
  * - [mutant]: rule N (1–10) disabled or weakened, as [RuleMutants] describes.
  */
 internal data class Knobs(
@@ -25,6 +36,9 @@ internal data class Knobs(
     val inceptionWitnesses: Boolean = false,
     val noLongerTrusted: Boolean = false,
     val trustedCoSigners: Boolean = false,
+    val madeKeyTrust: Boolean = false,
+    val receiptedLateOnly: Boolean = false,
+    val signerRevokes: Boolean = false,
     val mutant: Int? = null,
 )
 
@@ -62,6 +76,18 @@ internal object RuleMutants {
         Knobs(readingOne = readingOne, cascade = true, inceptionWitnesses = true, noLongerTrusted = true, trustedCoSigners = true),
         "CandidateV2 (Reading ${if (readingOne) 1 else 2})",
     )
+
+    /**
+     * V2 with Reading 1 (Reading 2 fails P11), F4 as refined ([Knobs.madeKeyTrust] in place of
+     * [Knobs.noLongerTrusted]) and rule 8's timing fix ([Knobs.receiptedLateOnly]).
+     */
+    val CandidateV3 = ConfigurableRules(
+        Knobs(readingOne = true, cascade = true, inceptionWitnesses = true, madeKeyTrust = true, trustedCoSigners = true, receiptedLateOnly = true),
+        "CandidateV3",
+    )
+
+    /** [CandidateV3] plus [Knobs.signerRevokes], the fix the P2 residue asks for. */
+    val CandidateV3b = ConfigurableRules(CandidateV3.knobs.copy(signerRevokes = true), "CandidateV3b")
 
     /** The candidate as merged, but with #3971-A Reading 1. */
     val CandidateReadingOne = ConfigurableRules(Knobs(readingOne = true), "Candidate (Reading 1)")
@@ -125,8 +151,17 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
     }
 
     fun authorityContext(key: Int): List<Entry<Int, Int>> {
+        // The statements that made [key] a key: the inception that names it first, every endorsement of it.
+        val made: Set<Int> = if (!knobs.madeKeyTrust) emptySet() else ready.filter { h ->
+            when (val s = statement(h)) {
+                is RuleStatement.Inception -> s.first == key
+                is RuleStatement.Endorse -> s.key == key
+                else -> false
+            }
+        }.flatMapTo(HashSet()) { down(it) }
         val remaining = ready.filter { h ->
             val j = judge(down(h))
+            if (knobs.madeKeyTrust && made.isNotEmpty() && judge(down(h) + made).keys[key] != Rank.Trusted) return@filter false
             if (knobs.noLongerTrusted) {
                 key !in j.removed && !(key in appears(down(h)) && j.keys[key] != Rank.Trusted && key !in j.recoveryCommitted)
             } else {
@@ -293,7 +328,7 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
             val own = receiptOf(witness, s.hash)
             against.any { revocation ->
                 val ofRevocation = receiptOf(witness, revocation.hash) ?: return@any false
-                own == null || (own.seq > ofRevocation.seq && own.time - ofRevocation.time > grace)
+                if (own == null) !knobs.receiptedLateOnly else own.seq > ofRevocation.seq && own.time - ofRevocation.time > grace
             }
         }
     }
@@ -306,7 +341,7 @@ private class KnobEngine(input: Collection<MuSt>, private val knobs: Knobs) {
         val ctx = ctx(amendment.hash)
         val appearing = appears(ctx)
         return revocations.any { revocation ->
-            val revokers = if (revocation.causal is RuleCausal.Recovery) revocation.coSigners + revocation.proposer else setOf(revocation.proposer)
+            val revokers = if (revocation.causal is RuleCausal.Recovery && !knobs.signerRevokes) revocation.coSigners + revocation.proposer else setOf(revocation.proposer)
             revocation.key in signers && revocation.hash !in ctx && revokers.any { it in appearing && it !in signers }
         }
     }

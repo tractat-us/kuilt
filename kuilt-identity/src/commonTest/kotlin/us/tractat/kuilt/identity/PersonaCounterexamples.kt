@@ -333,10 +333,27 @@ internal object PersonaCounterexamples {
         Counterexample("ordinary co-signer", statements, mapOf(O to KeyRole.Owner, A to KeyRole.Owner, P0 to KeyRole.Owner, RM to KeyRole.Recovery, N to KeyRole.Owner))
     }
 
+    /**
+     * V2's P2 residue: the owner revokes P0 (an ordinary device, stolen), adds RM alone, and RM
+     * revokes O. The thief co-signs a copy of RM's revocation. Rule 6 then counts P0 as a revoker
+     * of O, P0 appears in the amendment's context and did not sign it, so the amendment falls, RM
+     * is no longer committed, and under the F2 cascade RM's revocation stops counting: an ordinary
+     * key's co-signature changes `valid` (P2). The candidate hides it behind F2's own hole.
+     */
+    val coSignedRecoveryRevocation: Counterexample = RuleGraph().run {
+        val inc = incept(O)
+        val op0 = endorse(by = O, key = P0, rank = Ordinary, ctx = listOf(inc))
+        val oRevP0 = revoke(by = O, key = P0, ctx = listOf(op0))
+        val amend = amend(by = O, added = setOf(recovery(RM)), ctx = listOf(oRevP0))
+        val rmRevO = revokeAsRecovery(rm = RM, key = O, ctx = listOf(amend))
+        add(withSigners(rmRevO, RM, setOf(P0)))
+        Counterexample("co-signed recovery revocation", statements, mapOf(O to KeyRole.Owner, P0 to KeyRole.Stolen, RM to KeyRole.Recovery))
+    }
+
     /** Every graph above, for the bound check. */
     val all: List<Counterexample> = listOf(
         c1, c2, c3, c3Returns, c4, c4Second, r1, r2ReadingA, r2ReadingB, h2, fd,
-        b1Poisoning, b1Cycle, b1Forward, b2, b2Retirement, b3, b4, k3, k6, k5, f2, f3, f4, ordinaryCoSigner,
+        b1Poisoning, b1Cycle, b1Forward, b2, b2Retirement, b3, b4, k3, k6, k5, f2, f3, f4, ordinaryCoSigner, coSignedRecoveryRevocation,
     )
 
     /** The keys a graph uses: signers, endorsed keys and committed keys. */

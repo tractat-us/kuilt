@@ -335,21 +335,29 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     }
 }
 
-// The persona model checker at a larger bound (#3919). `jvmTest` runs PersonaModelCheckerTest at
-// DEFAULT_BOUND; this task runs the same class at the bound in -Ppersona.modelcheck.bound
-// (`keys,statements`, default 4,6) with the heap that bound needs. It exists only under
+// The persona model checker's heavy runs (#3919). `jvmTest` runs PersonaModelCheckerTest at
+// DEFAULT_BOUND and excludes PersonaModelCheckerDeepTest, whose full runs take minutes each. That
+// class runs only in personaModelCheckDeep, which exists only under
 // -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
+// -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
+// (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g) and -Ppersona.modelcheck.tests
+// (a test filter, default the whole deep class) tune it.
+tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
+    val deepGrace = providers.gradleProperty("persona.modelcheck.graceWindows").orElse("true")
+    val deepHeap = providers.gradleProperty("persona.modelcheck.heap").orElse("8g")
+    val deepTests = providers.gradleProperty("persona.modelcheck.tests").orElse("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     val jvmTest = tasks.named<Test>("jvmTest")
     tasks.register<Test>("personaModelCheckDeep") {
-        description = "Model-checks the persona rules at a larger bound."
+        description = "Runs the persona model checker's heavy runs at a chosen bound."
         group = "verification"
         testClassesDirs = jvmTest.get().testClassesDirs
         classpath = jvmTest.get().classpath
-        filter.includeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerTest")
+        filter.includeTestsMatching(deepTests.get())
         systemProperty("persona.modelcheck.bound", deepBound.get())
-        maxHeapSize = "8g"
+        systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
+        maxHeapSize = deepHeap.get()
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
