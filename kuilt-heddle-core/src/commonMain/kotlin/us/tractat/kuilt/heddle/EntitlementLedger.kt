@@ -339,11 +339,17 @@ public class EntitlementLedger private constructor(
         return forgotten
     }
 
-    /** Throws unless every edge [other] names that this ledger does not is above this ledger's forgotten floor. */
+    /**
+     * Throws unless every edge [other] names that this ledger does not is above this ledger's forgotten floor.
+     *
+     * "Names" is [namedEdges], gauges included: a seat's patch is a gauge and nothing else, so one
+     * written before its edge was forgotten would otherwise bring the edge back as a gauge with no
+     * record (#3911).
+     */
     private fun requireNothingResurrected(other: EntitlementLedger) {
         val floor = forgotten.generationFloor
         if (floor < 0L || other === this) return
-        for (e in other.allEdges()) {
+        for (e in other.namedEdges()) {
             val generation = generationOf(e) ?: continue
             require(generation > floor || mentions(e)) {
                 "${e.value} is at generation $generation, at or below the forgotten floor $floor, and this ledger does not hold it: it may be an edge this ledger forgot"
@@ -2550,7 +2556,12 @@ public class EntitlementLedger private constructor(
      */
     public fun hasForgotten(): Boolean = !forgotten.isEmpty()
 
-    /** Every edge id mentioned by any component. */
+    /**
+     * Every edge id a record, a lifecycle or a counter mentions. **Not gauges:** an edge carried only
+     * by a [Gauge], as a seat's patch is, is not here; [namedEdges] adds it. The readers that keep
+     * this narrower set read only what a gauge-only edge has none of, records and counters, or must
+     * agree with [mentions] and the index's generation top, which read the same three sources (#3911).
+     */
     internal fun allEdges(): Set<AttachmentId> =
         records.keys + lifecycle.keys + allEdgeCounters().flatMapTo(HashSet()) { it.keys }
 
