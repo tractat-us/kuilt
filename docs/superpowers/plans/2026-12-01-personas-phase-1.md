@@ -932,7 +932,7 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 - [ ] **Step 1:** Confirm `android-minSdk` is 31 on your base, and that no `SDK_INT` branch below 31 remains in `:kuilt-identity`.
 - [ ] **Step 2:** Subclass the suite on both.
 - [ ] **Step 3:** Run `./gradlew :kuilt-identity:testDebugUnitTest --tests "*AndroidKeystorePersonaKeyStore*"`. Expected: FAIL.
-- [ ] **Step 4:** Implement with alias = handle. Both halves, the signing key and the sealing key, are Keystore keys, made first and never rewritten. The head goes in one file per handle under `noBackupFilesDir`, written atomically (temp file and rename) as one write, under a `FileChannel.lock` on that file across the sign, as the JVM store does.
+- [ ] **Step 4:** Implement with alias = handle. Both halves, the signing key and the sealing key, are Keystore keys, made first and never rewritten. The head goes in one file per handle under `noBackupFilesDir`, written atomically (temp file and rename) as one write, under a `FileChannel.lock` on a per-handle `.lock` file across the sign, as the JVM store does.
 - [ ] **Step 5:** Run it (PASS), plus the instrumented suite on a device; paste the counts. Run `updateKotlinAbi` and `G`. Commit: `identity: the Android Keystore store keeps persona keys and their heads (#3907)`.
 
 ### Task 3.7: The wasmJs WebCrypto store keeps persona keys and heads
@@ -1718,7 +1718,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 2. **§ Rooms contradicts § Size.** § Rooms still says a joiner presents "every revocation … it knows". § Size says a minimal proof, never every revocation. The plan follows § Size (2.2, 5.0).
 3. **Stale wording in the spec.** § Testing and § *Left to the builder* still say "the two earlier rule sets" and "the two reviews"; there are now three. § Rejected's second-draft entry still says "rules 1–9".
 4. **What "a check" means before reclaiming an orphan handle.** The spec does not say. The plan re-binds a handle from its stored head and otherwise leaves reclaiming to an explicit app call (3.2).
-5. **No cross-process lock on the iOS Keychain.** A fork there is an alert under Decided 28; the KDoc states it. Android keeps the head in a file and locks it with `FileChannel.lock` (3.6).
+5. **No cross-process lock on the iOS Keychain.** A fork there is an alert under Decided 28; the KDoc states it. Android keeps the head in a file and takes a `FileChannel.lock` on a per-handle `.lock` file beside it (3.6).
 6. **WebAuthn field checks** (1.3).
 7. **Amendment signature collection** (2.4, moved to phase 4).
 8. **Android's sealing key below API 31** (3.6).
