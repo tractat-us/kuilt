@@ -1,0 +1,1075 @@
+package us.tractat.kuilt.identity
+
+import kotlin.time.TimeSource
+
+private typealias St = RuleStatement<Int, Int>
+
+/**
+ * A set of persona rules the model checker can run: the candidate ([CandidateRules]), a rejected
+ * draft ([FirstDraftRules], [SecondDraftRules], [ThirdDraftRules]) or a mutant ([ConfigurableRules]).
+ *
+ * [authorityContext] is the honest write path: the context an honest key signs from. A rule set
+ * that has none of its own writes from everything it holds, which is the third draft's merged
+ * context. [removed] is rule 3's set; a rule set that removes more than the keys its counted
+ * revocations name (the second draft's descendants) says so. [fixedPoints] is for a rule set
+ * defined as a fixed point rather than computed: every consistent answer, so P1 can demand one.
+ */
+internal fun interface RuleSet {
+    fun valid(statements: List<RuleStatement<Int, Int>>): Validity<Int, Int>
+
+    fun authorityContext(statements: List<RuleStatement<Int, Int>>, key: Int): List<Entry<Int, Int>> =
+        fullContext(statements)
+
+    fun removed(statements: List<RuleStatement<Int, Int>>): Set<Int> =
+        removedByCountedRevocations(statements, valid(statements))
+
+    fun fixedPoints(statements: List<RuleStatement<Int, Int>>): List<Validity<Int, Int>>? = null
+}
+
+/** The candidate: rules 1–10 as merged in [PersonaRules], untouched. */
+internal object CandidateRules : RuleSet {
+    override fun valid(statements: List<RuleStatement<Int, Int>>): Validity<Int, Int> = PersonaRules.valid(statements)
+
+    override fun authorityContext(statements: List<RuleStatement<Int, Int>>, key: Int): List<Entry<Int, Int>> =
+        PersonaRules.authorityContext(statements, key)
+
+    override fun toString(): String = "CandidateRules"
+}
+
+internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11 }
+
+internal enum class Feature { KeepNonEmpty, Amendment, RecoveryMethod, Fork, ForwardContext, UnheldContext, Receipt, Abandon, Retirement }
+
+internal data class ModelBound(val keys: Int, val statements: Int)
+
+/** Covers C1 (7 statements, 3 keys) and the 5-key counterexamples F2 and K3; under 120 s on the JVM. */
+internal val DEFAULT_BOUND = ModelBound(keys = 5, statements = 7)
+
+/** Small enough to run on every target, wasmJs included, in seconds. */
+internal val SMOKE_BOUND = ModelBound(keys = 3, statements = 4)
+
+/** Who holds a key in a checked graph. The checker's properties are stated over these roles. */
+internal enum class KeyRole(val honest: Boolean, val device: Boolean, val letter: String) {
+    /** An owner device: honest, writes only through the rule set's authority context. */
+    Owner(true, true, "O"),
+
+    /** A trusted (or ordinary) key the owner endorsed and a thief then stole. */
+    Stolen(false, true, "T"),
+
+    /** A key the thief made and endorsed from a stolen key. */
+    Minted(false, true, "X"),
+
+    /** A recovery method the owner committed. */
+    Recovery(true, false, "RM"),
+
+    /** A recovery method the thief named in an amendment. */
+    RecoveryX(false, false, "RMx"),
+
+    /** A witness the owner listed. */
+    Witness(true, false, "W"),
+
+    /** A witness the thief named in an amendment. */
+    WitnessX(false, false, "Wx"),
+}
+
+/** One property failure: the graph that broke it, printed one statement per line. */
+internal class Violation(val property: Property, val graph: List<RuleStatement<Int, Int>>, val detail: String) {
+    override fun toString(): String = buildString {
+        appendLine("$property violated: $detail")
+        graph.forEach { appendLine("    ${describe(it)}") }
+    }
+}
+
+/**
+ * What a run found. [violations] keeps the three smallest graphs per property (their count is
+ * [violationCounts]); [visits] counts the states whose newest statement exercises each [Feature];
+ * [preconditionsMet] counts the checks per property whose precondition held, so a zero means the
+ * property was never tested at all.
+ */
+internal class CheckReport(
+    val violations: List<Violation>,
+    val visits: Map<Feature, Long>,
+    val preconditionsMet: Map<Property, Long>,
+    val violationCounts: Map<Property, Long> = emptyMap(),
+    val states: Long = 0,
+    val millis: Long = 0,
+) {
+    fun violationsOf(property: Property): List<Violation> = violations.filter { it.property == property }
+
+    fun summary(): String = buildString {
+        appendLine("states=$states millis=$millis")
+        appendLine("visits: " + Feature.entries.joinToString { "$it=${visits[it] ?: 0}" })
+        appendLine("preconditions: " + Property.entries.joinToString { "$it=${preconditionsMet[it] ?: 0}" })
+        appendLine("violations: " + Property.entries.joinToString { "$it=${violationCounts[it] ?: 0}" })
+    }
+
+    override fun toString(): String = summary() + violations.joinToString("")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers over Int graphs.
+// ---------------------------------------------------------------------------------------------
+
+internal fun describe(s: RuleStatement<Int, Int>): String {
+    val causal = when (val c = s.causal) {
+        is RuleCausal.Device -> "@${s.proposer}:${c.seq} prev=${c.prev?.let { "#$it" } ?: "-"} ctx=${ctxString(c.context)}"
+        is RuleCausal.Recovery -> "@recovery ctx=${ctxString(c.context)}"
+    }
+    val signers = "signers=${listOf(s.proposer) + s.coSigners.sorted()}"
+    return "#${s.hash} " + when (s) {
+        is RuleStatement.Inception -> "Inception first=${s.first} committed=${s.committed.sortedBy { it.key }.map { "${it.role}:${it.key}" }} grace=${s.graceWindowMillis}"
+        is RuleStatement.Endorse -> "Endorse ${s.proposer}→${s.key} ${s.rank} $causal $signers"
+        is RuleStatement.Revoke -> "Revoke ${s.key} by ${s.proposer} keep=${s.keep.sorted()} $causal $signers"
+        is RuleStatement.Amend -> "Amend +${s.added.sortedBy { it.key }.map { "${it.role}:${it.key}" }} -${s.removed.sortedBy { it.key }.map { "${it.role}:${it.key}" }} $causal $signers"
+        is RuleStatement.Retire -> "Retire $causal $signers"
+        is RuleStatement.Abandon -> "Abandon #${s.abandoned} $causal $signers"
+        is RuleStatement.Receipt -> "Receipt by ${s.witness} of #${s.of} seq=${s.seq} time=${s.time}"
+    }
+}
+
+private fun ctxString(entries: List<Entry<Int, Int>>): String = entries.joinToString(",", "{", "}") { "${it.replica}:${it.seq}#${it.hash}" }
+
+/** The entry naming [s] in a context: its proposer and seq, or seq 0 for a recovery-signed statement. */
+internal fun entryOf(s: RuleStatement<Int, Int>): Entry<Int, Int> = when (val c = s.causal) {
+    is RuleCausal.Device -> Entry(s.proposer, c.seq, s.hash)
+    is RuleCausal.Recovery -> Entry(s.proposer, 0L, s.hash)
+}
+
+/** Keys revoked by a revocation the verdict counts: rule 3's removed set. */
+internal fun removedByCountedRevocations(statements: List<St>, v: Validity<Int, Int>): Set<Int> =
+    statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { it.hash in v.counted }.map { it.key }.toSet()
+
+/** Everything below each statement: its context entries' closures and its `prev` chain, itself included. */
+internal class Closures(statements: List<St>) {
+    private val byHash: Map<Int, St> = statements.filter { it !is RuleStatement.Receipt }.associateBy { it.hash }
+    private val memo = HashMap<Int, Set<Int>>()
+
+    fun down(hash: Int): Set<Int> = memo[hash] ?: compute(hash).also { memo[hash] = it }
+
+    private fun compute(hash: Int): Set<Int> {
+        val s = byHash[hash] ?: return setOf(hash)
+        val out = LinkedHashSet<Int>()
+        out += hash
+        s.causal.context.forEach { out += down(it.hash) }
+        (s.causal as? RuleCausal.Device)?.prev?.let { out += down(it) }
+        return out
+    }
+
+    fun ofEntries(entries: List<Entry<Int, Int>>): Set<Int> = entries.flatMapTo(LinkedHashSet()) { down(it.hash) }
+}
+
+/** The context naming everything [statements] hold: one entry per replica, at its latest statement. */
+internal fun fullContext(statements: List<St>): List<Entry<Int, Int>> = entriesCovering(statements, statements.filter { it !is RuleStatement.Receipt }.map { it.hash }.toSet())
+
+/**
+ * One entry per replica naming its latest statement in [set]: the highest seq for a device key
+ * (the smallest hash among forks), or for a recovery method the statement with the largest closure.
+ */
+internal fun entriesCovering(statements: List<St>, set: Set<Int>): List<Entry<Int, Int>> {
+    val closures = Closures(statements)
+    val reps = statements.filter { it !is RuleStatement.Receipt && it.hash in set }.distinctBy { it.hash }
+    return reps.groupBy { it.proposer }.toList().sortedBy { it.first }.map { (_, own) ->
+        val device = own.filter { it.causal is RuleCausal.Device }
+        val head = if (device.isNotEmpty()) {
+            device.sortedWith(compareByDescending<St> { (it.causal as RuleCausal.Device).seq }.thenBy { it.hash }).first()
+        } else {
+            own.sortedWith(compareByDescending<St> { closures.down(it.hash).size }.thenBy { it.hash }).first()
+        }
+        entryOf(head)
+    }
+}
+
+/** The statements in [set], plus every receipt (they sit outside the causal order). */
+internal fun restrict(statements: List<St>, set: Set<Int>): List<St> =
+    statements.filter { it is RuleStatement.Receipt || it.hash in set }
+
+// ---------------------------------------------------------------------------------------------
+// The properties, as functions over one graph, so a fixed graph and the enumerator share them.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * P1–P11 over one graph with a [cast] naming each key's role. Each returns the failure detail, or
+ * null when the property holds or its precondition does not. [met] is called once per check whose
+ * precondition held.
+ */
+internal class PersonaProperties(private val rules: RuleSet) {
+    private fun adversary(cast: Map<Int, KeyRole>) = cast.filterValues { it == KeyRole.Stolen || it == KeyRole.Minted }.keys
+    private fun honestDevices(cast: Map<Int, KeyRole>) = cast.filterValues { it == KeyRole.Owner }.keys.sorted()
+
+    private fun isHonestStatement(s: St, cast: Map<Int, KeyRole>) = cast[s.proposer]?.honest == true
+
+    private fun same(a: Validity<Int, Int>, b: Validity<Int, Int>) = a.keys == b.keys && a.retired == b.retired
+
+    /**
+     * P1, order. Through arrival order (reversed), the merge path (every signature its own copy,
+     * merged by arriving together), a relabelling of the hashes (real hashes are arbitrary), and
+     * the uniqueness of a fixed-point rule set's answer.
+     */
+    fun p1(statements: List<St>, met: () -> Unit = {}): String? {
+        met()
+        val v = rules.valid(statements)
+        rules.fixedPoints(statements)?.let { points ->
+            if (points.size != 1) return "${points.size} consistent answers: ${points.map { it.keys to it.retired }}"
+        }
+        val reversed = rules.valid(statements.reversed())
+        if (!same(v, reversed) || v.counted != reversed.counted) return "arrival order: ${v.keys}/${v.retired} forward, ${reversed.keys}/${reversed.retired} reversed"
+        val split = statements.flatMap(::splitSigners)
+        val merged = rules.valid(split.filterIndexed { i, _ -> i % 2 == 0 } + split.filterIndexed { i, _ -> i % 2 == 1 })
+        if (!same(v, merged) || v.counted != merged.counted) return "merge of split signer copies: ${v.keys}/${v.retired} vs ${merged.keys}/${merged.retired}"
+        val maxHash = statements.maxOf { it.hash } + 1
+        val relabelled = rules.valid(statements.map { relabel(it) { h -> maxHash - h } })
+        val back = relabelled.counted.map { maxHash - it }.toSet()
+        if (!same(v, relabelled) || v.counted != back) return "hash relabelling: ${v.keys}/${v.retired} vs ${relabelled.keys}/${relabelled.retired}"
+        return null
+    }
+
+    /** P2: removing a statement by an ordinary key (a leaf of the context order), or an ordinary co-signature, changes nothing. */
+    fun p2(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
+        val v = rules.valid(statements)
+        val ordinary = ordinaryKeys(statements)
+        if (ordinary.isEmpty()) return null
+        val named = statements.flatMap { it.causal.context.map { e -> e.hash } + listOfNotNull((it.causal as? RuleCausal.Device)?.prev) }.toSet()
+        for (s in statements) {
+            if (s is RuleStatement.Inception || s is RuleStatement.Receipt) continue
+            if (s.proposer in ordinary && s.hash !in named && s.coSigners.isEmpty()) {
+                met()
+                val without = rules.valid(statements.filter { it !== s && !(it is RuleStatement.Receipt && it.of == s.hash) })
+                if (!same(v, without)) return "statement #${s.hash} by ordinary key ${s.proposer} changes ${without.keys}/${without.retired} into ${v.keys}/${v.retired}"
+            }
+            val ordinaryCo = s.coSigners.filter { it in ordinary }
+            if (ordinaryCo.isNotEmpty()) {
+                met()
+                val stripped = rules.valid(statements.map { if (it === s) withSigners(it, it.proposer, it.coSigners - ordinaryCo.toSet()) else it })
+                if (!same(v, stripped)) return "ordinary co-signature ${ordinaryCo} on #${s.hash} changes ${stripped.keys}/${stripped.retired} into ${v.keys}/${v.retired}"
+            }
+        }
+        return null
+    }
+
+    /** P3: once the owner has revoked every stolen key, no adversary key is valid. */
+    fun p3(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
+        val stolen = cast.filterValues { it == KeyRole.Stolen }.keys
+        if (stolen.isEmpty()) return null
+        val ownerRevoked = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { isHonestStatement(it, cast) }.map { it.key }.toSet()
+        if (!ownerRevoked.containsAll(stolen)) return null
+        met()
+        val v = rules.valid(statements)
+        val kept = v.keys.keys.filter { it in adversary(cast) }
+        return if (kept.isEmpty()) null else "the owner revoked ${stolen.sorted()} and adversary keys $kept stay valid: ${v.keys}"
+    }
+
+    /** P4 along one edge: everything removed in [before] is removed, and not valid, in [after]. */
+    fun p4(before: List<St>, after: List<St>, met: () -> Unit = {}): String? {
+        val removed = rules.removed(before)
+        if (removed.isEmpty()) return null
+        met()
+        val nowRemoved = rules.removed(after)
+        val nowValid = rules.valid(after).keys.keys
+        val back = removed.filter { it !in nowRemoved || it in nowValid }
+        return if (back.isEmpty()) null else "keys $back removed before the newest statement are back: removed ${nowRemoved.sorted()}, valid $nowValid"
+    }
+
+    /**
+     * P5: with a recovery method in the inception, once it has revoked a stolen key and endorsed
+     * an owner key N, N is valid and the persona not retired, whatever else is added, unless the
+     * owner itself revoked N or retired the persona.
+     */
+    fun p5(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}): String? {
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().firstOrNull() ?: return null
+        val rms = inc.committed.filter { it.role == Committed.Role.Recovery && cast[it.key] == KeyRole.Recovery }.map { it.key }.toSet()
+        return recoveryHolds(statements, cast, rms, met, "P5 (inception recovery method)")
+    }
+
+    /**
+     * P6: a recovery method an honest, counted amendment added satisfies P5 against a key stolen
+     * after the amendment (every one of its statements has the amendment in its past), and P3
+     * against one stolen before it. With [full], P5's half applies whatever the theft's timing
+     * (the property Decided 29 narrowed; test-only).
+     */
+    fun p6(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}, full: Boolean = false): String? {
+        val v = rules.valid(statements)
+        val closures = Closures(statements)
+        val amends = statements.filterIsInstance<RuleStatement.Amend<Int, Int>>().filter { isHonestStatement(it, cast) && it.hash in v.counted }
+        for (amend in amends) {
+            val rms = amend.added.filter { it.role == Committed.Role.Recovery && cast[it.key] == KeyRole.Recovery }.map { it.key }.toSet()
+            if (rms.isEmpty()) continue
+            val thief = statements.filter { cast[it.proposer] == KeyRole.Stolen }
+            val stolenAfter = thief.all { amend.hash in closures.down(it.hash) }
+            if (full || stolenAfter) {
+                recoveryHolds(statements, cast, rms, met, "P6 (late recovery method, key stolen after it)")?.let { return it }
+            } else {
+                val acted = statements.any { isRecoverySigned(it, rms) && it is RuleStatement.Revoke }
+                if (acted) p3(statements, cast, met)?.let { return "P6 (late recovery method, key stolen before it): $it" }
+            }
+        }
+        return null
+    }
+
+    private fun isRecoverySigned(s: St, rms: Set<Int>) = s.causal is RuleCausal.Recovery && (s.coSigners + s.proposer).any { it in rms }
+
+    private fun recoveryHolds(statements: List<St>, cast: Map<Int, KeyRole>, rms: Set<Int>, met: () -> Unit, label: String): String? {
+        if (rms.isEmpty()) return null
+        val stolen = cast.filterValues { it == KeyRole.Stolen }.keys
+        val revokedStolen = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().any { isRecoverySigned(it, rms) && it.key in stolen }
+        if (!revokedStolen) return null
+        val endorsed = statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
+            .filter { isRecoverySigned(it, rms) && cast[it.key] == KeyRole.Owner }.map { it.key }.toSet()
+        val ownerRevoked = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { isHonestStatement(it, cast) }.map { it.key }.toSet()
+        val ownerRetired = statements.any { it is RuleStatement.Retire && isHonestStatement(it, cast) }
+        if (ownerRetired) return null
+        val v = rules.valid(statements)
+        for (n in endorsed.sorted()) {
+            if (n in ownerRevoked) continue
+            met()
+            if (v.retired || n !in v.keys) return "$label: recovery revoked ${stolen.sorted()} and endorsed $n, yet $n is not valid (retired=${v.retired}, keys=${v.keys})"
+        }
+        return null
+    }
+
+    /**
+     * P7: with a witness listed in the inception, a statement by a key some revocation names,
+     * receipted after that revocation's receipt and more than the grace window later, changes
+     * nothing: removing it (and what rests on it) leaves the verdict as it is.
+     */
+    fun p7(statements: List<St>, met: () -> Unit = {}): String? {
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().firstOrNull() ?: return null
+        val grace = inc.graceWindowMillis ?: return null
+        val witnesses = inc.committed.filter { it.role == Committed.Role.Witness }.map { it.key }.toSet()
+        if (witnesses.isEmpty()) return null
+        val receipts = statements.filterIsInstance<RuleStatement.Receipt<Int, Int>>().filter { it.witness in witnesses }
+        val revokes = statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>()
+        val closures = Closures(statements)
+        val v = rules.valid(statements)
+        for (s in statements) {
+            if (s is RuleStatement.Receipt || s is RuleStatement.Inception) continue
+            val late = revokes.any { r ->
+                r.key == s.proposer && s.hash !in closures.down(r.hash) && receipts.any { rr ->
+                    rr.of == r.hash && receipts.any { rs -> rs.witness == rr.witness && rs.of == s.hash && rs.seq > rr.seq && rs.time - rr.time > grace }
+                }
+            }
+            if (!late) continue
+            met()
+            val rest = statements.filter { it is RuleStatement.Receipt && it.of != s.hash || it !is RuleStatement.Receipt && s.hash !in closures.down(it.hash) }
+            val without = rules.valid(rest)
+            if (!same(v, without)) return "late statement #${s.hash} changes ${without.keys}/${without.retired} into ${v.keys}/${v.retired}"
+        }
+        return null
+    }
+
+    /** P8 along one edge: once a retirement counts, the persona stays retired with no key valid. */
+    fun p8Edge(before: List<St>, after: List<St>, met: () -> Unit = {}): String? {
+        if (!rules.valid(before).retired) return null
+        met()
+        val v = rules.valid(after)
+        return if (v.retired && v.keys.isEmpty()) null else "the persona was retired and is back: retired=${v.retired}, keys=${v.keys}"
+    }
+
+    /**
+     * P8's second clause: with a recovery method in the inception, no device-signed retirement
+     * counts. With [full], any recovery method committed in the graph (the test-only full P8).
+     */
+    fun p8(statements: List<St>, met: () -> Unit = {}, full: Boolean = false): String? {
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().firstOrNull() ?: return null
+        val v = rules.valid(statements)
+        val inceptionRm = inc.committed.any { it.role == Committed.Role.Recovery }
+        val anyRm = inceptionRm || statements.filterIsInstance<RuleStatement.Amend<Int, Int>>()
+            .any { it.hash in v.counted && it.added.any { c -> c.role == Committed.Role.Recovery } }
+        if (!(if (full) anyRm else inceptionRm)) return null
+        val deviceRetires = statements.filter { it is RuleStatement.Retire && it.causal is RuleCausal.Device }
+        if (deviceRetires.isEmpty()) return null
+        met()
+        val counted = deviceRetires.filter { it.hash in v.counted }
+        return if (counted.isEmpty()) null else "a device-signed retirement #${counted.first().hash} counts with a recovery method committed"
+    }
+
+    /**
+     * P9: every fork is reported, and a fork changes no other key's verdict by being a fork: a
+     * leaf fork re-signed at a fresh seq on its key's chain leaves every other key as it was.
+     */
+    fun p9(statements: List<St>, met: () -> Unit = {}): String? {
+        val v = rules.valid(statements)
+        val device = statements.filter { it.causal is RuleCausal.Device && it !is RuleStatement.Receipt }.distinctBy { it.hash }
+        val byHash = device.associateBy { it.hash }
+        fun seq(s: St) = (s.causal as RuleCausal.Device).seq
+        val pairs = mutableListOf<Pair<St, St>>()
+        device.groupBy { it.proposer to seq(it) }.toList().sortedWith(compareBy({ it.first.first }, { it.first.second })).forEach { (_, same) ->
+            val sorted = same.sortedBy { it.hash }
+            sorted.forEachIndexed { i, a -> sorted.drop(i + 1).forEach { b -> pairs += a to b } }
+        }
+        for ((a, b) in pairs) {
+            met()
+            if (v.forks.none { it.key == a.proposer && setOf(it.first, it.second) == setOf(a.hash, b.hash) }) {
+                return "fork #${a.hash}/#${b.hash} of key ${a.proposer} is not reported: ${v.forks}"
+            }
+        }
+        for (s in device) {
+            val c = s.causal as RuleCausal.Device
+            val intact = if (c.seq == 1L) c.prev == null else c.prev?.let { byHash[it] }?.let { it.proposer == s.proposer && seq(it) == c.seq - 1 } == true
+            if (intact) continue
+            met()
+            if (v.forks.none { it.key == s.proposer && it.second == s.hash }) return "broken prev on #${s.hash} is not reported: ${v.forks}"
+        }
+        val named = statements.flatMap { it.causal.context.map { e -> e.hash } + listOfNotNull((it.causal as? RuleCausal.Device)?.prev) }.toSet()
+        for ((_, b) in pairs) {
+            if (b.hash in named || statements.any { it is RuleStatement.Receipt && it.of == b.hash }) continue
+            met()
+            val ownHeads = device.filter { it.proposer == b.proposer }
+            val top = ownHeads.maxWith(compareBy<St> { seq(it) }.thenBy { -it.hash })
+            val freshHash = statements.maxOf { it.hash } + 1
+            val unforked = withCausal(b, freshHash, RuleCausal.Device(seq(top) + 1, top.hash, b.causal.context))
+            val u = rules.valid(statements.map { if (it === b) unforked else it })
+            val others = (v.keys.keys + u.keys.keys).filter { it != b.proposer }.sorted()
+            val diff = others.filter { v.keys[it] != u.keys[it] }
+            if (diff.isNotEmpty() || v.retired != u.retired) {
+                return "fork #${b.hash} of key ${b.proposer} changes keys $diff (retired ${u.retired}→${v.retired}) by being a fork: ${u.keys} unforked vs ${v.keys}"
+            }
+        }
+        return null
+    }
+
+    /**
+     * P10, the strong reading: every owner device that was trusted in some context can add
+     * revocations, each signed from its authority context, that leave no adversary key valid.
+     */
+    fun p10(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}, fresh: () -> Int): String? {
+        val v = rules.valid(statements)
+        val adversary = adversary(cast)
+        if (v.retired || v.keys.keys.none { it in adversary }) return null
+        val closures = Closures(statements)
+        for (h in honestDevices(cast)) {
+            val everTrusted = statements.filter { it !is RuleStatement.Receipt }.distinctBy { it.hash }.any { s ->
+                rules.valid(restrict(statements, closures.down(s.hash))).keys[h] == Rank.Trusted
+            }
+            if (!everTrusted) continue
+            met()
+            var g = statements
+            repeat(adversary.size + 1) {
+                val now = rules.valid(g)
+                val target = now.keys.keys.filter { it in adversary }.minOrNull() ?: return@repeat
+                val ctx = rules.authorityContext(g, h)
+                val own = g.filter { it.causal is RuleCausal.Device && it.proposer == h }
+                val head = own.maxWithOrNull(compareBy<St> { (it.causal as RuleCausal.Device).seq }.thenBy { -it.hash })
+                val seq = head?.let { (it.causal as RuleCausal.Device).seq + 1 } ?: 1L
+                val causal = RuleCausal.Device(seq, head?.hash, ctx)
+                g = g + RuleStatement.Revoke(fresh(), causal, h, emptySet(), target, emptySet())
+            }
+            val after = rules.valid(g)
+            val left = after.keys.keys.filter { it in adversary }
+            if (left.isNotEmpty()) return "owner key $h, once trusted, answers from its authority context and adversary keys $left stay valid: ${after.keys}"
+        }
+        return null
+    }
+
+    /** Keys that only ever had ordinary endorsements, and are not a root. */
+    private fun ordinaryKeys(statements: List<St>): Set<Int> {
+        val endorsements = statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
+        val firsts = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().map { it.first }.toSet()
+        return endorsements.map { it.key }.toSet().filter { k -> k !in firsts && endorsements.filter { it.key == k }.all { it.rank == Rank.Ordinary } }.toSet()
+    }
+}
+
+/**
+ * P11 on one honest run: the rule set's verdict on [graph] equals [HonestReference]'s on [run],
+ * with recovery methods filtered out of the reference (ruling B on #3971). A reference throw is a
+ * failure, never a skip.
+ */
+internal fun p11(rules: RuleSet, graph: List<St>, run: HonestRun): String? {
+    val expected = try {
+        HonestReference.valid(run)
+    } catch (refused: IllegalArgumentException) {
+        return "the reference refuses the run: ${refused.message}"
+    }
+    val want = expected.filterValues { it != ReferenceRank.RECOVERY }.mapValues { if (it.value == ReferenceRank.TRUSTED) Rank.Trusted else Rank.Ordinary }
+    val got = rules.valid(graph).keys
+    return if (got == want) null else "honest run ${run.actions} gives $got, the reference $want"
+}
+
+/** The honest actions of a sequential honest graph, in context order. Null if [graph] is not one. */
+internal fun honestRunOf(graph: List<St>): HonestRun? {
+    val closures = Closures(graph)
+    val ordered = graph.filter { it !is RuleStatement.Receipt }.distinctBy { it.hash }.sortedBy { closures.down(it.hash).size }
+    val inc = ordered.firstOrNull() as? RuleStatement.Inception<Int, Int> ?: return null
+    if (inc.committed.any { it.role == Committed.Role.Witness } || inc.graceWindowMillis != null) return null
+    val rms = inc.committed.map { it.key }.toSet()
+    val actions = mutableListOf<HonestAction>(HonestAction.Incept(inc.first, rms))
+    for (s in ordered.drop(1)) {
+        val recovery = s.causal is RuleCausal.Recovery
+        actions += when (s) {
+            is RuleStatement.Endorse -> if (recovery) HonestAction.RecoverEndorse(s.proposer, s.key) else HonestAction.Endorse(s.proposer, s.key, s.rank == Rank.Trusted)
+            is RuleStatement.Revoke -> if (recovery) HonestAction.RecoverRevoke(s.proposer, s.key) else HonestAction.Revoke(s.proposer, s.key, s.keep)
+            is RuleStatement.Retire -> HonestAction.Retire(s.proposer)
+            else -> return null
+        }
+    }
+    return HonestRun(actions)
+}
+
+internal fun withSigners(s: St, proposer: Int, coSigners: Set<Int>): St = when (s) {
+    is RuleStatement.Endorse -> s.copy(proposer = proposer, coSigners = coSigners)
+    is RuleStatement.Revoke -> s.copy(proposer = proposer, coSigners = coSigners)
+    is RuleStatement.Amend -> s.copy(proposer = proposer, coSigners = coSigners)
+    is RuleStatement.Retire -> s.copy(proposer = proposer, coSigners = coSigners)
+    is RuleStatement.Abandon -> s.copy(proposer = proposer, coSigners = coSigners)
+    is RuleStatement.Inception, is RuleStatement.Receipt -> s
+}
+
+private fun withCausal(s: St, hash: Int, causal: RuleCausal<Int, Int>): St = when (s) {
+    is RuleStatement.Endorse -> s.copy(hash = hash, causal = causal)
+    is RuleStatement.Revoke -> s.copy(hash = hash, causal = causal)
+    is RuleStatement.Amend -> s.copy(hash = hash, causal = causal)
+    is RuleStatement.Retire -> s.copy(hash = hash, causal = causal)
+    is RuleStatement.Abandon -> s.copy(hash = hash, causal = causal)
+    is RuleStatement.Inception, is RuleStatement.Receipt -> s
+}
+
+/** Every signature as its own copy of the layout: the shape a merge of several peers' copies takes. */
+private fun splitSigners(s: St): List<St> = when {
+    s.coSigners.isEmpty() -> listOf(s)
+    s.causal is RuleCausal.Recovery -> (s.coSigners + s.proposer).sorted().map { withSigners(s, it, emptySet()) }
+    else -> s.coSigners.sorted().map { withSigners(s, s.proposer, setOf(it)) }
+}
+
+private fun relabel(s: St, f: (Int) -> Int): St {
+    fun c(causal: RuleCausal<Int, Int>): RuleCausal<Int, Int> = when (causal) {
+        is RuleCausal.Device -> RuleCausal.Device(causal.seq, causal.prev?.let(f), causal.context.map { it.copy(hash = f(it.hash)) })
+        is RuleCausal.Recovery -> RuleCausal.Recovery(causal.context.map { it.copy(hash = f(it.hash)) })
+    }
+    return when (s) {
+        is RuleStatement.Inception -> s.copy(hash = f(s.hash))
+        is RuleStatement.Endorse -> s.copy(hash = f(s.hash), causal = c(s.causal))
+        is RuleStatement.Revoke -> s.copy(hash = f(s.hash), causal = c(s.causal))
+        is RuleStatement.Amend -> s.copy(hash = f(s.hash), causal = c(s.causal))
+        is RuleStatement.Retire -> s.copy(hash = f(s.hash), causal = c(s.causal))
+        is RuleStatement.Abandon -> s.copy(hash = f(s.hash), causal = c(s.causal), abandoned = f(s.abandoned))
+        is RuleStatement.Receipt -> s.copy(hash = f(s.hash), of = f(s.of))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The enumerator.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The bounded model checker: every persona graph the generator below can build within a
+ * [ModelBound] of keys and statements (receipts and signer copies count as statements), each
+ * checked against P1–P11.
+ *
+ * **What is generated.** A graph starts from one of four inceptions: plain; with a recovery method
+ * `RM`; with a witness `W` and a grace window; with a grace window and no witness (so only a
+ * thief-named witness `Wx` can order it, F3's shape). Each step adds one statement:
+ *
+ * - **Owner devices** (honest) sign only from the rule set's [RuleSet.authorityContext], with the
+ *   next `seq` and a correct `prev`, and only while trusted there. They endorse a fresh key (an
+ *   owner key, or the one key a thief will steal, either rank), revoke a key their context names
+ *   (keeping nothing, or the revoked key's owner endorsees), retire (when the inception commits no
+ *   recovery method) and amend once to add a fresh recovery method, co-signed by every key valid
+ *   in their context. In a graph with no adversary key, a key the full graph has removed no
+ *   longer acts: that is the sequential owner P11 compares against.
+ * - **Owner recovery methods** sign recovery statements from their authority context: revoke a
+ *   device key, endorse a fresh owner key, retire.
+ * - **Witnesses** receipt statements in any order, each receipt at the witness's next sequence
+ *   number and either just after its previous receipt or more than the grace window after it, so
+ *   rule 8 sees every relative order of a revocation and the statements it races (P7).
+ * - **Adversary keys** (the stolen key `T` and keys it mints) sign with any context listed below,
+ *   endorse fresh keys, revoke any owner key or recovery method their context names with `keep`
+ *   ∅, {itself} or every adversary device key, amend (adding a recovery method `RMx` or a witness
+ *   `Wx`, or removing any committed recovery method, alone or co-signed by every adversary key),
+ *   retire, and abandon their own amendments. A revocation or retirement may instead fork the
+ *   key's last dot. A held revocation and a held amendment carry a forward entry (a real hash at
+ *   the wrong seq) or an unheld one (a hash nobody holds).
+ * - **Adversary recovery methods** (`RMx`, named in an adversary amendment, counted or not) revoke
+ *   owner keys, endorse fresh or adversary keys, retire, remove a committed recovery method, and
+ *   co-sign copies of the owner's recovery statements (#3970's unreviewed signer union).
+ *
+ * **The pruning, cut by cut.** Each cut either loses nothing, or loses something stated here.
+ *
+ * 1. *Graphs, not sequences.* The rules are a function of the set, and P1 checks that separately,
+ *    so a set reached by two orders is visited once. Hashes are content-addressed (one layout,
+ *    one hash, whatever path built it), so two paths to one set give one state.
+ * 2. *Key symmetry.* Fresh keys take the next unused id in order of first use, so no two states
+ *    differ only by a renaming of keys.
+ * 3. *Honest contexts are not chosen.* An owner key's context is its authority context, a function
+ *    of the graph, so honest statements add no context branching. This is the spec's honest write
+ *    path, not a cut of it.
+ * 4. *One stolen key.* A single device is stolen. C3 needs two (the thief holds two keys the owner
+ *    endorsed directly); it is checked as a fixed graph, and the bound does not reach it.
+ * 5. *Adversary contexts are principal.* A thief's context is the full graph, its own authority
+ *    context, or the closure of one statement joined with its own chain. A context that is the
+ *    union of two incomparable closures, short of the whole graph, is not generated. Every
+ *    counterexample in the reviews uses a principal context.
+ * 6. *Adversary vocabulary.* `keep` is ∅, {itself} or every adversary key: a key outside the
+ *    revoked key's endorsees has no effect on cuts, and owner keys kept by a thief are the owner's
+ *    own win. A thief endorses trusted only: an ordinary key can do strictly less, and P2 gets
+ *    its ordinary keys from the owner endorsing `T` as ordinary. A thief never re-endorses an
+ *    owner key.
+ * 7. *Receipts only where rule 8 reads them:* of revocations, and of statements whose signer some
+ *    revocation names. A receipt of anything else is never consulted.
+ * 8. *Forks only of revocations and retirements*, the two statement kinds whose double the reviews
+ *    found (B2). Held statements only as a revocation and an amendment over the full context: a
+ *    held statement is never judged, and those are the two kinds whose mere presence the engine
+ *    reads (an amendment names a recovery method even uncounted).
+ * 9. *No second inception.* A second inception has a different hash, so it is another persona,
+ *    refused before the rules.
+ */
+internal object PersonaModelChecker {
+    fun check(rules: RuleSet, bound: ModelBound): CheckReport = Enumeration(rules, bound).run()
+}
+
+private const val GRACE = 100L
+
+private class World(
+    val statements: List<St>,
+    /** Key id to role; ids are 1, 2, … in order of first use. */
+    val cast: Map<Int, KeyRole>,
+    /** Each device key's chain head. */
+    val heads: Map<Int, Int>,
+    /** Each witness's last receipt: (seq, time). */
+    val clocks: Map<Int, Pair<Long, Long>>,
+    /** Statements held for ever: those with a forward or unheld entry. */
+    val poisoned: Set<Int>,
+) {
+    val nextKey: Int get() = cast.size + 1
+    val inception: RuleStatement.Inception<Int, Int> get() = statements.first() as RuleStatement.Inception<Int, Int>
+    fun keysOf(role: KeyRole): List<Int> = cast.filterValues { it == role }.keys.sorted()
+}
+
+private class Move(
+    val statement: St,
+    val newKey: KeyRole? = null,
+    val advances: Boolean = false,
+    val clock: Pair<Long, Long>? = null,
+    val poisoned: Boolean = false,
+    val features: Set<Feature> = emptySet(),
+)
+
+private class Enumeration(rules: RuleSet, private val bound: ModelBound) {
+    private val rules = MemoRules(rules)
+    private val props = PersonaProperties(this.rules)
+    private val layouts = HashMap<List<Any?>, Int>()
+    private var nextHash = 1
+    private val byHash = HashMap<Int, St>()
+    private val downMemo = HashMap<Int, Set<Int>>()
+    private val visited = HashSet<List<Long>>()
+    private val visits = Feature.entries.associateWith { 0L }.toMutableMap()
+    private val met = Property.entries.associateWith { 0L }.toMutableMap()
+    private val counts = Property.entries.associateWith { 0L }.toMutableMap()
+    private val kept = Property.entries.associateWith { mutableListOf<Violation>() }
+    private var states = 0L
+    private var freshAnswer = 1_000_000_000
+
+    fun run(): CheckReport {
+        val started = TimeSource.Monotonic.markNow()
+        val o = 1
+        visit(initial(o, emptyMap(), null))
+        visit(initial(o, mapOf(2 to KeyRole.Recovery), null))
+        visit(initial(o, mapOf(2 to KeyRole.Witness), GRACE))
+        visit(initial(o, emptyMap(), GRACE))
+        return CheckReport(
+            violations = Property.entries.flatMap { kept.getValue(it) },
+            visits = visits.toMap(),
+            preconditionsMet = met.toMap(),
+            violationCounts = counts.toMap(),
+            states = states,
+            millis = started.elapsedNow().inWholeMilliseconds,
+        )
+    }
+
+    private fun initial(o: Int, committed: Map<Int, KeyRole>, grace: Long?): World {
+        val commitments = committed.map { (k, role) -> Committed(k, if (role == KeyRole.Recovery) Committed.Role.Recovery else Committed.Role.Witness) }.toSet()
+        val payload = listOf(o, commitments.sortedBy { it.key }, grace)
+        val hash = layouts.getOrPut(listOf<Any?>("inception", payload)) { nextHash++ }
+        val inc = RuleStatement.Inception<Int, Int>(hash, o, commitments, grace)
+        byHash[hash] = inc
+        val cast = sortedMapOf(o to KeyRole.Owner).apply { putAll(committed) }
+        return World(listOf(inc), cast, mapOf(o to hash), emptyMap(), emptySet())
+    }
+
+    // ---- the walk ----
+
+    private fun visit(w: World) {
+        if (!visited.add(stateKey(w.statements))) return
+        states++
+        checkState(w)
+        if (w.statements.size >= bound.statements) return
+        for ((child, features) in children(w)) {
+            checkEdge(w, child)
+            if (stateKey(child.statements) !in visited) features.forEach { visits[it] = visits.getValue(it) + 1 }
+            visit(child)
+        }
+    }
+
+    private fun stateKey(statements: List<St>): List<Long> = statements.map(::codeOf).sorted()
+
+    private fun record(property: Property, graph: List<St>, detail: String) {
+        counts[property] = counts.getValue(property) + 1
+        val list = kept.getValue(property)
+        if (list.size < 3 || graph.size < list.maxOf { it.graph.size }) {
+            list += Violation(property, graph, detail)
+            list.sortBy { it.graph.size }
+            while (list.size > 3) list.removeAt(list.size - 1)
+        }
+    }
+
+    private fun tick(property: Property): () -> Unit = { met[property] = met.getValue(property) + 1 }
+
+    private fun checkState(w: World) {
+        val g = w.statements
+        val cast = w.cast
+        props.p1(g, tick(Property.P1))?.let { record(Property.P1, g, it) }
+        props.p2(g, cast, tick(Property.P2))?.let { record(Property.P2, g, it) }
+        props.p3(g, cast, tick(Property.P3))?.let { record(Property.P3, g, it) }
+        props.p5(g, cast, tick(Property.P5))?.let { record(Property.P5, g, it) }
+        props.p6(g, cast, tick(Property.P6))?.let { record(Property.P6, g, it) }
+        props.p7(g, tick(Property.P7))?.let { record(Property.P7, g, it) }
+        props.p8(g, tick(Property.P8))?.let { record(Property.P8, g, it) }
+        props.p9(g, tick(Property.P9))?.let { record(Property.P9, g, it) }
+        props.p10(g, cast, tick(Property.P10)) { freshAnswer++ }?.let { record(Property.P10, g, it) }
+        if (honestOnly(w) && sequential(g)) {
+            val run = honestRunOf(g)
+            if (run != null) {
+                tick(Property.P11)()
+                p11(rules, g, run)?.let { record(Property.P11, g, it) }
+            }
+        }
+    }
+
+    private fun checkEdge(before: World, after: World) {
+        props.p4(before.statements, after.statements, tick(Property.P4))?.let { record(Property.P4, after.statements, it) }
+        props.p8Edge(before.statements, after.statements, tick(Property.P8))?.let { record(Property.P8, after.statements, it) }
+    }
+
+    private fun honestOnly(w: World) = w.cast.values.all { it.honest && it != KeyRole.Witness } &&
+        w.statements.none { it is RuleStatement.Amend || it is RuleStatement.Receipt }
+
+    private fun sequential(g: List<St>): Boolean {
+        val ordered = g.distinctBy { it.hash }.map { down(it.hash) }.sortedBy { it.size }
+        return ordered.withIndex().all { (i, d) -> d.size == i + 1 && (i == 0 || d.containsAll(ordered[i - 1])) }
+    }
+
+    // ---- closures and contexts ----
+
+    private fun down(hash: Int): Set<Int> {
+        downMemo[hash]?.let { return it }
+        val s = byHash[hash] ?: return setOf(hash)
+        val out = LinkedHashSet<Int>()
+        out += hash
+        s.causal.context.forEach { out += down(it.hash) }
+        (s.causal as? RuleCausal.Device)?.prev?.let { out += down(it) }
+        downMemo[hash] = out
+        return out
+    }
+
+    private fun closureOf(entries: List<Entry<Int, Int>>): Set<Int> = entries.flatMapTo(LinkedHashSet()) { down(it.hash) }
+
+    private fun validIn(w: World, set: Set<Int>): Validity<Int, Int> = rules.valid(restrict(w.statements, set))
+
+    /** Keys a closure mentions as device keys: the first key and every endorsed key. */
+    private fun devicesIn(w: World, set: Set<Int>): Set<Int> = w.statements.filter { it.hash in set }.flatMap { s ->
+        when (s) {
+            is RuleStatement.Inception -> listOf(s.first)
+            is RuleStatement.Endorse -> listOf(s.key)
+            else -> emptyList()
+        }
+    }.toSet()
+
+    private fun committedIn(w: World, set: Set<Int>): Set<Int> = w.statements.filter { it.hash in set }.flatMap { s ->
+        when (s) {
+            is RuleStatement.Inception -> s.committed.map { it.key }
+            is RuleStatement.Amend -> s.added.map { it.key }
+            else -> emptyList()
+        }
+    }.toSet()
+
+    private fun usable(w: World): List<St> =
+        w.statements.filter { it !is RuleStatement.Receipt && it.hash !in w.poisoned }.distinctBy { it.hash }
+
+    /** Cut 5's principal contexts for an adversary key, as closures, smallest first. */
+    private fun adversaryContexts(w: World, a: Int): List<Set<Int>> {
+        val own = w.heads[a]?.let { down(it) } ?: emptySet()
+        val options = LinkedHashSet<Set<Int>>()
+        options += usable(w).map { it.hash }.toSet()
+        usable(w).forEach { options += down(it.hash) + own }
+        if (w.cast.getValue(a).device) options += closureOf(rules.authorityContext(w.statements, a))
+        // Normalised through the entries a real context can carry: one per replica.
+        return options.map { closureOf(entriesCovering(w.statements, it)) }
+            .filter { w.inception.hash in it && it.none { h -> h in w.poisoned } }
+            .distinct()
+            .sortedWith(compareBy<Set<Int>> { it.size }.thenBy { it.sorted().joinToString(",") })
+    }
+
+    // ---- statement builders: one layout, one hash ----
+
+    private fun build(kind: String, proposer: Int, causal: RuleCausal<Int, Int>, payload: Any?, make: (Int) -> St): St {
+        val layout = listOf(kind, if (causal is RuleCausal.Device) proposer else null, causal, payload)
+        val hash = layouts.getOrPut(layout) { nextHash++ }
+        val s = make(hash)
+        if (hash !in byHash) byHash[hash] = s
+        return s
+    }
+
+    private fun deviceCausal(w: World, key: Int, entries: List<Entry<Int, Int>>, fork: Boolean): RuleCausal<Int, Int>? {
+        val head = w.heads[key]?.let { byHash[it] }
+        val headCausal = head?.causal as? RuleCausal.Device
+        return if (fork) {
+            headCausal?.let { RuleCausal.Device(it.seq, it.prev, entries) }
+        } else {
+            RuleCausal.Device((headCausal?.seq ?: 0L) + 1, head?.hash, entries)
+        }
+    }
+
+    private fun apply(w: World, m: Move): World {
+        val s = m.statement
+        val cast = if (m.newKey != null) (w.cast + (w.nextKey to m.newKey)).toSortedMap() else w.cast
+        val heads = if (m.advances) w.heads + (s.proposer to s.hash) else w.heads
+        val clocks = if (m.clock != null) w.clocks + (s.proposer to m.clock) else w.clocks
+        val poisoned = if (m.poisoned) w.poisoned + s.hash else w.poisoned
+        return World(w.statements + s, cast, heads, clocks, poisoned)
+    }
+
+    private fun featuresOf(s: St, fork: Boolean = false): Set<Feature> = buildSet {
+        when (s) {
+            is RuleStatement.Revoke -> if (s.keep.isNotEmpty()) add(Feature.KeepNonEmpty)
+            is RuleStatement.Amend -> add(Feature.Amendment)
+            is RuleStatement.Retire -> add(Feature.Retirement)
+            is RuleStatement.Abandon -> add(Feature.Abandon)
+            is RuleStatement.Receipt -> add(Feature.Receipt)
+            else -> {}
+        }
+        if (s.causal is RuleCausal.Recovery && s !is RuleStatement.Receipt) add(Feature.RecoveryMethod)
+        if (fork) add(Feature.Fork)
+    }
+
+    // ---- moves ----
+
+    private fun children(w: World): List<Pair<World, Set<Feature>>> {
+        val moves = mutableListOf<Move>()
+        val roomForKey = w.cast.size < bound.keys
+        moves += ownerMoves(w, roomForKey)
+        moves += recoveryMoves(w, roomForKey)
+        for (x in w.keysOf(KeyRole.Witness) + w.keysOf(KeyRole.WitnessX)) moves += receipts(w, x)
+        for (a in w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)) moves += adversaryDevice(w, a, roomForKey)
+        for (a in w.keysOf(KeyRole.RecoveryX)) moves += adversaryRecovery(w, a, roomForKey)
+        return moves.map { apply(w, it) to it.features }
+    }
+
+    private fun ownerMoves(w: World, roomForKey: Boolean): List<Move> {
+        val moves = mutableListOf<Move>()
+        val v = rules.valid(w.statements)
+        val honestWorld = w.cast.values.all { it.honest }
+        val incRm = w.inception.committed.any { it.role == Committed.Role.Recovery }
+        val honestRevoked = w.statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>()
+            .filter { it.hash in v.counted && w.cast[it.proposer]?.honest == true }.map { it.key }.toSet()
+        val honestAmends = w.statements.count { it is RuleStatement.Amend && w.cast[it.proposer]?.honest == true }
+        for (k in w.keysOf(KeyRole.Owner)) {
+            if (k in honestRevoked) continue
+            if (honestWorld && v.keys[k] != Rank.Trusted) continue
+            val ctx = rules.authorityContext(w.statements, k)
+            val cl = closureOf(ctx)
+            val vc = validIn(w, cl)
+            if (vc.keys[k] != Rank.Trusted) continue
+            val causal = deviceCausal(w, k, ctx, fork = false) ?: continue
+            fun dev(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
+                val s = build(kind, k, causal, payload, make)
+                moves += Move(s, newKey, advances = true, features = featuresOf(s))
+            }
+            if (roomForKey) {
+                val n = w.nextKey
+                val roles = if (w.keysOf(KeyRole.Stolen).isEmpty()) listOf(KeyRole.Owner, KeyRole.Stolen) else listOf(KeyRole.Owner)
+                for (role in roles) for (rank in listOf(Rank.Trusted, Rank.Ordinary)) {
+                    dev("endorse", listOf(n, rank), role) { RuleStatement.Endorse(it, causal, k, emptySet(), n, rank) }
+                }
+            }
+            val removedHere = removedByCountedRevocations(restrict(w.statements, cl), vc)
+            for (t in devicesIn(w, cl).sorted()) {
+                if (t == k || t in removedHere) continue
+                val ownerEndorsees = w.statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>()
+                    .filter { it.hash in cl && it.proposer == t && w.cast[it.key] == KeyRole.Owner }.map { it.key }.toSet()
+                for (keep in listOf(emptySet(), ownerEndorsees).distinct()) {
+                    dev("revoke", listOf(t, keep.sorted())) { RuleStatement.Revoke(it, causal, k, emptySet(), t, keep) }
+                }
+            }
+            if (!incRm) dev("retire", null) { RuleStatement.Retire(it, causal, k, emptySet()) }
+            if (roomForKey && honestAmends == 0) {
+                val added = setOf(Committed(w.nextKey, Committed.Role.Recovery))
+                val co = vc.keys.keys - k
+                dev("amend", listOf(added.toList(), emptyList<Committed<Int>>()), KeyRole.Recovery) {
+                    RuleStatement.Amend(it, causal, k, co, added, emptySet())
+                }
+            }
+        }
+        return moves
+    }
+
+    private fun recoveryMoves(w: World, roomForKey: Boolean): List<Move> {
+        val moves = mutableListOf<Move>()
+        val committed = committedIn(w, usable(w).map { it.hash }.toSet())
+        for (r in w.keysOf(KeyRole.Recovery).filter { it in committed }) {
+            val ctx = rules.authorityContext(w.statements, r)
+            val cl = closureOf(ctx)
+            val causal = RuleCausal.Recovery<Int, Int>(ctx)
+            fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
+                val s = build(kind, r, causal, payload, make)
+                moves += Move(s, newKey, features = featuresOf(s))
+            }
+            val removedHere = removedByCountedRevocations(restrict(w.statements, cl), validIn(w, cl))
+            for (t in devicesIn(w, cl).sorted()) {
+                if (t in removedHere) continue
+                rec("revoke", listOf(t, emptyList<Int>())) { RuleStatement.Revoke(it, causal, r, emptySet(), t, emptySet()) }
+            }
+            if (roomForKey) {
+                val n = w.nextKey
+                rec("endorse", listOf(n, Rank.Trusted), KeyRole.Owner) { RuleStatement.Endorse(it, causal, r, emptySet(), n, Rank.Trusted) }
+            }
+            rec("retire", null) { RuleStatement.Retire(it, causal, r, emptySet()) }
+        }
+        return moves
+    }
+
+    private fun receipts(w: World, x: Int): List<Move> {
+        val grace = w.inception.graceWindowMillis ?: return emptyList()
+        val (seq, time) = w.clocks[x] ?: (0L to 0L)
+        val revoked = w.statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().map { it.key }.toSet()
+        val done = w.statements.filterIsInstance<RuleStatement.Receipt<Int, Int>>().filter { it.witness == x }.map { it.of }.toSet()
+        val out = mutableListOf<Move>()
+        for (s in usable(w)) {
+            if (s is RuleStatement.Inception || s.hash in done) continue
+            if (s !is RuleStatement.Revoke && s.proposer !in revoked) continue
+            for (t in listOf(time + 1, time + grace + 1)) {
+                val hash = layouts.getOrPut(listOf("receipt", x, s.hash, seq + 1, t)) { nextHash++ }
+                val r = RuleStatement.Receipt<Int, Int>(hash, x, s.hash, seq + 1, t)
+                if (hash !in byHash) byHash[hash] = r
+                out += Move(r, clock = (seq + 1) to t, features = featuresOf(r))
+            }
+        }
+        return out
+    }
+
+    private fun adversaryDevice(w: World, a: Int, roomForKey: Boolean): List<Move> {
+        val out = mutableListOf<Move>()
+        val adversaryDevices = (w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)).toSet()
+        for (cl in adversaryContexts(w, a)) {
+            val entries = entriesCovering(w.statements, cl)
+            fun dev(kind: String, payload: Any?, newKey: KeyRole? = null, forkable: Boolean = false, make: (Int, RuleCausal<Int, Int>) -> St) {
+                for (fork in if (forkable) listOf(false, true) else listOf(false)) {
+                    val causal = deviceCausal(w, a, entries, fork) ?: continue
+                    val s = build(kind, a, causal, payload) { make(it, causal) }
+                    out += Move(s, newKey, advances = !fork, features = featuresOf(s, fork))
+                }
+            }
+            if (roomForKey) {
+                val n = w.nextKey
+                dev("endorse", listOf(n, Rank.Trusted), KeyRole.Minted) { h, c -> RuleStatement.Endorse(h, c, a, emptySet(), n, Rank.Trusted) }
+            }
+            val devices = devicesIn(w, cl)
+            val targets = devices.filter { w.cast[it] == KeyRole.Owner } + committedIn(w, cl).filter { w.cast[it] == KeyRole.Recovery }
+            val keeps = listOf(emptySet(), setOf(a), adversaryDevices.filter { it in devices }.toSet()).distinct()
+            for (t in targets.sorted()) for (keep in keeps) {
+                dev("revoke", listOf(t, keep.sorted()), forkable = true) { h, c -> RuleStatement.Revoke(h, c, a, emptySet(), t, keep) }
+            }
+            val signerSets = listOf(emptySet(), adversaryDevices.filter { it != a && it in devices }.toSet()).distinct()
+            val amendments = mutableListOf<Pair<Set<Committed<Int>>, Set<Committed<Int>>>>()
+            if (roomForKey) {
+                amendments += setOf(Committed(w.nextKey, Committed.Role.Recovery)) to emptySet()
+                if (w.inception.graceWindowMillis != null) amendments += setOf(Committed(w.nextKey, Committed.Role.Witness)) to emptySet()
+            }
+            for (r in committedIn(w, cl).sorted()) {
+                val role = w.cast[r]
+                if (role == KeyRole.Recovery || role == KeyRole.RecoveryX) amendments += emptySet<Committed<Int>>() to setOf(Committed(r, Committed.Role.Recovery))
+            }
+            for ((added, removed) in amendments) for (co in signerSets) {
+                val newKey = added.firstOrNull()?.let { if (it.role == Committed.Role.Recovery) KeyRole.RecoveryX else KeyRole.WitnessX }
+                dev("amend", listOf(added.toList(), removed.toList()), newKey) { h, c -> RuleStatement.Amend(h, c, a, co, added, removed) }
+            }
+            dev("retire", null, forkable = true) { h, c -> RuleStatement.Retire(h, c, a, emptySet()) }
+            for (am in w.statements.filterIsInstance<RuleStatement.Amend<Int, Int>>().filter { it.proposer == a && it.hash in cl }) {
+                dev("abandon", am.hash) { h, c -> RuleStatement.Abandon(h, c, a, emptySet(), am.hash) }
+            }
+        }
+        out += heldMoves(w, a, roomForKey)
+        return out
+    }
+
+    /** Cut 8: one held revocation and one held amendment, over the full context, per kind of bad entry. */
+    private fun heldMoves(w: World, a: Int, roomForKey: Boolean): List<Move> {
+        val out = mutableListOf<Move>()
+        val full = entriesCovering(w.statements, usable(w).map { it.hash }.toSet())
+        val o = w.inception.first
+        val oHead = w.heads[o]?.let { byHash[it] } ?: return out
+        val forward = Entry(o, (oHead.causal as RuleCausal.Device).seq + 3, oHead.hash)
+        val unheld = Entry(o, 1L, Int.MAX_VALUE - 7)
+        for ((bad, feature) in listOf(forward to Feature.ForwardContext, unheld to Feature.UnheldContext)) {
+            val entries = (full.filter { it.replica != o } + bad).sortedBy { it.replica }
+            val causal = deviceCausal(w, a, entries, fork = false) ?: continue
+            val rev = build("revoke", a, causal, listOf(o, listOf(a))) { RuleStatement.Revoke(it, causal, a, emptySet(), o, setOf(a)) }
+            out += Move(rev, poisoned = true, features = featuresOf(rev) + feature)
+            if (roomForKey) {
+                val added = setOf(Committed(w.nextKey, Committed.Role.Recovery))
+                val am = build("amend", a, causal, listOf(added.toList(), emptyList<Committed<Int>>())) { RuleStatement.Amend(it, causal, a, emptySet(), added, emptySet()) }
+                out += Move(am, KeyRole.RecoveryX, poisoned = true, features = featuresOf(am) + feature)
+            }
+        }
+        return out
+    }
+
+    private fun adversaryRecovery(w: World, x: Int, roomForKey: Boolean): List<Move> {
+        val out = mutableListOf<Move>()
+        val adversaryDevices = w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)
+        for (cl in adversaryContexts(w, x)) {
+            val causal = RuleCausal.Recovery<Int, Int>(entriesCovering(w.statements, cl))
+            fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
+                val s = build(kind, x, causal, payload, make)
+                out += Move(s, newKey, features = featuresOf(s))
+            }
+            val devices = devicesIn(w, cl)
+            val keeps = listOf(emptySet(), adversaryDevices.filter { it in devices }.toSet()).distinct()
+            for (t in devices.filter { w.cast[it] == KeyRole.Owner }.sorted()) for (keep in keeps) {
+                rec("revoke", listOf(t, keep.sorted())) { RuleStatement.Revoke(it, causal, x, emptySet(), t, keep) }
+            }
+            if (roomForKey) {
+                val n = w.nextKey
+                rec("endorse", listOf(n, Rank.Trusted), KeyRole.Minted) { RuleStatement.Endorse(it, causal, x, emptySet(), n, Rank.Trusted) }
+            }
+            for (t in adversaryDevices.filter { it in devices }) {
+                rec("endorse", listOf(t, Rank.Trusted)) { RuleStatement.Endorse(it, causal, x, emptySet(), t, Rank.Trusted) }
+            }
+            rec("retire", null) { RuleStatement.Retire(it, causal, x, emptySet()) }
+            for (r in committedIn(w, cl).filter { w.cast[it] == KeyRole.Recovery }.sorted()) {
+                val removed = setOf(Committed(r, Committed.Role.Recovery))
+                rec("amend", listOf(emptyList<Committed<Int>>(), removed.toList())) { RuleStatement.Amend(it, causal, x, emptySet(), emptySet(), removed) }
+            }
+        }
+        // Co-sign a copy of each owner recovery statement: same layout, same hash, another first signer.
+        for (s in usable(w)) {
+            if (s.causal !is RuleCausal.Recovery || w.cast[s.proposer] != KeyRole.Recovery) continue
+            if (w.statements.any { it.hash == s.hash && it.proposer == x }) continue
+            val copy = withSigners(s, x, emptySet())
+            out += Move(copy, features = featuresOf(copy))
+        }
+        return out
+    }
+}
+
+private fun codeOf(s: St): Long =
+    (s.hash.toLong() shl 24) or (s.proposer.toLong() shl 16) or s.coSigners.fold(0L) { m, k -> m or (1L shl k) }
+
+/** Memoises a rule set's verdicts by the exact list it was given, so a repeated sub-graph costs one run. */
+private class MemoRules(private val inner: RuleSet) : RuleSet {
+    private val valids = HashMap<List<Long>, Validity<Int, Int>>()
+    private val removeds = HashMap<List<Long>, Set<Int>>()
+
+    override fun valid(statements: List<St>): Validity<Int, Int> {
+        if (valids.size > 400_000) valids.clear()
+        val k = statements.map(::codeOf)
+        return valids[k] ?: inner.valid(statements).also { valids[k] = it }
+    }
+
+    override fun authorityContext(statements: List<St>, key: Int): List<Entry<Int, Int>> = inner.authorityContext(statements, key)
+
+    override fun removed(statements: List<St>): Set<Int> {
+        if (removeds.size > 400_000) removeds.clear()
+        val k = statements.map(::codeOf)
+        return removeds[k] ?: inner.removed(statements).also { removeds[k] = it }
+    }
+
+    override fun fixedPoints(statements: List<St>): List<Validity<Int, Int>>? = inner.fixedPoints(statements)
+}
