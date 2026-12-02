@@ -36,7 +36,8 @@ one sig
     TrustedCoSigners,  // ruling: an amendment needs every *trusted* key, not every valid key
     F4OwnPath,         // F4, tightened here: judge each statement together with the writer's own endorsement path
     R7Narrow,          // proposed here: rule 7 bars only a key a recovery method revoked, and the keys it endorsed
-    RecHonestWrite     // proposed here: a recovery method also signs from the largest context in which it is committed
+    RecHonestWrite,    // proposed here: a recovery method also signs from the largest context in which it is committed
+    F2Grounded         // proposed here, replacing F2Cascade: a recovery-signed statement stands only if a signer is committed by standing amendments in its own context
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -118,6 +119,7 @@ fun edges[E: set Endorse]: Key -> Key { ~(E <: proposer).(E <: ekey) }
 sig Point {
   mem: set Stmt,
   live: set Stmt,            // authorised and not late (rule 8)
+  stand: set Stmt,           // live, and not dropped by an F2 fix
   amends: set Amend,         // live amendments that rule 6 leaves standing
   recCommitted: set Recovery,
   witnesses: set Witness,
@@ -207,7 +209,7 @@ pred paths[p: Point, roots: set Key, E: set Endorse, R: set Revoke] {
 
 fact judge {
   all p: Point | Inception not in p.mem => {
-    no p.live and no p.amends and no p.recCommitted and no p.witnesses and no p.recRooted
+    no p.live and no p.stand and no p.amends and no p.recCommitted and no p.witnesses and no p.recRooted
     no p.counted and no p.removed and no p.valid and no p.trusted and p not in Ret
   } else {
     let st = p.mem - Inception,
@@ -222,9 +224,16 @@ fact judge {
       let amends0 = { a: aAmends & p.live | not falls[a, aRevokes & p.live] },
           rec0 = commitRec[amends0],
           // F2 fix: a recovery-signed statement counts only if a signer is committed in X itself
-          dropped = (flag[F2Cascade] => { s: p.live | recSigned[s] and no signers[s] & rec0 } else none),
-          amends1 = amends0 - dropped,
-          live1 = p.live - dropped {
+          dropped = (flag[F2Cascade] => { s: p.live | recSigned[s] and no signers[s] & rec0 } else none) {
+      // F2Grounded: a recovery-signed statement stands only if a signer is committed by standing
+      // amendments in its own context. Well founded, since every context is a strict prefix.
+      flag[F2Grounded] => {
+        p.stand in p.live
+        all s: p.live | s in p.stand iff
+          (not recSigned[s] or some signers[s] & commitRec[p.stand & amends0 & s.ctx])
+      } else p.stand = p.live - dropped
+      let amends1 = amends0 & p.stand,
+          live1 = p.stand {
         p.amends = amends1
         // as in the engine, a retired point commits no recovery method (so authorises nothing)
         p.recCommitted = (some live1 & Retire => none else commitRec[amends1])
@@ -246,6 +255,7 @@ fact judge {
                  else paths[p, Inception.first + recRoots, E, R]
           }
         }
+      }
       }
     }
   }
@@ -436,4 +446,18 @@ check All_R1_P5_recHonest { (Cfg.on = Rulings + RecHonestWrite + Reading1 and no
 check R7_narrow { (Cfg.on = Rulings + F4OwnPath + R7Narrow and no Grace.window and some Inception.incRec) => P3P10 }
   for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
 check All_R2_P5_narrow { (Cfg.on = Rulings + RecHonestWrite + R7Narrow and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+
+/* The rulings with F2's cascade replaced by the grounded form. */
+fun RulingsGrounded: set Flag { F2Grounded + F3InceptionOnly + F4NoLongerTrusted + TrustedCoSigners }
+
+check F2_grounded { (Cfg.on = F2Grounded and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check F2_grounded_recHonest { (Cfg.on = F2Grounded + RecHonestWrite and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check Grounded_R2_P5 { (Cfg.on = RulingsGrounded + RecHonestWrite and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check Grounded_R1_P5 { (Cfg.on = RulingsGrounded + RecHonestWrite + Reading1 and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check Grounded_R2_P5_narrow { (Cfg.on = RulingsGrounded + RecHonestWrite + R7Narrow and no Grace.window) => P5 }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
