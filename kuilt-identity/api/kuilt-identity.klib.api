@@ -786,6 +786,24 @@ final class us.tractat.kuilt.identity/StatementSignature { // us.tractat.kuilt.i
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/StatementSignature.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/WebAuthnSignature { // us.tractat.kuilt.identity/WebAuthnSignature|null[0]
+    constructor <init>(kotlin/String, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray) // us.tractat.kuilt.identity/WebAuthnSignature.<init>|<init>(kotlin.String;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final val authenticatorData // us.tractat.kuilt.identity/WebAuthnSignature.authenticatorData|{}authenticatorData[0]
+        final fun <get-authenticatorData>(): kotlin/ByteArray // us.tractat.kuilt.identity/WebAuthnSignature.authenticatorData.<get-authenticatorData>|<get-authenticatorData>(){}[0]
+    final val clientDataJson // us.tractat.kuilt.identity/WebAuthnSignature.clientDataJson|{}clientDataJson[0]
+        final fun <get-clientDataJson>(): kotlin/ByteArray // us.tractat.kuilt.identity/WebAuthnSignature.clientDataJson.<get-clientDataJson>|<get-clientDataJson>(){}[0]
+    final val rpId // us.tractat.kuilt.identity/WebAuthnSignature.rpId|{}rpId[0]
+        final fun <get-rpId>(): kotlin/String // us.tractat.kuilt.identity/WebAuthnSignature.rpId.<get-rpId>|<get-rpId>(){}[0]
+    final val signature // us.tractat.kuilt.identity/WebAuthnSignature.signature|{}signature[0]
+        final fun <get-signature>(): kotlin/ByteArray // us.tractat.kuilt.identity/WebAuthnSignature.signature.<get-signature>|<get-signature>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/WebAuthnSignature.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/WebAuthnSignature.hashCode|hashCode(){}[0]
+    final fun toStatementSignature(us.tractat.kuilt.identity/DidKey): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/WebAuthnSignature.toStatementSignature|toStatementSignature(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/WebAuthnSignature.toString|toString(){}[0]
+}
+
 final value class us.tractat.kuilt.identity/DidKey { // us.tractat.kuilt.identity/DidKey|null[0]
     final val value // us.tractat.kuilt.identity/DidKey.value|{}value[0]
         final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/DidKey.value.<get-value>|<get-value>(){}[0]
