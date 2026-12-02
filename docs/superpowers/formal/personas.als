@@ -473,3 +473,11 @@ check Proposed_R2_P5 { (Cfg.on = Proposed and no Grace.window) => P5 }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
 check Proposed_R1_P5 { (Cfg.on = Proposed + Reading1 and no Grace.window) => P5 }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+
+/* Non-vacuity under the proposed set: the owner's answer can count, and N can stand. */
+run theftAnswerCounts { Cfg.on = Proposed and no Grace.window and
+  some t: Device, a: Revoke | theft[t, a] and a in Top.counted and some (Adv & Revoke.proposer) }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+run recoveryStands { Cfg.on = Proposed and no Grace.window and
+  some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recovery[t, rm, rev, en] and some (Adv & Stmt.proposer - Device) }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
