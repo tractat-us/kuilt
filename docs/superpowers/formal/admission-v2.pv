@@ -192,6 +192,17 @@ query k: pkey, p: persona, a: bitstring, res: bitstring, n: nonce;
   inj-event(ServerAccepts(k, p, a, res, n)) ==>
     inj-event(DeviceSigns(k, p, a, res, n)) || event(Compromised(k)).
 
+(* S1-S4 the rigs fire: each is a reachability query whose wanted verdict is FALSE, meaning the
+   event IS reached. A lemma above about an event no run reaches would be true for nothing. S4 is
+   BR's control: the straddling host does admit, just not the revoked key. *)
+query hk: pkey, hP: persona, r: room, jk: pkey, jP: persona, hp: peer, jp: peer, nH: nonce;
+  event(HostAdmits(hk, hP, r, jk, jP, hp, jp, nH)).
+query jk: pkey, jP: persona, t: room, r: room, hk: pkey, hP: persona, nH: nonce;
+  event(JoinerWelcomed(jk, jP, t, r, hk, hP, nH)).
+query k: pkey, p: persona, a: bitstring, res: bitstring, n: nonce;
+  event(ServerAccepts(k, p, a, res, n)).
+query p: persona, k: pkey; event(AdmittedAfterRevocation(p, k)).
+
 (* ---------------- processes ---------------- *)
 
 let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =

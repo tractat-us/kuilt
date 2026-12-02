@@ -183,6 +183,7 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 | The room asked for | A5 | B5 | a joiner whose Hello named a room is Welcomed only into it |
 | Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
 | Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
+| Rigs fire | S1–S3 | S1–S4 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key |
 
 Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
 of a persona never lets the attacker be admitted as another device of it.

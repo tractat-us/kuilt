@@ -1,35 +1,36 @@
 # Expected ProVerif 2.05 verdicts, checked by check-proverif.sh. One letter per query, in the order
 # the queries appear in the model: T true, F false (an attack trace), ? cannot be proved.
+# The S queries are reachability controls: for them F, "reached", is the wanted verdict.
 #
-# admission-v1.pv: A1 A1h A2 A3 A3n A3i A4 A5 D1
-admission-v1.pv shipped TTTTTFFFT
-admission-v1.pv SIGN_ROOM=false FTTTTFFFT
-admission-v1.pv SIGN_HOST_KEY=false FFTTTFFFT
-admission-v1.pv SIGN_HOST_PEER=false FFTTTFFFT
-admission-v1.pv SIGN_JOINER_PEER=false FTTTTFFFT
-admission-v1.pv SIGN_HOST_NONCE=false FFTTTFFFT
-admission-v1.pv JOINER_CHECKS_NONCE=false TTTTFFFFT
-admission-v1.pv JOINER_CHECKS_TARGET=true TTTTTFFTT
-admission-v1.pv DP_SIGN_SUBJECT=false TTTTTFFFF
-admission-v1.pv DP_SIGN_AUDIENCE=false TTTTTFFFF
-admission-v1.pv DP_SIGN_RESOURCE=false TTTTTFFFF
-admission-v1.pv SPEND_ONCE=false TTTTTFFFF
+# admission-v1.pv: A1 A1h A2 A3 A3n A3i A4 A5 D1 S1 S2 S3
+admission-v1.pv shipped TTTTTFFFTFFF
+admission-v1.pv SIGN_ROOM=false FTTTTFFFTFFF
+admission-v1.pv SIGN_HOST_KEY=false FFTTTFFFTFFF
+admission-v1.pv SIGN_HOST_PEER=false FFTTTFFFTFFF
+admission-v1.pv SIGN_JOINER_PEER=false FTTTTFFFTFFF
+admission-v1.pv SIGN_HOST_NONCE=false FFTTTFFFTFFF
+admission-v1.pv JOINER_CHECKS_NONCE=false TTTTFFFFTFFF
+admission-v1.pv JOINER_CHECKS_TARGET=true TTTTTFFTTFFF
+admission-v1.pv DP_SIGN_SUBJECT=false TTTTTFFFFFFF
+admission-v1.pv DP_SIGN_AUDIENCE=false TTTTTFFFFFFF
+admission-v1.pv DP_SIGN_RESOURCE=false TTTTTFFFFFFF
+admission-v1.pv SPEND_ONCE=false TTTTTFFFFFFF
 #
-# admission-v2.pv: B1 B1h B2 B3 B4 B5 BR D2
-admission-v2.pv shipped FTTTFFTT
-admission-v2.pv PERSONA_IN_CHALLENGE=false FFTFFFTT
-admission-v2.pv PERSONA_IN_PROOF=false FFTTFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true TTTTFFTT
-admission-v2.pv REVOCATION_AT_DECISION=false FTTTFFFT
-admission-v2.pv WELCOME_SIGNED=true FTTTTFTT
-admission-v2.pv JOINER_CHECKS_TARGET=true FTTTFTTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_ROOM=false FTTTFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_KEY=false FFTTFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_NONCE=false FFTTFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_CHALLENGE=false TTTFFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_PROOF=false FFTTFFTT
-admission-v2.pv HOST_PERSONA_IN_PROOF=true,WELCOME_SIGNED=true,JOINER_CHECKS_TARGET=true TTTTTTTT
-admission-v2.pv DP_SIGN_PERSONA=false FTTTFFTF
-admission-v2.pv DP_SIGN_SUBJECT=false FTTTFFTF
-admission-v2.pv DP_SIGN_AUDIENCE=false FTTTFFTF
-admission-v2.pv DP_SIGN_RESOURCE=false FTTTFFTF
+# admission-v2.pv: B1 B1h B2 B3 B4 B5 BR D2 S1 S2 S3 S4
+admission-v2.pv shipped FTTTFFTTFFFF
+admission-v2.pv PERSONA_IN_CHALLENGE=false FFTFFFTTFFFF
+admission-v2.pv PERSONA_IN_PROOF=false FFTTFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true TTTTFFTTFFFF
+admission-v2.pv REVOCATION_AT_DECISION=false FTTTFFFTFFFF
+admission-v2.pv WELCOME_SIGNED=true FTTTTFTTFFFF
+admission-v2.pv JOINER_CHECKS_TARGET=true FTTTFTTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_ROOM=false FTTTFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_KEY=false FFTTFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_NONCE=false FFTTFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_CHALLENGE=false TTTFFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_PROOF=false FFTTFFTTFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,WELCOME_SIGNED=true,JOINER_CHECKS_TARGET=true TTTTTTTTFFFF
+admission-v2.pv DP_SIGN_PERSONA=false FTTTFFTFFFFF
+admission-v2.pv DP_SIGN_SUBJECT=false FTTTFFTFFFFF
+admission-v2.pv DP_SIGN_AUDIENCE=false FTTTFFTFFFFF
+admission-v2.pv DP_SIGN_RESOURCE=false FTTTFFTFFFFF

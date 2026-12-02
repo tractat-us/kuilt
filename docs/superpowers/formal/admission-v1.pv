@@ -169,6 +169,12 @@ query k: pkey, a: bitstring, res: bitstring, n: nonce;
   inj-event(ServerAccepts(k, a, res, n)) ==>
     inj-event(DeviceSigns(k, a, res, n)) || event(Compromised(k)).
 
+(* S1-S3 the rigs fire: reachability queries whose wanted verdict is FALSE, meaning the event IS
+   reached. A lemma about an event no run reaches would be true for nothing. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce; event(HostAdmits(jk, r, hk, hp, jp, nH)).
+query jk: pkey, t: room, r: room, hk: pkey, nJ: nonce; event(JoinerWelcomed(jk, t, r, hk, nJ)).
+query k: pkey, a: bitstring, res: bitstring, n: nonce; event(ServerAccepts(k, a, res, n)).
+
 (* ---------------- processes ---------------- *)
 
 let Joiner(skJ: skey, jp: peer, did: bitstring, tgt: room) =
