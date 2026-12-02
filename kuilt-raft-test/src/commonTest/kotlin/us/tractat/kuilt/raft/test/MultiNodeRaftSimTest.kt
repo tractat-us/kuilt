@@ -2,10 +2,14 @@
 
 package us.tractat.kuilt.raft.test
 
+import kotlinx.coroutines.delay
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.raft.RaftRole
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Self-tests for [MultiNodeRaftSim] — proves the harness works end-to-end.
@@ -65,6 +69,34 @@ class MultiNodeRaftSimTest {
         sim.restart(followerId)
         // After restart the restarted node catches up; eventually a leader is still present.
         sim.awaitLeader()
+        sim.checkInvariants()
+    }
+
+    /**
+     * A follower held down for longer than its inbox can absorb must still catch up once restarted
+     * (#3910). The inbox holds [DeliveryPolicy.DEFAULT_CAPACITY] envelopes and the leader heartbeats
+     * every 2 ms, so a second of downtime sends it several times that; the rig asserts it did, so
+     * the window cannot pass by being too short. [crashAndRestart_nodeRejoinsCluster] restarts at
+     * once and never asks the restarted node to commit anything, so it cannot see this.
+     */
+    @Test
+    fun crashLongerThanInboxCapacity_restartedNodeCommitsLaterEntry() = raftSimTest(n = 3) { sim ->
+        sim.awaitLeader()
+        val followerId = sim.nodeIds.first { id -> sim.nodes[id]?.role?.value is RaftRole.Follower }
+
+        sim.crash(followerId)
+        val sentBefore = sim.network.sendsAttemptedTo(followerId)
+        delay(1.seconds)
+        val sentWhileDown = sim.network.sendsAttemptedTo(followerId) - sentBefore
+        assertTrue(
+            sentWhileDown > DeliveryPolicy.DEFAULT_CAPACITY,
+            "the rig must overfill the crashed node's inbox: $sentWhileDown sends while down, " +
+                "capacity ${DeliveryPolicy.DEFAULT_CAPACITY}",
+        )
+
+        sim.restart(followerId)
+        val entry = sim.proposeOnLeader(byteArrayOf(1))
+        sim.awaitCommit(entry.index, on = sim.nodeIds)
         sim.checkInvariants()
     }
 }

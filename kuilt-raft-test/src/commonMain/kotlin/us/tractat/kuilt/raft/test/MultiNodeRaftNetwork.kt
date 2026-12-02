@@ -40,6 +40,13 @@ public class MultiNodeRaftNetwork(
     private val channels = mutableMapOf<NodeId, Channel<RaftEnvelope>>()
     private val _peers = MutableStateFlow<Set<NodeId>>(emptySet())
     private val dropped = mutableSetOf<Pair<NodeId, NodeId>>()
+    private val sendsAttempted = mutableMapOf<NodeId, Long>()
+
+    /**
+     * How many [RaftTransport.sendTo] calls have targeted [to] so far, counted before any drop or
+     * delivery — so a test can assert that a window it holds open really carried traffic.
+     */
+    internal fun sendsAttemptedTo(to: NodeId): Long = sendsAttempted[to] ?: 0L
 
     /**
      * Return a [RaftTransport] for [id], registering it with the network so other nodes can send
@@ -59,6 +66,7 @@ public class MultiNodeRaftNetwork(
             override val incoming: Flow<RaftEnvelope> = ch.receiveAsFlow()
             override val maxPayloadBytes: Int? = limit
             override suspend fun sendTo(peer: NodeId, message: ByteArray) {
+                sendsAttempted[peer] = sendsAttemptedTo(peer) + 1
                 if ((id to peer) !in dropped) channels[peer]?.send(RaftEnvelope(id, message))
             }
         }
