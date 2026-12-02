@@ -1,0 +1,265 @@
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.crdt.Dot
+import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A persona's first statement, its causal fields, and the strictness of its decode. Every refusal
+ * sits beside a control of the same shape that is accepted, so a decoder refusing everything fails.
+ */
+class PersonaInceptionTest {
+    @Test
+    fun inceptionRoundTripsAndRefusesEveryTamperedField() = runTest {
+        val first = DeviceKey.generate()
+        val salt = countingBytes(0x40, Inception.SALT_SIZE)
+        val inception = Inception.incept(
+            first.asStatementSigner(),
+            SEALING_KEY,
+            recoveryCommitments = listOf(Commitment.of(OTHER_KEY, salt)),
+            witnessCommitments = listOf(Commitment.of(THIRD_KEY, salt)),
+            salt = salt,
+        )
+        val decoded = assertIs<Inception>(PersonaStatement.decode(inception.wire))
+        val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+        val signatures = inception.signatures
+
+        // Each field changed in place: a bit flipped, and a byte added. Neither may leave a statement
+        // that still carries the first key's valid signature.
+        val tampered = fields.indices.flatMap { index ->
+            val field = fields[index]
+            val flipped = if (field.isEmpty()) null else fields.withField(index, field.withLowBitFlipped(field.size - 1))
+            val grown = fields.withField(index, field + 0x00)
+            listOfNotNull(flipped?.let { "field $index flipped" to it }, "field $index grown" to grown)
+        }
+        val verdicts = tampered.map { (what, changed) ->
+            val wire = PersonaStatementCodec.wire(Layout.encode(Inception.TAG, Inception.VERSION, changed), signatures)
+            what to PersonaStatement.decode(wire)?.verifiedSigners(KeyScheme.P256).orEmpty()
+        }
+        assertAll(
+            { assertEquals(inception, decoded) },
+            { assertContentEquals(inception.wire, decoded.wire) },
+            { assertEquals(inception.hash, decoded.hash) },
+            { assertEquals(first.id, decoded.firstKey) },
+            { assertEquals(first.id, decoded.proposer) },
+            { assertEquals(SEALING_KEY, decoded.firstSealingKey) },
+            { assertEquals(listOf(Commitment.of(OTHER_KEY, salt)), decoded.recoveryCommitments) },
+            { assertEquals(listOf(Commitment.of(THIRD_KEY, salt)), decoded.witnessCommitments) },
+            { assertContentEquals(salt, decoded.salt) },
+            { assertEquals(inception.persona, decoded.persona) },
+            // The control: the untouched statement verifies, so an empty set below is the tamper's doing.
+            { assertEquals(setOf(first.id), decoded.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(2 * Inception.FIELD_COUNT - EMPTY_FIELDS, verdicts.size) },
+            *verdicts.map { (what, signers) -> { assertTrue(signers.isEmpty(), "$what still verifies as $signers") } }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun inceptionCausalFieldsAreTheFirstKeysFirstDot() = runTest {
+        val first = DeviceKey.generate()
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val causal = inception.causal
+        assertAll(
+            { assertEquals(Dot(first.id.replica, 1), causal.dot) },
+            { assertNull(causal.prev) },
+            { assertEquals(emptyList(), causal.context) },
+            { assertEquals(ReplicaId(first.id.value), first.id.replica) },
+            { assertEquals(PersonaId.of(inception.hash), inception.persona) },
+        )
+    }
+
+    @Test
+    fun reservedFieldMustBeEmpty() = runTest {
+        val first = DeviceKey.generate()
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+        val signer = first.asStatementSigner()
+
+        // The same statement with a reserved field, properly signed by the first key.
+        val reserved = Layout.encode(Inception.TAG, Inception.VERSION, fields.withField(Inception.FIELD_COUNT - 1, byteArrayOf(0x01)))
+        val reservedWire = PersonaStatementCodec.wire(reserved, listOf(signer.sign(reserved)))
+        // The control: re-signing the untouched layout the same way decodes.
+        val controlWire = PersonaStatementCodec.wire(inception.layout, listOf(signer.sign(inception.layout)))
+        assertAll(
+            { assertNotNull(PersonaStatement.decode(controlWire)) },
+            { assertNull(PersonaStatement.decode(reservedWire)) },
+        )
+    }
+
+    @Test
+    fun dotReplicaMustBeTheProposer() = runTest {
+        val first = DeviceKey.generate()
+        val thief = DeviceKey.generate()
+        val inception = Inception.incept(first.asStatementSigner(), SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+
+        // The same layout, proposed by another key that signs it properly.
+        val stolen = PersonaStatementCodec.wire(inception.layout, listOf(thief.asStatementSigner().sign(inception.layout)))
+        // A dot naming another key while the first key and the signer agree.
+        val otherDot = fields.withField(1, StatementCodec.key(thief.id) + fields[1].copyOfRange(33, 41))
+        val otherDotLayout = Layout.encode(Inception.TAG, Inception.VERSION, otherDot)
+        val otherDotWire = PersonaStatementCodec.wire(otherDotLayout, listOf(first.asStatementSigner().sign(otherDotLayout)))
+        // The first key named as another while the dot and the signer agree.
+        val otherFirst = fields.withField(4, StatementCodec.key(thief.id))
+        val otherFirstLayout = Layout.encode(Inception.TAG, Inception.VERSION, otherFirst)
+        val otherFirstWire = PersonaStatementCodec.wire(otherFirstLayout, listOf(first.asStatementSigner().sign(otherFirstLayout)))
+        assertAll(
+            { assertNotNull(PersonaStatement.decode(inception.wire)) },
+            { assertNull(PersonaStatement.decode(stolen), "proposed by a key that is not the dot's") },
+            { assertNull(PersonaStatement.decode(otherDotWire), "a dot naming another key") },
+            { assertNull(PersonaStatement.decode(otherFirstWire), "a first key that is not the dot's") },
+            {
+                assertFailsWith<IllegalArgumentException> {
+                    Inception.incept(
+                        thief.asStatementSigner().claiming(first.id),
+                        SEALING_KEY,
+                        emptyList(),
+                        emptyList(),
+                        countingBytes(0, 16),
+                    )
+                }
+            },
+        )
+    }
+
+    @Test
+    fun inceptionDotMustBeSeqOneWithEmptyPrevAndContext() = runTest {
+        val first = DeviceKey.generate()
+        val signer = first.asStatementSigner()
+        val inception = Inception.incept(signer, SEALING_KEY, emptyList(), emptyList(), countingBytes(0, 16))
+        val fields = assertNotNull(Layout.decode(inception.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+        val point = StatementCodec.key(first.id)
+        val entry = point + ByteArray(8).also { it[7] = 1 } + ByteArray(32) { 0x11 }
+
+        suspend fun resigned(changed: List<ByteArray>): ByteArray {
+            val layout = Layout.encode(Inception.TAG, Inception.VERSION, changed)
+            return PersonaStatementCodec.wire(layout, listOf(signer.sign(layout)))
+        }
+        val seqTwo = resigned(fields.withField(1, point + ByteArray(8).also { it[7] = 2 }).withField(2, ByteArray(32) { 0x11 }))
+        val withPrev = resigned(fields.withField(2, ByteArray(32) { 0x11 }))
+        val withContext = resigned(fields.withField(3, entry))
+        val recovery = resigned(listOf(byteArrayOf(0x02), byteArrayOf()) + fields.drop(4))
+        assertAll(
+            { assertNotNull(PersonaStatement.decode(resigned(fields))) },
+            { assertNull(PersonaStatement.decode(seqTwo), "seq 2") },
+            { assertNull(PersonaStatement.decode(withPrev), "a prev at seq 1") },
+            { assertNull(PersonaStatement.decode(withContext), "a context") },
+            { assertNull(PersonaStatement.decode(recovery), "recovery-signed") },
+        )
+    }
+
+    @Test
+    fun contextEntriesEncodeSortedWithHashes() {
+        val entries = listOf(
+            ContextEntry(GENERATOR_KEY.replica, 3, StatementHash(ByteArray(32) { 0x11 })),
+            ContextEntry(EVEN_KEY.replica, 0, StatementHash(ByteArray(32) { 0x33 })),
+        )
+        val causal = CausalFields.Device(Dot(GENERATOR_KEY.replica, 4), StatementHash(ByteArray(32) { 0x44 }), entries)
+        val expected = listOf(
+            "01", // device-signed
+            GENERATOR_COMPRESSED_HEX + "0000000000000004", // dot
+            "44".repeat(32), // prev
+            // context: sorted by point bytes, so 0x02… before 0x03…; each point, seq, hash
+            EVEN_POINT_HEX + "0000000000000000" + "33".repeat(32) +
+                GENERATOR_COMPRESSED_HEX + "0000000000000003" + "11".repeat(32),
+        )
+        assertAll(
+            { assertEquals(expected, PersonaStatementCodec.causal(causal).map { it.toHexString() }) },
+            { assertEquals(entries.reversed(), causal.context) },
+        )
+    }
+
+    @Test
+    fun decodeRefusesUnsortedOrDuplicateContextEntries() {
+        val low = EVEN_POINT_HEX + "0000000000000002" + "33".repeat(32)
+        val high = GENERATOR_COMPRESSED_HEX + "0000000000000003" + "11".repeat(32)
+        // Two recovery-signed statements of one key, named at seq 0, differ by hash and sort by it.
+        val recoveryA = EVEN_POINT_HEX + "0000000000000000" + "11".repeat(32)
+        val recoveryB = EVEN_POINT_HEX + "0000000000000000" + "22".repeat(32)
+        fun decoded(hex: String) = PersonaStatementCodec.contextOrNull(hex.hexToByteArray())
+        assertAll(
+            { assertEquals(2, decoded(low + high)?.size) },
+            { assertEquals(2, decoded(recoveryA + recoveryB)?.size) },
+            { assertEquals(3, decoded(recoveryA + recoveryB + low)?.size) },
+            { assertEquals(0, decoded("")?.size) },
+            { assertNull(decoded(high + low), "unsorted") },
+            { assertNull(decoded(low + low), "a duplicate") },
+            { assertNull(decoded(recoveryB + recoveryA), "recovery entries out of hash order") },
+            { assertNull(decoded(low + EVEN_POINT_HEX + "0000000000000005" + "44".repeat(32)), "two seqs for one device") },
+            { assertNull(decoded(low.dropLast(2)), "a short entry") },
+            { assertNull(decoded("04" + low.drop(2)), "a point that is not compressed") },
+            { assertNull(decoded(EVEN_POINT_HEX + "8000000000000000" + "11".repeat(32)), "a negative seq") },
+        )
+    }
+
+    @Test
+    fun recoveryCausalCarriesContextOnly() {
+        val entry = ContextEntry(GENERATOR_KEY.replica, 2, StatementHash(ByteArray(32) { 0x11 }))
+        val recovery = CausalFields.Recovery(listOf(entry))
+        val encoded = PersonaStatementCodec.causal(recovery)
+        assertAll(
+            {
+                assertEquals(
+                    listOf("02", GENERATOR_COMPRESSED_HEX + "0000000000000002" + "11".repeat(32)),
+                    encoded.map { it.toHexString() },
+                )
+            },
+            { assertEquals(listOf(entry), assertIs<CausalFields.Recovery>(PersonaStatementCodec.causalOrNull(encoded)).context) },
+            // A device arm's four fields under the recovery tag are refused, and the reverse.
+            { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x02)) + encoded.drop(1) + listOf(byteArrayOf(), byteArrayOf()))) },
+            { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x01)) + encoded.drop(1))) },
+            { assertNull(PersonaStatementCodec.causalOrNull(listOf(byteArrayOf(0x03)) + encoded.drop(1))) },
+        )
+    }
+
+    @Test
+    fun deviceCausalRefusesAPrevThatDisagreesWithItsSeq() {
+        val hash = StatementHash(ByteArray(32) { 0x11 })
+        assertAll(
+            { CausalFields.Device(Dot(GENERATOR_KEY.replica, 1), null, emptyList()) },
+            { CausalFields.Device(Dot(GENERATOR_KEY.replica, 2), hash, emptyList()) },
+            { assertFailsWith<IllegalArgumentException> { CausalFields.Device(Dot(GENERATOR_KEY.replica, 1), hash, emptyList()) } },
+            { assertFailsWith<IllegalArgumentException> { CausalFields.Device(Dot(GENERATOR_KEY.replica, 2), null, emptyList()) } },
+            { assertFailsWith<IllegalArgumentException> { CausalFields.Device(Dot(ReplicaId("not a key"), 1), null, emptyList()) } },
+            { assertFailsWith<IllegalArgumentException> { ContextEntry(ReplicaId("not a key"), 1, hash) } },
+            { assertFailsWith<IllegalArgumentException> { ContextEntry(GENERATOR_KEY.replica, -1, hash) } },
+            {
+                assertFailsWith<IllegalArgumentException> {
+                    CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 1, hash), ContextEntry(GENERATOR_KEY.replica, 1, hash)))
+                }
+            },
+        )
+    }
+
+    private companion object {
+        val SEALING_KEY = PersonaSealingKey(("02" + "5a".repeat(32)).hexToByteArray())
+
+        const val EVEN_POINT_HEX: String = "02" + "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+        val EVEN_KEY: DidKey = DidKey.ofCompressedPoint(EVEN_POINT_HEX.hexToByteArray())
+        val OTHER_KEY: DidKey = DidKey.ofCompressedPoint(("02" + "77".repeat(32)).hexToByteArray())
+        val THIRD_KEY: DidKey = DidKey.ofCompressedPoint(("03" + "78".repeat(32)).hexToByteArray())
+
+        /** The inception's fields that are empty: prev, context and reserved, which cannot be flipped. */
+        const val EMPTY_FIELDS = 3
+
+        /** A signer that claims to be [claimed], and returns signatures naming its own key. */
+        fun StatementSigner.claiming(claimed: DidKey): StatementSigner {
+            val actual = this
+            return object : StatementSigner {
+                override val key: DidKey get() = claimed
+
+                @IdentityInternalApi
+                override suspend fun sign(layout: ByteArray): StatementSignature = actual.sign(layout)
+            }
+        }
+    }
+}
