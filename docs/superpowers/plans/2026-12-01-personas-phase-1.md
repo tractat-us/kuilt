@@ -34,6 +34,9 @@
     - retirement works offline;
     - `RevocationList` keeps writing v1 until it must;
     - `GrantTrust` takes sealed inputs.
+14. **#3971 and the walls (Iain, 2026-12-01 ~23:30 ET).**
+    - #3971: A (0.2 runs both readings and keeps the one that passes; Reading 2 if both pass), B, C, D, F3 (witnesses from the inception only), F4 ("revoked" means no longer trusted), and amendment co-signers are the **trusted** keys only.
+    - Walls 1.3, 2.4 and 5.5: the plan's proposals are accepted. 6.3 is a sizing step only. 3.6 changes: `minSdk` goes to 31 (3.0, #3980), with no software fallback.
 10. **Full documentation write-up (Iain).** Slice 9 adds:
     - a guide section and a narrative vision doc with diagrams, both for the `technical-writer` agent;
     - `module.md` and `@sample` coverage;
@@ -212,16 +215,17 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | 1.0 | — | | 5.0 wall | 2.2 |
 | 1.1 freeze | 0.2, 1.0, 9.0 | | 5.1 freeze | 0.2, 1.1 |
 | 1.2 freeze | 1.1 | | 6.1 | 3.2 |
-| 1.3 freeze, wall | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1 |
+| 1.3 freeze | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1 |
 | 2.1 | 1.2 | | 5.3 PV | 5.2 |
 | 2.2 | 2.1 | | 5.4 | 5.3, 2.5, 4.3 |
-| 2.3 | 2.1, 3.1 | | 5.5 wall, PV | 5.4 |
-| 2.4 wall | 2.3 | | 6.2 | 6.1, 3.2, 5.2 |
+| 2.3 | 2.1, 3.1 | | 5.5 PV | 5.4 |
+| 2.4 | 2.3 | | 6.2 | 6.1, 3.2, 5.2 |
 | 2.5 | 2.1 | | 6.4 (PV if a frame changes) | 6.1, 5.5 for the chain |
-| 3.1 | 1.1 | | 6.3 wall | 6.2, 6.4, 7.2 if PV |
+| 3.1 | 1.1 | | 6.3 (sizing step) | 6.2, 6.4, 7.2 if PV |
 | 3.2 | 2.3, 3.1 | | 6.5 | 6.2, 6.3 |
 | 3.3, 3.4, 3.5, 3.7 | 3.1 | | 7.1 freeze | 0.2, 2.5, 5.0 |
-| 3.6 wall | 3.1 | | 7.2 PV | 7.1, 6.1, 5.5 |
+| 3.0 (minSdk 31, #3980) | — |
+| 3.6 | 3.1, 3.0 | | 7.2 PV | 7.1, 6.1, 5.5 |
 | 3.8 | 3.3–3.7 | | 8.1 | 6.1, 6.2, 2.3, 5.4 |
 | 3.9 | 3.2, 3.8, 4.1, 6.1 | | 8.2 | 8.1, 3.10, 5.4 |
 | | | | 8.3 | 1.3, 2.3, 3.10, 8.2 |
@@ -541,7 +545,9 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 ### Task 1.3: The WebAuthn signature kind
 
-**Design wall.** The proposal to post, from the third review:
+**Ruled (Iain, 2026-12-01):** the proposal below is accepted as written. Skip the post-and-stop step and implement it.
+
+**Design wall (resolved).** The proposal to post, from the third review:
 - Check `type == "webauthn.get"`.
 - The challenge is the unpadded base64url of the layout's hash.
 - Require the user-presence flag.
@@ -684,9 +690,11 @@ A receipt generator emits witness receipts in every relative order to revocation
 - [ ] **Step 3:** Implement it on the 1.2 builders.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the `@sample`, the skill rows and the cookbook entry, then `G`. Commit: `identity: incept, endorse, revoke and retire a persona (#3907)`.
 
-### Task 2.4: Amendments signed by every valid key, and abandoning one
+### Task 2.4: Amendments co-signed by every trusted key, and abandoning one
 
-**Design wall.** The proposal to post, from the third review: `PersonaGraph.proposeAmendment(by, added, removed): PendingAmendment` spends the proposer's dot through `signNext` at proposal time. Its members:
+**Ruled (Iain, 2026-12-01):** the proposal below is accepted as written. Skip the post-and-stop step and implement it. Per #3971, the co-signers are the **trusted** keys, not every valid key.
+
+**Design wall (resolved).** The proposal to post, from the third review: `PersonaGraph.proposeAmendment(by, added, removed): PendingAmendment` spends the proposer's dot through `signNext` at proposal time. Its members:
 - `layout`
 - `required: Set<DidKey>`
 - `suspend fun coSign(by: PersonaDeviceKey)`, which does not advance the co-signer's chain
@@ -711,7 +719,7 @@ The pending amendment is publishable at any point; signatures union on merge (§
   - `abandonedSpendsTheDotAndTheNextWriteTakesTheNextSeq`.
 - [ ] **Step 3:** Run. Expected: FAIL.
 - [ ] **Step 4:** Implement it.
-- [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the skill row and cookbook entry, then `G`. Commit: `identity: amendments signed by every valid key, and abandoning one (#3907)`.
+- [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the skill row and cookbook entry, then `G`. Commit: `identity: amendments co-signed by every trusted key, and abandoning one (#3907)`.
 
 
 ### Task 2.5: `PersonaCache`, a host's bounded view of other people's personas
@@ -747,6 +755,19 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 ---
 
 ## Slice 3: storage
+
+### Task 3.0: Raise kuilt's `minSdk` from 24 to 31 (#3980)
+
+**Ruled (Iain, 2026-12-01).** The Keystore supports ECDH only from API 31, so raising `minSdk` keeps a persona's sealing key hardware-backed with no fallback. #3980 carries the full brief and the list of who is excluded.
+
+**Depends on:** none. It blocks 3.6.
+
+- [ ] Set `android-minSdk = "31"` in `gradle/libs.versions.toml`.
+- [ ] Remove the `SDK_INT` and `VERSION_CODES` branches that served only API 24–30, and keep those gated at 33 and above.
+- [ ] Remove comments that cite `minSdk` 24.
+- [ ] Run `updateKotlinAbi` if a dump moves.
+- [ ] **Breaking for consumers:** the PR body says that a consumer below `minSdk` 31 fails its manifest merge, and that fireworks-compose (at 26) must move to 31 when it takes the release.
+- [ ] Gate: the touched modules' `testDebugUnitTest` and `jvmTest`, plus `rootGuards`. PR CI runs the full Android build.
 
 ### Task 3.1: `PersonaKeyStore` with the chain head beside each key, its suite, and the in-memory store
 
@@ -869,18 +890,18 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 
 ### Task 3.6: The Android Keystore store keeps persona keys and heads
 
-**Design wall.** Keystore ECDH (`PURPOSE_AGREE_KEY`) needs API 31, and `minSdk` is 24. The proposal to post: below API 31 the sealing key is a software key under `noBackupFilesDir`, and from 31 it lives in the Keystore. The statement format is unchanged.
+**Ruled (Iain, 2026-12-01), a change from the original proposal.** kuilt's `minSdk` goes from 24 to 31 (Task 3.0, #3980), so Keystore ECDH (`PURPOSE_AGREE_KEY`) is always available. The sealing key always lives in the Keystore. There is **no software fallback and no API-level branch**. Fire tablets and phones stuck on Android 11 or earlier are excluded; Iain confirmed that. The statement format is unchanged.
 
 **Files:**
 - Modify: `androidMain/…/AndroidKeystoreDeviceKeyStore.kt`, `KeystoreBackend.kt`.
 - Test: `androidUnitTest/…/AndroidKeystorePersonaKeyStoreConformanceTest.kt` (over `FakeKeystore`), and an `androidInstrumentedTest` twin.
 
-**Depends on:** 3.1.
+**Depends on:** 3.1, 3.0 (#3980).
 
-- [ ] **Step 1:** Post the proposal. Stop.
-- [ ] **Step 2 (after the ruling):** Subclass the suite on both.
+- [ ] **Step 1:** Confirm `android-minSdk` is 31 on your base, and that no `SDK_INT` branch below 31 remains in `:kuilt-identity`.
+- [ ] **Step 2:** Subclass the suite on both.
 - [ ] **Step 3:** Run `./gradlew :kuilt-identity:testDebugUnitTest --tests "*AndroidKeystorePersonaKeyStore*"`. Expected: FAIL.
-- [ ] **Step 4:** Implement with alias = handle. The head goes in one file under `noBackupFilesDir`, beside the sealing key where it is software. The head and the sealing key are written in one atomic file write; the Keystore key itself is made first and never rewritten. Say in KDoc that there is no cross-process lock.
+- [ ] **Step 4:** Implement with alias = handle. Both halves, the signing key and the sealing key, are Keystore keys, made first and never rewritten. The head goes in one file per handle under `noBackupFilesDir`, written atomically (temp file and rename) as one write. Say in KDoc that there is no cross-process lock.
 - [ ] **Step 5:** Run it (PASS), plus the instrumented suite on a device; paste the counts. Run `updateKotlinAbi` and `G`. Commit: `identity: the Android Keystore store keeps persona keys and their heads (#3907)`.
 
 ### Task 3.7: The wasmJs WebCrypto store keeps persona keys and heads
@@ -1158,7 +1179,9 @@ v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
 
 ### Task 5.5: A persona hosts: persona-keyed tables and persona passes (PV if a frame changes)
 
-**Design wall.** The proposal to post, from the third review: a held seat in `DepartedMembers` (`DepartedMembers.kt:54`) is keyed by the **persona** when the departed member had one, so any valid device of the persona takes it back. `GrantTrust` (`SeamRoom.kt:1158`) is keyed by the host's persona, and `RevocationList` by the member's.
+**Ruled (Iain, 2026-12-01):** the proposal below is accepted as written. Skip the post-and-stop step and implement it.
+
+**Design wall (resolved).** The proposal to post, from the third review: a held seat in `DepartedMembers` (`DepartedMembers.kt:54`) is keyed by the **persona** when the departed member had one, so any valid device of the persona takes it back. `GrantTrust` (`SeamRoom.kt:1158`) is keyed by the host's persona, and `RevocationList` by the member's.
 
 **Files:**
 - Modify: `SeamRoom.kt`, `admit/DepartedMembers.kt`, `admit/GrantIssuer.kt`, `admit/GrantChecks.kt`, `RoomDevice.kt`.
@@ -1262,7 +1285,9 @@ A key-derived peer id removes the lever apps use today to bias an election by pe
 
 ### Task 6.3: Peer ids per (persona, room), chosen through `weave`
 
-**Design wall, on the fabric change only.** The spec settles the behaviour. The peer id is:
+**Ruled (Iain, 2026-12-01): approved, with a sizing step only.** Step 1 posts the loom inventory and the proposal, then **proceeds** without waiting. It stops only if the change touches more looms than the inventory below expects, or changes a wire frame.
+
+**Design wall (reduced to sizing), on the fabric change only.** The spec settles the behaviour. The peer id is:
 - deterministic per (persona, room), so it survives a restart;
 - chosen through `weave`, not by building a loom per persona;
 - always overridden by an explicit caller peer id;
@@ -1282,8 +1307,8 @@ On a keyed hub link, the label stays the caller's. Step 1 sizes the change and p
 - `SeamRoomFactory.derivedPeerId(actAs: ActAs, room: RoomId): PeerId`, exposed before join so a caller can configure with it.
 - `join(…, peerId: PeerId?)`. The explicit id wins. This is the one nullable here, and it selects between two values rather than gating behaviour.
 
-- [ ] **Step 1:** Post the sizing and the proposal. Stop.
-- [ ] **Step 2 (after the ruling): Write the failing tests.**
+- [ ] **Step 1:** Post the sizing and the proposal, then proceed. Stop only on the two conditions above.
+- [ ] **Step 2: Write the failing tests.**
   - `derivedPeerIdIsStableAcrossARestart`: a new factory over the same stores gives the same id.
   - `twoPersonasInOneRoomGetDifferentIds`.
   - `onePersonaInTwoRoomsGetsDifferentIds`.
