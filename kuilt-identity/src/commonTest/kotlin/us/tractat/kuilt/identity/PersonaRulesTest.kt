@@ -149,6 +149,31 @@ class PersonaRulesTest {
         )
     }
 
+    @Test
+    fun revocationNamingAKeyItsContextNeverSawDoesNotCount() {
+        // B:1 revokes A, and B:2 keeps A, from a context in which A was never endorsed.
+        fun graph(keepingIt: Boolean): Pair<Validity<Int, Int>, S> {
+            val g = RuleGraph()
+            val inc = g.incept(O)
+            val ob = g.endorse(by = O, key = B, ctx = listOf(inc))
+            val blind = if (keepingIt) {
+                g.revoke(by = B, key = O, keep = setOf(B, A), ctx = listOf(ob))
+            } else {
+                g.revoke(by = B, key = A, ctx = listOf(ob))
+            }
+            g.endorse(by = O, key = A, ctx = listOf(ob))
+            return g.valid() to blind
+        }
+        val (revoking, revocation) = graph(keepingIt = false)
+        val (keeping, keep) = graph(keepingIt = true)
+        assertAll(
+            { assertFalse(revocation.hash in revoking.counted) },
+            { assertEquals(mapOf(O to Trusted, B to Trusted, A to Trusted), revoking.keys) },
+            { assertFalse(keep.hash in keeping.counted) },
+            { assertEquals(mapOf(O to Trusted, B to Trusted, A to Trusted), keeping.keys) },
+        )
+    }
+
     // ---- Rule 3: removal is permanent ----
 
     @Test
@@ -327,8 +352,16 @@ class PersonaRulesTest {
         val revRm = g.revoke(by = O, key = RM, ctx = listOf(ot, rmN))
         val rmM = g.endorseAsRecovery(rm = RM, key = M, ctx = listOf(revRm))
         val v = g.valid()
+        // Rule 7 also shields a recovery method once it has signed. One that never has is shielded
+        // by this rule alone.
+        val unrevealed = RuleGraph().run {
+            val first = incept(O, committed = setOf(recovery(RM)))
+            val revocation = revoke(by = O, key = RM, ctx = listOf(first))
+            valid() to revocation
+        }
         assertAll(
             { assertFalse(revRm.hash in v.counted) },
+            { assertFalse(unrevealed.second.hash in unrevealed.first.counted, "nor of one that has not yet signed") },
             { assertTrue(rmM.hash in v.counted, "RM still endorses after it") },
             { assertEquals(mapOf(O to Trusted, T to Trusted, N to Trusted, M to Trusted), v.keys) },
         )
@@ -382,7 +415,8 @@ class PersonaRulesTest {
     private class Race(witnesses: Set<Int>) {
         val g = RuleGraph()
         private val inc = g.incept(O, committed = witnesses.map(::witness).toSet(), graceWindowMillis = GRACE)
-        private val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+        val ownerEndorsesThief = g.endorse(by = O, key = T, ctx = listOf(inc))
+        private val ot = ownerEndorsesThief
         val thiefRevokesOwner = g.revoke(by = T, key = O, keep = setOf(T), ctx = listOf(ot))
         val ownerRevokesThief = g.revoke(by = O, key = T, ctx = listOf(ot))
     }
@@ -397,6 +431,7 @@ class PersonaRulesTest {
         assertAll(
             { assertEquals(emptyMap(), unwitnessed.keys, "rig: unwitnessed, the race destroys the persona") },
             { assertFalse(race.thiefRevokesOwner.hash in v.counted, "past the window, T's revocation is late") },
+            { assertTrue(race.ownerEndorsesThief.hash in v.counted, "O:2 has no receipt, but precedes the revocation of O") },
             { assertEquals(mapOf(O to Trusted), v.keys) },
         )
     }
@@ -579,7 +614,7 @@ class PersonaRulesTest {
         val inc = g.incept(O)
         val oa = g.endorse(by = O, key = A, ctx = listOf(inc))
         val ab = g.endorse(by = A, key = B, ctx = listOf(oa))
-        val oc = g.endorse(by = O, key = C, ctx = listOf(oa)) // its prev is O:2 too
+        val oc = g.endorse(by = O, key = C, ctx = listOf(inc)) // waits on O:2 through its prev alone
         val withoutOa = PersonaRules.valid(listOf(inc, ab, oc))
         val whole = g.valid()
         assertAll(
