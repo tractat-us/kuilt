@@ -137,6 +137,9 @@ class LeaseScaleProbe {
             // What keeping the index costs a call: one delegation down a child of the lane, pieced
             // through the carrier, which replaces that child under its own id.
             "indexAdvance" to { indexedWarm.indexCarrier.advance(childDelegation).ledger.baseIssuance(children.first().id) },
+            // The same delta pieced into the same ledger with no index beside it: what the advance
+            // costs beyond the piece it makes is the index's share.
+            "advancePiece" to { indexedFunded.piece(childDelegation).baseIssuance(children.first().id) },
             "liftLineages" to { probe.withDelegableLineages(everyone, ROOT).size.toLong() },
             "liftLive" to { probe.withLiveLineages(everyone).size.toLong() },
             "delegatePiece" to {
