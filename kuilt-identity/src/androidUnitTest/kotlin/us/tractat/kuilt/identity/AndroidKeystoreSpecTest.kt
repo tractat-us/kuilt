@@ -55,6 +55,24 @@ class AndroidKeystoreSpecTest {
         )
     }
 
+    /**
+     * A persona's sealing key is P-256, for key agreement alone, under the alias it was asked for: it
+     * cannot sign, so it can never stand in for a signing key, and it never waits for the person.
+     */
+    @Test
+    fun sealingSpecIsAgreeOnlyAndDeviceBound() {
+        val spec = sealingKeyGenSpec("kuilt-identity-my-app-persona-sealing")
+        val curve = spec.algorithmParameterSpec as? ECGenParameterSpec
+
+        assertAll(
+            { assertEquals("kuilt-identity-my-app-persona-sealing", spec.keystoreAlias, "under the alias asked for") },
+            { assertEquals(KeyProperties.PURPOSE_AGREE_KEY, spec.purposes, "for key agreement, and nothing else") },
+            { assertEquals("secp256r1", curve?.name, "on P-256") },
+            { assertFalse(spec.isUserAuthenticationRequired, "agreeing never waits for the person") },
+            { assertFalse(spec.isUnlockedDeviceRequired, "nor for an unlocked screen") },
+        )
+    }
+
     /** The one-line default keeps the grants in the app's no-backup directory, and makes no Keystore call to open. */
     @Test
     fun platformKeepsGrantsInNoBackupFilesDir() = runTest {

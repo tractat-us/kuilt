@@ -121,7 +121,8 @@ private class RestorableKeystore(private val real: KeystoreBackend) : KeystoreBa
         made += alias
     }
 
-    override fun agree(alias: String, peer: PublicKey): ByteArray? = if (alias in hidden) null else real.agree(alias, peer)
+    override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? =
+        if (alias in hidden) null else real.agreesWith(alias, peer, expected)
 
     override fun delete(alias: String) {
         if (alias in made) hidden += alias else real.delete(alias)

@@ -3,6 +3,7 @@ package us.tractat.kuilt.identity
 import java.security.InvalidKeyException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.Signature
@@ -30,7 +31,7 @@ import javax.crypto.KeyAgreement
  *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
  *
  * A key holds to its purpose as a Keystore key does: one made by [generate] signs and does not agree,
- * and one made by [generateSealing] agrees and does not sign; the wrong use throws. [agree] answers
+ * and one made by [generateSealing] agrees and does not sign; the wrong use throws. [agreesWith] answers
  * the faults as [getKey] does, and [signFault] and [damage] fail an agreement as they fail a signature.
  *
  * What it cannot be: the Keystore. It signs in the JVM's own provider, it makes keys the JVM's way rather
@@ -111,7 +112,7 @@ internal class FakeKeystore : KeystoreBackend {
         held[alias] = Held(pair.public, pair.private, agreement = true)
     }
 
-    override fun agree(alias: String, peer: PublicKey): ByteArray? {
+    override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
         loadFault?.let { throw it() }
         if (legacyOutage) return null
         val entry = held[alias] ?: return null
@@ -119,11 +120,12 @@ internal class FakeKeystore : KeystoreBackend {
         signFault?.let { throw it() }
         entry.damage?.let { throw it() }
         if (!entry.agreement) throw InvalidKeyException("Keystore operation failed: incompatible purpose")
-        return KeyAgreement.getInstance(AGREEMENT_ALGORITHM).run {
+        val secret = KeyAgreement.getInstance(AGREEMENT_ALGORITHM).run {
             init(key)
             doPhase(peer, true)
             generateSecret()
         }
+        return MessageDigest.isEqual(secret, expected)
     }
 
     override fun delete(alias: String) {

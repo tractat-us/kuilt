@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.Signature
@@ -58,11 +59,15 @@ internal interface KeystoreBackend {
     fun generateSealing(alias: String)
 
     /**
-     * The ECDH secret the key under [alias] agrees with [peer]: `KeyAgreement` "ECDH" in the Keystore
-     * over `KeyStore.getKey(alias, null)`. `null` where [getKey] would answer `null`, with the meaning
-     * it gives that answer; throws where the Keystore refuses, a key not made for agreement included.
+     * Whether the ECDH secret the key under [alias] agrees with [peer] is [expected]: `KeyAgreement`
+     * "ECDH" in the Keystore over `KeyStore.getKey(alias, null)`, compared in constant time. `null`
+     * where [getKey] would answer `null`, with the meaning it gives that answer; throws where the
+     * Keystore refuses, a key not made for agreement included.
+     *
+     * It answers a yes or no, never the secret, so that no member of this seam returns bytes a key
+     * produced other than a signature.
      */
-    fun agree(alias: String, peer: PublicKey): ByteArray?
+    fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean?
 
     /** `KeyStore.deleteEntry(alias)`. */
     fun delete(alias: String)
@@ -142,14 +147,15 @@ internal object AndroidKeystoreBackend : KeystoreBackend {
         }
     }
 
-    override fun agree(alias: String, peer: PublicKey): ByteArray? {
+    override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
         val key = keyStore.getKey(alias, null) ?: return null
         val privateKey = key as? PrivateKey ?: throw UnrecoverableKeyException("not a private key (${key.algorithm})")
-        return KeyAgreement.getInstance(AGREEMENT_ALGORITHM, ANDROID_KEYSTORE).run {
+        val secret = KeyAgreement.getInstance(AGREEMENT_ALGORITHM, ANDROID_KEYSTORE).run {
             init(privateKey)
             doPhase(peer, true)
             generateSecret()
         }
+        return MessageDigest.isEqual(secret, expected).also { secret.fill(0) }
     }
 
     override fun delete(alias: String) {

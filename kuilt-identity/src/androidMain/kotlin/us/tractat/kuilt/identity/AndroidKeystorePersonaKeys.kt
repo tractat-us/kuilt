@@ -159,14 +159,15 @@ internal class AndroidKeystorePersonaKeys(
             ?: refuse(handle, "its sealing key is not in the Keystore")
         val sealingName = nameOf(sealingPublic) ?: refuse(handle, "its sealing key is not a P-256 key (${sealingPublic.algorithm})")
         val probe = keystore("make a probe key for persona key $handle's sealing self-test") { newProbe() }
-        val throughKeystore = keystore("agree a secret with persona key $handle's sealing key") { backend.agree(sealing, probe.public) }
-            ?: refuse(handle, "its sealing key is not in the Keystore")
         val throughCertificate = keystore("agree a secret with persona key $handle's sealing certificate") {
             agreeInSoftware(probe.private, sealingPublic)
         }
-        if (!MessageDigest.isEqual(throughKeystore, throughCertificate)) {
-            refuse(handle, "its sealing key's private half does not belong to its certificate")
-        }
+        val agrees = try {
+            keystore("agree a secret with persona key $handle's sealing key") { backend.agreesWith(sealing, probe.public, throughCertificate) }
+        } finally {
+            throughCertificate.fill(0)
+        } ?: refuse(handle, "its sealing key is not in the Keystore")
+        if (!agrees) refuse(handle, "its sealing key's private half does not belong to its certificate")
         return KeystorePersonaKey(handle, key, PersonaSealingKey(sealingName.compressedPoint()))
     }
 
