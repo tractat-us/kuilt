@@ -96,6 +96,7 @@ public class HeddleAdmissionControl(
         return when (val outcome = heddle.reserve(leaf, cost)) {
             is ReserveOutcome.Reserved -> AdmissionTicket { heddle.complete(outcome.id, cost) }
             ReserveOutcome.NoHoldings -> null // lane exhausted → defer
+            is ReserveOutcome.AtCeiling -> null // a ceiling across peers is full here → defer
             is GateClosed -> {
                 // Normal for a moment after every boot; permanent if the consumer never enrolls, or
                 // once the node halts at an unreadable control entry. The reason below says which.

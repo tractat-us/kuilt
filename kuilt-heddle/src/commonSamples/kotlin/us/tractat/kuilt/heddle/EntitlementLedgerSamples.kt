@@ -110,6 +110,7 @@ internal suspend fun CoroutineScope.sampleHeddleGoverned(
     when (val outcome = node.reserve(leaf, maximumCost = 10L)) {
         is ReserveOutcome.Reserved -> node.complete(outcome.id, actualCost = 7L)
         ReserveOutcome.NoHoldings -> Unit // lane exhausted — try again once entitlement flows in
+        is ReserveOutcome.AtCeiling -> Unit // a ceiling across peers is full — try again once a reservation beneath it ends
         is GateClosed -> error("enrolled above, yet the write gate is closed: ${outcome.reason}")
     }
 }

@@ -59,10 +59,20 @@ import kotlin.time.Instant
  *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
  *   `TestDispatcher` this call throws while this is still the default,
  *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
+ * @param permits a ceiling across peers per capped group: "never more than N reservations beneath
+ *   this group at once, across every peer" (design §11.2, #3813). Each group maps to its split, the
+ *   permits each peer holds there, and the ceiling is their total; a group mapped to no permits is
+ *   paused. A peer reserves beneath a capped group only while one of its own permits there is free,
+ *   and otherwise [HeddleNode.reserve] answers [ReserveOutcome.AtCeiling]. A permit counts one
+ *   reservation whatever its cost. The split is fixed for the node's life, and every peer must be
+ *   started with the same one: a peer whose permit frames disagree with this node's split has them
+ *   refused and logged, and each keeps to its own. Permits do not move between peers yet, so a
+ *   peer's idle permits are not lent to a busy one. Empty, the default, keeps no ceiling.
  * @throws IllegalArgumentException if [topology] is not a tree — two records share an
  *   [AttachmentId], a group has two parents ([LedgerConflict.DualActiveInbound]), or the records
  *   close a loop ([LedgerConflict.LineageCycle]) — or if a parent's children carry weights a pick
- *   cannot do arithmetic on (#3353). The message names the records at fault. Nothing
+ *   cannot do arithmetic on (#3353), or if a permit count is negative or a group's permits total
+ *   more than a `Long` holds. The message names the records at fault. Nothing
  *   has been launched on the scope when it throws.
  */
 public fun CoroutineScope.heddleStatic(
@@ -75,9 +85,11 @@ public fun CoroutineScope.heddleStatic(
     config: HeddleConfig,
     epoch: Long,
     @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") permits: Map<GroupId, Map<ReplicaId, Long>> = emptyMap(),
 ): HeddleNode {
     // The topology is checked first, so a bad tree is an IllegalArgumentException whatever the clock.
     val initialLedger = buildInitialLedger(root, mint, topology)
+    requireValidPermits(permits)
     checkReplicationTimeUnderTestDispatcher(
         scope = this,
         entryPoint = "heddleStatic",
@@ -95,6 +107,7 @@ public fun CoroutineScope.heddleStatic(
         replicationClock = replicationClock,
         config = config,
         epoch = epoch,
+        permits = permits,
     )
 }
 
