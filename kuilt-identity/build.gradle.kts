@@ -342,8 +342,9 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
 // -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
 // (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
-// (a test filter, default the whole deep class) and -Ppersona.modelcheck.scenarios=false (countTable
-// without the scenarios) tune it.
+// (a test filter, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
+// without the scenarios), -Ppersona.modelcheck.shapes=<Feature,…> and
+// -Ppersona.modelcheck.scenarioBound=keys,statements tune it.
 tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
@@ -361,6 +362,10 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
         systemProperty("persona.modelcheck.threads", providers.gradleProperty("persona.modelcheck.threads").orElse("4").get())
         systemProperty("persona.modelcheck.scenarios", providers.gradleProperty("persona.modelcheck.scenarios").orElse("true").get())
+        // Feature names the deep bound generates, comma-separated ("" for each run's default), and a
+        // keys,statements bound every scenario runs at instead of its own ("" for its own).
+        systemProperty("persona.modelcheck.shapes", providers.gradleProperty("persona.modelcheck.shapes").orElse("").get())
+        systemProperty("persona.modelcheck.scenarioBound", providers.gradleProperty("persona.modelcheck.scenarioBound").orElse("").get())
         maxHeapSize = deepHeap.get()
         // The root build's 15-minute hang guard is sized for a module's tests, not for a deep bound.
         timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("50").get().toLong()))
