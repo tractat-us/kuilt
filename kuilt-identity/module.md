@@ -92,6 +92,11 @@ host runs, until a time the host picks, or for good. The device keeps it and sho
 returns, and `isSignedByIssuer` checks the host really signed it. It is not a secret, because it
 names the device's key and is useless without it.
 
+A pass can also name a person's persona rather than one device, a `GrantSubject.Persona`, so any of
+that persona's devices can come back on it. A host acting as its persona issues one in the persona's
+name, a `GrantAuthority.Persona`, signed by its own device key. A host checking as its own key does
+not trust either kind yet.
+
 ### The check, and revoking a pass
 
 When a device shows a grant, `GrantTrust` decides whether it is good in this room now: issued and
