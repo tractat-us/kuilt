@@ -765,6 +765,46 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
     }
 }
 
+final class us.tractat.kuilt.identity/PersonaFork { // us.tractat.kuilt.identity/PersonaFork|null[0]
+    final val first // us.tractat.kuilt.identity/PersonaFork.first|{}first[0]
+        final fun <get-first>(): us.tractat.kuilt.identity/PersonaScopedStatement // us.tractat.kuilt.identity/PersonaFork.first.<get-first>|<get-first>(){}[0]
+    final val key // us.tractat.kuilt.identity/PersonaFork.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/PersonaFork.key.<get-key>|<get-key>(){}[0]
+    final val second // us.tractat.kuilt.identity/PersonaFork.second|{}second[0]
+        final fun <get-second>(): us.tractat.kuilt.identity/PersonaScopedStatement // us.tractat.kuilt.identity/PersonaFork.second.<get-second>|<get-second>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaFork.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaFork.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaFork.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.identity/PersonaGraph { // us.tractat.kuilt.identity/PersonaGraph|null[0]
+    final val forks // us.tractat.kuilt.identity/PersonaGraph.forks|{}forks[0]
+        final fun <get-forks>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaFork> // us.tractat.kuilt.identity/PersonaGraph.forks.<get-forks>|<get-forks>(){}[0]
+    final val held // us.tractat.kuilt.identity/PersonaGraph.held|{}held[0]
+        final fun <get-held>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaGraph.held.<get-held>|<get-held>(){}[0]
+    final val isRetired // us.tractat.kuilt.identity/PersonaGraph.isRetired|{}isRetired[0]
+        final fun <get-isRetired>(): kotlin/Boolean // us.tractat.kuilt.identity/PersonaGraph.isRetired.<get-isRetired>|<get-isRetired>(){}[0]
+    final val persona // us.tractat.kuilt.identity/PersonaGraph.persona|{}persona[0]
+        final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/PersonaGraph.persona.<get-persona>|<get-persona>(){}[0]
+    final val statements // us.tractat.kuilt.identity/PersonaGraph.statements|{}statements[0]
+        final fun <get-statements>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaGraph.statements.<get-statements>|<get-statements>(){}[0]
+    final val validKeys // us.tractat.kuilt.identity/PersonaGraph.validKeys|{}validKeys[0]
+        final fun <get-validKeys>(): kotlin.collections/Map<us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/DeviceRank> // us.tractat.kuilt.identity/PersonaGraph.validKeys.<get-validKeys>|<get-validKeys>(){}[0]
+
+    final fun authorityContext(us.tractat.kuilt.identity/DidKey): kotlin.collections/List<us.tractat.kuilt.identity/ContextEntry> // us.tractat.kuilt.identity/PersonaGraph.authorityContext|authorityContext(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun isValid(us.tractat.kuilt.identity/DidKey): kotlin/Boolean // us.tractat.kuilt.identity/PersonaGraph.isValid|isValid(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun lastOf(us.tractat.kuilt.identity/DidKey): us.tractat.kuilt.identity/PersonaScopedStatement? // us.tractat.kuilt.identity/PersonaGraph.lastOf|lastOf(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaGraph.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PersonaGraph.Companion|null[0]
+        final const val MAX_HELD // us.tractat.kuilt.identity/PersonaGraph.Companion.MAX_HELD|{}MAX_HELD[0]
+            final fun <get-MAX_HELD>(): kotlin/Int // us.tractat.kuilt.identity/PersonaGraph.Companion.MAX_HELD.<get-MAX_HELD>|<get-MAX_HELD>(){}[0]
+
+        final suspend fun of(us.tractat.kuilt.identity/Inception, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaGraph.Companion.of|of(us.tractat.kuilt.identity.Inception;us.tractat.kuilt.identity.KeyScheme){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/PersonaId { // us.tractat.kuilt.identity/PersonaId|null[0]
     final val value // us.tractat.kuilt.identity/PersonaId.value|{}value[0]
         final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/PersonaId.value.<get-value>|<get-value>(){}[0]
@@ -787,6 +827,17 @@ final class us.tractat.kuilt.identity/PersonaKeyHandle { // us.tractat.kuilt.ide
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaKeyHandle.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaKeyHandle.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaKeyHandle.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.identity/PersonaMerge { // us.tractat.kuilt.identity/PersonaMerge|null[0]
+    final val added // us.tractat.kuilt.identity/PersonaMerge.added|{}added[0]
+        final fun <get-added>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaMerge.added.<get-added>|<get-added>(){}[0]
+    final val graph // us.tractat.kuilt.identity/PersonaMerge.graph|{}graph[0]
+        final fun <get-graph>(): us.tractat.kuilt.identity/PersonaGraph // us.tractat.kuilt.identity/PersonaMerge.graph.<get-graph>|<get-graph>(){}[0]
+    final val newForks // us.tractat.kuilt.identity/PersonaMerge.newForks|{}newForks[0]
+        final fun <get-newForks>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaFork> // us.tractat.kuilt.identity/PersonaMerge.newForks.<get-newForks>|<get-newForks>(){}[0]
+    final val refused // us.tractat.kuilt.identity/PersonaMerge.refused|{}refused[0]
+        final fun <get-refused>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaMerge.refused.<get-refused>|<get-refused>(){}[0]
 }
 
 final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.identity/PersonaSealingKey|null[0]
@@ -967,8 +1018,10 @@ final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica
 
 final fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/asStatementSigner(): us.tractat.kuilt.identity/StatementSigner // us.tractat.kuilt.identity/asStatementSigner|asStatementSigner@us.tractat.kuilt.identity.DeviceKey(){}[0]
 final fun (us.tractat.kuilt.identity/DeviceKeyStore.Companion).us.tractat.kuilt.identity/platform(kotlin/String): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.identity/platform|platform@us.tractat.kuilt.identity.DeviceKeyStore.Companion(kotlin.String){}[0]
+final fun (us.tractat.kuilt.identity/PersonaMerge).us.tractat.kuilt.identity/endorsementsNotBy(kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>): kotlin.collections/List<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorsementsNotBy|endorsementsNotBy@us.tractat.kuilt.identity.PersonaMerge(kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 final fun us.tractat.kuilt.identity/requireSignableText(kotlin/String, kotlin/String) // us.tractat.kuilt.identity/requireSignableText|requireSignableText(kotlin.String;kotlin.String){}[0]
 final suspend fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/signApp(kotlin/String, kotlin/ByteArray): kotlin/ByteArray // us.tractat.kuilt.identity/signApp|signApp@us.tractat.kuilt.identity.DeviceKey(kotlin.String;kotlin.ByteArray){}[0]
 final suspend fun (us.tractat.kuilt.identity/DidKey).us.tractat.kuilt.identity/verifyApp(kotlin/String, kotlin/ByteArray, kotlin/ByteArray): kotlin/Boolean // us.tractat.kuilt.identity/verifyApp|verifyApp@us.tractat.kuilt.identity.DidKey(kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/merge(kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/merge|merge@us.tractat.kuilt.identity.PersonaGraph(kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;us.tractat.kuilt.identity.KeyScheme){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(us.tractat.kuilt.identity/KeyScheme): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(us.tractat.kuilt.identity.KeyScheme){}[0]
