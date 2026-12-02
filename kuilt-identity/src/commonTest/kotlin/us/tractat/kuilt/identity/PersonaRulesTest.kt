@@ -654,23 +654,44 @@ class PersonaRulesTest {
     @Test
     fun abandonCannotVoidACountedAmendment() {
         // inc(O); O→T; O:3 amend(+RM) signed by O and T; RM revokes O; RM→N; the thief holding O
-        // signs O:4 abandon(O:3).
-        fun graph(thiefAbandons: Boolean): Pair<Validity<Int, Int>, S?> {
+        // signs O:4 abandon(O:3), naming it in its context or, understating, only through its prev.
+        fun graph(thiefAbandons: Boolean, understated: Boolean = false): Pair<Validity<Int, Int>, S?> {
             val g = RuleGraph()
             val inc = g.incept(O)
             val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
             val amendment = g.amend(by = O, coSigners = setOf(T), added = setOf(recovery(RM)), ctx = listOf(ot))
             val rmRevO = g.revokeAsRecovery(rm = RM, key = O, ctx = listOf(amendment))
             g.endorseAsRecovery(rm = RM, key = N, ctx = listOf(rmRevO))
-            val abandon = if (thiefAbandons) g.abandon(by = O, amendment = amendment, ctx = listOf(amendment)) else null
+            val abandonCtx = if (understated) listOf(ot) else listOf(amendment)
+            val abandon = if (thiefAbandons) g.abandon(by = O, amendment = amendment, ctx = abandonCtx) else null
             return g.valid() to abandon
         }
         val (before, _) = graph(thiefAbandons = false)
         val (after, abandon) = graph(thiefAbandons = true)
+        val (understated, hidden) = graph(thiefAbandons = true, understated = true)
         assertAll(
             { assertEquals(mapOf(N to Trusted), before.keys, "rig: recovery leaves N alone valid") },
             { assertTrue(abandon != null && abandon.hash !in after.counted, "the amendment already counted") },
             { assertEquals(mapOf(N to Trusted), after.keys, "so N stays valid") },
+            { assertTrue(hidden != null && hidden.hash !in understated.counted, "nor from a context that leaves it out") },
+            { assertEquals(mapOf(N to Trusted), understated.keys) },
+        )
+    }
+
+    @Test
+    fun revokedProposerCannotAbandon() {
+        // A:1 proposes an amendment O never signs; O revokes A; A:2 abandons it, having seen that.
+        val g = RuleGraph()
+        val inc = g.incept(O)
+        val oa = g.endorse(by = O, key = A, ctx = listOf(inc))
+        val amendment = g.amend(by = A, added = setOf(witness(W)), ctx = listOf(oa))
+        val oRevA = g.revoke(by = O, key = A, ctx = listOf(amendment))
+        val abandon = g.abandon(by = A, amendment = amendment, ctx = listOf(amendment, oRevA))
+        val v = g.valid()
+        assertAll(
+            { assertFalse(amendment.hash in v.counted, "rig: the amendment never counted") },
+            { assertTrue(oRevA.hash in v.counted) },
+            { assertFalse(abandon.hash in v.counted, "A is not valid where it abandoned") },
         )
     }
 
