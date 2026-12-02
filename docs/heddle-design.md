@@ -2430,6 +2430,42 @@ module: a weight-balanced or AVL tree with path copying.
   their signatures and stay the scan. The indexed path is internal, and only
   `LocalHeddle` enters it.
 
+**What the indexed pick costs.** Measured at `d0fed3eaf8` with
+`LeaseScaleProbe` (`-Pheddle.scale.probe=true`): one lane of 5,000 active
+children, µs per call, each row the mean of five calls from the first. The box
+was shared and never quiet: total CPU read 570–920 of 1,600 through the JVM
+runs, 630–770 through macOS and 870 through wasmJs. The JVM column is the least
+of three runs, with the range beside it; macOS and wasmJs are one run each.
+
+| JVM, three runs | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| `warmPickChild`, the scan | 8,730 (–11,536) | 5,068 (–7,174) | 4,418 (–5,608) |
+| `warmIndexedPick` | 2,752 (–3,495) | 2,130 (–2,830) | 2,102 (–2,466) |
+| `indexAdvance`, one delegation | 252 (–294) | 76 (–83) | 79 (–106) |
+| whole `acquire`, two runs | 15,571 / 15,656 | 6,479 / 7,522 | 5,171 / 6,134 |
+
+| one run each | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| macOS debug test binary: scan / indexed / advance | 64,086 / 35,674 / 5,345 | 64,849 / 31,309 / 1,772 | 61,743 / 31,224 / 1,734 |
+| wasmJs in the browser: scan / indexed / advance | 6,940 / 4,120 / 520 | 5,440 / 3,080 / 160 | 5,180 / 3,040 / 140 |
+
+The browser's clock ticks in 20 µs steps, and the macOS binary is a debug build,
+so read those two by ratio.
+
+1. **The indexed pick costs a third to three fifths of the scan's**: 0.32–0.48
+   of it on the JVM, about half on macOS, 0.57–0.59 in the browser.
+2. **It misses the ~2 ms target on the JVM**, at 2.1 ms with no history and
+   2.75 ms beside 5,000 served retired edges. What it still pays for is the step
+   before the pick, which builds a `PolicyEdge` per child and observes each. That
+   is the third slice's second part. This part does not trade correctness for
+   the target.
+3. **Keeping the index costs about what the delegation's own `piece` costs.**
+   Against the probe's `delegatePiece` row, in the same run, column by column:
+   252, 76 and 106 µs against 235, 76 and 79 on the JVM's first run; 5,345,
+   1,772 and 1,734 against 5,129, 1,664 and 1,672 on macOS; 520, 160 and 140
+   against 540, 140 and 140 in the browser. So the 250 µs beside served history
+   is the ledger's piece, not the index.
+
 **Who else reads the front.**
 
 - **`previewPicks`** plays acquires forward on a scratch engine over a fork of the
