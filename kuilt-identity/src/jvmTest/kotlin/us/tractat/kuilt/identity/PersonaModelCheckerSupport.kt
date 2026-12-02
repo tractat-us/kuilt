@@ -11,6 +11,21 @@ internal object ModelCheckControls {
         PersonaModelChecker.check(rules, bound).also { println("$rules at $bound\n${it.summary()}") }
     }
 
+    private val scenarioReports = HashMap<Pair<String, Scenario>, CheckReport>()
+
+    /** One full run per rule set and scenario per JVM. */
+    fun reportFor(rules: RuleSet, scenario: Scenario): CheckReport = scenarioReports.getOrPut(rules.toString() to scenario) {
+        PersonaModelChecker.check(rules, scenario).also { println("$rules in $scenario at ${scenario.bound}\n${it.summary()}") }
+    }
+
+    /** A mutant reds, within [scenario], a property the candidate holds on the same graph. */
+    fun mutant(rule: Int, scenario: Scenario) {
+        val rules = RuleMutants.rule(rule)
+        val report = PersonaModelChecker.check(rules, scenario, Property.entries.toSet(), baseline = CandidateRules)
+        assertTrue(report.violations.isNotEmpty(), "$rules reds nothing the candidate holds in $scenario (${report.states} states)")
+        println("$rules reds ${report.violations.first().property} in $scenario after ${report.states} states, ${report.millis} ms\n${report.violations.first()}")
+    }
+
     fun fits(c: Counterexample, bound: ModelBound): Boolean =
         PersonaCounterexamples.keysOf(c).size <= bound.keys && c.statements.size <= bound.statements
 

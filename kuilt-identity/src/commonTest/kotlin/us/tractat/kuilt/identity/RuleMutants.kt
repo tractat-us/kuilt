@@ -96,8 +96,10 @@ internal object RuleMutants {
     )
 
     /**
-     * V2 with Reading 1 (Reading 2 fails P11), F4 as refined ([Knobs.madeKeyTrust] in place of
-     * [Knobs.noLongerTrusted]) and rule 8's timing fix ([Knobs.receiptedLateOnly]).
+     * V2 with Reading 1, F4 as refined ([Knobs.madeKeyTrust] in place of [Knobs.noLongerTrusted])
+     * and rule 8's timing fix ([Knobs.receiptedLateOnly]). Reading 1 here is a choice, not a
+     * result: P1–P10 count the same under both readings, and P11 prefers Reading 1 only because
+     * [HonestReference] was written to Reading 1, so P11 cannot decide the reading (#3971, Q5).
      */
     val CandidateV3 = ConfigurableRules(
         Knobs(readingOne = true, cascade = true, inceptionWitnesses = true, madeKeyTrust = true, trustedCoSigners = true, receiptedLateOnly = true),
