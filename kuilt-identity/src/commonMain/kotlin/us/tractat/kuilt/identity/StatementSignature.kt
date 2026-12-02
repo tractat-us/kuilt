@@ -109,13 +109,18 @@ internal fun isPersonaTag(tag: String): Boolean = tag == PERSONA_TAG || tag.star
 internal const val PERSONA_TAG: String = "kuilt/persona"
 
 /**
- * The signers whose signatures on this statement are good in [scheme]: the proposer and every
- * co-signer whose signature checks out, each once.
+ * The signers whose signatures on this statement are good in [scheme]: the [proposer][PersonaStatement.proposer]
+ * and every co-signer with a signature that checks out, each once.
  *
- * Empty when the first signature, the proposer's, does not check out: such a statement is dropped
- * whole and is evidence of nothing, whatever else is listed after it (even another signature by the
- * proposer). A bad co-signature is dropped on its own. A [SignatureKind.WebAuthn] signature counts
- * as a bad one until its verifier lands.
+ * The proposer is judged by key, not by where its signature sits in the list: the statement stands
+ * when **any** listed signature by the proposer checks out. The layout fixes the proposer (a
+ * device-signed statement's dot, an inception's first key), so a copy that lists a garbage
+ * signature by the proposer beside, or instead of, a good one cannot drop a statement someone else
+ * holds intact. Anyone can mint such a copy without a key, and it shares the good copy's hash.
+ *
+ * Empty when no signature by the proposer checks out: such a statement is evidence of nothing. A bad
+ * co-signature is dropped on its own. A [SignatureKind.WebAuthn] signature counts as a bad one until
+ * its verifier lands.
  *
  * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
  *   verdict on any signature.
@@ -123,11 +128,12 @@ internal const val PERSONA_TAG: String = "kuilt/persona"
 @IdentityInternalApi
 public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey> {
     val listed = signatures
-    val proposer = listed.firstOrNull() ?: return emptySet()
+    val proposer = proposer
     val layout = layout
-    if (!proposer.verifiesOver(layout, scheme)) return emptySet()
-    val verified = linkedSetOf(proposer.signer)
-    for (signature in listed.drop(1)) {
+    // The proposer first: without it nothing else is worth a verification.
+    if (listed.none { it.signer == proposer && it.verifiesOver(layout, scheme) }) return emptySet()
+    val verified = linkedSetOf(proposer)
+    for (signature in listed) {
         if (signature.signer !in verified && signature.verifiesOver(layout, scheme)) verified += signature.signer
     }
     return verified

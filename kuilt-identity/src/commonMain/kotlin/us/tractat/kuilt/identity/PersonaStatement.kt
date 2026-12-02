@@ -25,7 +25,10 @@ public sealed interface PersonaStatement {
     /** A copy of the signed bytes. */
     public val layout: ByteArray
 
-    /** The first signer: the key that proposed this statement. */
+    /**
+     * The key that proposed this statement, fixed by the layout (an inception's first key). Its
+     * signature is listed first, and [verifiedSigners] accepts any listed signature by it.
+     */
     public val proposer: DidKey
 
     /** Every signature listed, proposer first, as listed. A listed signature is not yet a checked one. */
@@ -160,10 +163,15 @@ public class Inception private constructor(
          * A new persona whose first key is [first], committing to [recoveryKeys] and [witnessKeys]
          * under a fresh random salt from the platform's cryptographically secure source.
          *
-         * This makes the statement and nothing more: it does not record that [first] has signed its
-         * first statement, so a caller that goes on signing with [first] must know its next dot is 2.
+         * **Not a supported way to mint a persona.** It makes the statement and nothing more: it
+         * does not store [first]'s chain head, its last signed statement, beside the key before the
+         * statement leaves the device, which every persona statement requires, so a device that
+         * restarts and signs again with [first] would reuse dot 1 and fork its own persona. An app
+         * mints a persona through the persona store's write path (Task 2.3 of the personas plan),
+         * which stores the head with the key in one write first. This exists for tests and samples.
          *
-         * Behind [IdentityInternalApi] because it signs through [StatementSigner.sign].
+         * Behind [IdentityInternalApi] for that reason, and because it signs through
+         * [StatementSigner.sign].
          *
          * @throws IllegalArgumentException when [first] returns a signature naming a key other than
          *   its own: the inception's dot is [first]'s, so its proposer must be too.

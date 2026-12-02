@@ -12,7 +12,7 @@ package us.tractat.kuilt.identity
  * form. Two names are equal when their strings are; base58btc has one spelling per hash, so that is
  * the same as comparing hashes.
  *
- * @sample us.tractat.kuilt.identity.sampleIncept
+ * @sample us.tractat.kuilt.identity.sampleCheckInception
  */
 public class PersonaId private constructor(
     /** The name, `persona:z…`. */

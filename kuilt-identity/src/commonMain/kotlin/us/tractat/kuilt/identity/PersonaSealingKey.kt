@@ -22,9 +22,6 @@ public class PersonaSealingKey(compressedPoint: ByteArray) {
     /** A copy of the 33-byte compressed point. */
     public fun compressedPoint(): ByteArray = point.copyOf()
 
-    /** The point itself, for this module's encoders, which never write to it. */
-    internal fun pointUnsafe(): ByteArray = point
-
     override fun equals(other: Any?): Boolean = other is PersonaSealingKey && point.contentEquals(other.point)
 
     override fun hashCode(): Int = point.contentHashCode()

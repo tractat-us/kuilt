@@ -35,6 +35,9 @@ internal object PersonaStatementCodec {
     private const val DOT_SIZE = COMPRESSED_POINT_SIZE + SEQ_SIZE
     private const val ENTRY_SIZE = COMPRESSED_POINT_SIZE + SEQ_SIZE + StatementHash.SIZE
 
+    /** The smallest signer-list entry: a point, a kind byte and an empty `u16`-framed value. */
+    private const val MIN_SIGNATURE_ENTRY_SIZE = COMPRESSED_POINT_SIZE + 1 + Layout.U16_SIZE
+
     private const val KIND_P256: Byte = 0x01
     private const val KIND_WEBAUTHN: Byte = 0x02
 
@@ -160,9 +163,11 @@ internal object PersonaStatementCodec {
         val count = Layout.u16At(wire, from)
         if (count == 0) return null
         var at = from + Layout.U16_SIZE
-        val signatures = ArrayList<StatementSignature>(count)
+        // Sized by what the bytes can hold, not by the count they claim: a 2-byte count of 65 535 on a
+        // short wire must not reserve 65 535 slots.
+        val signatures = ArrayList<StatementSignature>(minOf(count, (wire.size - at) / MIN_SIGNATURE_ENTRY_SIZE))
         repeat(count) {
-            if (wire.size - at < COMPRESSED_POINT_SIZE + 1 + Layout.U16_SIZE) return null
+            if (wire.size - at < MIN_SIGNATURE_ENTRY_SIZE) return null
             val signer = StatementCodec.keyOrNull(wire.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
             at += COMPRESSED_POINT_SIZE
             val kind = kindOrNull(wire[at]) ?: return null

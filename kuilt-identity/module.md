@@ -169,7 +169,9 @@ outside; `PersonaStatement.decode` reads a statement's bytes back, and `verified
 signatures.
 
 Further down: a statement is its layout followed by a list of signatures, the proposer's first. A
-statement whose proposer signature is bad is dropped whole, and a bad co-signature is dropped alone.
+statement with no good signature by its proposer is dropped whole, and a bad co-signature is dropped
+alone. The proposer is judged by key, so a garbage copy of its signature beside a good one changes
+nothing.
 Its `StatementHash` covers the layout only, because ECDSA signatures are malleable and a hash over
 them would give one statement many names. Each statement carries `CausalFields` instead of a time: a
 device-signed statement has its signer's `Dot` (a `:kuilt-crdt` dot whose replica is the signing key,
