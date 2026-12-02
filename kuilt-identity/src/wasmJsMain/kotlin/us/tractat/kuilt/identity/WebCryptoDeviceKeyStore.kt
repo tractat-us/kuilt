@@ -8,10 +8,12 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.IndexedDbDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -272,6 +274,11 @@ internal class WebCryptoDeviceKeyStore(
          * inside, and written back in one transaction that first checks the stored head is still the one
          * read: a key forgotten, or a profile restored, while this call composed and signed makes the
          * write, and so the call, fail rather than write over it.
+         *
+         * A caller cancelled once that write is issued still waits, with the lock held, for IndexedDB to
+         * decide it. A committed head returns its statement, and the cancellation lands at the caller's
+         * next suspension; a refused one throws. So a cancellation never leaves the head moved past a
+         * statement nobody was given.
          */
         override suspend fun signNext(
             compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
@@ -287,22 +294,30 @@ internal class WebCryptoDeviceKeyStore(
                     val layout = compose(seq, head?.hash).copyOf()
                     val signature = signer.asStatementSigner().sign(layout)
                     val bytes = wire(layout.copyOf(), signature)
-                    idbCall<Unit>("keeping persona key ${handle.value}'s head") { onSuccess, onError ->
-                        idbReplaceHead(
-                            database,
-                            recordKey(handle),
-                            expectedSeq = (head?.seq ?: 0L).toString(),
-                            expectedHash = head?.hash?.bytes?.toUint8Array(),
-                            seq = seq.toString(),
-                            hash = StatementHash.of(layout).bytes.toUint8Array(),
-                            wire = bytes.toUint8Array(),
-                            abort = headWriteRig.abort(),
-                            onComplete = { headWriteRig.settle { onSuccess(Unit) } },
-                            onError = { error -> headWriteRig.settle { onError(error) } },
-                        )
-                    }
+                    // Shielded: once the transaction is issued, IndexedDB decides it whether or not this
+                    // caller is cancelled. Waiting for that answer, with the Web Lock still held, is what
+                    // lets the call return a statement whose head committed, or throw with none stored.
+                    withContext(NonCancellable) { keepHead(seq, head, layout, bytes) }
                     SignedNext(layout, signature)
                 }
+            }
+        }
+
+        /** Writes the head after [head] in one transaction, and waits for IndexedDB to decide it. */
+        private suspend fun keepHead(seq: Long, head: PersonaHead?, layout: ByteArray, bytes: ByteArray) {
+            idbCall<Unit>("keeping persona key ${handle.value}'s head") { onSuccess, onError ->
+                idbReplaceHead(
+                    database,
+                    recordKey(handle),
+                    expectedSeq = (head?.seq ?: 0L).toString(),
+                    expectedHash = head?.hash?.bytes?.toUint8Array(),
+                    seq = seq.toString(),
+                    hash = StatementHash.of(layout).bytes.toUint8Array(),
+                    wire = bytes.toUint8Array(),
+                    abort = headWriteRig.abort(),
+                    onComplete = { headWriteRig.settle { onSuccess(Unit) } },
+                    onError = { error -> headWriteRig.settle { onError(error) } },
+                )
             }
         }
 
