@@ -18,7 +18,7 @@
 4. **`ProtocolVersion` + 1 per wire PR**, not per release.
 5. **Every public primitive updates the `kuilt-primitives` skill reference and the cookbook in the same PR** (AGENTS.md).
 6. **Public-API changes run `updateKotlinAbi`**, and the PR body says which change the dump records.
-7. **Local gate:** `./gradlew jvmTest macosArm64Test rootGuards --no-watch-fs`, plus `checkKotlinAbi` for cinterop modules.
+7. **Local gate, scoped to the touched modules (Iain, 2026-12-01):** that module's `jvmTest` and `macosArm64Test`, `rootGuards`, and `checkKotlinAbi` for it. No whole-project local run. PR CI runs the full `./gradlew build` on merge.
 8. **Dots, contexts and hash chains (Decided 27).** The checker models `dot`, `context` and `prev`. Layouts carry them. A key's chain head is stored durably before a statement leaves the device.
 9. **Equivocation alerts, never removes (Decided 28). A recovery method added after creation protects only against devices stolen after it (Decided 29).**
 11. **Versions overlap (Decided 30).** Every wire PR still bumps `ProtocolVersion` by one, but `MIN_SUPPORTED` stays 9. The v1 `Challenge`, admission proof and `DeviceProof` stay readable for `ActAs.Device` for the whole epic. One final task (10.1) drops them.
@@ -127,8 +127,12 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
 
 ## Global Constraints
 
-- Gate `G`: `JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem ./gradlew jvmTest macosArm64Test rootGuards --no-watch-fs`. Add `checkKotlinAbi` when a task touches `:kuilt-nw`, `:kuilt-otel-logging` or `:kuilt-warp-runtime`.
-- Session wire tasks (5.2–5.5, 6.1–6.3, 7.2, 8.1, 8.2) also add `:examples:test :kuilt-cluster:jvmTest` to `G`.
+- Gate `G` is scoped to the modules the task touches, never the whole project. A fresh worktree has no cached Apple results, so a whole-project `macosArm64Test` re-runs every module's Apple suite, and `:kuilt-heddle-core`'s alone takes about 15 minutes. PR CI runs the full `./gradlew build` on merge.
+  - **While developing:** run `--tests "*<Class>*"` on `:<module>:jvmTest`.
+  - **Before ready:** `JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem ./gradlew :<module>:jvmTest :<module>:macosArm64Test :<module>:checkKotlinAbi rootGuards --no-watch-fs`, for each touched module.
+  - Add `:<module>:wasmJsTest` when the task names wasmJs or the code is target-sensitive.
+  - Use `updateKotlinAbi` when public API changes on purpose.
+- Session wire tasks (5.2–5.5, 6.1–6.3, 7.2, 8.1, 8.2) also add the cluster E2E classes to `G`: `:examples:test --tests "*Cluster*"` and `:kuilt-cluster:jvmTest`.
 - No golden vector before Task 0.2 has merged.
 - A statement's hash is SHA-256 of its **layout only**, computed **synchronously** on every target.
 - Persona statements carry **no timestamps** (Decided 25). Passes keep `issuedAt` and `notAfter`.
