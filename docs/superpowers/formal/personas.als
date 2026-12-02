@@ -33,7 +33,8 @@ one sig
     F2Cascade,         // F2 candidate fix: a recovery-signed statement counts only if its signer is committed in X
     F3InceptionOnly,   // F3 ruling: rule 8 reads witnesses from the inception only
     F4NoLongerTrusted, // F4 ruling: the honest write drops statements that show its key no longer trusted
-    TrustedCoSigners   // ruling: an amendment needs every *trusted* key, not every valid key
+    TrustedCoSigners,  // ruling: an amendment needs every *trusted* key, not every valid key
+    F4OwnPath          // F4, tightened here: judge each statement together with the writer's own endorsement path
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -49,8 +50,12 @@ abstract sig Stmt {
   cosigners: set Key,
   ctx: set Stmt,      // the statement's context, closed under contexts
   cp: one Point,      // the judgement of ctx
-  dp: one Point       // the judgement of ctx + itself (its "own causal past, itself included")
+  dp: one Point,      // the judgement of ctx + itself (its "own causal past, itself included")
+  wp: one Point       // the judgement of ctx + itself + the honest writer's own path (F4OwnPath)
 }
+
+/* The honest writer's own endorsement path: the statements that made its key valid. */
+one sig Own { path: set Stmt }
 
 one sig Inception extends Stmt {
   first: one Device,
@@ -124,10 +129,12 @@ sig Ret in Point {}           // a counted retirement (rule 10)
 one sig Top in Point {}
 
 fact points {
-  all s: Stmt | s.cp.mem = s.ctx and s.dp.mem = s.ctx + s
+  all s: Stmt | s.cp.mem = s.ctx and s.dp.mem = s.ctx + s and s.wp.mem = s.ctx + s + Own.path
   Top.mem = Stmt
   all p, q: Point | p.mem = q.mem => p = q
-  Point = Stmt.cp + Stmt.dp + Top
+  Point = Stmt.cp + Stmt.dp + Stmt.wp + Top
+  Own.path in Inception + Endorse
+  Own.path.ctx in Own.path
 }
 
 /* Stratum 1, rule 2: a statement's signers meet its row's requirement in valid(context). */
@@ -243,7 +250,10 @@ fact judge {
 
 /* Statement t's own causal past shows key k revoked, under the reading in force. */
 pred showsRevoked[k: Key, t: Stmt] {
-  flag[F4NoLongerTrusted] =>
+  flag[F4OwnPath] =>
+    // t, read together with the writer's own endorsement path, leaves k untrusted
+    k not in t.wp.trusted
+  else flag[F4NoLongerTrusted] =>
     // no longer trusted: trusted in some earlier prefix, not trusted here
     (k not in t.dp.trusted and some u: t.ctx | k in u.dp.trusted)
   else k in t.dp.removed
@@ -287,6 +297,9 @@ pred theft[t: Device, ans: Revoke] {
   ans.proposer in Inception.first + { e: Endorse | e.proposer not in Adv }.ekey
   some u: Seen.s | ans.proposer in u.dp.trusted
   honestCtx[ans, ans.proposer, Seen.s]
+  Own.path = Inception + { e: Endorse | e.proposer not in Adv and e.ekey = ans.proposer }.*ctx
+  // the owner shows its answer to every witness the inception lists
+  all w: Inception.incWit | some r: Receipt | r.by = w and r.of = ans
   // the owner has seen its own endorsements
   { e: Endorse | e.proposer not in Adv } in Seen.s
   // every other statement is the thief's
@@ -314,6 +327,7 @@ fact adversary {
 pred recovery[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
   rm in Inception.incRec
   t in Adv
+  no Own.path
   Inception.first not in Adv and rm not in Adv and en.ekey not in Adv
   // the owner once endorsed T
   some e: Endorse | e.proposer = Inception.first and e.ekey = t and e.rank = Trusted and e in rev.ctx
@@ -346,10 +360,48 @@ run theftExists { some t: Device, a: Revoke | theft[t, a] and a in Top.counted }
 run recoveryExists { some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recovery[t, rm, rev, en] and en.ekey in Top.valid }
   for 4 but 5 Stmt, 11 Point, 0 Receipt, 4 Int
 
+/* Iain's rulings on #3971, with F2's candidate fix. Reading 2 of A is the default (no Reading1). */
+fun Rulings: set Flag { F2Cascade + F3InceptionOnly + F4NoLongerTrusted + TrustedCoSigners }
+
+/*
+ * Scopes. Recovery scenario (P5): 7 statements, 5 keys, 15 points. Theft scenario (P3/P10): 6
+ * statements, 5 keys, 19 points, 2 receipts. Ints are 4-bit (-8..7), which bounds the grace window
+ * and receipt times. "5" covers every other sig.
+ */
+
 // Positive control: each hole, under the rules as written, with the other holes closed.
 check F2_asWritten { (no Cfg.on and no Grace.window) => P5 }
   for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
 check F3_asWritten { (Cfg.on = F4NoLongerTrusted and some Grace.window and no Inception.(incWit + incRec)) => P3P10 }
-  for 5 but 6 Stmt, 13 Point, 2 Receipt, 4 Int
+  for 5 but 6 Stmt, 19 Point, 2 Receipt, 4 Int
 check F4_asWritten { (no Cfg.on and no Grace.window and no Inception.incRec) => P3P10 }
-  for 5 but 6 Stmt, 13 Point, 0 Receipt, 4 Int
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+
+// Each fix alone, against the hole it targets.
+check F2_fixed { (Cfg.on = F2Cascade and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check F3_fixed { (Cfg.on = F4OwnPath + F3InceptionOnly and some Grace.window and no Inception.(incWit + incRec)) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 2 Receipt, 4 Int
+check F4_fixed { (Cfg.on = F4NoLongerTrusted and no Grace.window and no Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+check F4_ownPath { (Cfg.on = F4OwnPath and no Grace.window and no Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+
+// Every ruling in force, under each reading of #3971 A (phase 1: no grace window).
+check All_R2_P5 { (Cfg.on = Rulings and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check All_R1_P5 { (Cfg.on = Rulings + Reading1 and no Grace.window) => P5 }
+  for 5 but 7 Stmt, 15 Point, 0 Receipt, 4 Int
+check All_R2_P3P10 { (Cfg.on = Rulings + F4OwnPath and no Grace.window and no Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+check All_R1_P3P10 { (Cfg.on = Rulings + F4OwnPath + Reading1 and no Grace.window and no Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+
+// New: every ruling in force, a recovery method in the inception, no grace window (phase 1 rules).
+check R7_recoveryEndorsedDevice { (Cfg.on = Rulings + F4OwnPath and no Grace.window and some Inception.incRec) => P3P10 }
+  for 5 but 6 Stmt, 19 Point, 0 Receipt, 4 Int
+
+// New: every ruling in force, a witness listed in the inception (phase 4).
+check W1_inceptionWitness {
+  (Cfg.on = Rulings + F4OwnPath and some Grace.window and some Inception.incWit and no Inception.incRec) => P3P10
+} for 5 but 6 Stmt, 19 Point, 2 Receipt, 4 Int
