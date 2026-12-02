@@ -94,6 +94,18 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     honoured by any valid device of that persona when it hosts, so people let in yesterday by the
     laptop get back in today through the phone. This overturns admission spec **Decided 11** for
     persona hosts; a device hosting as itself keeps today's per-device passes.
+23. **Scoped personas (Iain, bee).** Iain's walk-through: he starts an anonymous whiteboard on his
+    laptop, is prompted at once to protect it with Touch ID or a passkey, and, when he deletes the
+    board, is asked whether to remove that passkey since nothing needs it now. So a persona may be
+    **scoped** to something the app owns, a board here, and lives exactly as long as it. Its
+    participants stay ephemeral (Decided 18); its owner holds a scoped persona, because control of
+    the board is worth protecting. When to prompt for recovery is the app's policy: bee prompts at
+    creation where one platform prompt makes a passkey, and fireworks-compose's zero-prompt start
+    (Decided 10) is unchanged. A recovery method added at creation sits in the inception, so
+    Decided 21 is met trivially. Ending the scope **retires** the persona: a retirement statement
+    voids every key and every pass the persona issued or holds, wherever it is heard, and kuilt
+    hands the app the recovery methods that served only this persona, so the app can offer to
+    remove them.
 
 ## Goals
 
@@ -165,6 +177,7 @@ Every statement's **hash** is SHA-256 of its whole wire form.
 | Endorsement | `kuilt/persona-endorse` v1 | persona id, endorsed key, rank, `issuedAt` | a valid trusted key, or a recovery method |
 | Revocation | `kuilt/persona-revoke` v1 | persona id, revoked key, `keep` (the revoked key's descendants the signer vouches for), `issuedAt` | a valid trusted key, or a recovery method |
 | Amendment | `kuilt/persona-amend` v1 | persona id, recovery method keys and witness keys added, `issuedAt` | every key valid when it is made (Decided 21), or a recovery method |
+| Retirement | `kuilt/persona-retire` v1 | persona id, `issuedAt` | a valid trusted key, or a recovery method |
 | Receipt (phase 4) | `kuilt/persona-receipt` v1 | statement hash, witness sequence number, witness time | a listed witness |
 | Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, `issuedAt` | one key of each persona (two signatures) |
 
@@ -202,7 +215,10 @@ it. A key endorsed twice, along two paths, is a descendant of neither endorser a
    earlier-receipted revocation does not count. A statement with no receipt yet counts as a
    revocation, which is the safe direction, but never against a key whose earlier-receipted
    revocation of its signer already exists.
-7. **A fallen key never comes back.** A device whose key fell makes a new one and is endorsed afresh,
+7. **Retirement is final.** Once a counted retirement is in the set, no key of the persona is valid
+   and no pass naming it is honoured. A trusted key can retire, which a thief holding one could
+   already achieve by revoking (Decided 20), so this adds no power.
+8. **A fallen key never comes back.** A device whose key fell makes a new one and is endorsed afresh,
    so a device's key store holds keys per persona **and generation**.
 
 What this leaves, stated plainly. A stolen ordinary device can do nothing. A stolen trusted device,
@@ -351,9 +367,18 @@ These constrain phase 1; each gets its own design pass before building.
 5. Persona passes in `Grant` and `GrantTrust`, as subject and as issuer.
 6. `deviceId` per persona, and the required persona choice on join and host.
 7. Hub links under a persona: `DeviceProofDialer` and `KeyedPeerId`.
-8. Ephemeral personas (Decided 18).
+8. Ephemeral personas (Decided 18), and retirement with its "recovery methods only this persona
+   used" answer (Decided 23).
 9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
+
+## To verify before phase 4
+
+- **Removing a passkey is not always the relying party's to do.** The app can stop trusting a
+  credential at once. Whether it can also delete the credential from iCloud Keychain, Google
+  Password Manager or a security key differs by platform; the WebAuthn Signal API covers part of it,
+  with uneven support. Phase 4's design states, per platform, what "clean up the recovery" does,
+  and where it can only say "remove it in your passwords app".
 
 ## Left to the builder
 
