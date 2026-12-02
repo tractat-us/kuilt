@@ -496,7 +496,7 @@ internal class ScopedEnvelope(
             val proposer = PersonaStatementCodec.proposerOf(causal)
             require(signers.first().key == proposer) { "the first signer is the proposer the layout names, ${proposer.value}, not ${signers.first().key.value}" }
             require(fits(causal)) { "a device-signed statement's context names exactly the proposer's previous statement: $causal" }
-            val layout = Layout.encode(tag, VERSION, listOf(personaBytes(persona)) + PersonaStatementCodec.causal(causal) + arm)
+            val layout = Layout.encode(tag, VERSION, listOf(StatementCodec.persona(persona)) + PersonaStatementCodec.causal(causal) + arm)
             val signatures = signers.map { signer ->
                 val signature = signer.sign(layout)
                 require(signature.signer == signer.key) { "${signer.key.value} returned a signature naming ${signature.signer.value}" }
@@ -516,7 +516,7 @@ internal class ScopedEnvelope(
             val layoutSize = Layout.prefixLength(wire, count) ?: return null
             val layout = wire.copyOfRange(0, layoutSize)
             val fields = Layout.decode(layout, tag, VERSION, count) ?: return null
-            val persona = personaOrNull(fields[0]) ?: return null
+            val persona = StatementCodec.personaOrNull(fields[0]) ?: return null
             val causal = PersonaStatementCodec.causalOrNull(fields.subList(CAUSAL_AT, CAUSAL_AT + causalFields)) ?: return null
             if (!fits(causal)) return null
             val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize, PersonaStatementCodec.proposerOf(causal)) ?: return null
@@ -547,17 +547,5 @@ internal class ScopedEnvelope(
                 if (prev == null) own.isEmpty() else own.singleOrNull()?.let { it.seq == causal.dot.seq - 1 && it.hash == prev } == true
             }
         }
-
-        private fun personaBytes(persona: PersonaId): ByteArray {
-            val bytes = Base58.decode(persona.value.removePrefix(PERSONA_PREFIX), StatementHash.SIZE)
-            // A PersonaId is only ever made from a hash, or parsed as one, so this cannot fail.
-            check(bytes != null && bytes.size == StatementHash.SIZE) { "persona $persona does not name a hash" }
-            return bytes
-        }
-
-        private fun personaOrNull(bytes: ByteArray): PersonaId? =
-            if (bytes.size == StatementHash.SIZE) PersonaId.of(StatementHash(bytes)) else null
-
-        private const val PERSONA_PREFIX = "persona:z"
     }
 }

@@ -46,6 +46,52 @@ internal object StatementCodec {
         null
     }
 
+    /** A [PersonaId] in a layout is the [StatementHash.SIZE]-byte hash it names. */
+    fun persona(persona: PersonaId): ByteArray {
+        val bytes = Base58.decode(persona.value.removePrefix(PERSONA_PREFIX), StatementHash.SIZE)
+        // A PersonaId is only ever made from a hash, or parsed as one, so this cannot fail.
+        check(bytes != null && bytes.size == StatementHash.SIZE) { "persona $persona does not name a hash" }
+        return bytes
+    }
+
+    /** The [PersonaId] naming the hash [bytes] holds, or `null` when [bytes] is not [StatementHash.SIZE] bytes. */
+    fun personaOrNull(bytes: ByteArray): PersonaId? =
+        if (bytes.size == StatementHash.SIZE) PersonaId.of(StatementHash(bytes)) else null
+
+    /**
+     * A persona a statement may or may not name: the empty field when [persona] is `null`, else
+     * [persona]'s hash. The two cannot be confused, since a hash is never empty.
+     */
+    fun optionalPersona(persona: PersonaId?): ByteArray = persona?.let(::persona) ?: ByteArray(0)
+
+    /**
+     * What [optionalPersona] wrote into [bytes]: an [Optional] holding `null` for the empty field or
+     * the persona for one hash, and `null` itself for anything else.
+     */
+    fun optionalPersonaOrNull(bytes: ByteArray): Optional<PersonaId>? =
+        if (bytes.isEmpty()) Optional(null) else personaOrNull(bytes)?.let(::Optional)
+
+    /**
+     * A string a statement may or may not carry: the empty field when [value] is `null`, else
+     * [PRESENT] then [value]'s UTF-8, so `null` and the empty string are two encodings.
+     *
+     * @throws IllegalArgumentException as [text] does.
+     */
+    fun optionalText(value: String?): ByteArray = value?.let { byteArrayOf(PRESENT) + text(it) } ?: ByteArray(0)
+
+    /**
+     * What [optionalText] wrote into [bytes]: an [Optional] holding `null` for the empty field or the
+     * string for [PRESENT] followed by well-formed UTF-8, and `null` itself for anything else.
+     */
+    fun optionalTextOrNull(bytes: ByteArray): Optional<String>? = when {
+        bytes.isEmpty() -> Optional(null)
+        bytes[0] == PRESENT -> textOrNull(bytes, startIndex = 1)?.let(::Optional)
+        else -> null
+    }
+
+    /** An optional field that decoded: [value] is `null` when the field named nothing. */
+    class Optional<out T : Any>(val value: T?)
+
     /**
      * A time in a layout is a count of milliseconds as [TIME_SIZE] big-endian bytes. A [Grant]'s
      * are epoch milliseconds; a [ProofNonces] nonce's is milliseconds on the issuing instance's
@@ -85,6 +131,8 @@ internal object StatementCodec {
     /** The width of a time field: one `Long`. */
     const val TIME_SIZE: Int = Long.SIZE_BYTES
 
+    private const val PERSONA_PREFIX = "persona:z"
+    private const val PRESENT: Byte = 0x01
     private const val EVEN_Y: Byte = 0x02
     private const val ODD_Y: Byte = 0x03
 }
