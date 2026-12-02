@@ -15,8 +15,10 @@ import kotlin.test.Test
  */
 class PersonaModelCheckerDeepTest {
     private val bound: ModelBound = run {
+        // ALLOW-selfSkipGate: the bound the deep task passes in; the task, not the read, gates the run
         val (k, s) = System.getProperty("persona.modelcheck.bound")?.split(",")?.map { it.trim().toInt() }
             ?: listOf(DEFAULT_BOUND.keys, DEFAULT_BOUND.statements)
+        // ALLOW-selfSkipGate: picks the grace-window space, never whether the run happens
         ModelBound(k, s, graceWindows = System.getProperty("persona.modelcheck.graceWindows") != "false")
     }
 
@@ -43,6 +45,7 @@ class PersonaModelCheckerDeepTest {
             RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false), RuleMutants.candidateV3e(true),
         )
         val runs = variants.flatMap { r -> listOf(r to bound.copy(graceWindows = true), r to bound.copy(graceWindows = false)) }
+        // ALLOW-selfSkipGate: a thread count, never whether the run happens
         val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
         val futures = runs.map { (r, b) -> pool.submit<Pair<String, CheckReport>> { "$r grace=${b.graceWindows}" to PersonaModelChecker.check(r, b) } }
         val rows = futures.map { it.get() }
@@ -72,11 +75,13 @@ class PersonaModelCheckerDeepTest {
         val variants = listOf(
             CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3e(true),
         )
+        // ALLOW-selfSkipGate: drops the scenario rows; the bound rows always run
         val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else Scenario.entries
         val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
             listOf<Pair<String, () -> CheckReport>>("$r at $bound" to { PersonaModelChecker.check(r, bound) }) +
                 scenarios.map { s -> "$r in $s" to { PersonaModelChecker.check(r, s) } }
         }
+        // ALLOW-selfSkipGate: a thread count, never whether the run happens
         val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
         runs.map { (name, run) ->
             pool.submit {
