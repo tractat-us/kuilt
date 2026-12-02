@@ -71,6 +71,35 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  * Safe under a multi-threaded dispatcher. File I/O, and waiting for another process's lock, runs on
  * the caller's dispatcher, as [FileChannelDurableStore]'s does; it is three small files.
  *
+ * ## Persona keys
+ *
+ * It is also a [PersonaKeyStore]. Each persona key is one owner-only file in the same directory,
+ * `persona-<handle>.jwk`: a JSON object holding the signing key and the sealing key, each as a JWK
+ * carrying `x`, `y` and `d`, and the key's chain head (the last seq, the hash of its layout and its
+ * wire form) once it has signed. [PersonaDeviceKey.signNext] writes the whole file again, head
+ * included, to a temporary file that is forced and renamed over the old one, so the key and its head
+ * are one write and a crash leaves the file before or the file after. The rename is the commit: a
+ * failure before it throws and keeps the old head, and a failure after it (forcing the directory,
+ * releasing the lock) is logged and the statement is returned, since its head is already kept.
+ *
+ * [personaKey] reads a file back with a self-test of both halves: the signing key signs for the name
+ * its `x` and `y` give, as the device key does, and the sealing key agrees the same secret with a
+ * fresh key through its `d` as through its `x` and `y`. A file that fails either is refused with
+ * [IllegalStateException] and left where it is. Unlike the device key it is never replaced or moved
+ * aside, because a new key would not be the persona's, and the persona store decides what a handle
+ * it cannot read means.
+ *
+ * `signNext` holds the handle's lock: a mutex shared by every store over this directory in this
+ * process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes. Two stores, or two
+ * processes, on one key therefore take turns, and each composes the seq after the other's. The lock
+ * files hold nothing and stay after their key is forgotten.
+ *
+ * **A copied key file is a second replica of the key.** A backup restored beside the original, or the
+ * directory copied to another machine, gives two holders of one key that this lock cannot see. Each
+ * signs its own next seq, the two statements share a dot, and the persona sees a fork and raises an
+ * alert; it keeps the key and loses nothing. So keep the directory where [DeviceKeyStore.platform]'s
+ * advice keeps the device key: it should not travel.
+ *
  * @param directory the directory that holds this device's files. Created, with any missing ancestors,
  *   if it does not exist.
  */
@@ -80,7 +109,11 @@ public class FileDeviceKeyStore internal constructor(
     private val beforeKeyIsMade: suspend () -> Unit,
     /** The self-test's verify: the provider's, or a test's that fails where the provider will not. */
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
-) : DeviceKeyStore {
+    /** Called before each persona key file is renamed into place: the persona key suite's failed write. */
+    beforePersonaKeyRename: () -> Unit = {},
+    /** Called after a persona key file is renamed into place, before the directory is forced: a test's failing force. */
+    beforePersonaKeyDirectoryForce: () -> Unit = {},
+) : DeviceKeyStore, PersonaKeyStore {
     /** A store over [directory]. */
     public constructor(directory: Path) : this(directory, {})
 
@@ -93,6 +126,8 @@ public class FileDeviceKeyStore internal constructor(
 
     /** Shared by every store over this directory in this process; [FileChannel.lock] orders processes. */
     private val inProcess: Mutex = DIRECTORY_MUTEXES.computeIfAbsent(this.directory.toRealPath()) { Mutex() }
+
+    private val personaKeys = FilePersonaKeys(this.directory, ::ownerOnly, beforePersonaKeyRename, beforePersonaKeyDirectoryForce)
 
     @Volatile
     private var key: DeviceKey? = null
@@ -121,6 +156,21 @@ public class FileDeviceKeyStore internal constructor(
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
+
+    /**
+     * The key kept under [handle], self-tested as the device key is.
+     *
+     * @throws IllegalStateException when its file is there and fails the self-test. Unlike the device
+     *   key, it is not replaced or moved: a new key would not be the persona's.
+     * @throws java.io.IOException when its file cannot be read for any reason but its absence.
+     */
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
+
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = personaKeys.forgetPersonaKey(handle)
 
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = keep(grant, fresh = true)
