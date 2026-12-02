@@ -373,7 +373,28 @@ final class us.tractat.kuilt.identity/Commitment : kotlin/Comparable<us.tractat.
         final const val SIZE // us.tractat.kuilt.identity/Commitment.Companion.SIZE|{}SIZE[0]
             final fun <get-SIZE>(): kotlin/Int // us.tractat.kuilt.identity/Commitment.Companion.SIZE.<get-SIZE>|<get-SIZE>(){}[0]
 
+        final fun of(us.tractat.kuilt.identity/CommittedKey, kotlin/ByteArray): us.tractat.kuilt.identity/Commitment // us.tractat.kuilt.identity/Commitment.Companion.of|of(us.tractat.kuilt.identity.CommittedKey;kotlin.ByteArray){}[0]
         final fun of(us.tractat.kuilt.identity/DidKey, kotlin/ByteArray): us.tractat.kuilt.identity/Commitment // us.tractat.kuilt.identity/Commitment.Companion.of|of(us.tractat.kuilt.identity.DidKey;kotlin.ByteArray){}[0]
+    }
+}
+
+final class us.tractat.kuilt.identity/CommittedKey { // us.tractat.kuilt.identity/CommittedKey|null[0]
+    constructor <init>(us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/SignatureKind, kotlin/String) // us.tractat.kuilt.identity/CommittedKey.<init>|<init>(us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.SignatureKind;kotlin.String){}[0]
+
+    final val key // us.tractat.kuilt.identity/CommittedKey.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/CommittedKey.key.<get-key>|<get-key>(){}[0]
+    final val kind // us.tractat.kuilt.identity/CommittedKey.kind|{}kind[0]
+        final fun <get-kind>(): us.tractat.kuilt.identity/SignatureKind // us.tractat.kuilt.identity/CommittedKey.kind.<get-kind>|<get-kind>(){}[0]
+    final val rpId // us.tractat.kuilt.identity/CommittedKey.rpId|{}rpId[0]
+        final fun <get-rpId>(): kotlin/String // us.tractat.kuilt.identity/CommittedKey.rpId.<get-rpId>|<get-rpId>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/CommittedKey.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/CommittedKey.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/CommittedKey.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/CommittedKey.Companion|null[0]
+        final const val MAX_RP_ID_SIZE // us.tractat.kuilt.identity/CommittedKey.Companion.MAX_RP_ID_SIZE|{}MAX_RP_ID_SIZE[0]
+            final fun <get-MAX_RP_ID_SIZE>(): kotlin/Int // us.tractat.kuilt.identity/CommittedKey.Companion.MAX_RP_ID_SIZE.<get-MAX_RP_ID_SIZE>|<get-MAX_RP_ID_SIZE>(){}[0]
     }
 }
 
@@ -522,7 +543,7 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
         final const val SALT_SIZE // us.tractat.kuilt.identity/Inception.Companion.SALT_SIZE|{}SALT_SIZE[0]
             final fun <get-SALT_SIZE>(): kotlin/Int // us.tractat.kuilt.identity/Inception.Companion.SALT_SIZE.<get-SALT_SIZE>|<get-SALT_SIZE>(){}[0]
 
-        final suspend fun create(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/PersonaSealingKey, kotlin.collections/List<us.tractat.kuilt.identity/DidKey>, kotlin.collections/List<us.tractat.kuilt.identity/DidKey>): us.tractat.kuilt.identity/Inception // us.tractat.kuilt.identity/Inception.Companion.create|create(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.PersonaSealingKey;kotlin.collections.List<us.tractat.kuilt.identity.DidKey>;kotlin.collections.List<us.tractat.kuilt.identity.DidKey>){}[0]
+        final suspend fun create(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/PersonaSealingKey, kotlin.collections/List<us.tractat.kuilt.identity/CommittedKey>, kotlin.collections/List<us.tractat.kuilt.identity/DidKey>): us.tractat.kuilt.identity/Inception // us.tractat.kuilt.identity/Inception.Companion.create|create(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.PersonaSealingKey;kotlin.collections.List<us.tractat.kuilt.identity.CommittedKey>;kotlin.collections.List<us.tractat.kuilt.identity.DidKey>){}[0]
     }
 }
 

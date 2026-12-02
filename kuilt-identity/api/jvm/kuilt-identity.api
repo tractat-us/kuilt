@@ -85,7 +85,23 @@ public final class us/tractat/kuilt/identity/Commitment : java/lang/Comparable {
 }
 
 public final class us/tractat/kuilt/identity/Commitment$Companion {
+	public final fun of (Lus/tractat/kuilt/identity/CommittedKey;[B)Lus/tractat/kuilt/identity/Commitment;
 	public final fun of-LkGo-BE (Ljava/lang/String;[B)Lus/tractat/kuilt/identity/Commitment;
+}
+
+public final class us/tractat/kuilt/identity/CommittedKey {
+	public static final field Companion Lus/tractat/kuilt/identity/CommittedKey$Companion;
+	public static final field MAX_RP_ID_SIZE I
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/SignatureKind;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getKind ()Lus/tractat/kuilt/identity/SignatureKind;
+	public final fun getRpId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/CommittedKey$Companion {
 }
 
 public final class us/tractat/kuilt/identity/ContextEntry {

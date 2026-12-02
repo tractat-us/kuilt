@@ -163,7 +163,8 @@ described by signed statements, `PersonaStatement`s, which say which keys speak 
 
 The first statement is the `Inception`. Its first key signs it, and the hash of its signed bytes is
 the persona's name, so nobody can pick a name another persona already has. It also lists, blinded as
-`Commitment`s, the keys that may recover the persona later and the witnesses it trusts, and carries
+`Commitment`s, the keys that may recover the persona later and the witnesses it trusts (a passkey's
+commitment covers the site it belongs to, its rpId, through `CommittedKey`), and carries
 16 random bytes so that two personas from one key differ. `PersonaId.parse` reads a name from
 outside; `PersonaStatement.decode` reads a statement's bytes back, and `verifiedSigners` checks its
 signatures.

@@ -160,8 +160,9 @@ public class Inception private constructor(
         private const val RESERVED = 9
 
         /**
-         * A new persona whose first key is [first], committing to [recoveryKeys] and [witnessKeys]
-         * under a fresh random salt from the platform's cryptographically secure source.
+         * A new persona whose first key is [first], committing to [recoveryKeys] (a passkey with its
+         * rpId, see [CommittedKey]) and to the P-256 [witnessKeys] under a fresh random salt from the
+         * platform's cryptographically secure source.
          *
          * **Not a supported way to mint a persona.** It makes the statement and nothing more: it
          * does not store [first]'s chain head, its last signed statement, beside the key before the
@@ -181,7 +182,7 @@ public class Inception private constructor(
         public suspend fun create(
             first: StatementSigner,
             sealingKey: PersonaSealingKey,
-            recoveryKeys: List<DidKey>,
+            recoveryKeys: List<CommittedKey>,
             witnessKeys: List<DidKey>,
         ): Inception {
             val salt = CryptographyRandom.Default.nextBytes(SALT_SIZE)
