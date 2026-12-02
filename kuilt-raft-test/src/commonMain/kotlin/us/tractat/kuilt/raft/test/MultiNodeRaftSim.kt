@@ -238,11 +238,16 @@ public class MultiNodeRaftSim(
 
     // ── Cluster mutation ─────────────────────────────────────────────────────
 
-    /** Cancel node [id]'s coroutine scope, simulating a crash. Use [restart] to bring it back up. */
+    /**
+     * Cancel node [id]'s coroutine scope, simulating a crash, and take it off the [network]: sends to
+     * it are dropped until [restart], so no peer parks on an inbox nobody drains (#3910). Use
+     * [restart] to bring it back up.
+     */
     public fun crash(id: NodeId) {
         scopes[id]?.cancel()
         scopes.remove(id)
         nodes.remove(id)
+        network.unregister(id)
     }
 
     /** Restart a previously [crash]ed node using its durable [storages] entry. */
