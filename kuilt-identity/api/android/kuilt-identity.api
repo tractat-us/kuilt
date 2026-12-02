@@ -28,6 +28,32 @@ public final class us/tractat/kuilt/identity/AppSignatureKt {
 	public static final fun verifyApp-xRGiiiA (Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public abstract interface class us/tractat/kuilt/identity/CausalFields {
+	public abstract fun getContext ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/identity/CausalFields$Device : us/tractat/kuilt/identity/CausalFields {
+	public fun <init> (Lus/tractat/kuilt/crdt/Dot;Lus/tractat/kuilt/identity/StatementHash;Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getContext ()Ljava/util/List;
+	public final fun getDot ()Lus/tractat/kuilt/crdt/Dot;
+	public final fun getPrev ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/CausalFields$Recovery : us/tractat/kuilt/identity/CausalFields {
+	public fun <init> (Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getContext ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/CausalFieldsKt {
+	public static final fun getReplica-gv087Q4 (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/Challenge {
 	public static final field Companion Lus/tractat/kuilt/identity/Challenge$Companion;
 	public static final field NONCE_SIZE I
@@ -48,6 +74,32 @@ public final class us/tractat/kuilt/identity/Challenge {
 public final class us/tractat/kuilt/identity/Challenge$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Challenge;
 	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/Commitment : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/identity/Commitment$Companion;
+	public static final field SIZE I
+	public fun <init> ([B)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/identity/Commitment;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/Commitment$Companion {
+	public final fun of-LkGo-BE (Ljava/lang/String;[B)Lus/tractat/kuilt/identity/Commitment;
+}
+
+public final class us/tractat/kuilt/identity/ContextEntry {
+	public synthetic fun <init> (Ljava/lang/String;JLus/tractat/kuilt/identity/StatementHash;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public final fun getReplica-ffK6qZA ()Ljava/lang/String;
+	public final fun getSeq ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/identity/DeviceKey {
@@ -161,6 +213,14 @@ public final class us/tractat/kuilt/identity/DeviceProofVerdict$WrongAudience : 
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DeviceRank : java/lang/Enum {
+	public static final field Ordinary Lus/tractat/kuilt/identity/DeviceRank;
+	public static final field Trusted Lus/tractat/kuilt/identity/DeviceRank;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/DeviceRank;
+	public static fun values ()[Lus/tractat/kuilt/identity/DeviceRank;
 }
 
 public final class us/tractat/kuilt/identity/DidKey {
@@ -317,6 +377,31 @@ public final class us/tractat/kuilt/identity/InMemoryDeviceKeyStore : us/tractat
 	public fun keepGrant (Lus/tractat/kuilt/identity/Grant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/Inception : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public static final field Companion Lus/tractat/kuilt/identity/Inception$Companion;
+	public static final field SALT_SIZE I
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields$Device;
+	public synthetic fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public final fun getFirstKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getFirstSealingKey ()Lus/tractat/kuilt/identity/PersonaSealingKey;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRecoveryCommitments ()Ljava/util/List;
+	public final fun getSalt ()[B
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public final fun getWitnessCommitments ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/Inception$Companion {
+	public final fun create (Lus/tractat/kuilt/identity/StatementSigner;Lus/tractat/kuilt/identity/PersonaSealingKey;Ljava/util/List;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/identity/KeyScheme {
 	public static final field Companion Lus/tractat/kuilt/identity/KeyScheme$Companion;
 	public abstract fun generate (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -380,6 +465,44 @@ public final class us/tractat/kuilt/identity/NonceSpend$Spent : us/tractat/kuilt
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/PersonaId {
+	public static final field Companion Lus/tractat/kuilt/identity/PersonaId$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaId$Companion {
+	public final fun parse (Ljava/lang/String;)Lus/tractat/kuilt/identity/PersonaId;
+}
+
+public abstract interface class us/tractat/kuilt/identity/PersonaScopedStatement : us/tractat/kuilt/identity/PersonaStatement {
+	public abstract fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public abstract fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+}
+
+public final class us/tractat/kuilt/identity/PersonaSealingKey {
+	public fun <init> ([B)V
+	public final fun compressedPoint ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/identity/PersonaStatement {
+	public static final field Companion Lus/tractat/kuilt/identity/PersonaStatement$Companion;
+	public abstract fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public abstract fun getLayout ()[B
+	public abstract fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public abstract fun getSignatures ()Ljava/util/List;
+	public abstract fun getWire ()[B
+}
+
+public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/PersonaStatement;
+}
+
 public final class us/tractat/kuilt/identity/ProofNonces {
 	public static final field Companion Lus/tractat/kuilt/identity/ProofNonces$Companion;
 	public static final field DEFAULT_CAPACITY I
@@ -414,5 +537,49 @@ public final class us/tractat/kuilt/identity/RevocationList$Companion {
 
 public final class us/tractat/kuilt/identity/SignableTextKt {
 	public static final fun requireSignableText (Ljava/lang/String;Ljava/lang/String;)V
+}
+
+public final class us/tractat/kuilt/identity/SignatureKind : java/lang/Enum {
+	public static final field P256 Lus/tractat/kuilt/identity/SignatureKind;
+	public static final field WebAuthn Lus/tractat/kuilt/identity/SignatureKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/SignatureKind;
+	public static fun values ()[Lus/tractat/kuilt/identity/SignatureKind;
+}
+
+public final class us/tractat/kuilt/identity/StatementHash : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/identity/StatementHash$Companion;
+	public static final field SIZE I
+	public fun <init> ([B)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/identity/StatementHash;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/StatementHash$Companion {
+}
+
+public final class us/tractat/kuilt/identity/StatementSignature {
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/SignatureKind;[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKind ()Lus/tractat/kuilt/identity/SignatureKind;
+	public final fun getSigner-UjzFoJQ ()Ljava/lang/String;
+	public final fun getValue ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/StatementSignatureKt {
+	public static final fun asStatementSigner (Lus/tractat/kuilt/identity/DeviceKey;)Lus/tractat/kuilt/identity/StatementSigner;
+	public static final fun verifiedSigners (Lus/tractat/kuilt/identity/PersonaStatement;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun verifiedSigners (Lus/tractat/kuilt/identity/PersonaStatement;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/StatementSigner {
+	public abstract fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public abstract fun sign ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
