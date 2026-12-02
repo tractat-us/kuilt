@@ -11,8 +11,16 @@ internal data class Committed<K>(val key: K, val role: Role) {
     enum class Role { Recovery, Witness }
 }
 
-/** A signing key's `seq`-th statement: the dot of spec Decided 27. Device keys count from 1. */
+/**
+ * A signing key's `seq`-th statement: the dot of spec Decided 27. Device keys count from 1. A
+ * statement never carries one: its dot is its proposer and its [RuleCausal.Device.seq], read
+ * through [RuleStatement.dot], so a key cannot sign at another key's dot.
+ */
 internal data class RuleDot<K>(val replica: K, val seq: Long)
+
+/** The dot of a device-signed statement, whose replica is always its proposer; null if recovery-signed. */
+internal val <K, H> RuleStatement<K, H>.dot: RuleDot<K>?
+    get() = (causal as? RuleCausal.Device<K, H>)?.let { RuleDot(proposer, it.seq) }
 
 /**
  * One context entry: `replica`'s statements 1 to [seq], where the statement at [seq] hashes to
@@ -24,9 +32,12 @@ internal data class Entry<K, H>(val replica: K, val seq: Long, val hash: H)
 internal sealed interface RuleCausal<K, H> {
     val context: List<Entry<K, H>>
 
-    /** A device-signed statement: its own dot, the hash of its signer's statement at `seq - 1`, and a context. */
+    /**
+     * A device-signed statement: its proposer's `seq`, the hash of the proposer's statement at
+     * `seq - 1`, and a context. The replica is the proposer by construction (no field to disagree).
+     */
     data class Device<K, H>(
-        val dot: RuleDot<K>,
+        val seq: Long,
         val prev: H?,
         override val context: List<Entry<K, H>>,
     ) : RuleCausal<K, H>
@@ -52,7 +63,7 @@ internal sealed interface RuleStatement<K, H> {
         val committed: Set<Committed<K>>,
         val graceWindowMillis: Long?,
     ) : RuleStatement<K, H> {
-        override val causal: RuleCausal<K, H> get() = RuleCausal.Device(RuleDot(first, 1), null, emptyList())
+        override val causal: RuleCausal<K, H> get() = RuleCausal.Device(1, null, emptyList())
         override val proposer: K get() = first
         override val coSigners: Set<K> get() = emptySet()
     }
@@ -91,7 +102,10 @@ internal sealed interface RuleStatement<K, H> {
         override val coSigners: Set<K>,
     ) : RuleStatement<K, H>
 
-    /** An amendment's proposer giving it up: [abandoned] never counts, and its dot stays spent. */
+    /**
+     * An amendment's proposer giving it up. It voids [abandoned] only if that amendment does not count
+     * where the abandon was signed and the proposer is still valid there; either way it spends its own dot.
+     */
     data class Abandon<K, H>(
         override val hash: H,
         override val causal: RuleCausal<K, H>,
@@ -203,12 +217,21 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         input.filterIsInstance<RuleStatement.Receipt<K, H>>().sortedBy { it.hash }
 
     /** Every non-receipt statement, one per hash, signer lists unioned, in hash order. */
+    /** Every key any statement in the input commits as a recovery method, counted or not. */
+    private val namedRecovery: Set<K> = input.flatMap { s ->
+        when (s) {
+            is RuleStatement.Inception -> s.committed
+            is RuleStatement.Amend -> s.added
+            else -> emptySet()
+        }.filter { it.role == Committed.Role.Recovery }.map { it.key }
+    }.toSet()
+
     private val byHash: Map<H, RuleStatement<K, H>> = input
         .filter { it !is RuleStatement.Receipt<K, H> }
         .groupBy { it.hash }
         .toList()
         .sortedBy { it.first }
-        .associate { (hash, copies) -> hash to unionSigners(copies) }
+        .associate { (hash, copies) -> hash to unionSigners(copies, namedRecovery) }
 
     private val inception: RuleStatement.Inception<K, H>? =
         byHash.values.filterIsInstance<RuleStatement.Inception<K, H>>().minByOrNull { it.hash }
@@ -249,15 +272,16 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
     fun authorityContext(key: K): List<Entry<K, H>> {
         val remaining = ready.filter { key !in judge(down(it)).removed }.toSet()
         val closed = remaining.filter { remaining.containsAll(down(it)) }.map(::statement)
+        // Each entry names its replica's own statement at its own seq (0 if recovery-signed), which
+        // is exactly what `names` accepts, so a statement signed from this context is never held on it.
         return closed.groupBy { it.proposer }.toList().sortedBy { it.first }.map { (replica, own) ->
-            val device = own.filter { (it.causal as? RuleCausal.Device<K, H>)?.dot?.replica == replica }
-            if (device.isNotEmpty()) {
-                val head = device.sortedWith(compareByDescending<RuleStatement<K, H>> { seqOf(it) }.thenBy { it.hash }).first()
-                Entry(replica, seqOf(head), head.hash)
+            val device = own.filter { it.causal is RuleCausal.Device<K, H> }
+            val head = if (device.isNotEmpty()) {
+                device.sortedWith(compareByDescending<RuleStatement<K, H>> { seqOf(it) }.thenBy { it.hash }).first()
             } else {
-                val head = own.sortedWith(compareByDescending<RuleStatement<K, H>> { down(it.hash).size }.thenBy { it.hash }).first()
-                Entry(replica, 0L, head.hash)
+                own.sortedWith(compareByDescending<RuleStatement<K, H>> { down(it.hash).size }.thenBy { it.hash }).first()
             }
+            Entry(replica, seqOf(head), head.hash)
         }
     }
 
@@ -288,11 +312,11 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         return namedReady && (prev == null || prev in done)
     }
 
-    private fun names(entry: Entry<K, H>, named: RuleStatement<K, H>): Boolean =
-        named.proposer == entry.replica && when (val causal = named.causal) {
-            is RuleCausal.Device -> causal.dot.replica == entry.replica && causal.dot.seq == entry.seq
-            is RuleCausal.Recovery -> entry.seq == 0L
-        }
+    /** A device statement is named by its proposer and seq; a recovery one by any of its signers, with seq 0. */
+    private fun names(entry: Entry<K, H>, named: RuleStatement<K, H>): Boolean = when (val causal = named.causal) {
+        is RuleCausal.Device -> named.proposer == entry.replica && causal.seq == entry.seq
+        is RuleCausal.Recovery -> entry.seq == 0L && (named.proposer == entry.replica || entry.replica in named.coSigners)
+    }
 
     // ---- judging ----
 
@@ -364,8 +388,8 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         if (verdict.retired) return false
         val recoverySigned = s.causal is RuleCausal.Recovery
         val device = s.causal as? RuleCausal.Device<K, H>
-        if (device != null && device.dot.replica != s.proposer) return false
-        val byRecovery = recoverySigned && s.proposer in verdict.recoveryCommitted
+        // A recovery layout does not name its signer, so any committed recovery method that signed it suffices.
+        val byRecovery = recoverySigned && (s.coSigners + s.proposer).any { it in verdict.recoveryCommitted }
         val byTrusted = device != null && verdict.keys[s.proposer] == Rank.Trusted
         return when (s) {
             is RuleStatement.Endorse -> byRecovery || byTrusted
@@ -383,8 +407,12 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
             }
             is RuleStatement.Retire -> if (verdict.recoveryCommitted.isNotEmpty()) byRecovery else byTrusted
             is RuleStatement.Abandon -> {
+                // Only a still-valid proposer gives up its own amendment, and only one that has not
+                // gathered its signatures where the abandon was signed: an abandon cannot void an
+                // amendment that already counts. An unauthorised abandon still spends its own dot.
                 val amendment = byHash[s.abandoned] as? RuleStatement.Amend<K, H>
-                device != null && amendment != null && amendment.proposer == s.proposer && amendment.hash in down(s.hash)
+                device != null && amendment != null && amendment.proposer == s.proposer &&
+                    amendment.hash in ctx && amendment.hash !in verdict.counted && s.proposer in verdict.keys
             }
             is RuleStatement.Inception, is RuleStatement.Receipt -> false
         }
@@ -492,20 +520,18 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
     // ---- forks ----
 
     private fun forks(): Set<Fork<K, H>> {
-        val device = ready.map(::statement).mapNotNull { s -> (s.causal as? RuleCausal.Device<K, H>)?.let { s to it } }
-        val byDot = device.groupBy({ it.second.dot }, { it.first.hash })
+        val device = ready.map(::statement).mapNotNull { s -> s.dot?.let { s to it } }
+        val byDot = device.groupBy({ it.second }, { it.first.hash })
         val sameDot = byDot.flatMap { (dot, hashes) ->
             val sorted = hashes.sorted()
             sorted.flatMapIndexed { i, a -> sorted.drop(i + 1).map { b -> Fork(dot.replica, a, b) } }
         }
-        val brokenPrev = device.mapNotNull { (s, causal) ->
-            val dot = causal.dot
-            val prev = causal.prev
-            val prevStatement = prev?.let { byHash[it] }
+        val brokenPrev = device.mapNotNull { (s, dot) ->
+            val prev = prevOf(s)
             val intact = if (dot.seq == 1L) {
                 prev == null
             } else {
-                (prevStatement?.causal as? RuleCausal.Device<K, H>)?.dot == RuleDot(dot.replica, dot.seq - 1)
+                prev?.let { byHash[it] }?.dot == RuleDot(dot.replica, dot.seq - 1)
             }
             if (intact) return@mapNotNull null
             val predecessor = byDot[RuleDot(dot.replica, dot.seq - 1)]?.minOrNull()
@@ -525,29 +551,37 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
 
     private fun prevOf(s: RuleStatement<K, H>): H? = (s.causal as? RuleCausal.Device<K, H>)?.prev
 
-    private fun seqOf(s: RuleStatement<K, H>): Long = (s.causal as? RuleCausal.Device<K, H>)?.dot?.seq ?: 0L
+    private fun seqOf(s: RuleStatement<K, H>): Long = s.dot?.seq ?: 0L
 
-    private fun unionSigners(copies: List<RuleStatement<K, H>>): RuleStatement<K, H> {
-        val first = copies.first()
-        val signers = copies.flatMap { it.coSigners }.toSet()
-        val merged = when (first) {
-            is RuleStatement.Endorse -> first.copy(coSigners = signers)
-            is RuleStatement.Revoke -> first.copy(coSigners = signers)
-            is RuleStatement.Amend -> first.copy(coSigners = signers)
-            is RuleStatement.Retire -> first.copy(coSigners = signers)
-            is RuleStatement.Abandon -> first.copy(coSigners = signers)
-            is RuleStatement.Inception, is RuleStatement.Receipt -> first
+    /**
+     * One statement per layout hash, every signer kept. A device layout names its signer (the dot),
+     * so its copies differ only in co-signers. A recovery layout does not, so copies arrive with
+     * different first signers: anyone who sees it can sign it too. That is attacker input and never
+     * throws: the proposer is the smallest signer among copies whose first signer was ever
+     * committed as a recovery method (all copies if none was), the other copies' signers become
+     * co-signers, and a copy whose first signer was never committed is dropped. Copies that differ
+     * in anything else are a hash collision, which a real layout hash rules out.
+     */
+    private fun unionSigners(copies: List<RuleStatement<K, H>>, everRecovery: Set<K>): RuleStatement<K, H> {
+        val kept = if (copies.first().causal is RuleCausal.Recovery) {
+            copies.filter { it.proposer in everRecovery }.ifEmpty { copies }
+        } else {
+            val signer = copies.minOf { it.proposer }
+            copies.filter { it.proposer == signer } // two device signers on one layout is a collision too
         }
-        require(copies.all { withSigners(it, signers) == merged }) { "two statements share hash ${first.hash} with different layouts" }
+        val proposer = kept.minOf { it.proposer }
+        val coSigners = kept.flatMap { it.coSigners + it.proposer }.toSet() - proposer
+        val merged = withSigners(kept.first { it.proposer == proposer }, proposer, coSigners)
+        require(kept.all { withSigners(it, proposer, coSigners) == merged }) { "two layouts share hash ${merged.hash}" }
         return merged
     }
 
-    private fun withSigners(s: RuleStatement<K, H>, signers: Set<K>): RuleStatement<K, H> = when (s) {
-        is RuleStatement.Endorse -> s.copy(coSigners = signers)
-        is RuleStatement.Revoke -> s.copy(coSigners = signers)
-        is RuleStatement.Amend -> s.copy(coSigners = signers)
-        is RuleStatement.Retire -> s.copy(coSigners = signers)
-        is RuleStatement.Abandon -> s.copy(coSigners = signers)
+    private fun withSigners(s: RuleStatement<K, H>, proposer: K, coSigners: Set<K>): RuleStatement<K, H> = when (s) {
+        is RuleStatement.Endorse -> s.copy(proposer = proposer, coSigners = coSigners)
+        is RuleStatement.Revoke -> s.copy(proposer = proposer, coSigners = coSigners)
+        is RuleStatement.Amend -> s.copy(proposer = proposer, coSigners = coSigners)
+        is RuleStatement.Retire -> s.copy(proposer = proposer, coSigners = coSigners)
+        is RuleStatement.Abandon -> s.copy(proposer = proposer, coSigners = coSigners)
         is RuleStatement.Inception, is RuleStatement.Receipt -> s
     }
 

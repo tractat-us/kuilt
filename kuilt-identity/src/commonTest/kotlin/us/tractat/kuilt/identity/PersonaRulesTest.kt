@@ -30,6 +30,7 @@ private const val D = 14
 private const val TAB = 15
 private const val M = 16
 private const val N2 = 17
+private const val RMA = 19
 private const val RM = 20
 private const val RMX = 21
 private const val W = 30
@@ -89,10 +90,10 @@ internal class RuleGraph {
 
     private fun device(by: Int, ctx: List<S>, at: At?, entries: List<Entry<Int, Int>>?, make: (Int, RuleCausal<Int, Int>) -> S): S {
         val context = entries ?: ctx.map(::entryOf)
-        if (at != null) return add(make(hash(), RuleCausal.Device(RuleDot(by, at.seq), at.prev, context)))
+        if (at != null) return add(make(hash(), RuleCausal.Device(at.seq, at.prev, context)))
         val head = heads[by]
-        val seq = head?.let { (it.causal as RuleCausal.Device<Int, Int>).dot.seq + 1 } ?: 1L
-        return add(make(hash(), RuleCausal.Device(RuleDot(by, seq), head?.hash, context))).also { heads[by] = it }
+        val seq = head?.let { (it.causal as RuleCausal.Device<Int, Int>).seq + 1 } ?: 1L
+        return add(make(hash(), RuleCausal.Device(seq, head?.hash, context))).also { heads[by] = it }
     }
 
     private fun recovery(ctx: List<S>): RuleCausal<Int, Int> = RuleCausal.Recovery(ctx.map(::entryOf))
@@ -101,14 +102,14 @@ internal class RuleGraph {
 
     companion object {
         fun entryOf(s: S): Entry<Int, Int> = when (val causal = s.causal) {
-            is RuleCausal.Device -> Entry(s.proposer, causal.dot.seq, s.hash)
+            is RuleCausal.Device -> Entry(s.proposer, causal.seq, s.hash)
             is RuleCausal.Recovery -> Entry(s.proposer, 0L, s.hash)
         }
 
         /** Sign again at [s]'s own dot, with its `prev`: a fork of [s]. */
         fun forkOf(s: S): At {
             val causal = s.causal as RuleCausal.Device<Int, Int>
-            return At(causal.dot.seq, causal.prev)
+            return At(causal.seq, causal.prev)
         }
     }
 }
@@ -529,6 +530,51 @@ class PersonaRulesTest {
     }
 
     @Test
+    fun aDotBelongsToItsSigner() {
+        // T signs at seq 2 while O:2 exists. A dot is its signer's, so this forks nothing of O's.
+        val g = RuleGraph()
+        val inc = g.incept(O)
+        val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+        val tAt2 = g.endorse(by = T, key = X, ctx = listOf(ot), at = RuleGraph.At(seq = 2, prev = null))
+        val v = g.valid()
+        assertAll(
+            { assertEquals(RuleDot(T, 2), tAt2.dot) },
+            { assertEquals(RuleDot(O, 2), ot.dot) },
+            { assertEquals(emptySet(), v.forks) },
+            { assertTrue(X in v.keys) },
+        )
+    }
+
+    @Test
+    fun copiesOfARecoveryLayoutWithDifferentFirstSignersMerge() {
+        // A recovery layout does not name its signer, so RMA, a key a thief's uncounted amendment
+        // names, signs the copy of RM's revocation of T first. RMA sorts before RM.
+        fun graph(thiefNamesRma: Boolean): Triple<RuleGraph, S, S> {
+            val g = RuleGraph()
+            val inc = g.incept(O, committed = setOf(recovery(RM)))
+            val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+            if (thiefNamesRma) g.amend(by = T, added = setOf(recovery(RMA)), ctx = listOf(ot))
+            val byRm = g.revokeAsRecovery(rm = RM, key = T, ctx = listOf(ot))
+            g.add((byRm as RuleStatement.Revoke<Int, Int>).copy(proposer = RMA))
+            val rmN = g.endorseAsRecovery(rm = RM, key = N, ctx = listOf(byRm)) // names (RM, 0, byRm)
+            return Triple(g, byRm, rmN)
+        }
+        val (dropped, revocation, _) = graph(thiefNamesRma = false)
+        val (merged, sameRevocation, endorsement) = graph(thiefNamesRma = true)
+        val droppedVerdict = dropped.valid()
+        val mergedVerdict = merged.valid()
+        val answer = merged.revoke(by = O, key = Z, entries = merged.authorityContext(O))
+        assertAll(
+            { assertTrue(revocation.hash in droppedVerdict.counted, "RMA was never committed: its copy is dropped") },
+            { assertEquals(mapOf(O to Trusted, N to Trusted), droppedVerdict.keys) },
+            { assertTrue(sameRevocation.hash in mergedVerdict.counted, "RM signed it too, so it still counts") },
+            { assertFalse(endorsement.hash in mergedVerdict.held, "and RM's entry still names it") },
+            { assertEquals(mapOf(O to Trusted, N to Trusted), mergedVerdict.keys) },
+            { assertFalse(answer.hash in merged.valid().held, "a context authorityContext writes is never held") },
+        )
+    }
+
+    @Test
     fun recoverySignedStatementsHaveNoDotAndNeverFork() {
         val g = RuleGraph()
         val inc = g.incept(O, committed = setOf(recovery(RM)))
@@ -579,32 +625,72 @@ class PersonaRulesTest {
 
     @Test
     fun abandonSpendsTheProposersDot() {
-        fun graph(abandoned: Boolean): Pair<Validity<Int, Int>, Triple<S, S?, S?>> {
+        // O:3 proposes an amendment A never signs; O:4 abandons it; O:5 writes on. Then the variant
+        // where A's signature does arrive: the amendment counts, and the abandon voids nothing.
+        fun graph(signatureArrives: Boolean): Pair<Validity<Int, Int>, List<S>> {
             val g = RuleGraph()
             val inc = g.incept(O)
             val oa = g.endorse(by = O, key = A, ctx = listOf(inc))
-            val amendment = g.amend(by = O, added = setOf(witness(W)), ctx = listOf(oa)) // A has not signed: O:3
-            var abandon: S? = null
-            var next: S? = null
-            if (abandoned) {
-                abandon = g.abandon(by = O, amendment = amendment, ctx = listOf(amendment)) // O:4
-                next = g.endorse(by = O, key = B, ctx = listOf(abandon)) // O:5
-            }
-            // A's signature arrives late, for the same layout.
-            g.add((amendment as RuleStatement.Amend<Int, Int>).copy(coSigners = setOf(A)))
-            return g.valid() to Triple(amendment, abandon, next)
+            val amendment = g.amend(by = O, added = setOf(witness(W)), ctx = listOf(oa))
+            if (signatureArrives) g.add((amendment as RuleStatement.Amend<Int, Int>).copy(coSigners = setOf(A)))
+            val abandon = g.abandon(by = O, amendment = amendment, ctx = listOf(amendment))
+            val next = g.endorse(by = O, key = B, ctx = listOf(abandon))
+            return g.valid() to listOf(amendment, abandon, next)
         }
-        val (kept, keptStatements) = graph(abandoned = false)
-        val (gaveUp, statements) = graph(abandoned = true)
+        val (gaveUp, statements) = graph(signatureArrives = false)
         val (amendment, abandon, next) = statements
+        val (signed, signedStatements) = graph(signatureArrives = true)
         assertAll(
-            { assertTrue(keptStatements.first.hash in kept.counted, "rig: with A's signature the amendment counts") },
-            { assertFalse(amendment.hash in gaveUp.counted, "abandoned, it never counts") },
-            { assertTrue(abandon != null && abandon.hash in gaveUp.counted) },
+            { assertFalse(amendment.hash in gaveUp.counted, "unsigned by A, the amendment does not count") },
+            { assertTrue(abandon.hash in gaveUp.counted, "so O may abandon it") },
             { assertEquals(emptySet(), gaveUp.forks, "the next write takes the next dot") },
-            { assertTrue(next != null && next.hash in gaveUp.counted && B in gaveUp.keys) },
+            { assertTrue(next.hash in gaveUp.counted && B in gaveUp.keys) },
+            { assertTrue(signedStatements[0].hash in signed.counted, "signed by every valid key, it counts") },
+            { assertFalse(signedStatements[1].hash in signed.counted, "and abandoning it is refused") },
+            { assertEquals(emptySet(), signed.forks, "though the abandon still spent its dot") },
         )
     }
+
+    @Test
+    fun abandonCannotVoidACountedAmendment() {
+        // inc(O); O→T; O:3 amend(+RM) signed by O and T; RM revokes O; RM→N; the thief holding O
+        // signs O:4 abandon(O:3).
+        fun graph(thiefAbandons: Boolean): Pair<Validity<Int, Int>, S?> {
+            val g = RuleGraph()
+            val inc = g.incept(O)
+            val ot = g.endorse(by = O, key = T, ctx = listOf(inc))
+            val amendment = g.amend(by = O, coSigners = setOf(T), added = setOf(recovery(RM)), ctx = listOf(ot))
+            val rmRevO = g.revokeAsRecovery(rm = RM, key = O, ctx = listOf(amendment))
+            g.endorseAsRecovery(rm = RM, key = N, ctx = listOf(rmRevO))
+            val abandon = if (thiefAbandons) g.abandon(by = O, amendment = amendment, ctx = listOf(amendment)) else null
+            return g.valid() to abandon
+        }
+        val (before, _) = graph(thiefAbandons = false)
+        val (after, abandon) = graph(thiefAbandons = true)
+        assertAll(
+            { assertEquals(mapOf(N to Trusted), before.keys, "rig: recovery leaves N alone valid") },
+            { assertTrue(abandon != null && abandon.hash !in after.counted, "the amendment already counted") },
+            { assertEquals(mapOf(N to Trusted), after.keys, "so N stays valid") },
+        )
+    }
+
+    @Test
+    fun abandonAfterARetirementVoidsNothing() {
+        // O→A; amend(+W) signed by O and A; A:1 retires; O:4 abandons the amendment from A:1's context.
+        val g = RuleGraph()
+        val inc = g.incept(O)
+        val oa = g.endorse(by = O, key = A, ctx = listOf(inc))
+        val amendment = g.amend(by = O, coSigners = setOf(A), added = setOf(witness(W)), ctx = listOf(oa))
+        val retire = g.retire(by = A, ctx = listOf(amendment))
+        val abandon = g.abandon(by = O, amendment = amendment, ctx = listOf(retire))
+        val v = g.valid()
+        assertAll(
+            { assertTrue(v.retired && retire.hash in v.counted) },
+            { assertFalse(abandon.hash in v.counted, "nothing counts after a retirement") },
+            { assertTrue(amendment.hash in v.counted) },
+        )
+    }
+
 
     // ---- Holding ----
 
