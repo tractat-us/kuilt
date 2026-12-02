@@ -7,7 +7,9 @@ model checker (task 0.2, #3919) and the engine take it. Gradle never builds it, 
 nothing beyond the scopes below. The engine and 0.2's checker remain the gate.
 
 The admission handshake and the device proof have their own ProVerif models, in
-[the last section](#the-admission-handshake-and-the-device-proof-proverif).
+[a later section](#the-admission-handshake-and-the-device-proof-proverif), and so does a passkey
+signing recovery statements, in
+[the last section](#a-passkey-signing-recovery-statements-proverif).
 
 ## Running it
 
