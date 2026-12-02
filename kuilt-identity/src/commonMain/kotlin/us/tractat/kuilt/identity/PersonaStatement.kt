@@ -26,8 +26,9 @@ public sealed interface PersonaStatement {
     public val layout: ByteArray
 
     /**
-     * The key that proposed this statement, fixed by the layout (an inception's first key). Its
-     * signature is listed first, and [verifiedSigners] accepts any listed signature by it.
+     * The key that proposed this statement, fixed by the layout: its dot's key (an inception's first
+     * key), or the recovery key a recovery-signed layout names. Its signature is listed first, and
+     * [verifiedSigners] accepts any listed signature by it.
      */
     public val proposer: DidKey
 
@@ -243,9 +244,8 @@ public class Inception private constructor(
             val witness = PersonaStatementCodec.commitmentsOrNull(fields[WITNESS]) ?: return null
             val salt = fields[SALT]
             if (salt.size != SALT_SIZE || fields[RESERVED].isNotEmpty()) return null
-            val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize) ?: return null
             // The dot belongs to its signer: an inception proposed by any key but its first is not one.
-            if (signatures.first().signer != firstKey) return null
+            val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize, PersonaStatementCodec.proposerOf(causal)) ?: return null
             return Inception(firstKey, sealingKey, recovery, witness, salt, layout, signatures)
         }
 

@@ -39,9 +39,10 @@ public final class us/tractat/kuilt/identity/CausalFields$Device : us/tractat/ku
 }
 
 public final class us/tractat/kuilt/identity/CausalFields$Recovery : us/tractat/kuilt/identity/CausalFields {
-	public fun <init> (Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getContext ()Ljava/util/List;
+	public final fun getSigner-UjzFoJQ ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

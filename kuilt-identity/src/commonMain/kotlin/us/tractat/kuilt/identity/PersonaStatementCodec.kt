@@ -13,7 +13,10 @@ import us.tractat.kuilt.crdt.Dot
  * | Arm | Fields |
  * |---|---|
  * | [CausalFields.Device] | `0x01` · dot (the signer's 33-byte point, an 8-byte big-endian seq) · prev (32 bytes, or empty at seq 1) · context |
- * | [CausalFields.Recovery] | `0x02` · context |
+ * | [CausalFields.Recovery] | `0x02` · signer (the recovery key's 33-byte point) · context |
+ *
+ * Both arms name the statement's proposer ([proposerOf]): the dot's key, or the recovery signer. The
+ * layout is what the hash covers, so every copy of a statement has the same proposer.
  *
  * A context is its entries back to back, each a 33-byte point, an 8-byte big-endian seq and a
  * 32-byte hash, sorted by point bytes, then seq, then hash, with no entry twice and no device key
@@ -21,7 +24,8 @@ import us.tractat.kuilt.crdt.Dot
  *
  * **The wire form** is the layout, then the signer list: a `u16` count of at least one, then per
  * signature the signer's 33-byte point, a kind byte (`0x01` P-256, `0x02` WebAuthn), and a
- * `u16`-length-prefixed value. The first is the proposer's.
+ * `u16`-length-prefixed value. The first is the proposer's: [signaturesOrNull] refuses a list
+ * whose first signer is any other key.
  */
 internal object PersonaStatementCodec {
     const val CAUSAL_DEVICE: Byte = 0x01
@@ -29,7 +33,7 @@ internal object PersonaStatementCodec {
 
     /** How many layout fields each arm's causal fields take. */
     const val DEVICE_CAUSAL_FIELDS: Int = 4
-    const val RECOVERY_CAUSAL_FIELDS: Int = 2
+    const val RECOVERY_CAUSAL_FIELDS: Int = 3
 
     private const val SEQ_SIZE = Long.SIZE_BYTES
     private const val DOT_SIZE = COMPRESSED_POINT_SIZE + SEQ_SIZE
@@ -41,7 +45,7 @@ internal object PersonaStatementCodec {
     private const val KIND_P256: Byte = 0x01
     private const val KIND_WEBAUTHN: Byte = 0x02
 
-    /** [causal]'s layout fields: four for a device-signed statement, two for a recovery-signed one. */
+    /** [causal]'s layout fields: four for a device-signed statement, three for a recovery-signed one. */
     fun causal(causal: CausalFields): List<ByteArray> = when (causal) {
         is CausalFields.Device -> listOf(
             byteArrayOf(CAUSAL_DEVICE),
@@ -49,7 +53,13 @@ internal object PersonaStatementCodec {
             causal.prev?.bytesUnsafe()?.copyOf() ?: ByteArray(0),
             context(causal.context),
         )
-        is CausalFields.Recovery -> listOf(byteArrayOf(CAUSAL_RECOVERY), context(causal.context))
+        is CausalFields.Recovery -> listOf(byteArrayOf(CAUSAL_RECOVERY), StatementCodec.key(causal.signer), context(causal.context))
+    }
+
+    /** The key that proposes a statement with these causal fields: the dot's key, or the recovery signer. */
+    fun proposerOf(causal: CausalFields): DidKey = when (causal) {
+        is CausalFields.Device -> DidKey.ofCompressedPoint(causal.point)
+        is CausalFields.Recovery -> causal.signer
     }
 
     /**
@@ -73,7 +83,8 @@ internal object PersonaStatementCodec {
             }
             CAUSAL_RECOVERY -> {
                 if (fields.size != RECOVERY_CAUSAL_FIELDS) return null
-                CausalFields.Recovery(contextOrNull(fields[1]) ?: return null)
+                val signer = StatementCodec.keyOrNull(fields[1]) ?: return null
+                CausalFields.Recovery(signer, contextOrNull(fields[2]) ?: return null)
             }
             else -> null
         }
@@ -156,9 +167,12 @@ internal object PersonaStatementCodec {
 
     /**
      * The signer list that fills [wire] from [from] to its end, or `null` unless it is a count of at
-     * least one followed by exactly that many well-formed signatures.
+     * least one followed by exactly that many well-formed signatures, the first by [proposer].
+     *
+     * [proposer] is the key the layout names ([proposerOf]). Refusing any other first signer here,
+     * where every statement's decode reads its list, means no statement kind can forget to.
      */
-    fun signaturesOrNull(wire: ByteArray, from: Int): List<StatementSignature>? {
+    fun signaturesOrNull(wire: ByteArray, from: Int, proposer: DidKey): List<StatementSignature>? {
         if (wire.size - from < Layout.U16_SIZE) return null
         val count = Layout.u16At(wire, from)
         if (count == 0) return null
@@ -179,7 +193,7 @@ internal object PersonaStatementCodec {
             signatures += StatementSignature(signer, kind, wire.copyOfRange(at, at + length))
             at += length
         }
-        return if (at == wire.size) signatures else null
+        return if (at == wire.size && signatures.first().signer == proposer) signatures else null
     }
 
     private fun kindByte(kind: SignatureKind): Byte = when (kind) {

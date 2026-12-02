@@ -94,10 +94,12 @@ sealed interface us.tractat.kuilt.identity/CausalFields { // us.tractat.kuilt.id
     }
 
     final class Recovery : us.tractat.kuilt.identity/CausalFields { // us.tractat.kuilt.identity/CausalFields.Recovery|null[0]
-        constructor <init>(kotlin.collections/List<us.tractat.kuilt.identity/ContextEntry>) // us.tractat.kuilt.identity/CausalFields.Recovery.<init>|<init>(kotlin.collections.List<us.tractat.kuilt.identity.ContextEntry>){}[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin.collections/List<us.tractat.kuilt.identity/ContextEntry>) // us.tractat.kuilt.identity/CausalFields.Recovery.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.collections.List<us.tractat.kuilt.identity.ContextEntry>){}[0]
 
         final val context // us.tractat.kuilt.identity/CausalFields.Recovery.context|{}context[0]
             final fun <get-context>(): kotlin.collections/List<us.tractat.kuilt.identity/ContextEntry> // us.tractat.kuilt.identity/CausalFields.Recovery.context.<get-context>|<get-context>(){}[0]
+        final val signer // us.tractat.kuilt.identity/CausalFields.Recovery.signer|{}signer[0]
+            final fun <get-signer>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/CausalFields.Recovery.signer.<get-signer>|<get-signer>(){}[0]
 
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/CausalFields.Recovery.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/CausalFields.Recovery.hashCode|hashCode(){}[0]

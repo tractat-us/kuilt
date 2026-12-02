@@ -56,7 +56,9 @@ public class ContextEntry(
  *
  * A statement signed by a device key is a [Device]: the device counts its own statements, chains
  * each to the one before, and names what it had seen. A statement signed by a recovery method is a
- * [Recovery]: a recovery method keeps no counter, so it names only what it had seen.
+ * [Recovery]: a recovery method keeps no counter, so it names itself and what it had seen.
+ *
+ * Either way the layout names the statement's proposer: the dot's key, or the recovery signer.
  *
  * Every [context] is sorted by its entries' points, then seq, then hash, and holds no entry twice
  * and no device key twice; the constructors sort it.
@@ -95,15 +97,26 @@ public sealed interface CausalFields {
         override fun toString(): String = "Device(dot=$dot, prev=$prev, context=$context)"
     }
 
-    /** A recovery-signed statement's causal fields: its [context] alone, with no dot and no `prev`. */
-    public class Recovery(context: List<ContextEntry>) : CausalFields {
+    /**
+     * A recovery-signed statement's causal fields: its [signer] and its [context], with no dot and
+     * no `prev`.
+     *
+     * [signer] is the statement's proposer. Naming it in the layout puts it under the hash, as a
+     * device statement's dot does, so every copy of one statement has the same proposer, and two
+     * recovery keys signing the same body make two statements.
+     */
+    public class Recovery(
+        /** The recovery key that signs this statement, and so its proposer. */
+        public val signer: DidKey,
+        context: List<ContextEntry>,
+    ) : CausalFields {
         override val context: List<ContextEntry> = canonical(context)
 
-        override fun equals(other: Any?): Boolean = other is Recovery && context == other.context
+        override fun equals(other: Any?): Boolean = other is Recovery && signer == other.signer && context == other.context
 
-        override fun hashCode(): Int = context.hashCode()
+        override fun hashCode(): Int = signer.hashCode() * 31 + context.hashCode()
 
-        override fun toString(): String = "Recovery(context=$context)"
+        override fun toString(): String = "Recovery(signer=${signer.value}, context=$context)"
     }
 }
 

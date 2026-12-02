@@ -269,7 +269,7 @@ class PersonaInceptionTest {
         val causal = CausalFields.Recovery(EVEN_KEY, emptyList())
         val layout = recoveryLayout(causal)
         val proposer = PersonaStatementCodec.proposerOf(causal)
-        fun listed(vararg signers: DidKey): List<StatementSignature>? = PersonaStatementCodec.signaturesOrNull(
+        fun listed(signers: List<DidKey>): List<StatementSignature>? = PersonaStatementCodec.signaturesOrNull(
             PersonaStatementCodec.wire(layout, signers.map { StatementSignature(it, SignatureKind.P256, PLACEHOLDER_SIGNATURE) }),
             layout.size,
             proposer,
@@ -279,10 +279,10 @@ class PersonaInceptionTest {
         val claimed = recoveryLayout(CausalFields.Recovery(OTHER_KEY, emptyList()))
         assertAll(
             { assertEquals(EVEN_KEY, proposer) },
-            { assertEquals(listOf(EVEN_KEY), listed(EVEN_KEY)?.map { it.signer }) },
-            { assertEquals(listOf(EVEN_KEY, OTHER_KEY), listed(EVEN_KEY, OTHER_KEY)?.map { it.signer }) },
-            { assertNull(listed(OTHER_KEY), "another recovery key listed as proposer") },
-            { assertNull(listed(OTHER_KEY, EVEN_KEY), "the layout's signer listed second") },
+            { assertEquals(listOf(EVEN_KEY), listed(listOf(EVEN_KEY))?.map { it.signer }) },
+            { assertEquals(listOf(EVEN_KEY, OTHER_KEY), listed(listOf(EVEN_KEY, OTHER_KEY))?.map { it.signer }) },
+            { assertNull(listed(listOf(OTHER_KEY)), "another recovery key listed as proposer") },
+            { assertNull(listed(listOf(OTHER_KEY, EVEN_KEY)), "the layout's signer listed second") },
             { assertTrue(StatementHash.of(layout) != StatementHash.of(claimed), "another proposer is another statement") },
         )
     }

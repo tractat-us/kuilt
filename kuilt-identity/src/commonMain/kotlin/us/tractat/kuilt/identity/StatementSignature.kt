@@ -114,7 +114,8 @@ internal const val PERSONA_TAG: String = "kuilt/persona"
  *
  * The proposer is judged by key, not by where its signature sits in the list: the statement stands
  * when **any** listed signature by the proposer checks out. The layout fixes the proposer (a
- * device-signed statement's dot, an inception's first key), so a copy that lists a garbage
+ * device-signed statement's dot, an inception's first key, a recovery-signed statement's named
+ * signer), so a copy that lists a garbage
  * signature by the proposer beside, or instead of, a good one cannot drop a statement someone else
  * holds intact. Anyone can mint such a copy without a key, and it shares the good copy's hash.
  *

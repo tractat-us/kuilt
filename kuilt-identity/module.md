@@ -177,7 +177,9 @@ Its `StatementHash` covers the layout only, because ECDSA signatures are malleab
 them would give one statement many names. Each statement carries `CausalFields` instead of a time: a
 device-signed statement has its signer's `Dot` (a `:kuilt-crdt` dot whose replica is the signing key,
 `DidKey.replica`), the hash of the signer's previous statement, and a context naming, by hash, what it
-had seen. A recovery-signed statement carries the context alone. Signing goes through a
+had seen. A recovery-signed statement keeps no counter, so it carries the recovery key that signs it
+and the context. Either way the layout names the proposer, so every copy of one statement has the same
+proposer, and two recovery keys signing the same body make two statements. Signing goes through a
 `StatementSigner`; `DeviceKey.asStatementSigner()` makes one that signs persona statements and
 nothing else.
 
