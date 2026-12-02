@@ -6,7 +6,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -126,7 +125,7 @@ class PersonaStatementsTest {
             *verdicts.map { (tag, what, decoded) ->
                 {
                     val accepted = what == "seq 1, no prev" || what == "seq 2 with prev"
-                    if (accepted) assertNotNull(decoded, "$tag $what") else assertNull(decoded, "$tag $what")
+                    assertEquals(accepted, decoded != null, "$tag $what")
                 }
             }.toTypedArray(),
         )
@@ -151,20 +150,27 @@ class PersonaStatementsTest {
             val causal = listOf(byteArrayOf(0x01), point + seq(seq), if (seq == 1L) byteArrayOf() else prev.bytes, context)
             return PersonaStatement.decode(resigned(key, Retirement.TAG, causal, emptyList()))
         }
+        val control = withSelf(3, ContextEntry(key.id.replica, 2, prev))
+        val refusals = listOf(
+            "its previous statement missing" to withSelf(3, null),
+            "an older seq of its own" to withSelf(3, ContextEntry(key.id.replica, 1, prev)),
+            "its own seq" to withSelf(3, ContextEntry(key.id.replica, 3, prev)),
+            "a hash that is not prev" to withSelf(3, ContextEntry(key.id.replica, 2, hash(0x45))),
+            "its own first statement, at seq 1" to withSelf(1, ContextEntry(key.id.replica, 1, prev)),
+        )
+        // The builder refuses what decode refuses.
+        val built = listOf(
+            refusesArgument { retire(at(3, prev, elsewhere)) },
+            refusesArgument { retire(at(3, prev, ContextEntry(key.id.replica, 2, hash(0x45)))) },
+            refusesArgument { retire(at(1, null, ContextEntry(key.id.replica, 1, prev))) },
+        )
         assertAll(
             { assertEquals(listOf(ContextEntry(key.id.replica, 2, prev), elsewhere).sortedWith(ContextEntry.ORDER), good.causal.context) },
             { assertNotNull(PersonaStatement.decode(good.wire)) },
             { assertNotNull(PersonaStatement.decode(first.wire)) },
-            { assertNotNull(withSelf(3, ContextEntry(key.id.replica, 2, prev)), "the control, written by hand") },
-            { assertNull(withSelf(3, null), "its previous statement missing") },
-            { assertNull(withSelf(3, ContextEntry(key.id.replica, 1, prev)), "an older seq of its own") },
-            { assertNull(withSelf(3, ContextEntry(key.id.replica, 3, prev)), "its own seq") },
-            { assertNull(withSelf(3, ContextEntry(key.id.replica, 2, hash(0x45))), "a hash that is not prev") },
-            { assertNull(withSelf(1, ContextEntry(key.id.replica, 1, prev)), "its own first statement, at seq 1") },
-            // The builder refuses what decode refuses.
-            { assertFailsWith<IllegalArgumentException> { retire(at(3, prev, elsewhere)) } },
-            { assertFailsWith<IllegalArgumentException> { retire(at(3, prev, ContextEntry(key.id.replica, 2, hash(0x45)))) } },
-            { assertFailsWith<IllegalArgumentException> { retire(at(1, null, ContextEntry(key.id.replica, 1, prev))) } },
+            { assertNotNull(control, "the control, written by hand") },
+            *refusals.map { (what, decoded) -> { assertNull(decoded, what) } }.toTypedArray(),
+            { assertEquals(listOf(true, true, true), built) },
         )
     }
 
@@ -175,9 +181,10 @@ class PersonaStatementsTest {
         val causal = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
         val revocation = Revocation.signed(PERSONA, causal, GENERATOR_KEY, emptyList(), listOf(recovery.asStatementSigner()))
         val decoded = assertIs<Revocation>(PersonaStatement.decode(revocation.wire))
+        val verified = decoded.verifiedSigners(KeyScheme.P256)
         assertAll(
             { assertEquals(revocation, decoded) },
-            { assertEquals(setOf(recovery.id), decoded.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(recovery.id), verified) },
         )
     }
 
@@ -214,14 +221,19 @@ class PersonaStatementsTest {
         val causal = listOf(byteArrayOf(0x01), StatementCodec.key(key.id) + seq(1), byteArrayOf(), byteArrayOf())
         suspend fun withRank(rank: ByteArray) =
             PersonaStatement.decode(resigned(key, Endorsement.TAG, causal, listOf(StatementCodec.key(OTHER_KEY), SEALING_KEY.compressedPoint(), rank)))
+        val trusted = withRank(byteArrayOf(0x01))
+        val ordinary = withRank(byteArrayOf(0x02))
+        val refusals = listOf(
+            "rank 0x00" to withRank(byteArrayOf(0x00)),
+            "rank 0x03" to withRank(byteArrayOf(0x03)),
+            "rank 0xff" to withRank(byteArrayOf(0xFF.toByte())),
+            "no rank" to withRank(byteArrayOf()),
+            "two rank bytes" to withRank(byteArrayOf(0x01, 0x01)),
+        )
         assertAll(
-            { assertEquals(DeviceRank.Trusted, assertIs<Endorsement>(withRank(byteArrayOf(0x01))).rank) },
-            { assertEquals(DeviceRank.Ordinary, assertIs<Endorsement>(withRank(byteArrayOf(0x02))).rank) },
-            { assertNull(withRank(byteArrayOf(0x00)), "rank 0x00") },
-            { assertNull(withRank(byteArrayOf(0x03)), "rank 0x03") },
-            { assertNull(withRank(byteArrayOf(0xFF.toByte())), "rank 0xff") },
-            { assertNull(withRank(byteArrayOf()), "no rank") },
-            { assertNull(withRank(byteArrayOf(0x01, 0x01)), "two rank bytes") },
+            { assertEquals(DeviceRank.Trusted, assertIs<Endorsement>(trusted).rank) },
+            { assertEquals(DeviceRank.Ordinary, assertIs<Endorsement>(ordinary).rank) },
+            *refusals.map { (what, decoded) -> { assertNull(decoded, what) } }.toTypedArray(),
         )
     }
 
@@ -231,16 +243,22 @@ class PersonaStatementsTest {
         val causal = listOf(byteArrayOf(0x01), StatementCodec.key(key.id) + seq(1), byteArrayOf(), byteArrayOf())
         suspend fun withAdded(added: ByteArray) = PersonaStatement.decode(resigned(key, Amendment.TAG, causal, listOf(added, byteArrayOf())))
         val c = "11".repeat(32)
+        val recovery = withAdded("01$c".hexToByteArray())
+        val witness = withAdded("02$c".hexToByteArray())
+        // One commitment under both roles is two entries, in order.
+        val both = withAdded("01${c}02$c".hexToByteArray())
+        val refusals = listOf(
+            "role 0x00" to withAdded("00$c".hexToByteArray()),
+            "role 0x03" to withAdded("03$c".hexToByteArray()),
+            "a short entry" to withAdded("01$c".dropLast(2).hexToByteArray()),
+            "out of order" to withAdded("02${c}01$c".hexToByteArray()),
+            "a repeat" to withAdded("01${c}01$c".hexToByteArray()),
+        )
         assertAll(
-            { assertEquals(CommitmentRole.Recovery, assertIs<Amendment>(withAdded("01$c".hexToByteArray())).added.single().role) },
-            { assertEquals(CommitmentRole.Witness, assertIs<Amendment>(withAdded("02$c".hexToByteArray())).added.single().role) },
-            { assertNull(withAdded("00$c".hexToByteArray()), "role 0x00") },
-            { assertNull(withAdded("03$c".hexToByteArray()), "role 0x03") },
-            { assertNull(withAdded("01$c".dropLast(2).hexToByteArray()), "a short entry") },
-            { assertNull(withAdded("02${c}01$c".hexToByteArray()), "out of order") },
-            { assertNull(withAdded("01${c}01$c".hexToByteArray()), "a repeat") },
-            // One commitment under both roles is two entries, in order.
-            { assertEquals(2, assertIs<Amendment>(withAdded("01${c}02$c".hexToByteArray())).added.size) },
+            { assertEquals(CommitmentRole.Recovery, assertIs<Amendment>(recovery).added.single().role) },
+            { assertEquals(CommitmentRole.Witness, assertIs<Amendment>(witness).added.single().role) },
+            { assertEquals(2, assertIs<Amendment>(both).added.size) },
+            *refusals.map { (what, decoded) -> { assertNull(decoded, what) } }.toTypedArray(),
         )
     }
 
@@ -252,13 +270,18 @@ class PersonaStatementsTest {
             PersonaStatement.decode(resigned(key, Revocation.TAG, causal, listOf(StatementCodec.key(OTHER_KEY), keep.hexToByteArray())))
         val even = EVEN_POINT_HEX
         val third = "03" + "78".repeat(32)
+        val sorted = withKeep(even + third)
+        val empty = withKeep("")
+        val refusals = listOf(
+            "unsorted" to withKeep(third + even),
+            "a repeat" to withKeep(even + even),
+            "a short key" to withKeep(even.dropLast(2)),
+            "not a compressed point" to withKeep("04" + even.drop(2)),
+        )
         assertAll(
-            { assertEquals(listOf(EVEN_KEY, THIRD_KEY), assertIs<Revocation>(withKeep(even + third)).keep) },
-            { assertEquals(emptyList(), assertIs<Revocation>(withKeep("")).keep) },
-            { assertNull(withKeep(third + even), "unsorted") },
-            { assertNull(withKeep(even + even), "a repeat") },
-            { assertNull(withKeep(even.dropLast(2)), "a short key") },
-            { assertNull(withKeep("04" + even.drop(2)), "not a compressed point") },
+            { assertEquals(listOf(EVEN_KEY, THIRD_KEY), assertIs<Revocation>(sorted).keep) },
+            { assertEquals(emptyList(), assertIs<Revocation>(empty).keep) },
+            *refusals.map { (what, decoded) -> { assertNull(decoded, what) } }.toTypedArray(),
         )
     }
 
@@ -273,25 +296,24 @@ class PersonaStatementsTest {
         val decoded = assertIs<Amendment>(PersonaStatement.decode(both.wire))
         // The co-signer listed first would make it the proposer of a dot that is not its own.
         val swapped = PersonaStatementCodec.wire(both.layout, both.signatures.reversed())
+        val verified = decoded.verifiedSigners(KeyScheme.P256)
+        val coSignerFirst = refusesArgument {
+            Amendment.signed(PERSONA, causal, added, emptyList(), listOf(coSigner.asStatementSigner(), proposer.asStatementSigner()))
+        }
+        val listedTwice = refusesArgument {
+            Amendment.signed(PERSONA, causal, added, emptyList(), listOf(proposer.asStatementSigner(), proposer.asStatementSigner()))
+        }
         assertAll(
             // A co-signer adds a signature and nothing to the layout: same bytes, same hash, the proposer's dot.
             { assertContentEquals(alone.layout, both.layout) },
             { assertEquals(alone.hash, both.hash) },
             { assertEquals(Dot(proposer.id.replica, 2), assertIs<CausalFields.Device>(decoded.causal).dot) },
             { assertEquals(listOf(proposer.id, coSigner.id), decoded.signatures.map { it.signer }) },
-            { assertEquals(setOf(proposer.id, coSigner.id), decoded.verifiedSigners(KeyScheme.P256)) },
+            { assertEquals(setOf(proposer.id, coSigner.id), verified) },
             { assertFalse(both.layout.toHexString().contains(coSigner.id.compressedPoint().toHexString()), "the co-signer is named in the layout") },
             { assertNull(PersonaStatement.decode(swapped)) },
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    Amendment.signed(PERSONA, causal, added, emptyList(), listOf(coSigner.asStatementSigner(), proposer.asStatementSigner()))
-                }
-            },
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    Amendment.signed(PERSONA, causal, added, emptyList(), listOf(proposer.asStatementSigner(), proposer.asStatementSigner()))
-                }
-            },
+            { assertTrue(coSignerFirst, "a co-signer listed first, at the proposer's dot") },
+            { assertTrue(listedTwice, "one signer listed twice") },
         )
     }
 
@@ -321,9 +343,11 @@ class PersonaStatementsTest {
                 }
             }
         }
+        // The control: each untouched statement verifies, so an empty set below is the tamper's doing.
+        val untouched = statements.map { it.verifiedSigners(KeyScheme.P256) }
         assertAll(
             *statements.map { s -> { assertEquals(s, PersonaStatement.decode(s.wire)) } }.toTypedArray(),
-            *statements.map { s -> { assertEquals(setOf(key.id), s.verifiedSigners(KeyScheme.P256)) } }.toTypedArray(),
+            { assertEquals(List(statements.size) { setOf(key.id) }, untouched) },
             { assertTrue(verdicts.size > 40, "only ${verdicts.size} tampers") },
             *verdicts.map { (what, signers) -> { assertTrue(signers.isEmpty(), "$what still verifies as $signers") } }.toTypedArray(),
         )
@@ -363,10 +387,14 @@ class PersonaStatementsTest {
         val retirement = Retirement.signed(PERSONA, firstDot(key), listOf(key.asStatementSigner()))
         val count = assertNotNull(fieldCount(retirement.layout))
         val fields = assertNotNull(Layout.decode(retirement.layout, Retirement.TAG, 1, count))
+        val causal = fields.subList(1, 5)
+        val asRetirement = PersonaStatement.decode(resigned(key, Retirement.TAG, causal, emptyList()))
+        val asAbandoned = PersonaStatement.decode(resigned(key, Abandoned.TAG, causal, emptyList()))
+        val asUnknown = PersonaStatement.decode(resigned(key, "kuilt/persona-unknown", causal, emptyList()))
         assertAll(
-            { assertIs<Retirement>(PersonaStatement.decode(resigned(key, Retirement.TAG, fields.subList(1, 5), emptyList()))) },
-            { assertNull(PersonaStatement.decode(resigned(key, Abandoned.TAG, fields.subList(1, 5), emptyList()))) },
-            { assertNull(PersonaStatement.decode(resigned(key, "kuilt/persona-unknown", fields.subList(1, 5), emptyList()))) },
+            { assertIs<Retirement>(asRetirement) },
+            { assertNull(asAbandoned) },
+            { assertNull(asUnknown) },
         )
     }
 
@@ -418,7 +446,7 @@ class PersonaStatementsTest {
             "0021027777777777777777777777777777777777777777777777777777777777777777" +
             "0042020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20037878787878787878787878787878787878787878787878787878787878787878"
         const val AMEND_LAYOUT: String = "00136b75696c742f706572736f6e612d616d656e6401" + PERSONA_FIELD + DEVICE_CAUSAL_HEX +
-            "004201999999999999999999999999999999999999999999999999999999999999999902010101010101010101010101010101010101010101010101010101010101010101" +
+            "0042019999999999999999999999999999999999999999999999999999999999999999020101010101010101010101010101010101010101010101010101010101010101" +
             "0021027777777777777777777777777777777777777777777777777777777777777777"
         const val RETIRE_LAYOUT: String = "00146b75696c742f706572736f6e612d72657469726501" + PERSONA_FIELD + DEVICE_CAUSAL_HEX
         const val ABANDON_LAYOUT: String = "00156b75696c742f706572736f6e612d6162616e646f6e01" + PERSONA_FIELD + DEVICE_CAUSAL_HEX +
@@ -438,6 +466,14 @@ class PersonaStatementsTest {
         fun commitment(fill: Int): Commitment = Commitment(ByteArray(32) { fill.toByte() })
 
         fun seq(n: Long): ByteArray = StatementCodec.time(n)
+
+        /** Whether [block] throws [IllegalArgumentException]: a builder refusing its arguments. Nothing here can suspend on a cancel. */
+        suspend fun refusesArgument(block: suspend () -> Unit): Boolean = try {
+            block()
+            false
+        } catch (_: IllegalArgumentException) {
+            true
+        }
 
         fun firstDot(key: DeviceKey): CausalFields.Device = CausalFields.Device(Dot(key.id.replica, 1), null, emptyList())
 
