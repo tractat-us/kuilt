@@ -103,6 +103,14 @@ public class PermitPool private constructor(
         }
 
     /**
+     * The `granted` rows this pool carries, each peer's absolute total, with no entry for a peer
+     * granted nothing. A static node compares a pool another peer sends against its own bootstrap
+     * with it, since the max join would otherwise take the larger of two splits without a word.
+     */
+    public fun grantedTotals(): Map<ReplicaId, Long> =
+        granted.replicas().associateWith(granted::count).filterValues { it > 0L }
+
+    /**
      * Hand [amount] of [from]'s free permits to [to], writing only [from]'s own row. [inUse] is
      * [from]'s count of open reservations beneath the capped node: a permit in use is not free.
      *
