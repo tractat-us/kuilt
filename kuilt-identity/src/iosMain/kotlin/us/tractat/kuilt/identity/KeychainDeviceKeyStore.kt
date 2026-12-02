@@ -14,6 +14,7 @@ import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFMutableDictionaryRef
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
 import platform.CoreFoundation.kCFBooleanFalse
@@ -33,6 +34,7 @@ import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
 import platform.Security.SecItemUpdate
+import platform.Security.errSecDecode
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
@@ -44,7 +46,9 @@ import platform.Security.kSecAttrSynchronizable
 import platform.Security.kSecClass
 import platform.Security.kSecClassGenericPassword
 import platform.Security.kSecMatchLimit
+import platform.Security.kSecMatchLimitAll
 import platform.Security.kSecMatchLimitOne
+import platform.Security.kSecReturnAttributes
 import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
 import platform.posix.memcpy
@@ -111,7 +115,7 @@ internal fun keychainDeviceKeyStore(
     applicationSupport: String,
     keychain: KeychainBackend,
     beforeKeyIsMade: suspend () -> Unit,
-): DeviceKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, beforeKeyIsMade)
+): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, beforeKeyIsMade)
 
 /** [keychainDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
 internal fun keychainDeviceKeyStore(
@@ -120,12 +124,12 @@ internal fun keychainDeviceKeyStore(
     keychain: KeychainBackend,
     selfTestVerifier: SelfTestVerifier,
     beforeKeyIsMade: suspend () -> Unit,
-): DeviceKeyStore {
+): KeychainKeyStore {
     requireAppId(appId)
     val service = KEYCHAIN_SERVICE_PREFIX + appId
     val grantsDirectory = identityDirectory(applicationSupport, appId)
     protectUntilFirstUnlock(grantsDirectory)
-    return AppleDeviceKeyStore(
+    val device = AppleDeviceKeyStore(
         medium = KeychainKeyMedium(service, keychain),
         grantStore = NSFileManagerDurableStore(grantsDirectory),
         grantsDirectory = grantsDirectory,
@@ -133,6 +137,28 @@ internal fun keychainDeviceKeyStore(
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
     )
+    return KeychainKeyStore(device, KeychainPersonaKeys(service, keychain))
+}
+
+/**
+ * The iOS store: the device key and its grants ([AppleDeviceKeyStore]) and the persona keys
+ * ([KeychainPersonaKeys]), all in the app's one Keychain service.
+ *
+ * Each persona key is one item beside the device key's, account = its handle, whose data is the whole
+ * record: the signing key, the sealing key and the key's chain head. [PersonaDeviceKey.signNext] keeps
+ * the head with one `SecItemUpdate` of that data, so the key and its head are one write. There is no
+ * lock across processes: an app extension sharing the access group can sign the same seq, and the
+ * persona then sees a fork.
+ *
+ * [DeviceKeyStore.forget] erases the device key and its grants, and leaves the persona keys as they
+ * are. `DeviceKeyStore.platform(appId)` is still typed as a [DeviceKeyStore] only, so no public API
+ * reaches the persona keys yet.
+ */
+internal class KeychainKeyStore(
+    device: AppleDeviceKeyStore,
+    private val personaKeys: KeychainPersonaKeys,
+) : DeviceKeyStore by device, PersonaKeyStore by personaKeys {
+    override fun toString(): String = "KeychainKeyStore($personaKeys)"
 }
 
 /** The Keychain service a store for an app id keeps its key under: this prefix, then the id. */
@@ -243,6 +269,9 @@ internal interface KeychainBackend {
     /** `SecItemCopyMatching` for the item's data. */
     fun copy(service: String, account: String): KeychainCopy
 
+    /** `SecItemCopyMatching` for the accounts of every item in [service]: `errSecItemNotFound` for none. */
+    fun accounts(service: String): KeychainAccounts
+
     /** `SecItemAdd` of a new item holding [data], with [SecItemKeychain]'s fixed attributes. */
     fun add(service: String, account: String, data: ByteArray): Int
 
@@ -255,6 +284,9 @@ internal interface KeychainBackend {
 
 /** What `SecItemCopyMatching` answered: its status and, on success, the item's data. */
 internal class KeychainCopy(val status: Int, val data: ByteArray?)
+
+/** What `SecItemCopyMatching` answered for a service's items: its status and, on success, their accounts. */
+internal class KeychainAccounts(val status: Int, val accounts: List<String>)
 
 /**
  * The real Keychain, through `SecItem*`. Nothing here decides anything: each member builds its query,
@@ -274,6 +306,30 @@ internal object SecItemKeychain : KeychainBackend {
         }
         val data = result.value?.let { (CFBridgingRelease(it) as? NSData)?.toByteArray() }
         KeychainCopy(status, data)
+    }
+
+    /**
+     * Every item in [service], by its attributes. An answer of success whose items cannot all be read
+     * as accounts is answered as `errSecDecode`, never as the accounts it could read: a listing that
+     * silently left an item out would read as a key that is not there.
+     */
+    override fun accounts(service: String): KeychainAccounts = memScoped {
+        val query = cfDictionary()
+        CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+        putBridged(query, kSecAttrService, service as NSString)
+        CFDictionaryAddValue(query, kSecReturnAttributes, kCFBooleanTrue)
+        CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitAll)
+        val result = alloc<CFTypeRefVar>()
+        val status = try {
+            SecItemCopyMatching(query, result.ptr)
+        } finally {
+            CFRelease(query)
+        }
+        val items = result.value?.let { CFBridgingRelease(it) as? List<*> }
+        if (status != errSecSuccess) return@memScoped KeychainAccounts(status, emptyList())
+        val accountKey = CFBridgingRelease(CFRetain(kSecAttrAccount))
+        val accounts = items.orEmpty().mapNotNull { (it as? Map<*, *>)?.get(accountKey) as? String }
+        if (items == null || accounts.size != items.size) KeychainAccounts(errSecDecode, emptyList()) else KeychainAccounts(status, accounts)
     }
 
     override fun add(service: String, account: String, data: ByteArray): Int {
