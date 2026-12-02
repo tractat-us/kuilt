@@ -1155,9 +1155,17 @@ internal object PersonaModelChecker {
      * Every property on one fixed graph: the state properties on each prefix of [statements] (in
      * the order given), the edge properties (P4, P8) between consecutive prefixes, and P11 against
      * [run] when one is given. Returns the first violation per property, and the properties whose
-     * precondition some prefix met.
+     * precondition some prefix met. [beforeTheft] is what a stolen key signed while the owner still
+     * held it, honest as in the enumerator's InceptionStolen worlds; P10 and Acts read it.
      */
-    fun checkGraph(rules: RuleSet, statements: List<RuleStatement<Int, Int>>, cast: Map<Int, KeyRole>, run: HonestRun? = null, full: Boolean = false): GraphVerdict {
+    fun checkGraph(
+        rules: RuleSet,
+        statements: List<RuleStatement<Int, Int>>,
+        cast: Map<Int, KeyRole>,
+        run: HonestRun? = null,
+        full: Boolean = false,
+        beforeTheft: Set<Int> = emptySet(),
+    ): GraphVerdict {
         val props = PersonaProperties(rules, rules as? SixRules)
         val found = LinkedHashMap<Property, String>()
         val met = LinkedHashSet<Property>()
@@ -1174,8 +1182,8 @@ internal object PersonaModelChecker {
             note(Property.P7, props.p7(g, cast, tick(Property.P7)))
             note(Property.P8, props.p8(g, tick(Property.P8), full))
             note(Property.P9, props.p9(g, tick(Property.P9)))
-            note(Property.P10, props.p10(g, cast, tick(Property.P10)) { fresh-- })
-            note(Property.Acts, props.acts(g, cast, tick(Property.Acts)) { fresh-- })
+            note(Property.P10, props.p10(g, cast, tick(Property.P10), beforeTheft) { fresh-- })
+            note(Property.Acts, props.acts(g, cast, tick(Property.Acts), beforeTheft) { fresh-- })
             note(Property.P12, props.p12(g, cast, tick(Property.P12)))
             note(Property.Survival, props.survival(g, cast, tick(Property.Survival)))
             if (n > 1) {

@@ -343,7 +343,8 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
 // (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
 // (a test filter, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
-// without the scenarios), -Ppersona.modelcheck.shapes=<Feature,…> and
+// without the scenarios; sixRulesTable also takes a comma-separated list of scenario names),
+// -Ppersona.modelcheck.shapes=<Feature,…> and
 // -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
 tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {

@@ -100,7 +100,8 @@ class PersonaModelCheckerDeepTest {
      * witness, no amendment: Q1, Q5, #3971 S2), at [bound] and in [SixRulesRuns.scenarios], on
      * `persona.modelcheck.threads` threads. `persona.modelcheck.shapes` replaces the bound's shapes
      * and `persona.modelcheck.scenarioBound` every scenario's bound; `persona.modelcheck.scenarios=false`
-     * skips the scenarios and `persona.modelcheck.sixOnly=true` V3e. Reports only: each row, its
+     * skips the scenarios, a comma-separated list of scenario names runs only those, and
+     * `persona.modelcheck.sixOnly=true` skips V3e. Reports only: each row, its
      * causes, and each property's shortest counterexample print as the run ends.
      */
     @Test
@@ -115,8 +116,12 @@ class PersonaModelCheckerDeepTest {
             val sized = if (scenarioBound.size == 2) b.copy(keys = scenarioBound[0], statements = scenarioBound[1]) else b
             return if (shapes.isEmpty()) sized else sized.copy(shapes = shapes)
         }
-        // ALLOW-selfSkipGate: drops the scenario rows; the bound rows always run
-        val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else SixRulesRuns.scenarios
+        // ALLOW-selfSkipGate: drops the scenario rows, or keeps the named ones; the bound rows always run
+        val scenarios = when (val named = System.getProperty("persona.modelcheck.scenarios").orEmpty()) {
+            "false" -> emptyList()
+            "", "true" -> SixRulesRuns.scenarios
+            else -> named.split(",").map { Scenario.valueOf(it.trim()) }
+        }
         // ALLOW-selfSkipGate: drops V3e's rows; the six-rule rows always run
         val variants = if (System.getProperty("persona.modelcheck.sixOnly") == "true") listOf(SixRules()) else listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false))
         val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->

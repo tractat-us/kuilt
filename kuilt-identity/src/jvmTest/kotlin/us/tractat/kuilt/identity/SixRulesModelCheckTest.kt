@@ -9,10 +9,12 @@ import kotlin.test.assertTrue
  * The adopted six rules (#3971 S1–S4, [PersonaRules]) on v1's statement space, at
  * [SixRulesRuns.gateBound] and in each scenario at [SixRulesRuns.gateScenarioBound]: the gate. P1–P5
  * and P8–P12 hold, P3, P4, P5 and P10 as restated; P6 and P7 have no v1 precondition. Every Acts
- * failure has one of the three causes [actsCause] accepts, and a new cause, or a property that
+ * failure has one of the four causes [actsCause] accepts, and a new cause, or a property that
  * starts to fail, reds here. The causes are pinned by name, not only by count: the gate bound must
- * reach a dead first key, and the scenarios together must reach all three. The full run is
- * `PersonaModelCheckerDeepTest.sixRulesTable`.
+ * reach a dead first key, and the scenarios together must reach all four. InceptionStolen reaches
+ * the fourth, a device that cut itself (ruling D on #4010), at five statements; before the
+ * classifier asked which statements restore the key, it called those graphs the thief's. The full
+ * run is `PersonaModelCheckerDeepTest.sixRulesTable`.
  */
 class SixRulesModelCheckTest {
     private val holds = listOf(
@@ -63,7 +65,12 @@ class SixRulesModelCheckTest {
 
     private companion object {
         const val DEAD_FIRST_KEY = "Acts: dead first key"
-        val ACCEPTED = setOf(DEAD_FIRST_KEY, "Acts: trusted only by the thief", "Acts: re-endorsed while its revoker stood")
+        val ACCEPTED = setOf(
+            DEAD_FIRST_KEY,
+            "Acts: trusted only by the thief",
+            "Acts: re-endorsed while its revoker stood",
+            "Acts: cut itself, an ancestor re-endorsed",
+        )
     }
 }
 
