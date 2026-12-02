@@ -101,10 +101,11 @@ evidence.
   the Android variants nor Kotlin/Native nor wasm — and several subclasses of the conformance suites
   live in `appleTest` and `wasmJsTest`, so a new abstract member's compile break **cannot** appear in
   `jvmTest`. PR CI runs the full `./gradlew build` on Linux, so a local one repeats it. Locally,
-  run `./gradlew jvmTest macosArm64Test rootGuards --no-watch-fs` across the whole project with
-  the cache on (`rootGuards` is the root source-scan guards, which no test task reaches): the
-  cache re-runs only what your change reaches, and the Apple tests are the one thing CI
-  cannot run before merge (AGENTS.md § *Build & test commands*). That gate never runs `:examples`,
+  run `:<module>:jvmTest :<module>:macosArm64Test :<module>:checkKotlinAbi rootGuards` for each
+  module you touched (`rootGuards` is the root source-scan guards, which no test task reaches), and
+  add the `macosArm64Test` of any module whose `appleTest` implements what you changed. Never
+  whole-project: the build cache never serves a Kotlin/Native test, so a fresh worktree re-runs
+  every module's Apple suite (AGENTS.md § *Build & test commands*). That gate never runs `:examples`,
   a plain JVM module whose task is `test`: a consensus, session or cluster *behaviour* change adds
   `:examples:test`.
 
