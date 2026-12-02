@@ -98,6 +98,9 @@ public interface PersonaDeviceKey : DeviceKey {
      * [compose] must put the seq and `prev` it is given into the layout as the statement's dot and
      * `prev`; the store does not read the layout to check.
      *
+     * A [compose] that calls [signNext] on the same handle waits forever: it is waiting for the lock
+     * its own caller holds.
+     *
      * @throws IllegalArgumentException when [compose] returns a layout that is not a persona
      *   statement's: this key signs `kuilt/persona` layouts and nothing else.
      * @throws IllegalStateException when the key has been forgotten, the store cannot write, or the

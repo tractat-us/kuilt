@@ -10,8 +10,9 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  *
  * Its medium is an in-process [InMemoryPersonaKeyStore.Medium]: a reopen is a new store over the
  * same medium, a backup is a copy of its records, and a failed write is the medium refusing one. Its
- * device store is a separate [InMemoryDeviceKeyStore], so `deviceKeyIsUntouchedByPersonaKeys` passes
- * here by construction until the two stores fold into one.
+ * device store is a separate [InMemoryDeviceKeyStore], reached through a new delegating object on each
+ * call, so `deviceKeyIsUntouchedByPersonaKeys` passes here by construction until the two stores fold
+ * into one.
  */
 class InMemoryPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
     override suspend fun newFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
@@ -29,6 +30,7 @@ class InMemoryPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite()
 
         override fun failNextWrite() = medium.failNextWrite()
 
-        override suspend fun deviceKeyStore(): DeviceKeyStore = devices
+        /** A new object each call, over the one in-memory device store that stands in for the medium. */
+        override suspend fun deviceKeyStore(): DeviceKeyStore = object : DeviceKeyStore by devices {}
     }
 }

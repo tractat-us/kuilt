@@ -7,7 +7,10 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.kotlincrypto.hash.sha2.SHA256
+import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaKeyHandle
 import us.tractat.kuilt.identity.PersonaKeyStore
@@ -51,9 +54,17 @@ import kotlin.test.assertTrue
  *
  * ## What it cannot detect
  *
- * Two processes on one key: the suite runs in one process, and a cross-process lock is each platform
- * store's own test. And that a write reached stable storage rather than the operating system's
- * cache, as [DeviceKeyStoreConformanceSuite] says for the same reason.
+ * - **Two processes on one key.** The suite runs in one process, and a cross-process lock is each
+ *   platform store's own test.
+ * - **Races that need two threads.** Every property runs on `runTest`'s single-threaded scheduler,
+ *   so callers interleave only at suspension points. A gate whose check and claim are not atomic
+ *   passes here; a real-thread stress test of the store is its own job.
+ * - **A head split across two writes when the rig hits the first.** [PersonaKeyStoreFixture.failNextWrite]
+ *   fails one write. A store that writes the key record and the head separately, and fails on the
+ *   first, still leaves the old head; only a failure on the second would show the split, and the rig
+ *   cannot pick which.
+ * - **That a write reached stable storage** rather than the operating system's cache, as
+ *   [DeviceKeyStoreConformanceSuite] says for the same reason.
  */
 public abstract class PersonaKeyStoreConformanceSuite {
 
@@ -171,22 +182,37 @@ public abstract class PersonaKeyStoreConformanceSuite {
         )
     }
 
-    /** A restore from backup rewinds the key and its head together, and the chain resumes from there. */
+    /**
+     * A restore from backup rewinds the key and its head together, and the chain resumes from there.
+     * The whole store goes back: a key minted after the backup is gone, and one forgotten after it is
+     * back with the head it had.
+     */
     @Test
     public fun headAndKeyRestoreTogether(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val key = fixture.newStore().newPersonaKey()
+        val store = fixture.newStore()
+        val key = store.newPersonaKey()
         val calls = mutableListOf<Composed>()
         val atBackup = key.signNext(composer(calls), ::wireOf)
+        val forgottenLater = store.newPersonaKey()
+        val forgottenHead = forgottenLater.signNext(composer(), ::wireOf)
         val backup = fixture.snapshot()
         key.signNext(composer(calls), ::wireOf)
         val moved = key.signNext(composer(calls), ::wireOf)
         val headBeforeRestore = key.lastSigned()
+        val mintedLater = store.newPersonaKey()
+        store.forgetPersonaKey(forgottenLater.handle)
+        val forgottenBeforeRestore = store.personaKey(forgottenLater.handle)
 
         backup.restore()
-        val back = assertNotNull(fixture.reopen().personaKey(key.handle), "the restored backup holds the key")
+        val restored = fixture.reopen()
+        val back = assertNotNull(restored.personaKey(key.handle), "the restored backup holds the key")
         val restoredHead = back.lastSigned()
         back.signNext(composer(calls), ::wireOf)
+        val mintedAfterRestore = restored.personaKey(mintedLater.handle)
+        val forgottenBack = assertNotNull(restored.personaKey(forgottenLater.handle), "a key forgotten after the backup comes back with it")
+        val forgottenBackHead = forgottenBack.lastSigned()
+        val listed = restored.personaKeyHandles().toSet()
 
         assertAll(
             { assertContentEquals(wireOf(moved), headBeforeRestore, "precondition: the head moved past the backup") },
@@ -194,6 +220,11 @@ public abstract class PersonaKeyStoreConformanceSuite {
             { assertContentEquals(wireOf(atBackup), restoredHead, "and its head is the backup's") },
             { assertEquals(2L, calls.last().seq, "the next statement takes the backup's seq + 1") },
             { assertEquals(hashOf(atBackup.layout), calls.last().prev, "and names the backup's head") },
+            { assertNull(forgottenBeforeRestore, "precondition: the other key was forgotten after the backup") },
+            { assertNull(mintedAfterRestore, "a key minted after the backup is gone after the restore") },
+            { assertEquals(forgottenLater.id, forgottenBack.id, "the forgotten key is the same key") },
+            { assertContentEquals(wireOf(forgottenHead), forgottenBackHead, "with its head from the backup") },
+            { assertEquals(setOf(key.handle, forgottenLater.handle), listed, "the restored store lists exactly the backup's handles") },
         )
     }
 
@@ -207,13 +238,15 @@ public abstract class PersonaKeyStoreConformanceSuite {
 
         fixture.failNextWrite()
         val failure = thrownBy { key.signNext(composer(calls), ::wireOf) }
+        val composedThroughFailure = calls.map { it.seq }
         val headAfter = key.lastSigned()
         val headAfterRestart = assertNotNull(fixture.reopen().personaKey(key.handle)).lastSigned()
         key.signNext(composer(calls), ::wireOf)
 
         assertAll(
-            { assertNotNull(failure, "the failed write throws out of signNext") },
-            { assertEquals(listOf(1L, 2L), calls.take(2).map { it.seq }, "precondition: compose ran before the write failed") },
+            { assertIs<IllegalStateException>(failure, "the failed write throws out of signNext") },
+            { assertEquals(listOf(1L, 2L), composedThroughFailure, "precondition: the failed call composed seq 2 before its write failed") },
+            { assertEquals(listOf(1L, 2L, 2L), calls.map { it.seq }, "and the next call composed seq 2 again") },
             { assertContentEquals(wireOf(kept), headAfter, "the head is unchanged") },
             { assertContentEquals(wireOf(kept), headAfterRestart, "and so after a restart") },
             { assertEquals(2L, calls.last().seq, "the next statement takes the seq the failed one did not keep") },
@@ -224,10 +257,13 @@ public abstract class PersonaKeyStoreConformanceSuite {
     /** Callers racing on one key in one process each get their own seq, in a single chain. */
     @Test
     public fun concurrentSignNextInOneProcessNeverSharesASeq(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val store = newFixture().newStore()
+        val fixture = newFixture()
+        val store = fixture.newStore()
         val made = store.newPersonaKey()
-        // Three handles on one key: the lock is the key's, not one object's.
-        val views = listOf(made, assertNotNull(store.personaKey(made.handle)), assertNotNull(store.personaKey(made.handle)))
+        val reopened = fixture.reopen()
+        // Three views of one key, one through a second store over the same medium: the lock is the
+        // key's in this process, not one object's or one store instance's.
+        val views = listOf(made, assertNotNull(store.personaKey(made.handle)), assertNotNull(reopened.personaKey(made.handle)))
         val start = CompletableDeferred<Unit>()
         val calls = mutableListOf<Composed>()
         var inCompose = 0
@@ -253,6 +289,7 @@ public abstract class PersonaKeyStoreConformanceSuite {
         val highest = results.firstOrNull { it.layout.contentEquals(bySeq.last().layout) }?.let(::wireOf)
 
         assertAll(
+            { assertNotSame(store, reopened, "precondition: the third view is through a new store") },
             { assertEquals(0, overlaps, "no two composes ran at once") },
             { assertEquals((1L..CALLERS).toList(), bySeq.map { it.seq }, "every seq from 1 to $CALLERS once") },
             { assertTrue(bySeq.zipWithNext().all { (a, b) -> b.prev == hashOf(a.layout) }, "one chain, each naming the one before") },
@@ -264,12 +301,13 @@ public abstract class PersonaKeyStoreConformanceSuite {
     // ── Beside the device key ────────────────────────────────────────────────
 
     /**
-     * Making, signing with and forgetting persona keys leaves the device's own key as it was, and no
-     * persona key is the device key.
+     * Making, signing with and forgetting persona keys leaves the device's own key and its grants as
+     * they were, and no persona key is the device key.
      *
-     * Bites where [PersonaKeyStoreFixture.deviceKeyStore] shares the persona keys' medium, as a
-     * platform store does; over an in-memory pair it passes by construction until the two stores fold
-     * into one.
+     * The device store is read back through a **new** store over the medium, since a store that caches
+     * its key would show no damage through the instance that made it. Bites where
+     * [PersonaKeyStoreFixture.deviceKeyStore] shares the persona keys' medium, as a platform store
+     * does; over an in-memory pair it passes by construction until the two stores fold into one.
      */
     @Test
     public fun deviceKeyIsUntouchedByPersonaKeys(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -277,14 +315,20 @@ public abstract class PersonaKeyStoreConformanceSuite {
         val store = fixture.newStore()
         val devices = fixture.deviceKeyStore()
         val device = devices.deviceKey()
+        val grant = Grant.issue(DeviceKey.generate(), device.id, GrantScope.Room("A"), T, T + HOUR)
+        devices.keepGrant(grant)
         val keys = List(KEYS) { store.newPersonaKey() }
         keys.forEach { it.signNext(composer(), ::wireOf) }
         store.forgetPersonaKey(keys.first().handle)
-        val after = devices.deviceKey()
+        val devicesAfter = fixture.deviceKeyStore()
+        val after = devicesAfter.deviceKey()
+        val grantsAfter = devicesAfter.grants()
         val stillSigns = device.id.verify(MESSAGE, after.sign(MESSAGE))
 
         assertAll(
+            { assertNotSame(devices, devicesAfter, "precondition: the device store is read back through a new store") },
             { assertEquals(device.id, after.id, "the device key is the same key") },
+            { assertEquals(listOf(grant), grantsAfter, "its grant is still held") },
             { assertTrue(keys.none { it.id == device.id }, "no persona key is the device key") },
             { assertTrue(keys.none { it.sealingKey.compressedPoint().contentEquals(device.id.compressedPoint()) }, "nor its sealing key") },
             { assertTrue(stillSigns, "the device key still signs for its name") },
@@ -390,6 +434,8 @@ public abstract class PersonaKeyStoreConformanceSuite {
         const val SUITE_TAG = "kuilt/persona-conformance"
         val HANDLE_SHAPE = Regex("[0-9a-f]{32}")
         val MESSAGE = "signed by the device key".encodeToByteArray()
+        const val T = 1_700_000_000_000L
+        const val HOUR = 3_600_000L
     }
 }
 
@@ -416,8 +462,9 @@ public interface PersonaKeyStoreFixture {
     public fun failNextWrite()
 
     /**
-     * The device's own key store, kept on the same medium as the persona keys where the platform keeps
-     * them together; for a store kept apart, the device store it is deployed beside.
+     * A **new** device key store over the device's medium on every call, as [reopen] is for persona
+     * keys: never the instance returned before. The medium is the persona keys' own where the platform
+     * keeps them together; for a store kept apart, the medium of the device store it is deployed beside.
      */
     public suspend fun deviceKeyStore(): DeviceKeyStore
 }
