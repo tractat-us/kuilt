@@ -74,7 +74,9 @@ type nonce.
 type peer.
 type room.
 
-fun pk(skey): pkey.
+(* Private: the attacker gets a key only by compromising a device, so every key the attacker
+   uses is one whose Compromised event fired. Devices are unbounded, so this costs it nothing. *)
+fun pk(skey): pkey [private].
 fun sign(bitstring, skey): bitstring.
 (* ECDSA duplicate-signature key selection: a second key the same signature verifies under. *)
 fun altpk(bitstring): pkey.
@@ -117,13 +119,21 @@ query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce;
   inj-event(HostAdmits(jk, r, hk, hp, jp, nH)) ==>
     inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) || event(Compromised(jk)).
 
-(* A2 freshness: a proof made for one room and challenge is never admitted in another room. *)
-query jk: pkey, r: room, r2: room, hk: pkey, hk2: pkey, hp: peer, hp2: peer, jp: peer, jp2: peer, nH: nonce;
-  event(HostAdmits(jk, r, hk, hp, jp, nH)) && event(JoinerProves(jk, r2, hk2, hp2, jp2, nH)) ==>
-    r = r2 || event(Compromised(jk)).
+(* A2 freshness: one challenge admits at most once, in any room or host session. A1's injectivity
+   says this per joiner; A2 says it with nothing about the joiner in the premise. *)
+query jk: pkey, jk2: pkey, r: room, r2: room, hk: pkey, hk2: pkey, hp: peer, hp2: peer,
+      jp: peer, jp2: peer, nH: nonce, i: time, j: time;
+  event(HostAdmits(jk, r, hk, hp, jp, nH))@i && event(HostAdmits(jk2, r2, hk2, hp2, jp2, nH))@j ==> i = j.
 
-(* A3 joiner side, injective agreement on the challenge: every proof the joiner signs answers a
-   challenge the named host key signed, for this room, this joiner and this host nonce. *)
+(* A3 joiner side, agreement on the challenge: every proof the joiner signs answers a challenge the
+   named host key signed, for this room, this joiner and this host nonce. Not injective, and not
+   meant to be: the joiner answers every challenge frame, so one challenge delivered twice is
+   signed twice (A3i). The host spends a challenge on its first proof (A1, A2), so that is harmless. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
+  event(JoinerProves(jk, r, hk, hp, jp, nH)) ==>
+    event(HostChallenges(hk, r, hp2, jp, nJ, nH)) || event(Compromised(hk)).
+
+(* A3i the injective form. Expected FALSE in v1, benign: a replayed challenge frame. *)
 query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
   inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) ==>
     inj-event(HostChallenges(hk, r, hp2, jp, nJ, nH)) || event(Compromised(hk)).
@@ -197,21 +207,24 @@ let Device(skD: skey) =
     event DeviceSigns(pk(skD), aud, res, n);
     out(c, (pk(skD), aud, res, dp, sign(dp, skD))).
 
-(* One server, at audience `aud`. Each issued nonce gets a one-shot token on a private channel:
-   the spent set. A request that fails a check burns nothing, as in DeviceProofGate. *)
+(* One acceptor per issued nonce: the spent set. Unlike DeviceProofGate, a request that fails a
+   check also ends the acceptor. For agreement that costs the attacker nothing: a failed check
+   outputs nothing, so any attack that succeeds after failed attempts succeeds without them.
+   SPEND_ONCE = false replicates the acceptor, which is a spent set that forgets. *)
+let Accept(aud: bitstring, n: nonce) =
+  in(c, (subj: pkey, path: bitstring, dp: bitstring, sig: bitstring));
+  let dproof1(dp_k: pkey, dp_a: bitstring, dp_r: bitstring, =n) = dp in
+  if dp_k = (if DP_SIGN_SUBJECT then subj else noKey) then
+  if dp_a = (if DP_SIGN_AUDIENCE then aud else noText) then
+  if dp_r = (if DP_SIGN_RESOURCE then path else noText) then
+  if verify(sig, dp, subj) = true then
+  event ServerAccepts(subj, aud, path, n).
+
+(* One server, at audience `aud`, issuing nonces. *)
 let Server(aud: bitstring) =
   ! ( new n: nonce;
-      new spent: channel;
       out(c, n);
-      ( out(spent, ()) | (if SPEND_ONCE = false then ! out(spent, ())) |
-        ! in(c, (subj: pkey, path: bitstring, dp: bitstring, sig: bitstring));
-          let dproof1(dp_k: pkey, dp_a: bitstring, dp_r: bitstring, =n) = dp in
-          if dp_k = (if DP_SIGN_SUBJECT then subj else noKey) then
-          if dp_a = (if DP_SIGN_AUDIENCE then aud else noText) then
-          if dp_r = (if DP_SIGN_RESOURCE then path else noText) then
-          if verify(sig, dp, subj) = true then
-          in(spent, x: bitstring);
-          event ServerAccepts(subj, aud, path, n) ) ).
+      if SPEND_ONCE then Accept(aud, n) else ! Accept(aud, n) ).
 
 process
     ( ! new skD: skey;
