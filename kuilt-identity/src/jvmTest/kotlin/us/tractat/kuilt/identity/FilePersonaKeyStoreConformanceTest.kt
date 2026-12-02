@@ -191,10 +191,14 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
         val directory = createTempDirectory("kuilt-persona-key")
         val made = FileDeviceKeyStore(directory).newPersonaKey()
         made.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf)
+        // ALLOW-selfSkipGate: the JVM this test runs on, to start the other process on it.
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        // ALLOW-selfSkipGate: this test's own classpath, which the other process runs the holder from.
+        val classpath = System.getProperty("java.class.path")
         val child = ProcessBuilder(
-            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            java,
             "-cp",
-            System.getProperty("java.class.path"),
+            classpath,
             PersonaKeyLockHolder::class.java.name,
             directory.toString(),
             made.handle.value,
