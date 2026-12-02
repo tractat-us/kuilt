@@ -32,6 +32,35 @@ class PersonaModelCheckerDeepTest {
 
     @Test fun candidateV3bSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.CandidateV3b, bound)
 
+    /**
+     * Every variant at [bound], with grace windows and without (v1's space), run side by side on
+     * `persona.modelcheck.threads` threads; prints one row per run and fails if any has a violation.
+     */
+    @Test
+    fun variantTable() {
+        val variants = listOf(
+            CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.CandidateV3, RuleMutants.CandidateV3b,
+            RuleMutants.candidateV3c(true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3d(false),
+        )
+        val runs = variants.flatMap { r -> listOf(r to bound.copy(graceWindows = true), r to bound.copy(graceWindows = false)) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
+        val futures = runs.map { (r, b) -> pool.submit<Pair<String, CheckReport>> { "$r grace=${b.graceWindows}" to PersonaModelChecker.check(r, b) } }
+        val rows = futures.map { it.get() }
+        pool.shutdown()
+        val table = rows.joinToString("\n") { (name, rep) ->
+            "ROW $name | states=${rep.states} ms=${rep.millis} | " +
+                rep.violationCounts.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        }
+        println(table)
+        for ((name, rep) in rows) {
+            for ((p, vs) in rep.violations.groupBy { it.property }) println("SHORTEST $name $p\n${vs.minBy { it.graph.size }}")
+        }
+        kotlin.test.assertTrue(rows.all { it.second.violations.isEmpty() }, table)
+    }
+
+    @Test fun candidateV3dSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV3d(true), bound)
+
     // ---- the slow mutants ----
 
     @Test fun mutatingRule1RedsSomeProperty() = mutant(1, bound)
