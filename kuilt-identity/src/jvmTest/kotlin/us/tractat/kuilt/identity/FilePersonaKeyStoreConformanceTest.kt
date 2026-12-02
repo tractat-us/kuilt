@@ -113,6 +113,10 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
         val recordRead = thrownBy { reopened.personaKey(badRecord.handle) }
         val after = listOf(badSigning, badSealing, badRecord).map { keyFile(directory, it.handle).readBytes() }
         val listed = reopened.personaKeyHandles().toSet()
+        // Forgetting never reads the file, so a key that cannot be read can still be erased.
+        listOf(badSigning, badSealing, badRecord).forEach { reopened.forgetPersonaKey(it.handle) }
+        val damagedLeft = listOf(badSigning, badSealing, badRecord).filter { Files.exists(keyFile(directory, it.handle), NOFOLLOW_LINKS) }
+        val listedAfterForget = reopened.personaKeyHandles()
 
         assertAll(
             { assertEquals(intact.id, intactBack?.id, "precondition: an undamaged file reads back as its key") },
@@ -125,6 +129,8 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
             { assertTrue(recordRead?.message.orEmpty().contains("not a persona key record"), "as no record: ${recordRead?.message}") },
             { assertTrue(damaged.indices.all { damaged[it].contentEquals(after[it]) }, "every damaged file is left as it was") },
             { assertEquals(setOf(intact, badSigning, badSealing, badRecord).map { it.handle }.toSet(), listed, "and still listed") },
+            { assertEquals(emptyList(), damagedLeft.map { it.handle }, "forgetting a damaged key removes its file") },
+            { assertEquals(listOf(intact.handle), listedAfterForget, "and only the intact key is listed after") },
         )
     }
 
@@ -191,7 +197,6 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
         val directory = createTempDirectory("kuilt-persona-key")
         val made = FileDeviceKeyStore(directory).newPersonaKey()
         made.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf)
-        // ALLOW-selfSkipGate: the JVM this test runs on, to start the other process on it.
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         // ALLOW-selfSkipGate: this test's own classpath, which the other process runs the holder from.
         val classpath = System.getProperty("java.class.path")
@@ -206,7 +211,7 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
         try {
             val lines = LinkedBlockingQueue<String>()
             thread(isDaemon = true) { child.inputStream.bufferedReader().forEachLine { lines.put(it) } }
-            val composing = lines.poll(CHILD_WAIT_SECONDS, TimeUnit.SECONDS)
+            val composing = nextProtocolLine(lines)
             val (childSeq, childLayout) = parseComposing(composing, directory)
 
             val parentComposed = CompletableDeferred<Composed>()
@@ -228,7 +233,7 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
             val waitedOnTheFileLock = awaitParkedInFileLock(parentThread)
             val composedWhileHeld = parentComposed.isCompleted
             child.outputStream.bufferedWriter().apply { write("go\n"); flush() }
-            val childDone = lines.poll(CHILD_WAIT_SECONDS, TimeUnit.SECONDS)
+            val childDone = nextProtocolLine(lines)
             val childExited = child.waitFor(CHILD_WAIT_SECONDS, TimeUnit.SECONDS)
             val parentSigned = withTimeout(REAL_TIME_BOUND) { parentResult.await() }.getOrThrow()
             val parentCall = parentComposed.await()
@@ -249,9 +254,65 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
         }
     }
 
+    /**
+     * The rename is the commit point. When forcing the directory fails after the new file is renamed
+     * into place (`EINVAL` on some FUSE, SMB and network mounts), the head on disk has already moved, so
+     * `signNext` returns the statement rather than throwing, and the next one names it as `prev`.
+     */
+    @Test
+    fun directoryForceFailingAfterTheRenameStillReturnsTheKeptStatement(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val failNextForce = AtomicBoolean(false)
+        val forcesFailed = AtomicInteger()
+        val store = FileDeviceKeyStore(directory, beforeKeyIsMade = {}, beforePersonaKeyDirectoryForce = {
+            if (failNextForce.getAndSet(false)) {
+                forcesFailed.incrementAndGet()
+                throw IOException("rig: EINVAL forcing the directory")
+            }
+        })
+        val key = store.newPersonaKey()
+        val calls = mutableListOf<Composed>()
+        fun composer(): suspend (Long, StatementHash?) -> ByteArray = { seq, prev -> layoutAt(seq, prev).also { calls += Composed(seq, prev, it) } }
+        key.signNext(composer(), ::wireOf)
+
+        failNextForce.set(true)
+        val outcome = try {
+            Result.success(key.signNext(composer(), ::wireOf))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
+        val head = key.lastSigned()
+        val headAfterRestart = FileDeviceKeyStore(directory).personaKey(key.handle)?.lastSigned()
+        key.signNext(composer(), ::wireOf)
+        val returned = outcome.getOrNull()
+
+        assertAll(
+            { assertEquals(1, forcesFailed.get(), "rig: the directory force failed once, after the rename") },
+            { assertNull(outcome.exceptionOrNull(), "signNext returns the statement its head already holds") },
+            { assertContentEquals(returned?.let(::wireOf), head, "lastSigned is what signNext returned") },
+            { assertContentEquals(returned?.let(::wireOf), headAfterRestart, "and so after a restart") },
+            { assertEquals(listOf(1L, 2L, 3L), calls.map { it.seq }, "the next statement takes the seq after it") },
+            { assertEquals(returned?.layout?.let(::hashOf), calls.last().prev, "and names it as prev") },
+        )
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private class Composed(val seq: Long, val prev: StatementHash?, val layout: ByteArray)
+
+    /**
+     * The child's next line of [PROTOCOL], skipping anything else it prints on stdout (a logging
+     * library's start-up banner, for one), or `null` when none arrives within [CHILD_WAIT_SECONDS].
+     */
+    private fun nextProtocolLine(lines: LinkedBlockingQueue<String>): String? {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CHILD_WAIT_SECONDS)
+        while (true) {
+            val line = lines.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: return null
+            if (line.startsWith("$PROTOCOL ")) return line.removePrefix("$PROTOCOL ")
+        }
+    }
 
     private fun parseComposing(line: String?, directory: Path): Pair<Long, ByteArray> {
         val parts = line?.split(' ')
@@ -292,7 +353,7 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
 /**
  * The other process in [FilePersonaKeyStoreConformanceTest.twoProcessesOnOneKeySerialiseSignNext]:
  * opens a [FileDeviceKeyStore] over `args[0]`, signs the next statement of the key under handle
- * `args[1]`, and stops inside `compose` (printing `COMPOSING <seq> <layout hex>`) until a line arrives
+ * `args[1]`, and stops inside `compose` (printing `COMPOSING <seq> <layout hex>`, after [PROTOCOL]) until a line arrives
  * on stdin; prints `SIGNED` once `signNext` returns.
  */
 object PersonaKeyLockHolder {
@@ -303,17 +364,20 @@ object PersonaKeyLockHolder {
         key.signNext(
             { seq, prev ->
                 layoutAt(seq, prev).also {
-                    println("COMPOSING $seq ${it.toHexString()}")
+                    println("$PROTOCOL COMPOSING $seq ${it.toHexString()}")
                     System.out.flush()
                     readlnOrNull()
                 }
             },
             ::wireOf,
         )
-        println("SIGNED")
+        println("$PROTOCOL SIGNED")
         System.out.flush()
     }
 }
+
+/** What starts each line [PersonaKeyLockHolder] prints for the test, so other stdout is ignored. */
+private const val PROTOCOL = "kuilt-lock-holder:"
 
 /** Every regular file in [directory] but the lock files: what a backup of the store holds. */
 private fun backedUp(directory: Path): List<Path> = Files.newDirectoryStream(directory).use { files ->
