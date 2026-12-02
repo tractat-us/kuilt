@@ -234,18 +234,22 @@ version byte, `u16`-length-prefixed fields.
   a list of `(signer key, signature kind, signature)`. The first signer is the **proposer**. The
   kinds are raw P-256 and WebAuthn, whose signature is over
   `authenticatorData ‖ SHA-256(clientDataJSON)` with the layout's hash as the challenge. A statement
-  whose proposer signature is missing or invalid is dropped whole, and is never evidence of
-  anything; an invalid co-signature is discarded on its own.
+  with no valid signature by its proposer is dropped whole, and is never evidence of anything; an
+  invalid co-signature is discarded on its own. The proposer is judged **by key, not by position**:
+  the layout fixes it, and a statement stands if any listed signature by its proposer verifies, so
+  a keyless copy listing a garbage signature first cannot drop a valid statement.
 - **A statement's hash is SHA-256 of its layout only.** ECDSA signatures are malleable, so a hash
   over them would give one statement many names. For the same reason, the stored form keeps one
-  signature per signer, chosen deterministically (the smallest bytes), and merging unions the
-  signer lists of statements with one layout hash.
+  signature per signer, chosen deterministically (the smallest bytes that verify), and merging
+  unions the signer lists of statements with one layout hash.
 - **Causal fields (Decided 27).** A device-signed statement carries `dot`, the proposer's
   `Dot(replica, seq)`, with the replica derived from the key and `seq` counting from 1; `prev`, the
   hash of the proposer's statement at `seq - 1`, empty at 1; and `context`, one
   `(replica, seq, hash)` entry per replica the proposer had seen, sorted, naming the hash of that
   replica's statement at that seq. A **recovery-signed** statement has no counter to keep, so it
-  carries a `context` and no `dot` or `prev`. Co-signers sign the layout without advancing their
+  carries its **signer** (the recovery key's 33-byte point) and a `context`, and no `dot` or `prev`:
+  `0x02 · signer · context`. The signer is the proposer, fixed by the layout and covered by the
+  hash, so two recovery keys signing one body make two statements. Co-signers sign the layout without advancing their
   own counters.
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
   later version can give new personas a per-persona setting, such as a witness grace window,
@@ -264,7 +268,9 @@ version byte, `u16`-length-prefixed fields.
 | Link (phase 3) | `kuilt/persona-link` v1 | two persona ids, causal fields in each graph | one key of each persona |
 
 `PersonaId` is `persona:z` + base58btc of the inception's hash. A commitment is
-`SHA-256(key ‖ the inception's random bytes)`. Every hash here is computed synchronously on every
+`SHA-256(point(33) ‖ u16 BE rpId length ‖ rpId UTF-8 ‖ salt(16))`, where the salt is the inception's
+random bytes. The rpId is empty for a P-256 key and non-empty for a WebAuthn one (at most 255
+bytes), so a verifier checks a passkey assertion's `rpIdHash` against the committed rpId. Every hash here is computed synchronously on every
 target, wasmJs included, so persona tests stay on virtual time.
 
 ## Persona graph
