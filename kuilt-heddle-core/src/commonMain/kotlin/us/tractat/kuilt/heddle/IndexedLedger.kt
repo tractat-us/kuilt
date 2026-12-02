@@ -3,20 +3,19 @@ package us.tractat.kuilt.heddle
 import us.tractat.kuilt.math.Int128
 
 /**
- * What an index needs besides the ledger to place a child: the allocator's own view of it. Its
- * demand decides whether the child is a candidate, its wake offset moves its position, and whether
- * it was last seen asking makes it [CandidateEntry.clocked].
+ * What an index needs besides the ledger to place a child: the allocator's own view of it. Its wake
+ * offset moves its position, and whether the allocator last observed it asking makes it a candidate
+ * and [CandidateEntry.clocked] at once. After a step the two sets are one: the step observes every
+ * child it reads, so a child is last seen asking exactly when the step's demand has it demanding.
  *
- * The index is kept in step with the ledger by [IndexedLedger.advance] alone, so whatever this
- * answers must not change while an [IndexedLedger] built over it is read. Nothing yet moves the
- * index when a wake offset or an observed demand changes; that is #3199's third slice.
+ * The index is kept in step with the ledger by [IndexedLedger.advance], and with this view by
+ * [IndexedLedger.refresh], which every writer of an offset or an observation calls on the child it
+ * wrote ([FairShareAllocator]). A view that changes without that call leaves the index stale.
  */
 internal interface ChildView {
-    fun demand(id: AttachmentId): Demand
-
     fun offsetTicks(id: AttachmentId): Int128
 
-    fun clocked(id: AttachmentId): Boolean
+    fun asking(id: AttachmentId): Boolean
 }
 
 /**
@@ -52,6 +51,8 @@ internal class IndexedLedger private constructor(
      * This carrier with [parent]'s active children indexed, built in one sort per weight class: what
      * a parent's first pick on a restored or reloaded engine pays. Itself when [parent] is already
      * indexed.
+     *
+     * @throws ArithmeticException as [advance] does.
      */
     fun indexing(parent: GroupId): IndexedLedger {
         if (parent in parents) return this
@@ -61,30 +62,61 @@ internal class IndexedLedger private constructor(
 
     /**
      * [delta] pieced into [ledger], with every indexed parent's index moved by the edges [delta]
-     * names: each such edge is put where the new ledger places it, or taken out of a parent it is no
-     * longer an active child of. Nothing else is visited.
+     * names ([refresh]). Nothing else is visited.
+     *
+     * @throws ArithmeticException when a named child's position leaves 128 bits, where the scan
+     *   refuses the step; the caller drops the index rather than the call.
      */
     fun advance(delta: EntitlementLedger): IndexedLedger {
-        val next = ledger.piece(delta)
-        if (parents.isEmpty()) return IndexedLedger(next, view, parents)
-        val updated = parents.toMutableMap()
-        for (edge in delta.namedEdges().sorted()) {
-            val placed = next.record(edge)?.parent?.takeIf { it in updated }?.let { parent ->
-                next.edge(edge)?.takeIf { next.lifecycle(edge) == Lifecycle.ACTIVE }?.let { childOf(next, it) }?.let { parent to it }
-            }
-            for (parent in updated.keys.toList()) {
-                val index = updated.getValue(parent)
-                if (parent != placed?.first && index[edge] != null) updated[parent] = index.remove(edge)
-            }
-            if (placed != null) updated[placed.first] = updated.getValue(placed.first).put(placed.second)
-        }
-        return IndexedLedger(next, view, updated)
+        val next = IndexedLedger(ledger.piece(delta), view, parents)
+        if (parents.isEmpty()) return next
+        return next.refreshAll(delta.namedEdges().sorted(), previous = ledger)
     }
+
+    /**
+     * This carrier with [edge] put where [ledger] and the view now place it, or taken out of the index
+     * it no longer belongs in: what a writer of [edge]'s offset or observation calls. Itself when
+     * no indexed parent holds [edge] or could.
+     *
+     * @throws ArithmeticException as [advance] does.
+     */
+    fun refresh(edge: AttachmentId): IndexedLedger = if (parents.isEmpty()) this else refreshAll(listOf(edge), previous = ledger)
+
+    /** This carrier reading [view] for every later [refresh]: the same index, for an allocator's fork or trial. */
+    fun over(view: ChildView): IndexedLedger = IndexedLedger(ledger, view, parents)
+
+    /**
+     * Each of [edges] re-placed. An edge's parent is its record's, which never changes while the
+     * record is whole, so the only indexes that can hold it are the parent [previous] names and the
+     * parent [ledger] names: two lookups an edge, not one per indexed parent.
+     */
+    private fun refreshAll(edges: List<AttachmentId>, previous: EntitlementLedger): IndexedLedger {
+        val updated = parents.toMutableMap()
+        for (edge in edges) {
+            val now = ledger.record(edge)?.parent
+            val placed = now?.takeIf { it in updated }?.let { parent ->
+                ledger.edge(edge)?.takeIf { ledger.lifecycle(edge) == Lifecycle.ACTIVE }?.let { childOf(ledger, it) }
+            }
+            val was = previous.record(edge)?.parent
+            for (parent in setOfNotNull(was, now)) {
+                val index = updated[parent] ?: continue
+                if (index[edge] != null && !(parent == now && placed != null)) updated[parent] = index.remove(edge)
+            }
+            if (placed != null && now != null) updated[now] = updated.getValue(now).put(placed)
+        }
+        return IndexedLedger(ledger, view, updated)
+    }
+
+    /** Whether [parent] is indexed. */
+    fun indexes(parent: GroupId): Boolean = parent in parents
+
+    /** Every indexed parent, sorted: what a check rebuilds and compares. */
+    fun indexedParents(): List<GroupId> = parents.keys.sorted()
 
     private fun childOf(s: EntitlementLedger, summary: EdgeSummary): IndexedChild? {
         val id = summary.attachment
-        val edge = policyEdgeOf(s, summary, view.demand(id), view.offsetTicks(id)) ?: return null
-        return IndexedChild.of(edge, view.clocked(id))
+        val edge = policyEdgeOf(s, summary, { Demand.NONE }, view.offsetTicks(id)) ?: return null
+        return IndexedChild.observed(edge, view.asking(id))
     }
 
     companion object {

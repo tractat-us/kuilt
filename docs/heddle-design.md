@@ -2217,9 +2217,15 @@ the pick all read.
 **What is built, and what is not yet.** The tree, `CandidateTree`, landed
 in #3824. The per-parent index over it, `ParentIndex`, and the carrier that keeps
 it in step with a ledger, `IndexedLedger`, landed in #3199's second slice, each
-checked against the scan it replaces. Nothing reads them yet: the allocator still
-scans. The wake offsets and the observed demand updating the index, and
-`LocalHeddle` reading it, are the third slice.
+checked against the scan it replaces.
+
+The third slice's first part wires the pick to the index. The allocator holds a
+carrier. `LocalHeddle` moves its ledger on through the allocator's `piece`, and
+`writeWakeOffset` and the step's observations re-place the child they wrote. A
+pick whose eligible set lifts to the waiting set reads the parent's index. The
+step before the pick still scans: it builds every child's `PolicyEdge` and
+observes each. Making the step read the index is the third slice's second part.
+The measured rows are under *What the indexed pick costs*.
 
 **In plain terms.** Each time a slot frees, the scheduler looks at every child
 of a busy group to choose who goes next. It adds up where they all stand, takes
@@ -2383,6 +2389,21 @@ is a stale one. Two rules turn a stale index into a slow pick, never a wrong one
   each, `writeWakeOffset` and the step's observation loop, and those writers
   update the index too.
 
+**What the index counts as a candidate.** A child the allocator last saw asking,
+if it is seated. The step observes every child under the call's waiting demand,
+so after the step these are exactly the step's demanding children. The scan's
+pick counts a child whose trimmed quantum is positive. The two sets match only
+when the pick reads the waiting view itself. So the index answers only when the
+eligible set lifts to the waiting set, and the quantum, the grant and the
+holdings are positive. Two cases go to the scan instead, counted:
+
+- A per-child outstanding cap trims each child by its own outstanding.
+- A child within a grant of `Long.MAX_VALUE` outstanding is trimmed by its own
+  need. A single writer's ledger cannot reach this: the child's outstanding and
+  its parent's holdings come from one inflow, so the need is never below the
+  holdings. A ledger merged from several writers can reach it, and a fixed case
+  builds one.
+
 The type that carries a ledger with its index has a private constructor and that
 one advancing function, so no call site can pair the two by hand. On the twin
 test below, a count of scan fallbacks shows when a code path stops advancing it.
@@ -2408,6 +2429,51 @@ module: a weight-balanced or AVL tree with path copying.
 - **ABI:** nothing changes. `FairShareAllocator.pickChild` and `schedule` keep
   their signatures and stay the scan. The indexed path is internal, and only
   `LocalHeddle` enters it.
+
+**What the indexed pick costs.** Measured at `d0fed3eaf8` with
+`LeaseScaleProbe` (`-Pheddle.scale.probe=true`): one lane of 5,000 active
+children, µs per call, each row the mean of five calls from the first. The box
+was shared and never quiet: total CPU read 570–920 of 1,600 through the JVM
+runs, 630–770 through macOS and 870 through wasmJs. The JVM column is the least
+of three runs, with the range beside it; macOS and wasmJs are one run each.
+
+| JVM, three runs | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| `warmPickChild`, the scan | 8,730 (–11,536) | 5,068 (–7,174) | 4,418 (–5,608) |
+| `warmIndexedPick` | 2,752 (–3,495) | 2,130 (–2,830) | 2,102 (–2,466) |
+| `indexAdvance`, one delegation | 252 (–294) | 76 (–83) | 79 (–106) |
+| whole `acquire`, two runs | 15,571 / 15,656 | 6,479 / 7,522 | 5,171 / 6,134 |
+
+| one run each | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| macOS debug test binary: scan / indexed / advance | 64,086 / 35,674 / 5,345 | 64,849 / 31,309 / 1,772 | 61,743 / 31,224 / 1,734 |
+| wasmJs in the browser: scan / indexed / advance | 6,940 / 4,120 / 520 | 5,440 / 3,080 / 160 | 5,180 / 3,040 / 140 |
+
+The browser's clock ticks in 20 µs steps, and the macOS binary is a debug build,
+so read those two by ratio.
+
+1. **The indexed pick costs a third to three fifths of the scan's**: 0.32–0.48
+   of it on the JVM, about half on macOS, 0.57–0.59 in the browser.
+2. **On the JVM it sits at the ~2 ms target with no history and over it beside
+   served history.** Three later JVM runs at `c9ad0187c3`, with the box at
+   290–890 of 1,600, read it at 1,568–1,637 µs with no retired edges,
+   1,657–2,305 beside 50,000 bare ones and 2,256–2,939 beside 5,000 served. What
+   it still pays for is the step before the pick, which builds a `PolicyEdge`
+   per child and observes each. That is the third slice's second part. This
+   part does not trade correctness for the target.
+3. **Most of an advance is the ledger's own `piece`.** Those three runs time
+   `advancePiece` too: the same delta pieced into the same ledger with no index
+   beside it. The index's share is the difference.
+
+| JVM, three runs, µs | 50k retired, 5k served | 50k retired, none served | no retired |
+|---|---|---|---|
+| `indexAdvance` | 318–413 | 89–142 | 92–113 |
+| `advancePiece` | 198–249 | 57–95 | 65–72 |
+| the index's share, run by run | 175, 88, 120 | 47, 36, 32 | 20, 30, 48 |
+
+The index adds 20–50 µs to a delegation without served history and 90–175 µs
+beside it. Why served history makes the index's share larger is not measured
+here.
 
 **Who else reads the front.**
 

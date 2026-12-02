@@ -254,7 +254,9 @@ class LocalHeddleRelativeTargetTest {
             val d = view(edge)
             if (d == Demand.NONE) d else Demand(UNBOUNDED_TARGET, d.maximumUsefulGrant)
         }
-        return LocalHeddle.Demands(constant(demands.waiting), constant(demands.eligible), demands.held)
+        val eligible = constant(demands.eligible)
+        // The constant target breaks the shape an indexed pick assumes ([FairShareAllocator.PickView.Waiting]), so this pick scans.
+        return LocalHeddle.Demands(constant(demands.waiting), eligible, demands.held, FairShareAllocator.PickView.Each(eligible))
     }
 
     /** `root → a` holding [outstanding], asking for the target [LocalHeddle.wanted] lifts it to. */

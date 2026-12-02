@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * [IndexedLedger] over seeded random ledger histories (#3199): two replicas prepare, activate,
@@ -74,6 +75,33 @@ class IndexedLedgerPropertyTest {
             { assertTrue(carrier.indexAt(ROOT, carrier.ledger) != null, "the carried ledger reads its index") },
             { assertNull(carrier.indexAt(ROOT, equal), "an equal ledger read the index") },
             { assertNull(carrier.indexAt(GroupId("a"), carrier.ledger), "an unindexed parent read an index") },
+        )
+    }
+
+    /**
+     * A record that diverges takes its edge out of the index it was in. The ledger then names no
+     * parent for it, so the advance finds that index through the record the ledger held before the
+     * delta. No random history here merges two records for one id, so this case is what pins it.
+     */
+    @Test
+    fun aRecordThatDivergesLeavesTheIndexItWasIn() {
+        val record = AttachmentRecord(AttachmentId("e1"), ROOT, GroupId("root/g0"), Weight.ONE)
+        val prepared = EntitlementLedger.ZERO.piece(checkNotNull(EntitlementLedger.ZERO.prepare(record)).delta)
+        val active = prepared.piece(checkNotNull(prepared.activate(record.id)).delta)
+        val carrier = IndexedLedger.of(active, VIEW).indexing(ROOT)
+        val rival = checkNotNull(EntitlementLedger.ZERO.prepare(record.copy(weight = Weight.of(2L)))).delta
+        val next = carrier.advance(rival)
+        val rebuilt = IndexedLedger.of(next.ledger, VIEW).indexing(ROOT)
+        assertAll(
+            { assertTrue(carrier.indexAt(ROOT, carrier.ledger)?.get(record.id) != null, "the rig: the edge was indexed") },
+            { assertNull(next.ledger.record(record.id), "the rig: two records for one id diverge") },
+            { assertNull(next.indexAt(ROOT, next.ledger)?.get(record.id), "a diverged edge stayed in its index") },
+            { assertEquals(rebuilt.indexAt(ROOT, rebuilt.ledger)?.children(), next.indexAt(ROOT, next.ledger)?.children(), "against a rebuild") },
+            {
+                // The demand view is asked only about an edge whose record is whole (#3859 review, finding 6).
+                val summary = checkNotNull(next.ledger.edge(record.id)) { "the rig: a diverged edge keeps its summary" }
+                assertNull(policyEdgeOf(next.ledger, summary, { fail("the demand of a diverged edge was asked") }, Int128.ZERO))
+            },
         )
     }
 
@@ -184,11 +212,9 @@ class IndexedLedgerPropertyTest {
     }
 
     private object View : ChildView {
-        override fun demand(id: AttachmentId): Demand = if (id.value.last().digitToInt() % 2 == 0) Demand(7L, 7L) else Demand.NONE
-
         override fun offsetTicks(id: AttachmentId): Int128 = Int128.of(id.value.last().digitToInt().toLong())
 
-        override fun clocked(id: AttachmentId): Boolean = id.value.endsWith("1")
+        override fun asking(id: AttachmentId): Boolean = id.value.last().digitToInt() % 2 == 0
     }
 
     private companion object {
