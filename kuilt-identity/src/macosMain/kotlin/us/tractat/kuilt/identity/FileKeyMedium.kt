@@ -2,6 +2,11 @@
 
 package us.tractat.kuilt.identity
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.addressOf
@@ -68,6 +73,12 @@ import platform.posix.write
  * [exclusively] holds an exclusive `flock` on `device-key.lock` in the directory, so two processes
  * over one directory take turns, as two stores in one process do through the store's mutex. Waiting
  * for that lock blocks the calling thread, as the desktop JVM store's does.
+ *
+ * ## Persona keys
+ *
+ * Each persona key is its own file in the same directory, `persona-<handle>.jwk`, written the same way
+ * ([commitPersona]), with its own lock file, `persona-<handle>.lock` ([exclusivelyFor]). What the file
+ * holds is [FilePersonaKeys]' business; this class only reads, writes, lists and erases the bytes.
  */
 internal class FileKeyMedium(directory: String) : KeyMedium {
     /** The directory, created with any missing ancestors, and resolved through any symbolic links. */
@@ -78,52 +89,12 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
 
     override val description: String = "the file $keyFile"
 
-    override suspend fun <T> exclusively(block: suspend () -> T): T {
-        val fd = open(lockFile, O_CREAT or O_RDWR or O_CLOEXEC, OWNER_ONLY)
-        if (fd < 0) throw posixFailed("open", lockFile, errno)
-        try {
-            while (flock(fd, LOCK_EX) != 0) {
-                val code = errno
-                if (code != EINTR) throw posixFailed("flock", lockFile, code)
-            }
-            return block() // closing the descriptor releases the lock
-        } finally {
-            close(fd)
-        }
-    }
+    override suspend fun <T> exclusively(block: suspend () -> T): T = holdingFlock(lockFile, block)
 
-    override fun read(): ByteArray? {
-        val fd = open(keyFile, O_RDONLY or O_CLOEXEC)
-        if (fd < 0) {
-            val code = errno
-            if (code == ENOENT) return null
-            throw unreadable("open", code)
-        }
-        try {
-            return readAll(fd) ?: throw unreadable("read", errno)
-        } finally {
-            close(fd)
-        }
-    }
+    override fun read(): ByteArray? = readIfThere(keyFile, ::unreadable)
 
     override fun write(jwk: ByteArray) {
-        removeLeftovers()
-        val (fd, temp) = memScoped {
-            val template = "$keyFile.XXXXXX$TEMP_SUFFIX".cstr.getPointer(this)
-            mkstemps(template, TEMP_SUFFIX.length) to template.toKString()
-        }
-        if (fd < 0) throw posixFailed("mkstemps", temp, errno)
-        var renamed = false
-        try {
-            val failed = writeAll(fd, jwk) ?: flush(fd)
-            val closed = close(fd) == 0
-            if (failed != null) throw posixFailed(failed.first, temp, failed.second)
-            if (!closed) throw posixFailed("close", temp, errno)
-            if (rename(temp, keyFile) != 0) throw posixFailed("rename", keyFile, errno)
-            renamed = true
-        } finally {
-            if (!renamed) unlink(temp)
-        }
+        writeThenRename(keyFile, jwk, beforeRename = {})
         flushDirectory()
     }
 
@@ -161,20 +132,184 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
         }
     }
 
-    /** Deletes what a crash between a temporary file's write and its rename left. Runs under the lock. */
-    private fun removeLeftovers() {
+    // ── Persona keys ─────────────────────────────────────────────────────────
+
+    /**
+     * Runs [block] holding [handle]'s lock: a mutex shared by every store over this directory in this
+     * process, then an exclusive `flock` on `persona-<handle>.lock` across processes.
+     *
+     * The mutex comes first because a `flock` belongs to an open file description: two stores in one
+     * process, each with its own descriptor, would block each other's **threads** in `flock`, and on a
+     * single-threaded dispatcher the second would wait on a holder that can never run again. With the
+     * mutex held, only another process can keep this one waiting in `flock`, and that wait blocks the
+     * calling thread.
+     */
+    suspend fun <T> exclusivelyFor(handle: PersonaKeyHandle, block: suspend () -> T): T {
+        val lock = personaPath(handle, PERSONA_LOCK_SUFFIX)
+        return personaMutex(lock).withLock { holdingFlock(lock, block) }
+    }
+
+    /**
+     * The bytes of [handle]'s key file, or `null` only when there is none. Any other failure to open or
+     * read it throws [IllegalStateException] naming the `errno`.
+     */
+    fun readPersona(handle: PersonaKeyHandle): ByteArray? =
+        readIfThere(personaPath(handle, PERSONA_SUFFIX)) { step, code -> unreadablePersona(handle, step, code) }
+
+    /** Whether anything, a dangling symbolic link included, is at [handle]'s key file. */
+    fun personaExists(handle: PersonaKeyHandle): Boolean = exists(personaPath(handle, PERSONA_SUFFIX))
+
+    /**
+     * Writes [record] as [handle]'s key file in one step: a fresh owner-only temporary file, flushed with
+     * `F_FULLFSYNC`, renamed over the key file, then the directory flushed. Under [handle]'s lock.
+     *
+     * **The rename is the commit point.** Up to and including it, a failure leaves the old file and
+     * throws [IllegalStateException]. After it the write has happened, so a directory flush that fails
+     * (`EINVAL` on some network and FUSE mounts) is logged and does not throw: a throw would tell the
+     * caller nothing was kept while the head on disk had already moved.
+     *
+     * @param beforeRename called after the temporary file is written and flushed, before the rename: a
+     *   test's failed write. A throw from it leaves the old file.
+     * @param directoryFlushFault a test's failing directory flush: an `errno` to fail it with, or `null`.
+     */
+    fun commitPersona(
+        handle: PersonaKeyHandle,
+        record: ByteArray,
+        beforeRename: () -> Unit,
+        directoryFlushFault: () -> Int?,
+    ) {
+        writeThenRename(personaPath(handle, PERSONA_SUFFIX), record, beforeRename)
+        settle("a persona key write", directoryFlushFault)
+    }
+
+    /**
+     * Deletes any temporary file a crash left for [handle], then its key file, and flushes the directory,
+     * logging a flush that fails, since the deletion has happened. Under [handle]'s lock. The lock file
+     * stays: it holds nothing, and deleting a file another process may be waiting to lock would let two
+     * processes hold two locks on one handle.
+     */
+    fun erasePersona(handle: PersonaKeyHandle, directoryFlushFault: () -> Int?) {
+        val file = personaPath(handle, PERSONA_SUFFIX)
+        removeLeftovers(file)
+        unlinkIfThere(file)
+        settle("a persona key erase", directoryFlushFault)
+    }
+
+    /**
+     * Every handle with a key file in the directory, sorted. A listing that fails throws rather than
+     * answering empty, which would read as "no keys here".
+     */
+    fun personaHandles(): List<PersonaKeyHandle> {
+        val names = memScoped {
+            val error = alloc<ObjCObjectVar<NSError?>>()
+            NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = error.ptr)
+                ?: throw IllegalStateException(
+                    "kuilt-identity: could not list $directory for its persona keys (${error.value?.localizedDescription})",
+                )
+        }
+        return names.filterIsInstance<String>()
+            .mapNotNull { PERSONA_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .sorted()
+            .map(::PersonaKeyHandle)
+    }
+
+    private fun personaPath(handle: PersonaKeyHandle, suffix: String): String = "$directory/$PERSONA_PREFIX${handle.value}$suffix"
+
+    private fun unreadablePersona(handle: PersonaKeyHandle, step: String, code: Int) = IllegalStateException(
+        "kuilt-identity: the persona key file for $handle in $directory is there but cannot be read " +
+            "($step: errno=$code, ${describeErrno(code)})",
+    )
+
+    /** Flushes the directory after a change that has already happened, logging a failure rather than throwing it. */
+    private fun settle(change: String, fault: () -> Int?) {
+        val failed = fault()?.let { "fsync" to it } ?: flushDirectoryOrFailure()
+        if (failed != null) {
+            logger.warn {
+                "kuilt-identity: could not flush $directory after $change (${failed.first}: errno=${failed.second}, " +
+                    "${describeErrno(failed.second)}); the change stands"
+            }
+        }
+    }
+
+    // ── Shared by the device key and the persona keys ────────────────────────
+
+    /** Runs [block] holding an exclusive `flock` on [lock], created owner-only if it is not there. */
+    private suspend fun <T> holdingFlock(lock: String, block: suspend () -> T): T {
+        val fd = open(lock, O_CREAT or O_RDWR or O_CLOEXEC, OWNER_ONLY)
+        if (fd < 0) throw posixFailed("open", lock, errno)
+        try {
+            while (flock(fd, LOCK_EX) != 0) {
+                val code = errno
+                if (code != EINTR) throw posixFailed("flock", lock, code)
+            }
+            return block() // closing the descriptor releases the lock
+        } finally {
+            close(fd)
+        }
+    }
+
+    /** Every byte of [path], or `null` only when it is absent; [unreadable] for any other failure. */
+    private fun readIfThere(path: String, unreadable: (step: String, code: Int) -> Throwable): ByteArray? {
+        val fd = open(path, O_RDONLY or O_CLOEXEC)
+        if (fd < 0) {
+            val code = errno
+            if (code == ENOENT) return null
+            throw unreadable("open", code)
+        }
+        try {
+            return readAll(fd) ?: throw unreadable("read", errno)
+        } finally {
+            close(fd)
+        }
+    }
+
+    /**
+     * Writes [bytes] to a fresh `rw-------` temporary file beside [target] (from `mkstemps`), flushes it,
+     * and renames it over [target], after deleting any temporary file a crash left for [target]. Throws
+     * [IllegalStateException] only when the rename has not happened, so [target] holds what it held.
+     */
+    private fun writeThenRename(target: String, bytes: ByteArray, beforeRename: () -> Unit) {
+        removeLeftovers(target)
+        val (fd, temp) = memScoped {
+            val template = "$target.XXXXXX$TEMP_SUFFIX".cstr.getPointer(this)
+            mkstemps(template, TEMP_SUFFIX.length) to template.toKString()
+        }
+        if (fd < 0) throw posixFailed("mkstemps", temp, errno)
+        var renamed = false
+        try {
+            val failed = writeAll(fd, bytes) ?: flush(fd)
+            val closed = close(fd) == 0
+            if (failed != null) throw posixFailed(failed.first, temp, failed.second)
+            if (!closed) throw posixFailed("close", temp, errno)
+            beforeRename()
+            if (rename(temp, target) != 0) throw posixFailed("rename", target, errno)
+            renamed = true
+        } finally {
+            if (!renamed) unlink(temp)
+        }
+    }
+
+    /** Deletes what a crash between a temporary file's write and its rename over [target] left. Runs under the lock. */
+    private fun removeLeftovers(target: String) {
+        val prefix = "${target.substringAfterLast('/')}."
         val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null).orEmpty()
         names.filterIsInstance<String>()
-            .filter { it.startsWith("$KEY_FILE.") && it.endsWith(TEMP_SUFFIX) }
+            .filter { it.startsWith(prefix) && it.endsWith(TEMP_SUFFIX) }
             .forEach { unlink("$directory/$it") }
     }
 
     private fun flushDirectory() {
+        val failed = flushDirectoryOrFailure()
+        if (failed != null) throw posixFailed(failed.first, directory, failed.second)
+    }
+
+    /** Flushes the directory: the failing step and errno, or `null`. */
+    private fun flushDirectoryOrFailure(): Pair<String, Int>? {
         val fd = open(directory, O_RDONLY or O_CLOEXEC)
-        if (fd < 0) throw posixFailed("open", directory, errno)
+        if (fd < 0) return "open" to errno
         val failed = flush(fd)
         close(fd)
-        if (failed != null) throw posixFailed(failed.first, directory, failed.second)
+        return failed
     }
 
     private fun unreadable(step: String, code: Int) = IllegalStateException(
@@ -189,9 +324,33 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
         /** The file every call locks, so processes over one directory take turns. */
         const val LOCK_FILE: String = "device-key.lock"
 
+        /** A persona key file's name is this, the handle, and [PERSONA_SUFFIX]. */
+        const val PERSONA_PREFIX: String = "persona-"
+
+        /** The end of a persona key file's name. */
+        const val PERSONA_SUFFIX: String = ".jwk"
+
+        /** The end of a persona key's lock file's name, after [PERSONA_PREFIX] and the handle. */
+        const val PERSONA_LOCK_SUFFIX: String = ".lock"
+
         private const val TEMP_SUFFIX = ".tmp"
+
+        private val PERSONA_FILE = Regex("${Regex.escape(PERSONA_PREFIX)}([0-9a-f]{32})${Regex.escape(PERSONA_SUFFIX)}")
+
+        private val registryLock = reentrantLock()
+
+        /**
+         * One mutex per persona lock file, by the directory's resolved path, for the life of the process,
+         * so every store over one directory shares it: one entry per persona key this process has
+         * touched, a handful.
+         */
+        private val personaMutexes = HashMap<String, Mutex>()
+
+        private fun personaMutex(lockFile: String): Mutex = registryLock.withLock { personaMutexes.getOrPut(lockFile) { Mutex() } }
     }
 }
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileKeyMedium")
 
 /** `rw-------`. */
 private val OWNER_ONLY = S_IRUSR or S_IWUSR
