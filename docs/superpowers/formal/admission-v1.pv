@@ -119,6 +119,13 @@ query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce;
   inj-event(HostAdmits(jk, r, hk, hp, jp, nH)) ==>
     inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) || event(Compromised(jk)).
 
+(* A1h the same, excusing the host's key as well: what holds against the network alone, while
+   both devices keep their keys. A field that A1 needs and A1h does not protects the joiner only
+   when the HOST's key has been stolen. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce;
+  inj-event(HostAdmits(jk, r, hk, hp, jp, nH)) ==>
+    inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) || event(Compromised(jk)) || event(Compromised(hk)).
+
 (* A2 freshness: one challenge admits at most once, in any room or host session. A1's injectivity
    says this per joiner; A2 says it with nothing about the joiner in the premise. *)
 query jk: pkey, jk2: pkey, r: room, r2: room, hk: pkey, hk2: pkey, hp: peer, hp2: peer,
