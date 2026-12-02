@@ -49,6 +49,22 @@ internal object SixRulesGraphs {
     const val RE_ENDORSED_PREFIX = 5
 
     /**
+     * The honest write is not closed under union: O→2; O→T; O revokes T; T, not having seen
+     * that, endorses 2 and then revokes O keeping only itself. Each statement passes the honest
+     * write for 2 alone (T's revocation because its own context holds T→2), and together they
+     * leave 2 with no live path. Dropping T's revocation alone leaves 2 trusted.
+     */
+    val honestWriteUnion: Counterexample = RuleGraph().run {
+        val inc = incept(O)
+        val o2 = endorse(by = O, key = 2, ctx = listOf(inc))
+        val ot = endorse(by = O, key = 3, ctx = listOf(o2))
+        revoke(by = O, key = 3, ctx = listOf(ot))
+        val t2 = endorse(by = 3, key = 2, ctx = listOf(ot))
+        revoke(by = 3, key = O, keep = setOf(3), ctx = listOf(t2))
+        Counterexample("honest-write union", statements, mapOf(O to KeyRole.Owner, 2 to KeyRole.Owner, 3 to KeyRole.Stolen))
+    }
+
+    /**
      * The review of #4005's finding 1: `inc(O, RM)`; O→A; RM revokes O; RM re-endorses A; RM→T, T
      * stolen. A is trusted, so P10 must ask A to answer, though the owner's recovery method removed
      * A's first endorser.
@@ -225,6 +241,21 @@ class SixRulesTest {
         val c = SixRulesGraphs.reEndorsedAfterRecovery
         val v = PersonaModelChecker.checkGraph(RuleMutants.candidateV3e(readingOne = false), c.statements, c.cast)
         assertTrue(v.breaks(Property.P10), "V3e:\n$v")
+    }
+
+    /** A finding, pinned: the honest write as the Alloy model states it hands key 2 a context it is not trusted in. */
+    @Test
+    fun theHonestWriteIsNotClosedUnderUnion() {
+        val c = SixRulesGraphs.honestWriteUnion
+        val own = setOf(c.statements[1].hash)
+        val ctx = Closures(c.statements).ofEntries(six.authorityContext(c.statements, 2, own))
+        val withoutTheftRevocation = c.statements.dropLast(1)
+        assertAll(
+            { assertEquals(c.statements.map { it.hash }.toSet(), ctx, "every statement passes the honest write alone") },
+            { assertEquals(emptyMap(), six.valid(c.statements).keys, "together they leave no key, 2 included") },
+            { assertEquals(Rank.Trusted, six.valid(withoutTheftRevocation).keys[2], "without T's revocation, 2 is trusted") },
+            { assertTrue(checked(c).breaks(Property.Acts), "so Acts reds: ${checked(c)}") },
+        )
     }
 
     /** Revert control: judged in its own context, O's concurrent revocation of T kills RM's re-endorsement too. */
