@@ -40,7 +40,12 @@ internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11 }
 
 internal enum class Feature { KeepNonEmpty, Amendment, RecoveryMethod, Fork, ForwardContext, UnheldContext, Receipt, Abandon, Retirement }
 
-internal data class ModelBound(val keys: Int, val statements: Int)
+/**
+ * How far the enumeration goes. With [graceWindows] off, every inception has a null grace window,
+ * as v1 writes it, but a witness may still be committed and still receipt: rule 8 has nothing to
+ * time, so this is the space v1 can actually reach.
+ */
+internal data class ModelBound(val keys: Int, val statements: Int, val graceWindows: Boolean = true)
 
 /**
  * The largest bound that runs in under 120 s on the JVM: 967,282 states in 77–96 s (#3919). It covers
@@ -734,8 +739,12 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound, private
         val o = 1
         visit(initial(o, emptyMap(), null))
         visit(initial(o, mapOf(2 to KeyRole.Recovery), null))
-        visit(initial(o, mapOf(2 to KeyRole.Witness), GRACE))
-        visit(initial(o, emptyMap(), GRACE))
+        if (bound.graceWindows) {
+            visit(initial(o, mapOf(2 to KeyRole.Witness), GRACE))
+            visit(initial(o, emptyMap(), GRACE))
+        } else {
+            visit(initial(o, mapOf(2 to KeyRole.Witness), null))
+        }
         return CheckReport(
             violations = Property.entries.flatMap { kept.getValue(it) },
             visits = visits.toMap(),
@@ -1042,7 +1051,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound, private
     }
 
     private fun receipts(w: World, x: Int): List<Move> {
-        val grace = w.inception.graceWindowMillis ?: return emptyList()
+        val grace = w.inception.graceWindowMillis
         val (seq, time) = w.clocks[x] ?: (0L to 0L)
         val revoked = w.statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>().map { it.key }.toSet()
         val done = w.statements.filterIsInstance<RuleStatement.Receipt<Int, Int>>().filter { it.witness == x }.map { it.of }.toSet()
@@ -1050,7 +1059,8 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound, private
         for (s in usable(w)) {
             if (s is RuleStatement.Inception || s.hash in done) continue
             if (s !is RuleStatement.Revoke && s.proposer !in revoked) continue
-            for (t in listOf(time + 1, time + grace + 1)) {
+            // With no grace window a receipt's time is never read, so one timing is enough.
+            for (t in if (grace == null) listOf(time + 1) else listOf(time + 1, time + grace + 1)) {
                 val hash = layouts.getOrPut(listOf("receipt", x, s.hash, seq + 1, t)) { nextHash++ }
                 val r = RuleStatement.Receipt<Int, Int>(hash, x, s.hash, seq + 1, t)
                 if (hash !in byHash) byHash[hash] = r
