@@ -37,7 +37,7 @@ class SixRulesMutantTest {
 
     @Test fun forksUnreportedRedsP9() = reds(SixMutant.ForksUnreported, Property.P9)
 
-    @Test fun recoveryRevocationKillsNothingRedsP10() = reds(SixMutant.RecoveryRevocationKillsNothing, Property.P10, Scenario.InceptionStolen)
+    @Test fun recoveryRevocationKillsNothingRedsP3() = reds(SixMutant.RecoveryRevocationKillsNothing, Property.P3, Scenario.RecoveryEndorsedTheft)
 
     @Test fun noFirstKeyKeepRedsP11() = reds(SixMutant.NoFirstKeyKeep, Property.P11)
 
