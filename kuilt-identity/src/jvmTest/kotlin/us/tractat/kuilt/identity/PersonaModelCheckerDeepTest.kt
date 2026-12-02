@@ -61,6 +61,35 @@ class PersonaModelCheckerDeepTest {
 
     @Test fun candidateV3dSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV3d(true), bound)
 
+    /**
+     * The rule sets #3971 chooses between, at [bound] and in every [Scenario], on
+     * `persona.modelcheck.threads` threads. Each row prints as its run ends, so a run cut short by
+     * the task's timeout still leaves the rows it finished. `persona.modelcheck.scenarios=false`
+     * skips the scenarios. Reports only: the candidates are known to break properties.
+     */
+    @Test
+    fun countTable() {
+        val variants = listOf(
+            CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3e(true),
+        )
+        val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else Scenario.entries
+        val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
+            listOf<Pair<String, () -> CheckReport>>("$r at $bound" to { PersonaModelChecker.check(r, bound) }) +
+                scenarios.map { s -> "$r in $s" to { PersonaModelChecker.check(r, s) } }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
+        runs.map { (name, run) ->
+            pool.submit {
+                val rep = run()
+                val row = "COUNT $name | states=${rep.states} ms=${rep.millis} | " +
+                    rep.violationCounts.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                    " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" }
+                synchronized(this) { println(row); System.out.flush() }
+            }
+        }.forEach { it.get() }
+        pool.shutdown()
+    }
+
     // ---- the slow mutants ----
 
     @Test fun mutatingRule1RedsSomeProperty() = mutant(1, bound)

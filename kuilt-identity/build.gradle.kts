@@ -341,8 +341,9 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // class runs only in personaModelCheckDeep, which exists only under
 // -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
 // -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
-// (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g) and -Ppersona.modelcheck.tests
-// (a test filter, default the whole deep class) tune it.
+// (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
+// (a test filter, default the whole deep class) and -Ppersona.modelcheck.scenarios=false (countTable
+// without the scenarios) tune it.
 tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
@@ -359,6 +360,7 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         systemProperty("persona.modelcheck.bound", deepBound.get())
         systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
         systemProperty("persona.modelcheck.threads", providers.gradleProperty("persona.modelcheck.threads").orElse("4").get())
+        systemProperty("persona.modelcheck.scenarios", providers.gradleProperty("persona.modelcheck.scenarios").orElse("true").get())
         maxHeapSize = deepHeap.get()
         // The root build's 15-minute hang guard is sized for a module's tests, not for a deep bound.
         timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("50").get().toLong()))
