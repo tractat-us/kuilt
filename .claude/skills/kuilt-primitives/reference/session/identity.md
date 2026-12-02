@@ -1,6 +1,6 @@
 # kuilt-primitives — session: device identity and return
 
-Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, the device id a join sends, and a persona's name.
+Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, the device id a join sends, a persona's name, and its keys.
 The other session routes are in `rejoin.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
@@ -12,3 +12,4 @@ Rows pair `;`-separated groups in order.
 |a server's nonce table, a timestamp nonce, an unbounded "seen" set for one-time proofs|`ProofNonces.create` → `issue`, `check` → `NonceCheck.Fresh` → `spend` (`Spent`/`Replayed`/`Expired`/`Overloaded`)|`session.md#device-identity--return`|
 |a device id passed per join, or a wrapper forcing one; a host-only device|`SeamRoomFactory(…, deviceId = { … })`; `SeamHostRoomFactory`|`session.md#device-identity--return`|
 |a persona's name or signed statement off the wire — parsing a profile id by hand, a hash of a key, checking a record of which keys speak for someone|`PersonaId.parse`; `PersonaStatement.decode` + `verifiedSigners()` (empty unless a proposer signature checks out)|`session.md#device-identity--return`|
+|a persona's key kept per device — a key file per profile, a "last seq" counter, a hash chain of what the key signed, testing such a store|`PersonaKeyStore` (`newPersonaKey`, `personaKey(handle)`) → `PersonaDeviceKey.signNext` (seq, `prev` and head kept in one write); `InMemoryPersonaKeyStore`; `PersonaKeyStoreConformanceSuite`|`session.md#device-identity--return`|
