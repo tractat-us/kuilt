@@ -396,6 +396,12 @@ public class Abandoned private constructor(
  * A device-signed statement's dot belongs to its proposer, and its context names the proposer's own
  * previous statement, `(proposer, seq - 1, prev)`, and no other statement of the proposer's; at seq
  * 1 it names none. A recovery-signed one has no dot, so neither rule applies to it.
+ *
+ * The [proposer] is the first listed signer. For a device-signed statement the dot fixes it, so it
+ * is the layout's. A recovery-signed layout names no signer, so there it is only list order: a copy
+ * that lists another key first has the same hash and another proposer, and with a garbage signature
+ * by that key, [verifiedSigners] finds no proposer and the copy counts for nothing. Naming the
+ * signer in the recovery causal form closes that; the form lives in [PersonaStatementCodec] alone.
  */
 internal class ScopedEnvelope private constructor(
     val persona: PersonaId,

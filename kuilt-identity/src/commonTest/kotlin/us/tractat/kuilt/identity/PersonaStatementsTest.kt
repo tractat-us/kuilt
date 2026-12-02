@@ -463,6 +463,10 @@ class PersonaStatementsTest {
 
         fun hash(fill: Int): StatementHash = StatementHash(ByteArray(32) { fill.toByte() })
 
+        /**
+         * The only source of commitment bytes in these vectors: raw fills, never `Commitment.of`, so
+         * a change to how a commitment is derived (or encoded) touches this helper and nothing else.
+         */
         fun commitment(fill: Int): Commitment = Commitment(ByteArray(32) { fill.toByte() })
 
         fun seq(n: Long): ByteArray = StatementCodec.time(n)
