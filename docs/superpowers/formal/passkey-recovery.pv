@@ -82,7 +82,8 @@ letfun LAYOUT_HASH_CHECKED    = true.   (* challenge == base64url(SHA-256(layout
 letfun RP_ID_CHECKED          = true.   (* commitment covers the rpId; rpIdHash == SHA-256(rpId). false: the ruling before its amendment *)
 letfun TYPE_CHECKED           = true.   (* type == "webauthn.get" *)
 letfun UP_CHECKED             = true.   (* the user-presence flag is set *)
-letfun ORIGIN_CHECKED         = false.  (* proposed fix: the commitment covers the signing origin, and origin must equal it *)
+letfun ORIGIN_COMMITTED       = false.  (* candidate fix: the commitment covers the signing origin, and origin must equal it *)
+letfun ORIGIN_IS_RP           = false.  (* candidate fix: origin must be the rpId's own origin, https://<rpId> *)
 letfun DOMAIN_SEP             = false.  (* candidate fix: the challenge is the hash of a kuilt-only prefix and the layout *)
 (* The deployment. *)
 letfun ATTACKER_ON_RP         = true.   (* the attacker serves a page on another origin that may claim R *)
@@ -148,12 +149,21 @@ event Touched(pkey).
 (* an attacker page obtained a touched assertion from an honest passkey, from this origin *)
 event PageAssertion(pkey, bitstring).
 event VerifierAccepts(persona, bitstring, pkey).
+event HonestPersona(persona).
 
 (* ---------------- lemmas ---------------- *)
 
-(* R1 recovery agreement: a recovery signature by an honest passkey is accepted on a statement only
-   if the person signed exactly that statement, for exactly that persona, on the signing page. A
-   login, an assertion for another persona and one for another statement all break it. *)
+(* R1h recovery agreement, for the honest person's own personas: a recovery signature by their
+   passkey is accepted on a statement only if they signed exactly that statement, for exactly that
+   persona, on the signing page. A login, an assertion for another persona and one for another
+   statement all break it. *)
+query p: persona, b: bitstring, k: pkey;
+  event(VerifierAccepts(p, b, k)) && event(Passkey(k)) && event(HonestPersona(p)) ==> event(UserSigns(k, p, b)).
+
+(* R1 the same for ANY persona, the attacker's included. An attacker persona may commit the honest
+   passkey (a commitment needs no signature from the key), so a break here means a statement of the
+   attacker's persona carries a valid signature by the victim's passkey, which reveals that key as
+   its recovery method too: two personas that look like one person's. *)
 query p: persona, b: bitstring, k: pkey;
   event(VerifierAccepts(p, b, k)) && event(Passkey(k)) ==> event(UserSigns(k, p, b)).
 
@@ -210,7 +220,8 @@ let Verifier =
     let cd(typ, chal, org) = cdj in
     if TYPE_CHECKED = false || typ = tGet then
     if LAYOUT_HASH_CHECKED = false || chal = challengeOf(p, b) then
-    if ORIGIN_CHECKED = false || org = oC then
+    if ORIGIN_COMMITTED = false || org = oC then
+    if ORIGIN_IS_RP = false || org = o(rpS, signL) then
     if verify(sig, tbs(a, h(cdj)), k) = true then
     event VerifierAccepts(p, b, k).
 
@@ -221,7 +232,7 @@ let PasskeyOwner =
   out(c, pk(sk));
   ( Browser(sk, R)
   | SignPage(sk)
-  | ( ! new p: persona; out(c, p); insert committed(p, pk(sk), R, o(R, signL)) ) ).
+  | ( ! new p: persona; event HonestPersona(p); out(c, p); insert committed(p, pk(sk), R, o(R, signL)) ) ).
 
 process
     ( ! PasskeyOwner )
