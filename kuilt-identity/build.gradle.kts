@@ -1,3 +1,4 @@
+import java.time.Duration
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
@@ -359,6 +360,8 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
         systemProperty("persona.modelcheck.threads", providers.gradleProperty("persona.modelcheck.threads").orElse("4").get())
         maxHeapSize = deepHeap.get()
+        // The root build's 15-minute hang guard is sized for a module's tests, not for a deep bound.
+        timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("50").get().toLong()))
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
