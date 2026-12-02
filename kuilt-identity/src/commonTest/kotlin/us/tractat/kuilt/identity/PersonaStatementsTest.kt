@@ -6,6 +6,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -333,6 +334,42 @@ class PersonaStatementsTest {
             { assertIs<Retirement>(recoveryRetirement) },
             { assertNull(recoverySigned, "a recovery-signed abandon") },
             { assertTrue(built, "the builder refuses it too") },
+        )
+    }
+
+    @Test
+    fun constructorsRefuseWhatDecodeRefuses() = runTest {
+        // The invariants live in the types, so a path that is neither sign nor decode cannot skip them.
+        val key = DeviceKey.generate()
+        val other = DeviceKey.generate()
+        val causal = CausalFields.Device(Dot(key.id.replica, 2), hash(0x44), listOf(ContextEntry(key.id.replica, 1, hash(0x44))))
+        val envelope = ScopedEnvelope.sign(Retirement.TAG, PERSONA, causal, emptyList(), listOf(key.asStatementSigner()))
+        val layout = envelope.layout()
+        val own = envelope.signatures
+        val foreign = StatementSignature(other.id, SignatureKind.P256, ByteArray(64) { 7 })
+        val noPrevEntry = CausalFields.Device(Dot(key.id.replica, 2), hash(0x44), emptyList())
+        val recovery = CausalFields.Recovery(other.id, emptyList())
+        val a = AmendedCommitment(CommitmentRole.Recovery, commitment(0x11))
+        val b = AmendedCommitment(CommitmentRole.Witness, commitment(0x11))
+        assertAll(
+            // Controls: the same constructors accept well-formed arguments.
+            { ScopedEnvelope(PERSONA, causal, layout, own) },
+            { ScopedEnvelope(PERSONA, recovery, layout, listOf(foreign)) },
+            { Revocation(envelope, OTHER_KEY, listOf(EVEN_KEY, THIRD_KEY)) },
+            { Amendment(envelope, listOf(a, b), emptyList()) },
+            { Amendment(envelope, listOf(a), listOf(b)) },
+            // The envelope.
+            { assertFailsWith<IllegalArgumentException>("no signatures") { ScopedEnvelope(PERSONA, causal, layout, emptyList()) } },
+            { assertFailsWith<IllegalArgumentException>("a co-signer first") { ScopedEnvelope(PERSONA, causal, layout, listOf(foreign) + own) } },
+            { assertFailsWith<IllegalArgumentException>("not the recovery signer") { ScopedEnvelope(PERSONA, recovery, layout, own) } },
+            { assertFailsWith<IllegalArgumentException>("no previous statement in context") { ScopedEnvelope(PERSONA, noPrevEntry, layout, own) } },
+            // keep.
+            { assertFailsWith<IllegalArgumentException>("keep unsorted") { Revocation(envelope, OTHER_KEY, listOf(THIRD_KEY, EVEN_KEY)) } },
+            { assertFailsWith<IllegalArgumentException>("keep repeated") { Revocation(envelope, OTHER_KEY, listOf(EVEN_KEY, EVEN_KEY)) } },
+            // The amendment's lists.
+            { assertFailsWith<IllegalArgumentException>("added unsorted") { Amendment(envelope, listOf(b, a), emptyList()) } },
+            { assertFailsWith<IllegalArgumentException>("removed repeated") { Amendment(envelope, emptyList(), listOf(a, a)) } },
+            { assertFailsWith<IllegalArgumentException>("added and removed") { Amendment(envelope, listOf(a), listOf(a)) } },
         )
     }
 

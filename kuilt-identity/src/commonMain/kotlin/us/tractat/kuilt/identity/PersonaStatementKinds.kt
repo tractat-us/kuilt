@@ -89,13 +89,19 @@ public class Endorsement private constructor(
  * the revoked key's 33-byte point, and [keep] as 33-byte points back to back, sorted by their bytes
  * with no repeats (it may be empty).
  */
-public class Revocation private constructor(
+public class Revocation internal constructor(
     private val envelope: ScopedEnvelope,
     /** The key revoked. */
     public val key: DidKey,
     /** The keys whose endorsement by [key] survives, sorted by their points. */
     public val keep: List<DidKey>,
 ) : PersonaScopedStatement {
+    init {
+        require(keep.zipWithNext().all { (a, b) -> compareUnsigned(a.compressedPoint(), b.compressedPoint()) < 0 }) {
+            "keep is sorted by point with no repeats: ${keep.map { it.value }}"
+        }
+    }
+
     override val persona: PersonaId get() = envelope.persona
     override val causal: CausalFields get() = envelope.causal
     override val hash: StatementHash get() = envelope.hash
@@ -190,7 +196,7 @@ public class AmendedCommitment(
 /**
  * A change to the recovery methods and witnesses a persona commits to: [added] and [removed].
  *
- * Signed by every key valid in its context, or by a recovery method; removing a recovery commitment
+ * Signed by every key trusted in its context, or by a recovery method; removing a recovery commitment
  * needs a recovery method. Co-signers sign the same layout, which carries only the proposer's causal
  * fields, so co-signing never spends a co-signer's dot.
  *
@@ -200,13 +206,18 @@ public class AmendedCommitment(
  * entry is in both: one that is does not decode. Moving a commitment from one role to the other is
  * two entries, so it is not refused.
  */
-public class Amendment private constructor(
+public class Amendment internal constructor(
     private val envelope: ScopedEnvelope,
     /** The commitments added, sorted. */
     public val added: List<AmendedCommitment>,
     /** The commitments removed, sorted. */
     public val removed: List<AmendedCommitment>,
 ) : PersonaScopedStatement {
+    init {
+        require(isStrictlyIncreasing(added) && isStrictlyIncreasing(removed)) { "each list is sorted with no repeats: added=$added, removed=$removed" }
+        require(!sharesAnEntry(added, removed)) { "an amendment does not both add and remove one entry: added=$added, removed=$removed" }
+    }
+
     override val persona: PersonaId get() = envelope.persona
     override val causal: CausalFields get() = envelope.causal
     override val hash: StatementHash get() = envelope.hash
@@ -259,6 +270,8 @@ public class Amendment private constructor(
         }
 
         /** Whether sorted [a] and sorted [b] hold one entry in common. */
+        private fun isStrictlyIncreasing(list: List<AmendedCommitment>): Boolean = list.zipWithNext().all { (a, b) -> a < b }
+
         private fun sharesAnEntry(a: List<AmendedCommitment>, b: List<AmendedCommitment>): Boolean {
             var i = 0
             var j = 0
@@ -297,7 +310,7 @@ public class Amendment private constructor(
                 }
                 AmendedCommitment(role, Commitment(bytes.copyOfRange(at + 1, at + ENTRY_SIZE)))
             }
-            return if (list.zipWithNext().all { (a, b) -> a < b }) list else null
+            return if (isStrictlyIncreasing(list)) list else null
         }
     }
 }
@@ -427,12 +440,22 @@ public class Abandoned private constructor(
  * or the recovery signer. It is under the hash, so every copy of one statement has the same
  * proposer, and a signer list led by any other key does not decode.
  */
-internal class ScopedEnvelope private constructor(
+internal class ScopedEnvelope(
     val persona: PersonaId,
     val causal: CausalFields,
     private val layoutBytes: ByteArray,
     val signatures: List<StatementSignature>,
 ) {
+    // Held here and not only in sign and decode, so a third way of making one (a merge that reorders
+    // signer lists) cannot build a statement whose list is led by a key the layout does not name.
+    init {
+        require(signatures.isNotEmpty()) { "a statement has at least its proposer's signature" }
+        require(signatures.first().signer == PersonaStatementCodec.proposerOf(causal)) {
+            "the first signer is the proposer the layout names, ${PersonaStatementCodec.proposerOf(causal).value}, not ${signatures.first().signer.value}"
+        }
+        require(fits(causal)) { "a device-signed statement's context names exactly the proposer's previous statement: $causal" }
+    }
+
     val hash: StatementHash = StatementHash.of(layoutBytes)
 
     val proposer: DidKey get() = PersonaStatementCodec.proposerOf(causal)
