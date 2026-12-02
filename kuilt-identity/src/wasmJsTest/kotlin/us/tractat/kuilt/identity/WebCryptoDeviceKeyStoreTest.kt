@@ -261,7 +261,7 @@ class WebCryptoDeviceKeyStoreTest {
             reads++
             if (reads == 1) atFirstRead = awaitAWaiter(database)
         }
-        val stores = List(2) { WebCryptoDeviceKeyStore(database, medium, Mutex()) {} }
+        val stores = List(2) { WebCryptoDeviceKeyStore(database, medium, Mutex(), beforeKeyIsMade = {}) }
         val host = DeviceKey.generate()
         val grants = listOf("A", "B").map { room -> Grant.issue(host, me, GrantScope.Room(room), ISSUED_AT, ISSUED_AT + HOUR) }
         stores.zip(grants) { store, grant -> async { store.keepGrant(grant) } }.awaitAll()
@@ -294,7 +294,7 @@ private const val WAITER_CEILING_MS = 10_000
 private const val WAITER_POLL_MS = 10
 
 /** The requests the browser's lock manager reports for one Web Lock name: holding it, and waiting on it. */
-private class WebLockState(val held: Int, val pending: Int) {
+internal class WebLockState(val held: Int, val pending: Int) {
     override fun toString(): String = "WebLockState(held=$held, pending=$pending)"
 }
 
@@ -304,7 +304,7 @@ private class WebLockState(val held: Int, val pending: Int) {
  * the last snapshot after at least [WAITER_CEILING_MS] of real time. Real time, not the test's virtual clock:
  * the other request is held up by the browser, which virtual time does not advance.
  */
-private suspend fun awaitAWaiter(name: String): WebLockState {
+internal suspend fun awaitAWaiter(name: String): WebLockState {
     var waited = 0
     while (true) {
         val state = webLockState(name)
@@ -314,7 +314,7 @@ private suspend fun awaitAWaiter(name: String): WebLockState {
     }
 }
 
-private suspend fun webLockState(name: String): WebLockState {
+internal suspend fun webLockState(name: String): WebLockState {
     val state = CompletableDeferred<WebLockState>()
     queryWebLock(
         name,
@@ -324,7 +324,7 @@ private suspend fun webLockState(name: String): WebLockState {
     return state.await()
 }
 
-private suspend fun realDelay(ms: Int) {
+internal suspend fun realDelay(ms: Int) {
     val done = CompletableDeferred<Unit>()
     afterMillis(ms) { done.complete(Unit) }
     done.await()

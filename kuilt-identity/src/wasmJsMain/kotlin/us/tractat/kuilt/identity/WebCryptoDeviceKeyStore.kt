@@ -8,10 +8,12 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.IndexedDbDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -66,11 +68,39 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * tab asks to upgrade the database. The grants connection, opened through [IndexedDbDurableStore], does
  * not, so a newer page's upgrade can wait out one grants call.
  *
+ * ## Persona keys
+ *
+ * The same database keeps this device's persona keys, as a [PersonaKeyStore]: one record per handle,
+ * under `persona-key/<handle>` in the same `kv` object store. A record holds a non-extractable ECDSA
+ * P-256 key pair that signs, a non-extractable ECDH P-256 key pair whose public half is the
+ * [PersonaDeviceKey.sealingKey], and the key's chain head: its last seq, the hash of that statement's
+ * layout and its wire form. [PersonaDeviceKey.signNext] writes the head into that one record, in one
+ * readwrite transaction, so a profile restored from backup rewinds key and head together.
+ *
+ * Every persona write, the new record, each head and each forget, opens its transaction with
+ * `durability: 'strict'`. A readwrite transaction is `relaxed` by default in every current browser,
+ * and then `complete` fires before the bytes reach the disk: a power cut after `signNext` returned
+ * could roll the head back, and the next statement would fork the chain. Strict makes `complete` wait
+ * for the flush. No test here can tell the two apart; the conformance suite says as much.
+ *
+ * `signNext` holds an in-page mutex and then the Web Lock [personaLockName] names, one per handle, so
+ * every tab and worker of the origin takes one seq at a time per key, and two keys sign side by side.
+ * Its write first checks, in the same transaction, that the record still holds the head it read: a key
+ * forgotten, or a record restored, while it composed and signed makes the call throw rather than write
+ * over it. A key copied into another browser profile is a second replica the lock cannot reach; its
+ * statements fork, and the persona raises an alert rather than losing the key.
+ *
+ * A persona record is never overwritten for damage, as the device key is: a record that is not a usable
+ * pair of key pairs, or whose signing key fails the self-test, makes [personaKey] throw
+ * [IllegalStateException] and stays as it is, since a persona key cannot be made again. [forget] erases
+ * the device key and the grants and leaves the persona keys, which [forgetPersonaKey] erases one by one.
+ *
  * ## Changing the record means changing the version
  *
- * A change to what the `device-key` or `grants` record holds must bump the IndexedDB version the
- * database is opened at. A tab still running the old code then gets a `VersionError`, which throws and
- * keeps the key, rather than reading the new shape as damage and overwriting it. Every connection opens
+ * A change to what the `device-key`, `grants` or `persona-key/<handle>` record holds must bump the
+ * IndexedDB version the database is opened at. A tab still running the old code then gets a
+ * `VersionError`, which throws and keeps the key, rather than reading the new shape as damage and
+ * overwriting it, or a persona record as no head. Every connection opens
  * version 1 today, the grants one inside [IndexedDbDurableStore] included, which takes no version, so
  * the bump has to reach that one too.
  *
@@ -83,13 +113,19 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *   the Web Lock stands between them, as it does between two tabs.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
+ * @param personaLocks the in-page mutexes [PersonaDeviceKey.signNext] holds outside each handle's Web
+ *   Lock. Production shares [InPageLocks.SHARED]; a test hands two stores two, as [inPage] does.
+ * @param headWriteRig the tests' hold on each head write: aborting one, or holding back its outcome.
+ *   Production's is [HeadWriteRig.None].
  */
 internal class WebCryptoDeviceKeyStore(
     private val database: String,
     private val grantMedium: GrantMedium,
     private val inPage: Mutex,
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore {
+    private val personaLocks: InPageLocks = InPageLocks.SHARED,
+    private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
+) : DeviceKeyStore, PersonaKeyStore {
     /** A store holding the mutex every store over [database] in this page shares. */
     constructor(database: String, grantMedium: GrantMedium, beforeKeyIsMade: suspend () -> Unit) :
         this(database, grantMedium, mutexFor(database), beforeKeyIsMade)
@@ -129,6 +165,165 @@ internal class WebCryptoDeviceKeyStore(
             val next = current.keeping(grant, fresh)
             if (next !== current) grants.write(GRANTS, StoredGrants.encode(next))
         }
+    }
+
+    // ── Persona keys ──────────────────────────────────────────────────────────
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey {
+        val signing = generateKeyPair()
+        val id = nameOf(publicKeyOf(signing)) ?: throw IllegalStateException(
+            "kuilt-identity: WebCrypto made a P-256 key whose public half is not a P-256 point",
+        )
+        val sealing = cryptoCall<JsAny>("generating a P-256 sealing key") { onSuccess, onError -> subtleGenerateSealingPair(onSuccess, onError) }
+        val sealingPoint = compressedPointOf(publicKeyOf(sealing)) ?: throw IllegalStateException(
+            "kuilt-identity: WebCrypto made a P-256 sealing key whose public half is not a P-256 point",
+        )
+        val handle = PersonaKeyHandle.random()
+        idbCall<Unit>("keeping a new persona key") { onSuccess, onError ->
+            idbAddValue(database, recordKey(handle), newPersonaRecord(signing, sealing), { onSuccess(Unit) }, onError)
+        }
+        return WebCryptoPersonaKey(handle, WebCryptoDeviceKey(id, privateKeyOf(signing)), PersonaSealingKey(sealingPoint))
+    }
+
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
+        val stored = readPersonaRecord(handle) ?: return null
+        if (!isPersonaRecord(stored)) throw damaged(handle, "it is not a persona key record")
+        val signing = when (val read = readBack(signingPairOf(stored))) {
+            is WebCryptoRead.Usable -> read.key
+            is WebCryptoRead.Refused -> throw damaged(handle, "its signing key: ${read.reason}")
+        }
+        val sealingPair = sealingPairOf(stored)
+        if (!isUsableSealingPair(sealingPair)) {
+            throw damaged(handle, "its sealing key is not a non-extractable ECDH P-256 key pair that may derive bits")
+        }
+        val sealing = compressedPointOf(publicKeyOf(sealingPair))
+            ?: throw damaged(handle, "its sealing key's public half is not an uncompressed P-256 point")
+        return WebCryptoPersonaKey(handle, signing, PersonaSealingKey(sealing))
+    }
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
+        val keys = idbCall<String>("listing the persona keys") { onSuccess, onError ->
+            idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
+        }
+        return keys.split('\n').filter { it.isNotEmpty() }.mapNotNull { key ->
+            val value = key.removePrefix(PERSONA_KEY_PREFIX)
+            if (HANDLE.matches(value)) {
+                PersonaKeyHandle(value)
+            } else {
+                null.also { logger.warn { "kuilt-identity: IndexedDB database \"$database\" holds \"$key\", which names no persona key; it is left alone" } }
+            }
+        }
+    }
+
+    /**
+     * Deletes [handle]'s record in one strictly durable transaction that has reached `complete` before
+     * this returns. Takes no lock: a [PersonaDeviceKey.signNext] in flight on the handle finds the record
+     * gone when it comes to write its head, and throws rather than writing it back.
+     */
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle) {
+        idbCall<Unit>("forgetting persona key ${handle.value}") { onSuccess, onError ->
+            idbDeleteStrictly(database, recordKey(handle), { onSuccess(Unit) }, onError)
+        }
+    }
+
+    private suspend fun readPersonaRecord(handle: PersonaKeyHandle): JsAny? =
+        idbCall<JsAny?>("reading persona key ${handle.value}") { onSuccess, onError -> idbGetValue(database, recordKey(handle), onSuccess, onError) }
+
+    /** The head [stored] keeps, or `null` before the first statement. */
+    private fun headOf(handle: PersonaKeyHandle, stored: JsAny): PersonaHead? {
+        if (!isPersonaRecord(stored)) throw damaged(handle, "it is not a persona key record")
+        val seq = recordSeq(stored).toLongOrNull() ?: throw damaged(handle, "its seq is not a number")
+        if (seq == 0L) return null
+        val hash = recordHash(stored) ?: throw damaged(handle, "it has a seq and no hash")
+        val wire = recordWire(stored) ?: throw damaged(handle, "it has a seq and no statement")
+        return PersonaHead(seq, StatementHash(hash.toByteArray()), wire)
+    }
+
+    private fun recordKey(handle: PersonaKeyHandle): String = PERSONA_KEY_PREFIX + handle.value
+
+    private fun damaged(handle: PersonaKeyHandle, reason: String) = IllegalStateException(
+        "kuilt-identity: the persona key under handle ${handle.value} in IndexedDB database \"$database\" cannot be used: " +
+            "$reason. It is kept as it is, never overwritten.",
+    )
+
+    /** A key's head as its record keeps it: the last seq, that layout's hash, and the wire, still a `Uint8Array`. */
+    private class PersonaHead(val seq: Long, val hash: StatementHash, val wire: JsAny)
+
+    /**
+     * One handle's key as this store hands it out. It signs with [signer]'s `CryptoKey`; its head is
+     * always read from IndexedDB, so every object for one handle, in any tab, agrees.
+     */
+    private inner class WebCryptoPersonaKey(
+        override val handle: PersonaKeyHandle,
+        private val signer: WebCryptoDeviceKey,
+        override val sealingKey: PersonaSealingKey,
+    ) : PersonaDeviceKey {
+        override val id: DidKey get() = signer.id
+
+        @IdentityInternalApi
+        override suspend fun sign(message: ByteArray): ByteArray = signer.sign(message)
+
+        override suspend fun lastSigned(): ByteArray? {
+            val stored = readPersonaRecord(handle) ?: return null
+            return headOf(handle, stored)?.wire?.toByteArray()
+        }
+
+        /**
+         * Holds the handle's in-page lock and then its Web Lock, which every tab and worker of the origin
+         * shares, so one call at a time per key across the whole browser profile. The head is read
+         * inside, and written back in one transaction that first checks the stored head is still the one
+         * read: a key forgotten, or a profile restored, while this call composed and signed makes the
+         * write, and so the call, fail rather than write over it.
+         *
+         * A caller cancelled once that write is issued still waits, with the lock held, for IndexedDB to
+         * decide it. A committed head returns its statement, and the cancellation lands at the caller's
+         * next suspension; a refused one throws. So a cancellation never leaves the head moved past a
+         * statement nobody was given.
+         */
+        override suspend fun signNext(
+            compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
+            wire: (layout: ByteArray, signature: StatementSignature) -> ByteArray,
+        ): SignedNext {
+            val lock = personaLockName(database, handle)
+            return personaLocks.mutex(lock).withLock {
+                withWebLock(lock) {
+                    val stored = readPersonaRecord(handle) ?: throw forgotten()
+                    val head = headOf(handle, stored)
+                    val seq = (head?.seq ?: 0L) + 1
+                    check(seq > 0) { "kuilt-identity: persona key ${handle.value} has signed its last seq" }
+                    val layout = compose(seq, head?.hash).copyOf()
+                    val signature = signer.asStatementSigner().sign(layout)
+                    val bytes = wire(layout.copyOf(), signature)
+                    // Shielded: once the transaction is issued, IndexedDB decides it whether or not this
+                    // caller is cancelled. Waiting for that answer, with the Web Lock still held, is what
+                    // lets the call return a statement whose head committed, or throw with none stored.
+                    withContext(NonCancellable) { keepHead(seq, head, layout, bytes) }
+                    SignedNext(layout, signature)
+                }
+            }
+        }
+
+        /** Writes the head after [head] in one transaction, and waits for IndexedDB to decide it. */
+        private suspend fun keepHead(seq: Long, head: PersonaHead?, layout: ByteArray, bytes: ByteArray) {
+            idbCall<Unit>("keeping persona key ${handle.value}'s head") { onSuccess, onError ->
+                idbReplaceHead(
+                    database,
+                    recordKey(handle),
+                    expectedSeq = (head?.seq ?: 0L).toString(),
+                    expectedHash = head?.hash?.bytes?.toUint8Array(),
+                    seq = seq.toString(),
+                    hash = StatementHash.of(layout).bytes.toUint8Array(),
+                    wire = bytes.toUint8Array(),
+                    abort = headWriteRig.abort(),
+                    onComplete = { headWriteRig.settle { onSuccess(Unit) } },
+                    onError = { error -> headWriteRig.settle { onError(error) } },
+                )
+            }
+        }
+
+        override fun toString(): String = "WebCryptoPersonaKey(${handle.value}, ${id.value})"
+
+        private fun forgotten() = IllegalStateException("kuilt-identity: persona key ${handle.value} has been forgotten")
     }
 
     private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
@@ -185,9 +380,56 @@ internal class WebCryptoDeviceKeyStore(
         /** One mutex per database for the life of the page; a handful of entries. */
         private val mutexes = HashMap<String, Mutex>()
 
-        private fun mutexFor(database: String): Mutex = registryLock.withLock { mutexes.getOrPut(database) { Mutex() } }
+        /** The Web Lock, and in-page lock, one persona key's [PersonaDeviceKey.signNext] holds. */
+        fun personaLockName(database: String, handle: PersonaKeyHandle): String = "$database/$PERSONA_KEY_PREFIX${handle.value}"
+
+        /** Where a persona key's record is kept, in the database's `kv` object store. */
+        const val PERSONA_KEY_PREFIX: String = "persona-key/"
+
+        fun mutexFor(database: String): Mutex = registryLock.withLock { mutexes.getOrPut(database) { Mutex() } }
     }
 }
+
+/**
+ * One coroutine mutex per lock name, for the life of the page: the in-page half of a lock whose other
+ * half is the Web Lock of the same name. Production shares [SHARED]; a test hands two stores two
+ * registries, so that only the Web Lock stands between them, as it does between two tabs. One entry per
+ * persona key this page has signed with, never removed: a handful.
+ */
+internal class InPageLocks {
+    private val lock = reentrantLock()
+    private val mutexes = HashMap<String, Mutex>()
+
+    fun mutex(name: String): Mutex = lock.withLock { mutexes.getOrPut(name) { Mutex() } }
+
+    companion object {
+        val SHARED: InPageLocks = InPageLocks()
+    }
+}
+
+/**
+ * A test's hold on a [WebCryptoDeviceKeyStore]'s head writes. Production's is [None], which aborts
+ * nothing and delivers every outcome at once.
+ */
+internal interface HeadWriteRig {
+    /** Asked once per head write: `true` aborts that transaction after its put is issued. */
+    fun abort(): Boolean
+
+    /**
+     * Given the delivery of a head write's outcome, once IndexedDB has decided it: the rig calls
+     * [deliver] when it pleases, so a test can hold a write that has committed and not yet reported.
+     */
+    fun settle(deliver: () -> Unit)
+
+    object None : HeadWriteRig {
+        override fun abort(): Boolean = false
+
+        override fun settle(deliver: () -> Unit): Unit = deliver()
+    }
+}
+
+/** A persona key handle as a record key carries it. */
+private val HANDLE = Regex("[0-9a-f]{32}")
 
 /** How a [WebCryptoDeviceKeyStore] call reaches the grants record: open, run [use]'s block, close. */
 internal interface GrantMedium {
@@ -264,7 +506,13 @@ internal suspend fun readBack(stored: JsAny): WebCryptoRead {
  *   the point it exported: a `CryptoKey` holds a point WebCrypto already accepted, so a refusal there is
  *   WebCrypto failing, not the record.
  */
-internal suspend fun nameOf(publicKey: JsAny): DidKey? {
+internal suspend fun nameOf(publicKey: JsAny): DidKey? = compressedPointOf(publicKey)?.let(DidKey::ofCompressedPoint)
+
+/**
+ * The 33-byte compressed point of [publicKey], an ECDSA or ECDH P-256 public key: its raw export,
+ * decoded and compressed through cryptography-kotlin. `null` and throws as [nameOf].
+ */
+internal suspend fun compressedPointOf(publicKey: JsAny): ByteArray? {
     val raw = cryptoCall<JsAny>("exporting the public key") { onSuccess, onError -> subtleExportRaw(publicKey, onSuccess, onError) }
         .toByteArray()
     if (raw.size != UNCOMPRESSED_POINT_BYTES || raw[0] != UNCOMPRESSED) return null
@@ -284,7 +532,7 @@ internal suspend fun nameOf(publicKey: JsAny): DidKey? {
         currentCoroutineContext().ensureActive()
         throw IllegalStateException("kuilt-identity: WebCrypto failed decoding a public key (${e::class.simpleName})")
     }
-    return DidKey.ofCompressedPoint(compressed)
+    return compressed
 }
 
 /**
@@ -551,6 +799,248 @@ private external fun subtleVerify(key: JsAny, signature: JsAny, data: JsAny, onS
     """,
 )
 private external fun isUsableKeyPair(value: JsAny): Boolean
+
+// ── Persona key records ───────────────────────────────────────────────────────
+//
+// A persona key's record, under `persona-key/<handle>` in the `kv` object store, is one object:
+// `{ signing, sealing, seq, hash, wire }`. `signing` is a non-extractable ECDSA P-256 `CryptoKeyPair`,
+// `sealing` a non-extractable ECDH P-256 one; `seq` is the last seq as a decimal string, `"0"` before the
+// first statement; `hash` the 32-byte SHA-256 of that statement's layout and `wire` its wire form, both
+// `Uint8Array`s, or both `null` at seq 0. Every write of it is one put in one readwrite transaction.
+
+/** A new non-extractable P-256 ECDH pair, as WebCrypto's `CryptoKeyPair`: a persona key's sealing key. */
+@JsFun(
+    """
+    (onSuccess, onError) => {
+        try {
+            crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
+                .then((pair) => onSuccess(pair), (e) => onError(e && e.name ? e.name : String(e)));
+        } catch (e) { onError(e && e.name ? e.name : String(e)); }
+    }
+    """,
+)
+private external fun subtleGenerateSealingPair(onSuccess: (JsAny) -> Unit, onError: (String) -> Unit)
+
+/** A persona key's first record: both key pairs, and no head. */
+@JsFun("(signing, sealing) => ({ signing: signing, sealing: sealing, seq: '0', hash: null, wire: null })")
+private external fun newPersonaRecord(signing: JsAny, sealing: JsAny): JsAny
+
+/**
+ * Whether [value] has a persona key record's shape: two key pair objects and a consistent head. The key
+ * pairs themselves are checked apart, by [readBack] and [isUsableSealingPair].
+ */
+@JsFun(
+    """
+    (value) => {
+        try {
+            if (value === null || typeof value !== 'object') return false;
+            if (value.signing === null || typeof value.signing !== 'object') return false;
+            if (value.sealing === null || typeof value.sealing !== 'object') return false;
+            if (typeof value.seq !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(value.seq)) return false;
+            if (value.seq === '0') return value.hash === null && value.wire === null;
+            return value.hash instanceof Uint8Array && value.hash.length === 32 && value.wire instanceof Uint8Array;
+        } catch (e) { return false; }
+    }
+    """,
+)
+private external fun isPersonaRecord(value: JsAny): Boolean
+
+/**
+ * Whether [value] is a sealing pair this store would have made: two `CryptoKey`s, ECDH on P-256, an
+ * exportable public half and a non-extractable private half that may derive bits.
+ */
+@JsFun(
+    """
+    (value) => {
+        try {
+            if (typeof CryptoKey === 'undefined' || value === null || typeof value !== 'object') return false;
+            const pub = value.publicKey, priv = value.privateKey;
+            if (!(pub instanceof CryptoKey) || !(priv instanceof CryptoKey)) return false;
+            const p256 = (k) => k.algorithm && k.algorithm.name === 'ECDH' && k.algorithm.namedCurve === 'P-256';
+            return pub.type === 'public' && priv.type === 'private' && p256(pub) && p256(priv)
+                && pub.extractable === true && priv.extractable === false && priv.usages.includes('deriveBits');
+        } catch (e) { return false; }
+    }
+    """,
+)
+private external fun isUsableSealingPair(value: JsAny): Boolean
+
+@JsFun("(record) => record.signing")
+private external fun signingPairOf(record: JsAny): JsAny
+
+@JsFun("(record) => record.sealing")
+private external fun sealingPairOf(record: JsAny): JsAny
+
+@JsFun("(record) => record.seq")
+private external fun recordSeq(record: JsAny): String
+
+@JsFun("(record) => record.hash")
+private external fun recordHash(record: JsAny): JsAny?
+
+@JsFun("(record) => record.wire")
+private external fun recordWire(record: JsAny): JsAny?
+
+/** Stores [value] under [key], which must hold nothing yet, calling [onComplete] once the transaction commits. */
+@JsFun(
+    """
+    (dbName, key, value, onComplete, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        let req;
+        try {
+            req = indexedDB.open(dbName, 1);
+        } catch (e) { onError(describe(e)); return; }
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            db.onversionchange = () => db.close();
+            try {
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+                tx.oncomplete = () => { db.close(); onComplete(); };
+                tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'add aborted'); };
+                tx.objectStore('kv').add(value, key);
+            } catch (err) { db.close(); onError(describe(err)); }
+        };
+    }
+    """,
+)
+private external fun idbAddValue(dbName: String, key: String, value: JsAny, onComplete: () -> Unit, onError: (String) -> Unit)
+
+/** Deletes [key], calling [onComplete] once the transaction has committed with strict durability. */
+@JsFun(
+    """
+    (dbName, key, onComplete, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        let req;
+        try {
+            req = indexedDB.open(dbName, 1);
+        } catch (e) { onError(describe(e)); return; }
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            db.onversionchange = () => db.close();
+            try {
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+                tx.oncomplete = () => { db.close(); onComplete(); };
+                tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'delete aborted'); };
+                tx.objectStore('kv').delete(key);
+            } catch (err) { db.close(); onError(describe(err)); }
+        };
+    }
+    """,
+)
+private external fun idbDeleteStrictly(dbName: String, key: String, onComplete: () -> Unit, onError: (String) -> Unit)
+
+/**
+ * Writes a new head into the persona key record under [key], in one readwrite transaction that first
+ * reads the record and aborts unless it is still there with the head [expectedSeq] and [expectedHash].
+ * The key pairs are carried over from the record read in that transaction. With [abort], the
+ * transaction is aborted after the put is issued, so IndexedDB itself discards it: the test rig.
+ */
+@JsFun(
+    """
+    (dbName, key, expectedSeq, expectedHash, seq, hash, wire, abort, onComplete, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        const same = (a, b) => {
+            if (a === null || b === null) return a === b;
+            if (!(a instanceof Uint8Array) || a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+            return true;
+        };
+        let req;
+        try {
+            req = indexedDB.open(dbName, 1);
+        } catch (e) { onError(describe(e)); return; }
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            db.onversionchange = () => db.close();
+            let why = null;
+            try {
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+                const kv = tx.objectStore('kv');
+                tx.oncomplete = () => { db.close(); onComplete(); };
+                tx.onabort = () => { db.close(); onError(why || (tx.error ? describe(tx.error) : 'head write aborted')); };
+                const get = kv.get(key);
+                get.onsuccess = () => {
+                    const old = get.result;
+                    if (old === undefined || old === null) {
+                        why = 'NotFoundError: the persona key was forgotten while it signed';
+                        tx.abort();
+                        return;
+                    }
+                    if (old.seq !== expectedSeq || !same(old.hash === undefined ? null : old.hash, expectedHash)) {
+                        why = 'InvalidStateError: the head moved while this key signed';
+                        tx.abort();
+                        return;
+                    }
+                    kv.put({ signing: old.signing, sealing: old.sealing, seq: seq, hash: hash, wire: wire }, key);
+                    if (abort) {
+                        why = 'AbortError: the head write was aborted (rigged)';
+                        tx.abort();
+                    }
+                };
+            } catch (err) { db.close(); onError(describe(err)); }
+        };
+    }
+    """,
+)
+private external fun idbReplaceHead(
+    dbName: String,
+    key: String,
+    expectedSeq: String,
+    expectedHash: JsAny?,
+    seq: String,
+    hash: JsAny,
+    wire: JsAny,
+    abort: Boolean,
+    onComplete: () -> Unit,
+    onError: (String) -> Unit,
+)
+
+/** Every key in [dbName]'s `kv` store that starts with [prefix], joined by newlines. */
+@JsFun(
+    """
+    (dbName, prefix, onSuccess, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        let req;
+        try {
+            req = indexedDB.open(dbName, 1);
+        } catch (e) { onError(describe(e)); return; }
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        };
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onsuccess = (e) => {
+            const db = e.target.result;
+            db.onversionchange = () => db.close();
+            let all;
+            try {
+                all = db.transaction('kv', 'readonly').objectStore('kv')
+                    .getAllKeys(IDBKeyRange.bound(prefix, prefix + '￿'));
+            } catch (err) { db.close(); onError(describe(err)); return; }
+            all.onsuccess = (ev) => {
+                db.close();
+                onSuccess(ev.target.result.filter((k) => typeof k === 'string' && k.startsWith(prefix)).join('\n'));
+            };
+            all.onerror = (ev) => { db.close(); onError(ev.target.error ? describe(ev.target.error) : 'list error'); };
+        };
+    }
+    """,
+)
+private external fun idbKeysWithPrefix(dbName: String, prefix: String, onSuccess: (String) -> Unit, onError: (String) -> Unit)
 
 @JsFun("(pair) => pair.publicKey")
 internal external fun publicKeyOf(pair: JsAny): JsAny
