@@ -420,13 +420,12 @@ public final class us/tractat/kuilt/identity/Inception : us/tractat/kuilt/identi
 	public final fun getSalt ()[B
 	public fun getSignatures ()Ljava/util/List;
 	public fun getWire ()[B
-	public final fun getWitnessCommitments ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/Inception$Companion {
-	public final fun create (Lus/tractat/kuilt/identity/StatementSigner;Lus/tractat/kuilt/identity/PersonaSealingKey;Ljava/util/List;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun create (Lus/tractat/kuilt/identity/StatementSigner;Lus/tractat/kuilt/identity/PersonaSealingKey;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/identity/KeyScheme {

@@ -534,8 +534,6 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
         final fun <get-signatures>(): kotlin.collections/List<us.tractat.kuilt.identity/StatementSignature> // us.tractat.kuilt.identity/Inception.signatures.<get-signatures>|<get-signatures>(){}[0]
     final val wire // us.tractat.kuilt.identity/Inception.wire|{}wire[0]
         final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/Inception.wire.<get-wire>|<get-wire>(){}[0]
-    final val witnessCommitments // us.tractat.kuilt.identity/Inception.witnessCommitments|{}witnessCommitments[0]
-        final fun <get-witnessCommitments>(): kotlin.collections/List<us.tractat.kuilt.identity/Commitment> // us.tractat.kuilt.identity/Inception.witnessCommitments.<get-witnessCommitments>|<get-witnessCommitments>(){}[0]
 
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/Inception.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/Inception.hashCode|hashCode(){}[0]
@@ -545,7 +543,7 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
         final const val SALT_SIZE // us.tractat.kuilt.identity/Inception.Companion.SALT_SIZE|{}SALT_SIZE[0]
             final fun <get-SALT_SIZE>(): kotlin/Int // us.tractat.kuilt.identity/Inception.Companion.SALT_SIZE.<get-SALT_SIZE>|<get-SALT_SIZE>(){}[0]
 
-        final suspend fun create(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/PersonaSealingKey, kotlin.collections/List<us.tractat.kuilt.identity/CommittedKey>, kotlin.collections/List<us.tractat.kuilt.identity/DidKey>): us.tractat.kuilt.identity/Inception // us.tractat.kuilt.identity/Inception.Companion.create|create(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.PersonaSealingKey;kotlin.collections.List<us.tractat.kuilt.identity.CommittedKey>;kotlin.collections.List<us.tractat.kuilt.identity.DidKey>){}[0]
+        final suspend fun create(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/PersonaSealingKey, kotlin.collections/List<us.tractat.kuilt.identity/CommittedKey>): us.tractat.kuilt.identity/Inception // us.tractat.kuilt.identity/Inception.Companion.create|create(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.PersonaSealingKey;kotlin.collections.List<us.tractat.kuilt.identity.CommittedKey>){}[0]
     }
 }
 
