@@ -263,6 +263,48 @@ class PersonaStatementsTest {
     }
 
     @Test
+    fun anEntryBothAddedAndRemovedIsRefused() = runTest {
+        val key = DeviceKey.generate()
+        val causal = listOf(byteArrayOf(0x01), StatementCodec.key(key.id) + seq(1), byteArrayOf(), byteArrayOf())
+        suspend fun amend(added: String, removed: String) =
+            PersonaStatement.decode(resigned(key, Amendment.TAG, causal, listOf(added.hexToByteArray(), removed.hexToByteArray())))
+        val c = "11".repeat(32)
+        val d = "22".repeat(32)
+        val distinct = amend("01$c", "01$d")
+        // One commitment moved from recovery to witness is two different entries.
+        val moved = amend("02$c", "01$c")
+        val overlap = amend("01$c", "01$c")
+        val overlapAmongOthers = amend("01${c}02$d", "02$d")
+        val entry = AmendedCommitment(CommitmentRole.Recovery, commitment(0x11))
+        val built = refusesArgument { Amendment.signed(PERSONA, firstDot(key), listOf(entry), listOf(entry), listOf(key.asStatementSigner())) }
+        assertAll(
+            { assertIs<Amendment>(distinct) },
+            { assertIs<Amendment>(moved) },
+            { assertNull(overlap, "one entry added and removed") },
+            { assertNull(overlapAmongOthers, "a shared entry beside others") },
+            { assertTrue(built, "the builder refuses it too") },
+        )
+    }
+
+    @Test
+    fun abandonedIsNeverRecoverySigned() = runTest {
+        val key = DeviceKey.generate()
+        val recovery = CausalFields.Recovery(listOf(ContextEntry(GENERATOR_KEY.replica, 2, hash(0x55))))
+        val arm = listOf(ByteArray(32) { 0x66 })
+        val device = PersonaStatement.decode(resigned(key, Abandoned.TAG, PersonaStatementCodec.causal(firstDot(key)), arm))
+        val recoverySigned = PersonaStatement.decode(resigned(key, Abandoned.TAG, PersonaStatementCodec.causal(recovery), arm))
+        // The same recovery causal fields under another tag decode: the refusal is the abandon's own.
+        val recoveryRetirement = PersonaStatement.decode(resigned(key, Retirement.TAG, PersonaStatementCodec.causal(recovery), emptyList()))
+        val built = refusesArgument { Abandoned.signed(PERSONA, recovery, hash(0x66), listOf(key.asStatementSigner())) }
+        assertAll(
+            { assertIs<CausalFields.Device>(assertIs<Abandoned>(device).causal) },
+            { assertIs<Retirement>(recoveryRetirement) },
+            { assertNull(recoverySigned, "a recovery-signed abandon") },
+            { assertTrue(built, "the builder refuses it too") },
+        )
+    }
+
+    @Test
     fun keepIsSortedWithoutRepeats() = runTest {
         val key = DeviceKey.generate()
         val causal = listOf(byteArrayOf(0x01), StatementCodec.key(key.id) + seq(1), byteArrayOf(), byteArrayOf())

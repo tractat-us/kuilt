@@ -196,7 +196,9 @@ public class AmendedCommitment(
  *
  * The layout, after the `kuilt/persona-amend` tag and version `1`: the persona, the causal fields,
  * then the added and the removed commitments, each list its entries back to back (a role byte, then
- * 32 commitment bytes), sorted by those bytes with no repeats. Either list may be empty.
+ * 32 commitment bytes), sorted by those bytes with no repeats. Either list may be empty, and no
+ * entry is in both: one that is does not decode. Moving a commitment from one role to the other is
+ * two entries, so it is not refused.
  */
 public class Amendment private constructor(
     private val envelope: ScopedEnvelope,
@@ -242,6 +244,7 @@ public class Amendment private constructor(
         ): Amendment {
             val add = added.distinct().sorted()
             val remove = removed.distinct().sorted()
+            require(add.none { it in remove }) { "an amendment does not both add and remove ${add.filter { it in remove }}" }
             val envelope = ScopedEnvelope.sign(TAG, persona, causal, listOf(entries(add), entries(remove)), signers)
             return Amendment(envelope, add, remove)
         }
@@ -250,7 +253,24 @@ public class Amendment private constructor(
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
             val added = entriesOrNull(arm[0]) ?: return null
             val removed = entriesOrNull(arm[1]) ?: return null
+            // Both lists are sorted, so one entry in each is found in one pass.
+            if (sharesAnEntry(added, removed)) return null
             return Amendment(envelope, added, removed)
+        }
+
+        /** Whether sorted [a] and sorted [b] hold one entry in common. */
+        private fun sharesAnEntry(a: List<AmendedCommitment>, b: List<AmendedCommitment>): Boolean {
+            var i = 0
+            var j = 0
+            while (i < a.size && j < b.size) {
+                val order = a[i].compareTo(b[j])
+                when {
+                    order == 0 -> return true
+                    order < 0 -> i++
+                    else -> j++
+                }
+            }
+            return false
         }
 
         private fun entries(list: List<AmendedCommitment>): ByteArray {
@@ -328,18 +348,20 @@ public class Retirement private constructor(private val envelope: ScopedEnvelope
  * takes is never one already used.
  *
  * Only the amendment's own proposer may abandon it. Decoding cannot check that, since it sees one
- * statement; [abandons] checks it once both are at hand.
+ * statement; [abandons] checks it once both are at hand. It is always device-signed: a recovery
+ * method has no dot to spend, so a recovery-signed abandon does not decode.
  *
  * The layout, after the `kuilt/persona-abandon` tag and version `1`: the persona, the causal fields,
  * and the abandoned layout's 32-byte hash.
  */
 public class Abandoned private constructor(
     private val envelope: ScopedEnvelope,
+    /** The proposer's dot, spent here; always device-signed, since a recovery method has no dot to spend. */
+    override val causal: CausalFields.Device,
     /** The hash of the amendment given up. */
     public val abandoned: StatementHash,
 ) : PersonaScopedStatement {
     override val persona: PersonaId get() = envelope.persona
-    override val causal: CausalFields get() = envelope.causal
     override val hash: StatementHash get() = envelope.hash
     override val layout: ByteArray get() = envelope.layout()
     override val proposer: DidKey get() = envelope.proposer
@@ -374,12 +396,16 @@ public class Abandoned private constructor(
             causal: CausalFields,
             abandoned: StatementHash,
             signers: List<StatementSigner>,
-        ): Abandoned = Abandoned(ScopedEnvelope.sign(TAG, persona, causal, listOf(abandoned.bytes), signers), abandoned)
+        ): Abandoned {
+            require(causal is CausalFields.Device) { "an abandon spends its proposer's dot, so it is device-signed, not $causal" }
+            return Abandoned(ScopedEnvelope.sign(TAG, persona, causal, listOf(abandoned.bytes), signers), causal, abandoned)
+        }
 
         fun decode(wire: ByteArray): Abandoned? {
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
+            val causal = envelope.causal as? CausalFields.Device ?: return null
             if (arm[0].size != StatementHash.SIZE) return null
-            return Abandoned(envelope, StatementHash(arm[0]))
+            return Abandoned(envelope, causal, StatementHash(arm[0]))
         }
     }
 }
