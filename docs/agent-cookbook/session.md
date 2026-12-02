@@ -807,13 +807,41 @@ internal suspend fun sampleIssueGrant() {
 
     // When the phone comes back, the host reads the pass and checks it signed exactly these terms.
     val presented = checkNotNull(Grant.decode(kept))
-    check(presented.isSignedByIssuer() && presented.issuer == host.id)
-    check(presented.subject == phone.id && presented.scope == GrantScope.Room("table-7"))
+    check(presented.isSignedByIssuer() && presented.issuer == GrantAuthority.Key(host.id))
+    check(presented.subject == GrantSubject.Key(phone.id) && presented.scope == GrantScope.Room("table-7"))
     check(now + 60_000 < presented.notAfter) // a minute later, still good
 
     // Damage it — here the last byte of the signature — and it is no longer the host's pass.
     val edited = kept.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
     check(Grant.decode(edited)?.isSignedByIssuer() == false)
+}
+```
+
+**A pass for a person, not a device:** `GrantSubject.Persona`. Do not keep a list of a person's device keys beside each pass, or issue one pass per device. `Grant.issue(key, authority, subject, scope, issuedAt, notAfter)` names who issued it, a `GrantAuthority`, and who it lets back in, a `GrantSubject`. The authority is `GrantAuthority.Key(key.id)` for a host acting as itself, or `GrantAuthority.Persona(persona, key.id)` for a host acting as its persona, and `key` must be the authority's signer. The subject is `GrantSubject.Key(deviceKey)` or `GrantSubject.Persona(persona)`. The five-argument `issue` above is the key-to-key case. `issue` writes the version 2 layout, and `decode` still reads version 1 passes a device stored before. A host checking as its own key, through `GrantTrust`, trusts no persona pass yet: one in a persona's name is `UntrustedIssuer`, and one to a persona is `WrongSubject`.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIssuePersonaGrant -->
+```kotlin
+internal suspend fun sampleIssuePersonaGrant() {
+    // The host hosts as its persona, from one of that persona's devices.
+    val hostDevice = DeviceKey.generate()
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val hostPersona = Inception.create(hostDevice.asStatementSigner(), sealing, recoveryKeys = emptyList()).persona
+    // The person being let in, named by persona rather than by the device they came in on.
+    val guest = Inception.create(DeviceKey.generate().asStatementSigner(), sealing, recoveryKeys = emptyList()).persona
+    val now = 1_700_000_000_000L
+
+    // A pass from the host's persona, signed by this device, to every device of the guest's persona.
+    val pass = Grant.issue(
+        hostDevice,
+        GrantAuthority.Persona(hostPersona, signer = hostDevice.id),
+        GrantSubject.Persona(guest),
+        GrantScope.AnyRoomOfIssuer,
+        issuedAt = now,
+        notAfter = Grant.NO_EXPIRY, // cut off through a revocation rather than run out
+    )
+    val presented = checkNotNull(Grant.decode(pass.wire))
+    check(presented.issuer == GrantAuthority.Persona(hostPersona, hostDevice.id) && presented.isSignedByIssuer())
+    check(presented.subject == GrantSubject.Persona(guest))
 }
 ```
 
