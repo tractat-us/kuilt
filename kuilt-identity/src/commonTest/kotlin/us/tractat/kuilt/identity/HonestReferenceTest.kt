@@ -29,12 +29,12 @@ class HonestReferenceTest {
 
     @Test
     fun endorseThenRevokeTheEndorser() {
-        val before = listOf(Incept(O), Endorse(O, T, trusted = true), Endorse(T, X, trusted = false))
+        val before = listOf(Incept(O), Endorse(O, T, trusted = true), Endorse(T, X, trusted = true))
         assertAll(
             // The rig: X is valid through T before T is revoked.
-            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, X to ORDINARY), valid(before)) },
+            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, X to TRUSTED), valid(before)) },
             // Rule 4: `keep` spares T's edge to X, so X stays valid though T is removed.
-            { assertEquals(mapOf(O to TRUSTED, X to ORDINARY), valid(before + Revoke(O, T, keep = setOf(X)))) },
+            { assertEquals(mapOf(O to TRUSTED, X to TRUSTED), valid(before + Revoke(O, T, keep = setOf(X)))) },
             // Without `keep` the edge is cut and X falls with T.
             { assertEquals(mapOf(O to TRUSTED), valid(before + Revoke(O, T))) },
         )
