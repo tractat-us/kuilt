@@ -607,10 +607,14 @@ private fun relabel(s: St, f: (Int) -> Int): St {
  *    path, not a cut of it.
  * 4. *One stolen key.* A single device is stolen. C3 needs two (the thief holds two keys the owner
  *    endorsed directly); it is checked as a fixed graph, and the bound does not reach it.
- * 5. *Adversary contexts are principal.* A thief's context is the full graph, its own authority
- *    context, or the closure of one statement joined with its own chain. A context that is the
- *    union of two incomparable closures, short of the whole graph, is not generated. Every
- *    counterexample in the reviews uses a principal context.
+ * 5. *Adversary contexts are principal.* A thief's context is the closure of one statement it
+ *    could have seen: any statement's own closure, an honest statement's closure joined with
+ *    everything the adversary has signed, its own authority context (a device), or the full graph,
+ *    normalised to one entry per replica as the honest writer emits them. When a recovery key has
+ *    signed twice, the full graph is also offered with one seq-0 entry per recovery-signed
+ *    statement, which the 1.1 wire format admits (#3974). A union of two incomparable closures,
+ *    short of the whole graph, is not generated. Every counterexample in the reviews uses a
+ *    principal context.
  * 6. *Adversary vocabulary.* `keep` is ∅, {itself} or every adversary key: a key outside the
  *    revoked key's endorsees has no effect on cuts, and owner keys kept by a thief are the owner's
  *    own win. A thief endorses trusted only: an ordinary key can do strictly less, and P2 gets
