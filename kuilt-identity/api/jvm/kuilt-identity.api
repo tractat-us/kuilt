@@ -1,3 +1,18 @@
+public final class us/tractat/kuilt/identity/Abandoned : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbandoned ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields$Device;
+	public synthetic fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/AdmissionProof {
 	public static final field Companion Lus/tractat/kuilt/identity/AdmissionProof$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -17,6 +32,32 @@ public final class us/tractat/kuilt/identity/AdmissionProof {
 public final class us/tractat/kuilt/identity/AdmissionProof$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/AdmissionProof;
 	public final fun sign-mz3NijM (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/AmendedCommitment : java/lang/Comparable {
+	public fun <init> (Lus/tractat/kuilt/identity/CommitmentRole;Lus/tractat/kuilt/identity/Commitment;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/identity/AmendedCommitment;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCommitment ()Lus/tractat/kuilt/identity/Commitment;
+	public final fun getRole ()Lus/tractat/kuilt/identity/CommitmentRole;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/Amendment : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdded ()Ljava/util/List;
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRemoved ()Ljava/util/List;
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/AppSignatureKt {
@@ -88,6 +129,14 @@ public final class us/tractat/kuilt/identity/Commitment : java/lang/Comparable {
 public final class us/tractat/kuilt/identity/Commitment$Companion {
 	public final fun of (Lus/tractat/kuilt/identity/CommittedKey;[B)Lus/tractat/kuilt/identity/Commitment;
 	public final fun of-LkGo-BE (Ljava/lang/String;[B)Lus/tractat/kuilt/identity/Commitment;
+}
+
+public final class us/tractat/kuilt/identity/CommitmentRole : java/lang/Enum {
+	public static final field Recovery Lus/tractat/kuilt/identity/CommitmentRole;
+	public static final field Witness Lus/tractat/kuilt/identity/CommitmentRole;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/CommitmentRole;
+	public static fun values ()[Lus/tractat/kuilt/identity/CommitmentRole;
 }
 
 public final class us/tractat/kuilt/identity/CommittedKey {
@@ -257,6 +306,22 @@ public final class us/tractat/kuilt/identity/DidKey$Companion {
 	public final fun ofSyntax-NZTLiMs ([B)Ljava/lang/String;
 	public final fun parse-etAtolQ (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/identity/Endorsement : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRank ()Lus/tractat/kuilt/identity/DeviceRank;
+	public final fun getSealingKey ()Lus/tractat/kuilt/identity/PersonaSealingKey;
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/FileDeviceKeyStore : us/tractat/kuilt/identity/DeviceKeyStore {
@@ -546,6 +611,34 @@ public final class us/tractat/kuilt/identity/ProofNonces$Companion {
 	public static synthetic fun create-gRj5Bb8$default (Lus/tractat/kuilt/identity/ProofNonces$Companion;JILkotlin/time/TimeSource;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun getDEFAULT_TTL-UwyO8pc ()J
 	public final fun getMAX_TTL-UwyO8pc ()J
+}
+
+public final class us/tractat/kuilt/identity/Retirement : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/Revocation : us/tractat/kuilt/identity/PersonaScopedStatement {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
+	public fun getHash ()Lus/tractat/kuilt/identity/StatementHash;
+	public final fun getKeep ()Ljava/util/List;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public fun getLayout ()[B
+	public fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun getProposer-UjzFoJQ ()Ljava/lang/String;
+	public fun getSignatures ()Ljava/util/List;
+	public fun getWire ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/RevocationList {

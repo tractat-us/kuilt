@@ -43,7 +43,8 @@ public sealed interface PersonaStatement {
          * The statement [wire] holds, or `null` when it is not exactly a persona statement's layout
          * followed by a signer list of one or more signatures: an unknown tag or version, a field of
          * the wrong size or out of order, a non-empty reserved field, a dot that is not its
-         * proposer's, or a signer list that is cut short, empty, or runs on.
+         * proposer's, a device-signed context that does not name exactly the proposer's previous
+         * statement, or a signer list that is cut short, empty, or runs on.
          *
          * Checks the bytes only. Whether the signatures are good is [verifiedSigners]'s question.
          */
@@ -52,6 +53,11 @@ public sealed interface PersonaStatement {
             val bytes = wire.copyOf()
             return when (Layout.tagOrNull(bytes)) {
                 Inception.TAG -> Inception.decode(bytes)
+                Endorsement.TAG -> Endorsement.decode(bytes)
+                Revocation.TAG -> Revocation.decode(bytes)
+                Amendment.TAG -> Amendment.decode(bytes)
+                Retirement.TAG -> Retirement.decode(bytes)
+                Abandoned.TAG -> Abandoned.decode(bytes)
                 else -> null
             }
         }
