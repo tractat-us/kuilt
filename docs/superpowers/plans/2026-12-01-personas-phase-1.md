@@ -1386,7 +1386,7 @@ The v2 signature covers the subject, the persona id, the audience, the path (`re
 
 - [ ] **Step 1: Write the failing tests.**
   - Golden v2 vectors, with and without a persona.
-  - `changedPersonaIdIsBadSignature` (F6): a golden v2 vector with its persona id changed decodes to `BadSignature`.
+  - `changedPersonaIdIsBadSignature` (F6): a golden v2 vector with its persona id changed gets `DeviceProofVerdict.BadSignature` from the gate.
   - `v2UrlFitsTheRequestLineBudget`, measured against 5.0's figure.
   - `gateProvesAPersonaWhenTheGraphShowsTheKeyValid`.
   - `gateUsesTheCacheWhenNoGraphFrameArrives`.
