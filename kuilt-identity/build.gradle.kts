@@ -344,7 +344,7 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
 // (a test filter, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
 // without the scenarios), -Ppersona.modelcheck.shapes=<Feature,…> and
-// -Ppersona.modelcheck.scenarioBound=keys,statements tune it.
+// -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
 tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
@@ -366,6 +366,7 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         // keys,statements bound every scenario runs at instead of its own ("" for its own).
         systemProperty("persona.modelcheck.shapes", providers.gradleProperty("persona.modelcheck.shapes").orElse("").get())
         systemProperty("persona.modelcheck.scenarioBound", providers.gradleProperty("persona.modelcheck.scenarioBound").orElse("").get())
+        systemProperty("persona.modelcheck.sixOnly", providers.gradleProperty("persona.modelcheck.sixOnly").orElse("false").get())
         maxHeapSize = deepHeap.get()
         // The root build's 15-minute hang guard is sized for a module's tests, not for a deep bound.
         timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("50").get().toLong()))

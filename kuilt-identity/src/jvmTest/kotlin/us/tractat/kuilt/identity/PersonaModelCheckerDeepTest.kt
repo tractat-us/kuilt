@@ -99,8 +99,9 @@ class PersonaModelCheckerDeepTest {
      * The six-rule simplification against V3e with Reading 2, on v1's space (null grace, no
      * witness, no amendment: Q1, Q5, #3971 S2), at [bound] and in [SixRulesRuns.scenarios], on
      * `persona.modelcheck.threads` threads. `persona.modelcheck.shapes` replaces the bound's shapes
-     * and `persona.modelcheck.scenarioBound` every scenario's bound. Reports only: each row and each
-     * property's shortest counterexample print as the run ends.
+     * and `persona.modelcheck.scenarioBound` every scenario's bound; `persona.modelcheck.scenarios=false`
+     * skips the scenarios and `persona.modelcheck.sixOnly=true` V3e. Reports only: each row, its
+     * causes, and each property's shortest counterexample print as the run ends.
      */
     @Test
     fun sixRulesTable() {
@@ -114,9 +115,13 @@ class PersonaModelCheckerDeepTest {
             val sized = if (scenarioBound.size == 2) b.copy(keys = scenarioBound[0], statements = scenarioBound[1]) else b
             return if (shapes.isEmpty()) sized else sized.copy(shapes = shapes)
         }
-        val runs: List<Pair<String, () -> CheckReport>> = listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false)).flatMap { r ->
+        // ALLOW-selfSkipGate: drops the scenario rows; the bound rows always run
+        val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else SixRulesRuns.scenarios
+        // ALLOW-selfSkipGate: drops V3e's rows; the six-rule rows always run
+        val variants = if (System.getProperty("persona.modelcheck.sixOnly") == "true") listOf(SixRules()) else listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false))
+        val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
             listOf<Pair<String, () -> CheckReport>>("$r at $v1" to { PersonaModelChecker.check(r, v1) }) +
-                SixRulesRuns.scenarios.map { s -> "$r in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(r, s, bound = scenarioBoundOf(s)) } }
+                scenarios.map { s -> "$r in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(r, s, bound = scenarioBoundOf(s)) } }
         }
         // ALLOW-selfSkipGate: a thread count, never whether the run happens
         val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
