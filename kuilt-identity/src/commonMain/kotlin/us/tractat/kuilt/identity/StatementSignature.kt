@@ -147,6 +147,12 @@ public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidK
     return verified
 }
 
+/** Stub for the failing-test commit: every listed entry of a verified signer, the shape 2.1 would have read. */
+internal suspend fun PersonaStatement.verifiedCommittedKeys(scheme: KeyScheme): Set<CommittedKey> {
+    val signers = verifiedSigners(scheme)
+    return signatures.filter { it.signer in signers }.mapTo(linkedSetOf()) { it.committedKey() }
+}
+
 /** [verifiedSigners] in [KeyScheme.P256], the scheme every real device uses. */
 public suspend fun PersonaStatement.verifiedSigners(): Set<DidKey> = verifiedSigners(KeyScheme.P256)
 

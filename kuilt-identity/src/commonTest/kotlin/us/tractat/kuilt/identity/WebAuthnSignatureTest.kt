@@ -39,7 +39,9 @@ import us.tractat.kuilt.identity.WebAuthnVectors.STANDARD_BASE64_CHALLENGE_CLIEN
 import us.tractat.kuilt.identity.WebAuthnVectors.STANDARD_BASE64_CHALLENGE_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_COMMITMENT
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_LAYOUT_HASH
+import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_OTHER_RP_VALUE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_PROPOSER_POINT
+import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_PROPOSER_WEBAUTHN_VALUE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_WEBAUTHN_VALUE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_WIRE
 import us.tractat.kuilt.identity.WebAuthnVectors.VALID_AUTH_DATA
@@ -357,6 +359,94 @@ class WebAuthnSignatureTest {
             { assertTrue(revealed in inception.recoveryCommitments, "the signature names the committed passkey and rpId") },
             { assertEquals(setOf(proposer), relabelledSigners) },
             { assertFalse(Commitment.of(relabelled.committedKey(), inception.salt) in inception.recoveryCommitments) },
+        )
+    }
+
+    @Test
+    fun aRevealComesOnlyFromAnEntryThatVerified() = runTest {
+        val inception = assertIs<Inception>(PersonaStatement.decode(STATEMENT_WIRE.hexToByteArray()))
+        val proposer = DidKey.ofCompressedPoint(STATEMENT_PROPOSER_POINT.hexToByteArray())
+        val salt = inception.salt
+        // The passkey's good assertion over this layout under other.example, which the persona never committed to.
+        val otherRp = StatementSignature(passkey, SignatureKind.WebAuthn, STATEMENT_OTHER_RP_VALUE.hexToByteArray())
+        // An entry naming the committed rpId that does not verify here: an assertion over another layout.
+        val unverified = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).toStatementSignature(passkey)
+        val otherRpVerifies = assertNotNull(WebAuthnSignature.decodeOrNull(otherRp.value)).verify(passkey, inception.hash, KeyScheme.P256)
+        val honestKeys = inception.verifiedCommittedKeys(KeyScheme.P256)
+        val copies = listOf(
+            listOf(inception.signatures[0], otherRp, unverified),
+            listOf(inception.signatures[0], unverified, otherRp),
+        ).map { assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, it))) }
+        val signers = copies.map { it.verifiedSigners(KeyScheme.P256) }
+        val keys = copies.map { it.verifiedCommittedKeys(KeyScheme.P256) }
+        val expected = setOf(CommittedKey(proposer, SignatureKind.P256, ""), CommittedKey(passkey, SignatureKind.WebAuthn, "other.example"))
+        assertAll(
+            { assertTrue(otherRpVerifies, "precondition: the other.example assertion is good") },
+            {
+                assertTrue(
+                    Commitment.of(unverified.committedKey(), salt) in inception.recoveryCommitments,
+                    "precondition: the bad entry names the committed key",
+                )
+            },
+            // The control: the honest copy reveals the committed passkey.
+            {
+                assertEquals(
+                    setOf(CommittedKey(proposer, SignatureKind.P256, ""), CommittedKey(passkey, SignatureKind.WebAuthn, RP_ID)),
+                    honestKeys,
+                )
+            },
+            { assertTrue(honestKeys.any { Commitment.of(it, salt) in inception.recoveryCommitments }) },
+            // The passkey did sign, so it is a verified signer, but only under the rpId that verified.
+            *signers.map { { assertEquals(setOf(proposer, passkey), it) } }.toTypedArray(),
+            *keys.map { { assertEquals(expected, it) } }.toTypedArray(),
+            *keys.map { verified ->
+                { assertTrue(verified.none { Commitment.of(it, salt) in inception.recoveryCommitments }, "nothing committed is revealed") }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun proposerMustSignInTheKindItsLayoutFixes() = runTest {
+        val inception = assertIs<Inception>(PersonaStatement.decode(STATEMENT_WIRE.hexToByteArray()))
+        val proposer = DidKey.ofCompressedPoint(STATEMENT_PROPOSER_POINT.hexToByteArray())
+        val (good, passkeyEntry) = inception.signatures
+        // A good assertion by the proposer's own key over this layout: only its kind is wrong, since the
+        // inception's dot fixes the first key's signature as P-256.
+        val asWebAuthn = StatementSignature(proposer, SignatureKind.WebAuthn, STATEMENT_PROPOSER_WEBAUTHN_VALUE.hexToByteArray())
+        val assertionVerifies =
+            assertNotNull(WebAuthnSignature.decodeOrNull(asWebAuthn.value)).verify(proposer, inception.hash, KeyScheme.P256)
+        val onlyWebAuthn = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, listOf(asWebAuthn, passkeyEntry))))
+        val both = assertNotNull(PersonaStatement.decode(PersonaStatementCodec.wire(inception.layout, listOf(asWebAuthn, good, passkeyEntry))))
+        val onlySigners = onlyWebAuthn.verifiedSigners(KeyScheme.P256)
+        val onlyKeys = onlyWebAuthn.verifiedCommittedKeys(KeyScheme.P256)
+        val bothSigners = both.verifiedSigners(KeyScheme.P256)
+        val bothKeys = both.verifiedCommittedKeys(KeyScheme.P256)
+        assertAll(
+            { assertTrue(assertionVerifies, "precondition: the proposer's assertion is good as an assertion") },
+            { assertEquals(emptySet(), onlySigners) },
+            { assertEquals(emptySet(), onlyKeys) },
+            // Beside its P-256 signature, the proposer's WebAuthn entry counts for nothing, not even as a co-signature.
+            { assertEquals(setOf(proposer, passkey), bothSigners) },
+            {
+                assertEquals(
+                    setOf(CommittedKey(proposer, SignatureKind.P256, ""), CommittedKey(passkey, SignatureKind.WebAuthn, RP_ID)),
+                    bothKeys,
+                )
+            },
+        )
+    }
+
+    @Test
+    fun decodeRefusesAnOversizedValueWithoutThrowing() {
+        fun framed(vararg parts: ByteArray) = parts.fold(ByteArray(0)) { acc, part -> acc + Layout.u16(part.size) + part }
+        // Four well-framed parts whose total runs past what one signer-list value can carry.
+        val oversized = framed("a".encodeToByteArray(), ByteArray(40_000), ByteArray(30_000), ByteArray(0))
+        val atLimit = framed("a".encodeToByteArray(), ByteArray(40_000), ByteArray(Layout.MAX_FIELD_SIZE - 40_000 - 1 - 8), ByteArray(0))
+        assertAll(
+            { assertTrue(oversized.size > Layout.MAX_FIELD_SIZE, "precondition") },
+            { assertEquals(Layout.MAX_FIELD_SIZE, atLimit.size, "precondition") },
+            { assertNotNull(WebAuthnSignature.decodeOrNull(atLimit), "control: at the limit") },
+            { assertNull(WebAuthnSignature.decodeOrNull(oversized)) },
         )
     }
 
