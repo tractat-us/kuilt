@@ -314,7 +314,7 @@ internal suspend fun awaitAWaiter(name: String): WebLockState {
     }
 }
 
-private suspend fun webLockState(name: String): WebLockState {
+internal suspend fun webLockState(name: String): WebLockState {
     val state = CompletableDeferred<WebLockState>()
     queryWebLock(
         name,
@@ -324,7 +324,7 @@ private suspend fun webLockState(name: String): WebLockState {
     return state.await()
 }
 
-private suspend fun realDelay(ms: Int) {
+internal suspend fun realDelay(ms: Int) {
     val done = CompletableDeferred<Unit>()
     afterMillis(ms) { done.complete(Unit) }
     done.await()

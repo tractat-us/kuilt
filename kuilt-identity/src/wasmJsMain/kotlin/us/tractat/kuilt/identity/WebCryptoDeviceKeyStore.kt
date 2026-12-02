@@ -113,8 +113,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *   the conformance suite's gate.
  * @param personaLocks the in-page mutexes [PersonaDeviceKey.signNext] holds outside each handle's Web
  *   Lock. Production shares [InPageLocks.SHARED]; a test hands two stores two, as [inPage] does.
- * @param abortHeadWrite asked once per head write: `true` aborts that transaction after its put is
- *   issued, so IndexedDB discards it. The conformance suite's full disk; production never aborts.
+ * @param headWriteRig the tests' hold on each head write: aborting one, or holding back its outcome.
+ *   Production's is [HeadWriteRig.None].
  */
 internal class WebCryptoDeviceKeyStore(
     private val database: String,
@@ -122,7 +122,7 @@ internal class WebCryptoDeviceKeyStore(
     private val inPage: Mutex,
     private val beforeKeyIsMade: suspend () -> Unit,
     private val personaLocks: InPageLocks = InPageLocks.SHARED,
-    private val abortHeadWrite: () -> Boolean = { false },
+    private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
 ) : DeviceKeyStore, PersonaKeyStore {
     /** A store holding the mutex every store over [database] in this page shares. */
     constructor(database: String, grantMedium: GrantMedium, beforeKeyIsMade: suspend () -> Unit) :
@@ -296,9 +296,9 @@ internal class WebCryptoDeviceKeyStore(
                             seq = seq.toString(),
                             hash = StatementHash.of(layout).bytes.toUint8Array(),
                             wire = bytes.toUint8Array(),
-                            abort = abortHeadWrite(),
-                            onComplete = { onSuccess(Unit) },
-                            onError = onError,
+                            abort = headWriteRig.abort(),
+                            onComplete = { headWriteRig.settle { onSuccess(Unit) } },
+                            onError = { error -> headWriteRig.settle { onError(error) } },
                         )
                     }
                     SignedNext(layout, signature)
@@ -389,6 +389,27 @@ internal class InPageLocks {
 
     companion object {
         val SHARED: InPageLocks = InPageLocks()
+    }
+}
+
+/**
+ * A test's hold on a [WebCryptoDeviceKeyStore]'s head writes. Production's is [None], which aborts
+ * nothing and delivers every outcome at once.
+ */
+internal interface HeadWriteRig {
+    /** Asked once per head write: `true` aborts that transaction after its put is issued. */
+    fun abort(): Boolean
+
+    /**
+     * Given the delivery of a head write's outcome, once IndexedDB has decided it: the rig calls
+     * [deliver] when it pleases, so a test can hold a write that has committed and not yet reported.
+     */
+    fun settle(deliver: () -> Unit)
+
+    object None : HeadWriteRig {
+        override fun abort(): Boolean = false
+
+        override fun settle(deliver: () -> Unit): Unit = deliver()
     }
 }
 

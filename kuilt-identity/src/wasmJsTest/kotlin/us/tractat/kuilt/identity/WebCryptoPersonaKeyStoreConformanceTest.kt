@@ -2,8 +2,10 @@
 
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
@@ -16,6 +18,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * [WebCryptoDeviceKeyStore]'s persona keys against the whole [PersonaKeyStoreConformanceSuite], over a
@@ -80,6 +83,60 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         )
     }
 
+    /**
+     * A caller cancelled while its head write is in flight either gets its statement back or leaves the
+     * head where it was, and the handle's Web Lock stays held until IndexedDB has decided the write.
+     *
+     * The rig holds back the outcome of the head write: IndexedDB has committed it, and the store has
+     * not heard yet. The caller is cancelled there. A store that stopped waiting would throw the
+     * cancellation with the head already moved, a seq spent on a statement nobody holds, and would let
+     * go of the lock before the write settled.
+     */
+    @Test
+    fun cancelledDuringTheHeadWriteKeepsTheContract() = runTest {
+        val database = freshDatabase()
+        val parked = CompletableDeferred<() -> Unit>()
+        val rig = object : HeadWriteRig {
+            override fun abort(): Boolean = false
+
+            override fun settle(deliver: () -> Unit) {
+                check(parked.complete(deliver)) { "rig: one head write only" }
+            }
+        }
+        val store = WebCryptoDeviceKeyStore(
+            database,
+            IndexedDbGrantMedium(database),
+            WebCryptoDeviceKeyStore.mutexFor(database),
+            beforeKeyIsMade = {},
+            headWriteRig = rig,
+        )
+        val key = store.newPersonaKey()
+        val lockName = WebCryptoDeviceKeyStore.personaLockName(database, key.handle)
+        var returned: SignedNext? = null
+        val caller = launch { returned = key.signNext({ seq, prev -> personaLayout(seq, prev) }, ::wireOf) }
+        val deliver = parked.await()
+        caller.cancel()
+        // Real time, so a caller that does not wait for IndexedDB has unwound and let go of the lock.
+        realDelay(UNWIND_MS)
+        val whileParked = webLockState(lockName)
+        deliver()
+        caller.join()
+        val head = WebCryptoDeviceKeyStore(database, IndexedDbGrantMedium(database)) {}.personaKey(key.handle)?.lastSigned()
+        val kept = returned
+
+        assertAll(
+            { assertTrue(caller.isCancelled, "precondition: the caller was cancelled") },
+            { assertEquals(1, whileParked.held, "the handle's Web Lock is held until the head write settles") },
+            {
+                if (kept != null) {
+                    assertContentEquals(wireOf(kept.layout, kept.signature), head, "the statement returned is the head")
+                } else {
+                    assertNull(head, "no statement was returned, so the head is where it was")
+                }
+            },
+        )
+    }
+
     private class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
 
@@ -110,10 +167,14 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
             IndexedDbGrantMedium(database),
             WebCryptoDeviceKeyStore.mutexFor(database),
             beforeKeyIsMade = {},
-            abortHeadWrite = {
-                val abort = armed
-                armed = false
-                abort
+            headWriteRig = object : HeadWriteRig {
+                override fun abort(): Boolean {
+                    val abort = armed
+                    armed = false
+                    return abort
+                }
+
+                override fun settle(deliver: () -> Unit) = deliver()
             },
         )
 
@@ -121,6 +182,9 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         private fun checkRig() = check(!armed) { "rig: failNextWrite was armed but no head write came" }
     }
 }
+
+/** How long a cancelled caller is given, in real time, to unwind before the lock is looked at. */
+private const val UNWIND_MS = 100
 
 /** A persona-tagged layout carrying [seq] and [prev], as a statement's dot and `prev` would. */
 private fun personaLayout(seq: Long, prev: StatementHash?): ByteArray =
