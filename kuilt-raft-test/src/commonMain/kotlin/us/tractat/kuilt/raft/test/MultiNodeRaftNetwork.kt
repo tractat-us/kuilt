@@ -1,5 +1,7 @@
 package us.tractat.kuilt.raft.test
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -12,6 +14,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftEnvelope
 import us.tractat.kuilt.raft.RaftTransport
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * An in-process [RaftTransport] network backed by [Channel]s — the published equivalent of the
@@ -67,8 +70,30 @@ public class MultiNodeRaftNetwork(
             override val maxPayloadBytes: Int? = limit
             override suspend fun sendTo(peer: NodeId, message: ByteArray) {
                 sendsAttempted[peer] = sendsAttemptedTo(peer) + 1
-                if ((id to peer) !in dropped) channels[peer]?.send(RaftEnvelope(id, message))
+                if ((id to peer) !in dropped) offer(peer, RaftEnvelope(id, message))
             }
+        }
+    }
+
+    /**
+     * Take [id] off the network, as a crash does (#3910). Its inbox is cancelled rather than
+     * closed: a close lets a sender already parked on a full inbox wait for a receiver that will
+     * never come, which froze a leader's whole loop, while a cancel wakes it to drop its message.
+     * Later sends to [id] are dropped as a partition drops them, until [transport] registers it
+     * afresh.
+     */
+    internal fun unregister(id: NodeId) {
+        channels.remove(id)?.cancel(CancellationException("$id is down"))
+    }
+
+    private suspend fun offer(to: NodeId, envelope: RaftEnvelope) {
+        val inbox = channels[to] ?: return
+        try {
+            inbox.send(envelope)
+        } catch (_: CancellationException) {
+            // Mine propagates. Otherwise the inbox was cancelled by [unregister] while this send
+            // was parked or in flight; drop the message, as a down peer would.
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -92,6 +117,6 @@ public class MultiNodeRaftNetwork(
      * current partition state.
      */
     public suspend fun deliver(from: NodeId, to: NodeId, bytes: ByteArray) {
-        channels[to]?.send(RaftEnvelope(from, bytes))
+        offer(to, RaftEnvelope(from, bytes))
     }
 }
