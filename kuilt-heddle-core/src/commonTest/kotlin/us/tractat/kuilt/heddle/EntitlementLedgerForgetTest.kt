@@ -307,8 +307,10 @@ class EntitlementLedgerForgetTest {
     /**
      * A seat's patch is a [Gauge] and nothing else, so the edges it names are its gauges' keys alone
      * (#3911). One written for [e] before [e] was forgotten must not bring [e] back as a gauge with no
-     * record, from either side of the join. The control seats an edge above the floor, which the
-     * forgetting ledger never held either, so the two arms differ only in where the edge sits.
+     * record. Only the forgetting side is asked: the seat's own ledger carries no fold, so pieced the
+     * other way round the fold check refuses it before the floor is read. The control seats an edge
+     * above the floor, which the forgetting ledger never held either, so the two arms differ only in
+     * where the edge sits.
      */
     @Test
     fun aSeatForAForgottenEdgeIsRefused() {
@@ -328,7 +330,6 @@ class EntitlementLedgerForgetTest {
             { assertEquals(emptySet(), stale.allEdges(), "the rig: and only through its gauge") },
             { assertEquals(3L, forgot.forgottenGenerationFloor(), "the rig: the edge sits at the floor") },
             { assertFailsWith<IllegalArgumentException>("the forgetting ledger takes the seat") { forgot.piece(stale) } },
-            { assertFailsWith<IllegalArgumentException>("the seat takes the forgetting ledger") { stale.piece(forgot) } },
             { assertEquals(setOf(above), forgot.piece(freshSeat).namedEdges(), "the control: a seat above the floor is accepted") },
         )
     }
