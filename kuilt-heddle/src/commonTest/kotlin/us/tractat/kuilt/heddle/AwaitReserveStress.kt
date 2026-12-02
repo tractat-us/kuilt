@@ -11,7 +11,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
@@ -19,16 +18,19 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.assertAll
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 
 /** How a stress caller bounds its wait. */
 internal enum class WaitShape {
@@ -37,9 +39,6 @@ internal enum class WaitShape {
 
     /** The untimed form inside `withTimeoutOrNull`, through [sampleAwaitReserveWithin]'s hand-back. */
     SAFE_WRAPPER,
-
-    /** The untimed form inside a bare `withTimeoutOrNull`: the shape that drops a reservation. */
-    NAIVE_WRAPPER,
 }
 
 /**
@@ -47,7 +46,11 @@ internal enum class WaitShape {
  *
  * [made] is every reservation the node took in the run, read off the next id it hands out, and
  * [reserved] every one that reached a caller, so `made - reserved` is how many the wait took and
- * the caller never got: the sample's hand-backs, or the naive shape's leaks.
+ * the caller never got: the sample's hand-backs.
+ *
+ * [worstArrivalToGrant] is the longest any caller that reserved spent between calling the wait and
+ * getting its reservation back, on the real clock: whether a queue that turns over still serves its
+ * waiters, or jams while capacity sits idle (#3866).
  */
 internal class StressTally(
     val shape: WaitShape,
@@ -60,6 +63,7 @@ internal class StressTally(
     val made: Long,
     val earmarked: Long,
     val waiting: Int,
+    val worstArrivalToGrant: Duration,
     val phases: CallerPhases.Report,
 ) {
     val handedBack: Long get() = made - reserved
@@ -67,7 +71,7 @@ internal class StressTally(
     override fun toString(): String =
         "$shape callers=$callers finished=$finished reserved=$reserved reservedAfterWaiting=$reservedAfterWaiting " +
             "timedOutAfterWaiting=$timedOutAfterWaiting cancelledFromOutside=$cancelledFromOutside made=$made " +
-            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting $phases"
+            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting worstArrivalToGrant=$worstArrivalToGrant $phases"
 }
 
 /**
@@ -82,9 +86,10 @@ internal class StressTally(
  * the patient ones are served from the queue, and the rest time out there. Every settle charges
  * nothing, so the holdings last the run.
  *
- * Real threads and real time, deliberately: the window this measures, a timeout that fires after a
- * wait returned and before its block did, needs a timeout firing on one thread while the waiter runs
- * on another, which no single-threaded dispatcher can produce.
+ * Real threads and real time, deliberately: the timeouts and outside cancels have to land on one
+ * thread while the waiter runs on another, which no single-threaded dispatcher can produce. The
+ * narrowest window, a timeout that fires after a wait returned and before its block did, is one the
+ * rig reaches too rarely to count on (#3830); `HeddleNodeAwaitReserveTest` opens it on one thread.
  */
 internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitShape, callers: Int, seed: Int): StressTally {
     val nodeJob = SupervisorJob()
@@ -118,6 +123,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
         val reservedAfterWaiting = AtomicInt(0)
         val timedOutAfterWaiting = AtomicInt(0)
         val cancelledFromOutside = AtomicInt(0)
+        val worstArrivalToGrantNanos = AtomicLong(0L)
         val phases = CallerPhases(callers)
         val jobs = (0 until callers).map { i ->
             val r = Random(seed * 1_000_003 + i)
@@ -135,11 +141,13 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
                 try {
                     delay(arrival)
                     phases.enter(i, CallerPhases.Phase.WAITING)
+                    val called = TimeSource.Monotonic.markNow()
                     val wait = observingSuspension { node.acquire(shape, leaf, cost, patience) }
                     held = wait.value
                     if (held == null) {
                         if (wait.suspended) timedOutAfterWaiting.incrementAndFetch()
                     } else {
+                        worstArrivalToGrantNanos.raiseTo(called.elapsedNow().inWholeNanoseconds)
                         phases.enter(i, CallerPhases.Phase.HOLDING)
                         reserved.incrementAndFetch()
                         if (wait.suspended) reservedAfterWaiting.incrementAndFetch()
@@ -178,12 +186,21 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             made = node.reservationsMadeSoFar(probeLeaf),
             earmarked = earmarked,
             waiting = waiting,
+            worstArrivalToGrant = worstArrivalToGrantNanos.load().nanoseconds,
             phases = phases.report { it % 3 == 0 },
         )
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
         // onto a closed pool from a node coroutine still unwinding is fatal.
         withContext(NonCancellable) { nodeJob.cancelAndJoin() }
+    }
+}
+
+/** Raise this to [value] if [value] is larger, by compare-and-set, so concurrent callers keep the largest. */
+private fun AtomicLong.raiseTo(value: Long) {
+    while (true) {
+        val current = load()
+        if (value <= current || compareAndSet(current, value)) return
     }
 }
 
@@ -209,7 +226,6 @@ private suspend fun HeddleNode.acquire(shape: WaitShape, leaf: GroupId, cost: Lo
     when (shape) {
         WaitShape.TIMED -> (awaitReserve(leaf, cost, patience) as? ReserveOutcome.Reserved)?.id
         WaitShape.SAFE_WRAPPER -> sampleAwaitReserveWithin(leaf, patience).also { check(cost == SAMPLE_COST) }
-        WaitShape.NAIVE_WRAPPER -> withTimeoutOrNull(patience) { (awaitReserve(leaf, cost) as? ReserveOutcome.Reserved)?.id }
     }
 
 /**
@@ -239,62 +255,21 @@ internal fun assertStressLeftNothing(tallies: List<StressTally>) {
 }
 
 /**
- * The runs opened their windows between them: some callers were served from the queue, some timed
- * out in it and some were cancelled from outside, and for the sample at least one reservation was
- * handed back. Summed across [tallies], since one run can miss a window, and still a measurement of
- * thread timing rather than a property, so it is asserted only behind `-Pconcurrency.stress.tests`.
+ * The runs opened the windows the rig reaches between them: some callers timed out in the queue and
+ * some were cancelled from outside while they waited. Summed across [tallies], since one run can miss
+ * a window, and still a measurement of thread timing rather than a property, so it is asserted only
+ * behind `-Pconcurrency.stress.tests`.
  *
- * The first assertion is the rig's own witness and the last is the subject (#3830). A grant after a
- * wait is what the hand-back acts on, so a red on the first says the rig never reached the window,
- * and a red on the last alone says it reached the window and nothing was handed back. Neither count
- * includes the other: a handed-back reservation never reached its caller, so it is not in
- * [StressTally.reservedAfterWaiting].
+ * Not the window between a grant and its caller's return, where the sample hands a reservation back:
+ * the rig reaches it too rarely to assert on (#3830), and `HeddleNodeAwaitReserveTest`'s hand-back
+ * arms open it on one thread instead.
  */
 internal fun assertStressWindowsOpened(tallies: List<StressTally>) {
-    val shape = tallies.map { it.shape }.distinct().single()
-    val servedAfterWaiting = tallies.sumOf { it.reservedAfterWaiting }
     assertAll(
-        { assertTrue(servedAfterWaiting >= WINDOW_REACHED_FLOOR, windowNotReached(tallies, servedAfterWaiting)) },
         { assertTrue(tallies.sumOf { it.timedOutAfterWaiting } > 0, "some callers timed out after waiting: $tallies") },
         { assertTrue(tallies.sumOf { it.cancelledFromOutside } > 0, "some callers were cancelled mid-wait: $tallies") },
-        {
-            if (shape == WaitShape.SAFE_WRAPPER) {
-                assertTrue(
-                    tallies.sumOf { it.handedBack } > 0L,
-                    "the hand-back ran: none in ${tallies.size} rounds, against $servedAfterWaiting callers served after waiting: $tallies",
-                )
-            }
-        },
     )
 }
-
-/**
- * The naive shape's positive control saw a leak in one of [tallies]. That alone is the verdict; the
- * first assertion only says why a red is red (#3830). With no leak and no caller served after a
- * wait, the rig never reached the window a leak needs, and both assertions fail. With callers served
- * after a wait and still no leak, only the second fails. A leak passes both whatever the first count
- * is, since a leaked reservation never reached its caller and so is not in
- * [StressTally.reservedAfterWaiting].
- */
-internal fun assertControlLeaked(tallies: List<StressTally>) {
-    check(tallies.all { it.shape == WaitShape.NAIVE_WRAPPER }) { "the control runs the naive shape only: $tallies" }
-    val leaked = tallies.any { it.earmarked > 0L }
-    val servedAfterWaiting = tallies.sumOf { it.reservedAfterWaiting }
-    assertAll(
-        { assertTrue(leaked || servedAfterWaiting >= WINDOW_REACHED_FLOOR, windowNotReached(tallies, servedAfterWaiting)) },
-        {
-            assertTrue(
-                leaked,
-                "a leak was seen: a bare withTimeoutOrNull never leaked in ${tallies.size} rounds, " +
-                    "against $servedAfterWaiting callers served after waiting: $tallies",
-            )
-        },
-    )
-}
-
-private fun windowNotReached(tallies: List<StressTally>, servedAfterWaiting: Int): String =
-    "the rig reached the window: $servedAfterWaiting callers served after waiting in ${tallies.size} rounds, " +
-        "under $WINDOW_REACHED_FLOOR: $tallies"
 
 /**
  * Prints one round's tally as one line, on green as well as red, so it lands in the results XML's
@@ -303,6 +278,3 @@ private fun windowNotReached(tallies: List<StressTally>, servedAfterWaiting: Int
 internal fun printTally(round: Int, tally: StressTally) {
     println("stress-tally round=$round $tally")
 }
-
-/** How many grants after a wait, summed over a run's rounds, count as the rig reaching the window. */
-private const val WINDOW_REACHED_FLOOR = 1

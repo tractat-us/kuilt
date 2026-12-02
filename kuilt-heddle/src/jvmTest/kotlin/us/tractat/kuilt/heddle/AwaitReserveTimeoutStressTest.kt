@@ -10,8 +10,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * [awaitReserveStress] on eight JVM threads (#3559): thousands of callers at one leaf with random
  * timeouts, outside cancels, completes and cancels, after which nothing may stay earmarked or
- * waiting. The bare `withTimeoutOrNull` shape is the positive control, gated with the other
- * real-threaded probes in `AwaitReserveNaiveTimeoutConcurrencyTest`.
+ * waiting. Whether a run opened the windows it races is the gated
+ * `AwaitReserveTimeoutWindowsConcurrencyTest`.
  */
 class AwaitReserveTimeoutStressTest {
 
