@@ -42,7 +42,12 @@ internal enum class Feature { KeepNonEmpty, Amendment, RecoveryMethod, Fork, For
 
 internal data class ModelBound(val keys: Int, val statements: Int)
 
-/** Covers C1 (7 statements, 3 keys) and the 5-key counterexamples F2 and K3; under 120 s on the JVM. */
+/**
+ * The largest bound that runs in under 120 s on the JVM: 967,282 states in 77–96 s (#3919). It covers
+ * C1 as built here (3 keys, 6 statements) but none of the 4- and 5-key counterexamples (C3, C4, H2,
+ * FD, B2, K3, K5, K6, F2): each extra key or statement multiplies the space by roughly 3–20, and
+ * (4, 6) runs out of a 512 MB heap. `personaModelCheckDeep` runs the larger bounds.
+ */
 internal val DEFAULT_BOUND = ModelBound(keys = 3, statements = 6)
 
 /** Small enough to run on every target, wasmJs included, in seconds. */
@@ -782,6 +787,8 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound, private
 
     /** Checks [property] with [test]; with a baseline, a violation the baseline shares is not recorded. */
     private fun test(property: Property, graph: List<St>, test: (PersonaProperties, () -> Unit) -> String?) {
+        // A stopping run checks only the properties it stops on; its other counts stay zero.
+        if (until.isNotEmpty() && property !in until) return
         val detail = test(props, tick(property)) ?: return
         if (base != null && test(base) {} != null) return
         record(property, graph, detail)
@@ -799,7 +806,7 @@ private class Enumeration(rules: RuleSet, private val bound: ModelBound, private
         test(Property.P8, g) { p, t -> p.p8(g, t) }
         test(Property.P9, g) { p, t -> p.p9(g, t) }
         test(Property.P10, g) { p, t -> p.p10(g, cast, t) { freshAnswer++ } }
-        if (honestOnly(w) && sequential(g)) {
+        if ((until.isEmpty() || Property.P11 in until) && honestOnly(w) && sequential(g)) {
             val run = honestRunOf(g)
             if (run != null) {
                 tick(Property.P11)()
