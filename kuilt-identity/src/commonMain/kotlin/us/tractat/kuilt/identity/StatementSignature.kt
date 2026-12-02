@@ -29,17 +29,22 @@ public class StatementSignature(
 ) {
     private val bytes: ByteArray = value.copyOf()
 
-    init {
-        when (kind) {
-            SignatureKind.P256 -> require(bytes.size == Layout.SIGNATURE_SIZE) {
-                "a P-256 signature is ${Layout.SIGNATURE_SIZE} bytes, not ${bytes.size}"
-            }
-            SignatureKind.WebAuthn -> {
-                Layout.requireFieldSize(bytes.size) { "a WebAuthn signature" }
-                require(WebAuthnSignature.decodeOrNull(bytes) != null) {
+    /**
+     * The value, read once, here: what [verifiesOver] checks and [committedKey] names. A signature
+     * whose value does not read as its kind is never built, so neither has a case for one.
+     */
+    internal val parsed: ParsedSignature = when (kind) {
+        SignatureKind.P256 -> {
+            require(bytes.size == Layout.SIGNATURE_SIZE) { "a P-256 signature is ${Layout.SIGNATURE_SIZE} bytes, not ${bytes.size}" }
+            ParsedSignature.RawP256(bytes)
+        }
+        SignatureKind.WebAuthn -> {
+            Layout.requireFieldSize(bytes.size) { "a WebAuthn signature" }
+            ParsedSignature.Assertion(
+                requireNotNull(WebAuthnSignature.decodeOrNull(bytes)) {
                     "a WebAuthn signature's value is a WebAuthnSignature's encoding: four u16-framed parts, an rpId first"
-                }
-            }
+                },
+            )
         }
     }
 
@@ -49,12 +54,31 @@ public class StatementSignature(
     /** The bytes themselves, for this module's encoders and verifiers, which never write to them. */
     internal fun valueUnsafe(): ByteArray = bytes
 
+    /**
+     * The key this signature's signer is, as a persona commits to it: for a WebAuthn signature, with
+     * the rpId it carries. Says nothing about whether the signature is good; [verifiedCommittedKeys]
+     * keeps only those that are.
+     */
+    internal fun committedKey(): CommittedKey = when (val value = parsed) {
+        is ParsedSignature.RawP256 -> CommittedKey(signer, kind, rpId = "")
+        is ParsedSignature.Assertion -> CommittedKey(signer, kind, value.webAuthn.rpId)
+    }
+
     override fun equals(other: Any?): Boolean =
         other is StatementSignature && signer == other.signer && kind == other.kind && bytes.contentEquals(other.bytes)
 
     override fun hashCode(): Int = (signer.hashCode() * 31 + kind.hashCode()) * 31 + bytes.contentHashCode()
 
     override fun toString(): String = "StatementSignature(${signer.value}, $kind, ${bytes.toHexString()})"
+}
+
+/** A [StatementSignature]'s value as its kind reads it, one arm per [SignatureKind]. */
+internal sealed interface ParsedSignature {
+    /** 64 raw `r ‖ s` bytes, over the layout itself. */
+    class RawP256(val rs: ByteArray) : ParsedSignature
+
+    /** A passkey's assertion, over the layout's hash. */
+    class Assertion(val webAuthn: WebAuthnSignature) : ParsedSignature
 }
 
 /**
@@ -124,41 +148,89 @@ internal const val PERSONA_TAG: String = "kuilt/persona"
  * signature by the proposer beside, or instead of, a good one cannot drop a statement someone else
  * holds intact. Anyone can mint such a copy without a key, and it shares the good copy's hash.
  *
+ * The proposer must also sign in the kind its layout fixes: a device-signed statement's dot (an
+ * inception's first key included) is a device key's, so only a [SignatureKind.P256] entry by it
+ * counts, as proposer or as anything else. Otherwise a device key's P-256 signature over some other
+ * message could be passed off as a WebAuthn assertion by grinding an rpId whose hash matches that
+ * message's opening bytes, and a statement's tag would separate it from other kuilt signatures only
+ * by that work factor. A recovery-signed layout names its signer's key but not its kind, so either
+ * kind may propose one.
+ *
  * Empty when no signature by the proposer checks out: such a statement is evidence of nothing. A bad
  * co-signature is dropped on its own. A [SignatureKind.WebAuthn] signature is checked as
  * [WebAuthnSignature] says, against the rpId it carries; whether that signer and rpId are a key the
- * persona committed to is the persona's rules' question, not this one's.
+ * persona committed to is the persona's rules' question, which [verifiedCommittedKeys] serves.
  *
  * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
  *   verdict on any signature.
  */
 @IdentityInternalApi
-public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey> {
-    val listed = signatures
-    val proposer = proposer
-    val layout = layout
-    val hash = hash
-    // The proposer first: without it nothing else is worth a verification.
-    if (listed.none { it.signer == proposer && it.verifiesOver(layout, hash, scheme) }) return emptySet()
-    val verified = linkedSetOf(proposer)
-    for (signature in listed) {
-        if (signature.signer !in verified && signature.verifiesOver(layout, hash, scheme)) verified += signature.signer
-    }
-    return verified
-}
-
-/** Stub for the failing-test commit: every listed entry of a verified signer, the shape 2.1 would have read. */
-internal suspend fun PersonaStatement.verifiedCommittedKeys(scheme: KeyScheme): Set<CommittedKey> {
-    val signers = verifiedSigners(scheme)
-    return signatures.filter { it.signer in signers }.mapTo(linkedSetOf()) { it.committedKey() }
-}
+public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey> =
+    verifiedEntries(scheme).mapTo(linkedSetOf()) { it.signer }
 
 /** [verifiedSigners] in [KeyScheme.P256], the scheme every real device uses. */
 public suspend fun PersonaStatement.verifiedSigners(): Set<DidKey> = verifiedSigners(KeyScheme.P256)
 
+/**
+ * The keys this statement's good signatures were made by, as a persona commits to them: each
+ * [StatementSignature.committedKey] of an entry that verified, by the rules of [verifiedSigners].
+ * Empty exactly when [verifiedSigners] is.
+ *
+ * This, not [verifiedSigners], is what a persona's rules reveal a commitment from. A signer set drops
+ * the kind and the rpId, so a reveal built from it would read them off any entry by a verified signer:
+ * a copy listing the passkey's good assertion under one rpId beside an unverifiable entry naming the
+ * committed rpId would then reveal the committed key on the strength of a signature that never
+ * checked out. Each key here comes from an entry that did.
+ *
+ * @throws IllegalStateException as [verifiedSigners] does.
+ */
 @IdentityInternalApi
-private suspend fun StatementSignature.verifiesOver(layout: ByteArray, hash: StatementHash, scheme: KeyScheme): Boolean = when (kind) {
-    SignatureKind.P256 -> scheme.verify(signer, layout, valueUnsafe())
-    // A passkey signs the layout's hash as its challenge, never the layout itself.
-    SignatureKind.WebAuthn -> WebAuthnSignature.decodeOrNull(valueUnsafe())?.verify(signer, hash, scheme) ?: false
+internal suspend fun PersonaStatement.verifiedCommittedKeys(scheme: KeyScheme): Set<CommittedKey> =
+    verifiedEntries(scheme).mapTo(linkedSetOf()) { it.committedKey() }
+
+/**
+ * The listed entries that verify, the proposer's first: one per committed key, so a second entry for a
+ * key already proven is not checked again, and none at all unless the proposer's does. An entry by the
+ * proposer in a kind other than the one its layout fixes ([proposerKind]) is never checked.
+ */
+@IdentityInternalApi
+private suspend fun PersonaStatement.verifiedEntries(scheme: KeyScheme): List<StatementSignature> {
+    val proposer = proposer
+    val fixedKind = proposerKind
+    val layout = layout
+    val hash = hash
+    val eligible = signatures.filter { it.signer != proposer || fixedKind == null || it.kind == fixedKind }
+    // The proposer first: without it nothing else is worth a verification.
+    val proposed = eligible.firstOrNull { it.signer == proposer && it.verifiesOver(layout, hash, scheme) } ?: return emptyList()
+    val verified = mutableListOf(proposed)
+    val proven = mutableSetOf(proposed.committedKey())
+    for (signature in eligible) {
+        val key = signature.committedKey()
+        if (key !in proven && signature.verifiesOver(layout, hash, scheme)) {
+            verified += signature
+            proven += key
+        }
+    }
+    return verified
 }
+
+/**
+ * The kind this statement's layout fixes for its proposer's signature, or `null` when it fixes none:
+ * [SignatureKind.P256] for a device-signed statement, whose dot is a device key's, and `null` for a
+ * recovery-signed one, whose signer may be a passkey or a P-256 recovery key.
+ */
+private val PersonaStatement.proposerKind: SignatureKind?
+    get() = when (this) {
+        is PersonaScopedStatement -> when (causal) {
+            is CausalFields.Device -> SignatureKind.P256
+            is CausalFields.Recovery -> null
+        }
+    }
+
+@IdentityInternalApi
+private suspend fun StatementSignature.verifiesOver(layout: ByteArray, hash: StatementHash, scheme: KeyScheme): Boolean =
+    when (val value = parsed) {
+        is ParsedSignature.RawP256 -> scheme.verify(signer, layout, value.rs)
+        // A passkey signs the layout's hash as its challenge, never the layout itself.
+        is ParsedSignature.Assertion -> value.webAuthn.verify(signer, hash, scheme)
+    }

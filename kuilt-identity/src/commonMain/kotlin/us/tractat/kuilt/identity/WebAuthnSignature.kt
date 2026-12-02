@@ -96,7 +96,7 @@ public class WebAuthnSignature(
      * malformed is `false`.
      *
      * Whether [signer] and [rpId] are a key the persona committed to is not asked here: that is the
-     * persona's rules', which hold its commitments ([committedKey] names the pair to look for).
+     * persona's rules', which hold its commitments ([verifiedCommittedKeys] names the pairs to look for).
      *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
      *   verdict on the signature.
@@ -153,6 +153,8 @@ public class WebAuthnSignature(
          * contents are [verify]'s to judge.
          */
         fun decodeOrNull(bytes: ByteArray): WebAuthnSignature? {
+            // The constructor refuses an encoding past this, so it is refused here first and decode never throws.
+            if (bytes.size > Layout.MAX_FIELD_SIZE) return null
             val parts = ArrayList<ByteArray>(PARTS)
             var at = 0
             repeat(PARTS) {
@@ -180,21 +182,6 @@ public class WebAuthnSignature(
         }
 
         private fun JsonObject.stringMember(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
-    }
-}
-
-/**
- * The key this signature's signer is, as a persona commits to it: for a WebAuthn signature its rpId
- * too. A persona's rules reveal a recovery method by finding `Commitment.of(committedKey(), salt)`
- * among its commitments.
- */
-internal fun StatementSignature.committedKey(): CommittedKey = when (kind) {
-    SignatureKind.P256 -> CommittedKey(signer, kind, rpId = "")
-    SignatureKind.WebAuthn -> {
-        val webAuthn = checkNotNull(WebAuthnSignature.decodeOrNull(valueUnsafe())) {
-            "a WebAuthn StatementSignature whose value no longer decodes"
-        }
-        CommittedKey(signer, kind, webAuthn.rpId)
     }
 }
 
