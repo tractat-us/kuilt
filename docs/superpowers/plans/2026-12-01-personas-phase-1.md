@@ -52,8 +52,18 @@ From the Fable reviews, via the coordinator, 2026-12-01, quoted verbatim. Notati
 | C4 | second draft | P5 (first graph), P4 (second graph) |
 | R1 | second draft, rule 7 | P1 (no fixpoint) |
 | R2 | second draft, rule 7 | P8, under both readings |
-| B1–B5 | third draft, `47112945ce` | **not supplied** (see the self-review notes). The spec's § Rejected names at least: `keep` re-roots a key a revoked thief made (P3); a slot-only context lets a later fork enter an older context (P1); removal on equivocation changes other keys' verdicts (P9, as reworded). |
+| B1–B5 (K1–K6) | third draft, `47112945ce` | quoted below this table. |
 | H2, FD | second draft, first draft | No safety property states either over-removal. They are fixtures in 0.1, and P11 (liveness against the reference) must also catch both. |
+
+**Third review's counterexamples (against `47112945ce`), verbatim.** Notation: `O` inception key, `T` trusted key, `RM` recovery method, `X→Y` endorse, `rev(X by Y, keep{…})`, `K:n` = key K's statement at seq n.
+- **B1, slot-only contexts.** Retroactive poisoning: once a key forks dot `n`, every older context covering `(K,n)` "contains" both forks, re-judging honest statements against evidence their signer never saw. Cycles: a thief with two keys signs `T:5 ctx{X:1}` and `X:1 ctx{T:5}`; a memoised recursion on context loops. Forward references: `T` claims `ctx{L:9}` while honest `L` is at 5. (Breaks P1; fixed by hash-pinned entries.)
+- **B2 / K2, "both forks stop counting".** `O:1` inception; `O:2` O→L; `O:3` O→Q; `L:1` rev(Q by L). Later the thief holds L and Q and signs `L:1'`; L removed, `L:1` stops counting, Q valid again (P4). Also `O:1`; `O:2` O→T; `T:1` retire; `T:1'` — the retirement uncounts (P8). (Fixed by Decided 28.)
+- **B3 / K1, `keep` re-roots.** `O:1`; `O:2` O→T (trusted); `T:1` T→X (trusted) ctx{O:2}; `T:2` rev(O by T, keep{X}) ctx{O:2,T:1}; `O:3` rev(T by O) ctx{O:2}. Both revocations count; removed = {O,T}; X a root ⇒ valid = {X}: last mover keeps (P3). (Fixed by rule 4: keep spares edges, never roots; expected result ∅.)
+- **B4, owner cannot answer.** The owner's device merges `rev(O by T, keep{T})`, is removed in its own context, and an honest write path that judges authority against the merged context refuses to revoke T; the thief keeps with no forgery. (Fixed by the authority-context write path; P10.)
+- **B5 / K3, endorsees of an RM-revoked key.** `O:1` (RM committed); `O:2` O→T; `T:1` T→X; `RM:1` rev(T by RM); `RM:2` RM→N; `T:2` T→N ctx{O:2,T:1}; `X:1` rev(N by X) ctx{O:2,T:2}. N removed (P5). (Fixed by rule 7.)
+- **B5 / K6, a device removes the recovery commitment.** `T:1` rev(O by T, keep{T}); `T:2` amend(remove RM) signed by T alone; `RM:1` rev(T by RM); `RM:2` RM→N. RM no longer committed, N invalid (P5). (Fixed by rule 6.)
+- **B5 / K5, late RM against retirement.** `O:1`; `O:2` O→T; `O:3` amend(+RM) signed by O and T; T stolen; `T:1` retire ctx{O:2}. Counts and is final (P8 second clause, P6). (Accepted by Decided 29: P6/P8 narrowed to an inception RM; the checker must show K5 is *allowed* under the narrowed properties and *rejected* under the full ones.)
+- **B6, honest evidence.** Two processes on one key; backup restore rewinding head and graph while the key survives; crash after `advance` before persisting; a counterless passkey used from two devices. (Under Decided 28 these are alerts; the head-with-key design and counterless recovery statements remove the common causes.)
 
 ## Plan decisions
 
@@ -320,7 +330,7 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 
 Post the printed counterexample or the measurement on the Draft PR and #3907, then return. The rules are the spec's to change.
 
-**Brief:** paste the quoted counterexamples above verbatim, and attach the third review's B1–B5 if the dispatcher has them.
+**Brief:** paste the quoted counterexamples above verbatim, the third review's B1–B6 included.
 
 **Files:**
 - Create in `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/`:
@@ -1354,7 +1364,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 
 ### Gaps found
 
-1. **The B1–B5 counterexamples are not supplied.** They come from the third review, against `47112945ce`. 0.2 has a slot for each, and the dispatcher should attach them. Only what § Rejected implies is planned now.
+1. ~~The B1–B5 counterexamples are not supplied.~~ Supplied in 0.2's table.
 2. **§ Rooms contradicts § Size.** § Rooms still says a joiner presents "every revocation … it knows". § Size says a minimal proof, never every revocation. The plan follows § Size (2.2, 5.0).
 3. **Stale wording in the spec.** § Testing and § *Left to the builder* still say "the two earlier rule sets" and "the two reviews"; there are now three. § Rejected's second-draft entry still says "rules 1–9".
 4. **What "a check" means before reclaiming an orphan handle.** The spec does not say. The plan re-binds a handle from its stored head and otherwise leaves reclaiming to an explicit app call (3.2).

@@ -341,9 +341,9 @@ frame is designed with the wire (slice 5).
 - **New statement versions.** The admission `Challenge` and proof are fixed-count signed layouts,
   so carrying a persona means `kuilt/challenge` v2 and `kuilt/admit-proof` v2, with the persona id
   **inside** the signed proof, plus `ProtocolVersion` + 1.
-- **What a joiner presents:** its `PersonaId` and the part of its graph that shows its key is valid.
-  That is the inception, its endorsement paths, every revocation, amendment and retirement it knows,
-  and the endorsement paths of their signers, closed under contexts.
+- **What a joiner presents:** its `PersonaId` and the **minimal proof** of § Persona graph, *Size*:
+  the inception, its own endorsement path, the revocations and retirement that touch keys the host
+  has seen with their signers' paths, closed under contexts, plus prioritised news.
 - **The host proves its persona without amplifying.** The `Challenge` carries only the host's
   `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
   joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
@@ -491,7 +491,7 @@ These constrain phase 1; each gets its own design pass before building.
 - **Second-draft revocation rule, judged over an unordered set** (Fable review). Amendments had no
   single answer, a witness let the first mover keep the persona, revoked keys could jointly mint a
   live trusted key, and recovery-endorsed keys counted as everybody's descendants. Replaced by the
-  causal graph, rules 1–9 and the model checker.
+  causal graph, rules 1–10 and the model checker.
 - **Retirement by any trusted key, judged over the whole set** (Fable review). It either looped or
   let a thief retire a persona protected by a recovery method.
 - **A pass honoured because its signer was once valid** (Fable review). Backdatable by a stolen
@@ -510,7 +510,7 @@ These constrain phase 1; each gets its own design pass before building.
 
 - **The model checker first** (§ Persona graph): every graph within a bound of keys and statements,
   every property, before any golden vector. A failing property prints its graph. Its positive
-  control is the two earlier rule sets, which it must reject with the counterexamples the reviews
+  control is the three earlier rule sets, which it must reject with the counterexamples the reviews
   found.
 - Golden vectors for every new statement once the checker passes.
 - A property suite over the real implementation, drawing graphs the checker's bound cannot reach,
@@ -560,7 +560,7 @@ with an **abandoned** statement when the signatures never arrive.
   rule.
 - The host cache's bound and eviction, within the never-evict-a-tombstone and
   never-forget-a-revocation-for-a-persona-it-issued-passes-to rules.
-- The model checker's bound, as long as it covers every counterexample the two reviews found.
+- The model checker's bound, as long as it covers every counterexample the three reviews found.
 - The grace window's default (phase 4).
 - Encoding details beyond the field lists above.
 - Whether the presented graph part rides in the proof itself or in a frame beside it, if the proof's
