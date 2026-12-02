@@ -28,6 +28,12 @@ Usage:
     python3 .github/scripts/alloy-personas.py --write-expected  # regenerate the file
     python3 .github/scripts/alloy-personas.py --only F2_asWritten,F4_fixed
 
+CI skips the solve when a passing run of the same inputs is cached: the
+`alloy-personas` job in ci.yml keys it on hashFiles() of the model, the expected
+file and this script. That is sound only while those three files are all this
+script reads. Make it read another (an included .als module, a config) and that
+file joins the key in the same PR.
+
 `--write-expected` refuses to write when any command has no verdict. A
 rule-change PR updates the model and the expected file together, and its body
 says which verdicts moved and why.

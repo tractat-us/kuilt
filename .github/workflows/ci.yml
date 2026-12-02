@@ -820,17 +820,59 @@ jobs:
   # a spec-only edit, which is docs-class; so this job, like doc-citations, has no docs-only
   # guard and no path filter. A sibling job rather than a doc-citations step, because it is a
   # solver run of its own length and needs only a JDK the runner already has.
+  #
+  # A full solve takes ~57 min on this runner (3428 s, #4003), so a run whose inputs are
+  # already proven is skipped. THE SKIP IS SOUND ONLY BECAUSE THE VERDICTS ARE A FUNCTION OF THE
+  # THREE FILES IN THE KEY AND NOTHING ELSE: the model, the expected verdicts, and the script,
+  # which also pins the Alloy jar by version and SHA-256 and fixes the solver. SAT or UNSAT
+  # within a command's scope does not depend on the JDK, the runner or how fast it solves. If
+  # the script ever reads another file (an included .als module, a second model, a config),
+  # that file joins the hashFiles() list in the same PR, or a change to it would be skipped.
+  #
+  # Cache scoping: a run restores caches saved by its own ref and by `main`. So a solve that
+  # passes on `main` is reused by every PR with the same inputs, and a PR's own solve by its
+  # later pushes; one PR never sees another's. The marker is saved only after a passing
+  # solve, never on a skip.
   alloy-personas:
     needs: detect
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
+      - name: Look for a passing solve of these exact inputs
+        id: proven
+        uses: actions/cache/restore@v6
+        with:
+          path: .alloy-proven
+          key: alloy-personas-v1-${{ hashFiles('docs/superpowers/formal/personas.als', 'docs/superpowers/formal/personas.expected', '.github/scripts/alloy-personas.py') }}
+          lookup-only: true
+
+      - name: Skip, verdicts already proven
+        if: steps.proven.outputs.cache-hit == 'true'
+        env:
+          KEY: ${{ steps.proven.outputs.cache-primary-key }}
+        run: |
+          echo "Verdicts already proven for these inputs (key $KEY); no solve."
+          echo "Verdicts already proven for these inputs (key \`$KEY\`); no solve." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run the persona rules' Alloy model and compare every verdict
+        if: steps.proven.outputs.cache-hit != 'true'
+        env:
+          KEY: ${{ steps.proven.outputs.cache-primary-key }}
         # JDK 21 is preinstalled on ubuntu-latest (Alloy needs 17+), so no setup-java step. The
         # runner's JAVA_HOME_21_X64 is a shell variable, not part of the `env` expression context.
-        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 2400
+        run: |
+          JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 2400
+          mkdir -p .alloy-proven
+          echo "$KEY proven by run $GITHUB_RUN_ID on $GITHUB_REF" > .alloy-proven/marker
+
+      - name: Record the passing solve
+        if: steps.proven.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@v6
+        with:
+          path: .alloy-proven
+          key: ${{ steps.proven.outputs.cache-primary-key }}
 
   # ── capability-probes ───────────────────────────────────────────────────────
   # The GATING half of the probe split (#1768's option 2). Runs only the
