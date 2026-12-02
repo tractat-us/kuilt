@@ -94,6 +94,9 @@ public interface PersonaDeviceKey : DeviceKey {
      *
      * If any step throws, nothing is stored, nothing is returned, and the next call composes at the
      * same seq: the statement that was signed never left the device, so reusing its seq forks nothing.
+     * A throw from *outside* the store is the exception: a caller's `withTimeout`, or `withContext`'s
+     * prompt cancellation, can land after the write committed. After such a throw, [lastSigned] is
+     * the source of truth for whether the statement was kept.
      *
      * [compose] must put the seq and `prev` it is given into the layout as the statement's dot and
      * `prev`; the store does not read the layout to check.
@@ -103,8 +106,8 @@ public interface PersonaDeviceKey : DeviceKey {
      *
      * @throws IllegalArgumentException when [compose] returns a layout that is not a persona
      *   statement's: this key signs `kuilt/persona` layouts and nothing else.
-     * @throws IllegalStateException when the key has been forgotten, the store cannot write, or the
-     *   platform's provider cannot sign.
+     * @throws IllegalStateException when the key has been forgotten, its record is damaged, the store
+     *   cannot write, or the platform's provider cannot sign.
      */
     public suspend fun signNext(
         compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
@@ -128,15 +131,26 @@ public interface PersonaKeyStore {
     /** A new key under a new random handle, with a new sealing key and no head. Kept before it returns. */
     public suspend fun newPersonaKey(): PersonaDeviceKey
 
-    /** The key kept under [handle], or `null` when there is none. */
+    /**
+     * The key kept under [handle], or `null` when there is none.
+     *
+     * A record that fails its read-back (key material that does not decode, or a private half that does
+     * not sign for its name) is **refused**, never replaced: a persona key cannot be minted again under
+     * the same name, so a new key would be a different key. The refused record is still listed by
+     * [personaKeyHandles], is left as it is, and [forgetPersonaKey] removes it.
+     *
+     * @throws IllegalStateException when the record kept under [handle] fails its read-back, or the
+     *   store cannot read it.
+     */
     public suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey?
 
     /** Every handle this store keeps a key under. */
     public suspend fun personaKeyHandles(): List<PersonaKeyHandle>
 
     /**
-     * Erases the key kept under [handle] and its head, and returns once the erase is committed.
-     * Idempotent: forgetting a handle the store does not keep does nothing.
+     * Erases the key kept under [handle] and its head, and returns once the erase is committed. A
+     * damaged record [personaKey] refuses is erased the same way. Idempotent: forgetting a handle the
+     * store does not keep does nothing.
      */
     public suspend fun forgetPersonaKey(handle: PersonaKeyHandle)
 }

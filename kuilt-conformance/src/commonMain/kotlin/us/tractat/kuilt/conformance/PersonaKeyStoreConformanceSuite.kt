@@ -156,6 +156,40 @@ public abstract class PersonaKeyStoreConformanceSuite {
         )
     }
 
+    /**
+     * A record that fails its read-back is refused, never replaced: it is still listed, left as it is
+     * across restarts, and [PersonaKeyStore.forgetPersonaKey] removes it. The other keys are untouched.
+     */
+    @Test
+    public fun damagedKeyRecordIsRefusedListedKeptAndForgettable(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val store = fixture.newStore()
+        val damaged = store.newPersonaKey()
+        damaged.signNext(composer(), ::wireOf)
+        val other = store.newPersonaKey()
+        val control = fixture.reopen().personaKey(damaged.handle)?.id
+
+        fixture.damageKey(damaged.handle)
+        val refused = thrownBy { fixture.reopen().personaKey(damaged.handle) }
+        val listedWhileDamaged = fixture.reopen().personaKeyHandles().toSet()
+        val refusedAgain = thrownBy { fixture.reopen().personaKey(damaged.handle) }
+        val otherBack = fixture.reopen().personaKey(other.handle)?.id
+        fixture.reopen().forgetPersonaKey(damaged.handle)
+        val afterForget = fixture.reopen()
+        val forgottenRead = thrownBy { assertNull(afterForget.personaKey(damaged.handle)) }
+        val listedAfterForget = afterForget.personaKeyHandles().toSet()
+
+        assertAll(
+            { assertEquals(damaged.id, control, "precondition: before the damage the record read back") },
+            { assertIs<IllegalStateException>(refused, "a damaged record is refused") },
+            { assertEquals(setOf(damaged.handle, other.handle), listedWhileDamaged, "and still listed") },
+            { assertIs<IllegalStateException>(refusedAgain, "and left as it is: refused again, never replaced") },
+            { assertEquals(other.id, otherBack, "the other key is untouched") },
+            { assertNull(forgottenRead, "forgetting removes it: the handle then names nothing") },
+            { assertEquals(setOf(other.handle), listedAfterForget, "and it is no longer listed") },
+        )
+    }
+
     // ── The chain ────────────────────────────────────────────────────────────
 
     /** Each statement takes the next seq and names the hash of the layout before it, across a restart. */
@@ -460,6 +494,16 @@ public interface PersonaKeyStoreFixture {
      * write throws and leaves the medium as it was. Only the next write; the one after succeeds.
      */
     public fun failNextWrite()
+
+    /**
+     * Damages the record kept under [handle] so that its read-back fails, as a truncated file, a
+     * corrupted Keychain item or a private half that no longer signs for its name would. The store
+     * must then refuse it from [PersonaKeyStore.personaKey] on a [reopen]ed store.
+     *
+     * Non-nullable on purpose: a store that cannot reach a damaged record would pass the damage
+     * property by never being in the state it checks, and so would every store written after it.
+     */
+    public suspend fun damageKey(handle: PersonaKeyHandle)
 
     /**
      * A **new** device key store over the device's medium on every call, as [reopen] is for persona

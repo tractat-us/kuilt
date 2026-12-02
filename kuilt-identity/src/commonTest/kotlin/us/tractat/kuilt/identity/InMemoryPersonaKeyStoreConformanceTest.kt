@@ -30,6 +30,8 @@ class InMemoryPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite()
 
         override fun failNextWrite() = medium.failNextWrite()
 
+        override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+
         /** A new object each call, over the one in-memory device store that stands in for the medium. */
         override suspend fun deviceKeyStore(): DeviceKeyStore = object : DeviceKeyStore by devices {}
     }

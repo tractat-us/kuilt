@@ -44,7 +44,7 @@ public class InMemoryPersonaKeyStore private constructor(
     }
 
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? =
-        medium.read(handle)?.let { StoredPersonaKey(handle, it) }
+        medium.read(handle)?.let { StoredPersonaKey(handle, it.usable(handle)) }
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = medium.handles()
 
@@ -67,13 +67,13 @@ public class InMemoryPersonaKeyStore private constructor(
         @IdentityInternalApi
         override suspend fun sign(message: ByteArray): ByteArray = key.sign(message)
 
-        override suspend fun lastSigned(): ByteArray? = medium.read(handle)?.head?.wire()
+        override suspend fun lastSigned(): ByteArray? = medium.read(handle)?.usable(handle)?.head?.wire()
 
         override suspend fun signNext(
             compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
             wire: (layout: ByteArray, signature: StatementSignature) -> ByteArray,
         ): SignedNext = medium.exclusive(handle) {
-            val stored = medium.read(handle) ?: throw forgotten()
+            val stored = medium.read(handle)?.usable(handle) ?: throw forgotten()
             val head = stored.head
             val seq = (head?.seq ?: 0L) + 1
             check(seq > 0) { "kuilt-identity: persona key $handle has signed its last seq" }
@@ -99,9 +99,18 @@ public class InMemoryPersonaKeyStore private constructor(
     /** A sealing key: the public half a statement names, and the private half, where this store keeps one. */
     internal class SealingHalves(val publicKey: PersonaSealingKey, val privateKey: ECDH.PrivateKey?)
 
-    /** One handle's record. Immutable, so a backup can hold it as it is. */
-    internal class Record(val key: DeviceKey, val sealing: SealingHalves, val head: Head?) {
-        fun withHead(head: Head): Record = Record(key, sealing, head)
+    /**
+     * One handle's record. Immutable, so a backup can hold it as it is. [damaged] is the conformance
+     * suite's damaged record: nothing in memory can corrupt, so only [Medium.damage] sets it.
+     */
+    internal class Record(val key: DeviceKey, val sealing: SealingHalves, val head: Head?, val damaged: Boolean = false) {
+        fun withHead(head: Head): Record = Record(key, sealing, head, damaged)
+
+        /** This record, or a refusal when it is [damaged]: what a platform store does with one that fails its read-back. */
+        fun usable(handle: PersonaKeyHandle): Record {
+            check(!damaged) { "kuilt-identity: the persona key record under $handle fails its read-back" }
+            return this
+        }
     }
 
     /**
@@ -145,6 +154,15 @@ public class InMemoryPersonaKeyStore private constructor(
         fun snapshot(): Map<PersonaKeyHandle, Record> = lock.withLock { records }
 
         fun restore(snapshot: Map<PersonaKeyHandle, Record>): Unit = lock.withLock { records = snapshot }
+
+        /**
+         * Marks the record under [handle] as one that fails its read-back, as a truncated file or a
+         * corrupted Keychain item would: the test seam that lets the reference reach that state.
+         */
+        fun damage(handle: PersonaKeyHandle): Unit = lock.withLock {
+            val record = checkNotNull(records[handle]) { "no record under $handle to damage" }
+            records = records + (handle to Record(record.key, record.sealing, record.head, damaged = true))
+        }
 
         /** Makes the next write throw and change nothing: a test's full disk. */
         fun failNextWrite(): Unit = lock.withLock { failNext = true }
