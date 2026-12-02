@@ -76,7 +76,7 @@ class PersonaModelCheckerDeepTest {
             CandidateRules, RuleMutants.candidateV2(readingOne = true), RuleMutants.candidateV3d(true), RuleMutants.candidateV3e(true),
         )
         // ALLOW-selfSkipGate: drops the scenario rows; the bound rows always run
-        val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else Scenario.entries
+        val scenarios = if (System.getProperty("persona.modelcheck.scenarios") == "false") emptyList() else Scenario.original
         val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
             listOf<Pair<String, () -> CheckReport>>("$r at $bound" to { PersonaModelChecker.check(r, bound) }) +
                 scenarios.map { s -> "$r in $s" to { PersonaModelChecker.check(r, s) } }
@@ -90,6 +90,45 @@ class PersonaModelCheckerDeepTest {
                     rep.violationCounts.entries.joinToString(" ") { "${it.key}=${it.value}" } +
                     " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" }
                 synchronized(this) { println(row); System.out.flush() }
+            }
+        }.forEach { it.get() }
+        pool.shutdown()
+    }
+
+    /**
+     * The six-rule simplification against V3e with Reading 2, on v1's space (null grace, no
+     * witness, no amendment: Q1, Q5, #3971 S2), at [bound] and in [SixRulesRuns.scenarios], on
+     * `persona.modelcheck.threads` threads. `persona.modelcheck.shapes` replaces the bound's shapes
+     * and `persona.modelcheck.scenarioBound` every scenario's bound. Reports only: each row and each
+     * property's shortest counterexample print as the run ends.
+     */
+    @Test
+    fun sixRulesTable() {
+        // ALLOW-selfSkipGate: picks the shapes, never whether the run happens
+        val shapes = System.getProperty("persona.modelcheck.shapes").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.map { Feature.valueOf(it) }.toSet()
+        // ALLOW-selfSkipGate: picks the scenario bound, never whether the run happens
+        val scenarioBound = System.getProperty("persona.modelcheck.scenarioBound").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.map { it.toInt() }
+        val v1 = bound.copy(graceWindows = false, v1Only = true, shapes = shapes.ifEmpty { Feature.v1Shapes })
+        fun scenarioBoundOf(s: Scenario): ModelBound {
+            val b = SixRulesRuns.boundOf(s)
+            val sized = if (scenarioBound.size == 2) b.copy(keys = scenarioBound[0], statements = scenarioBound[1]) else b
+            return if (shapes.isEmpty()) sized else sized.copy(shapes = shapes)
+        }
+        val runs: List<Pair<String, () -> CheckReport>> = listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false)).flatMap { r ->
+            listOf<Pair<String, () -> CheckReport>>("$r at $v1" to { PersonaModelChecker.check(r, v1) }) +
+                SixRulesRuns.scenarios.map { s -> "$r in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(r, s, bound = scenarioBoundOf(s)) } }
+        }
+        // ALLOW-selfSkipGate: a thread count, never whether the run happens
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
+        runs.map { (name, run) ->
+            pool.submit {
+                val rep = run()
+                val text = buildString {
+                    appendLine("SIX $name | states=${rep.states} ms=${rep.millis} | " + rep.violationCounts.entries.joinToString(" ") { "${it.key}=${it.value}" } +
+                        " | met " + rep.preconditionsMet.entries.joinToString(" ") { "${it.key}=${it.value}" } + " | P11 causes ${rep.causes}")
+                    rep.violations.groupBy { it.property }.forEach { (p, vs) -> appendLine("SHORTEST $name $p\n${vs.minBy { it.graph.size }}") }
+                }
+                synchronized(this) { println(text); System.out.flush() }
             }
         }.forEach { it.get() }
         pool.shutdown()
