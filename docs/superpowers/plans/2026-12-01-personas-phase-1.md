@@ -4,16 +4,17 @@
 
 **Goal:** An app can mint a persona, join and host rooms as it, and have a room recognise it again on every target, with two personas on one device presenting nothing at kuilt's layer that links them.
 
-**Architecture:** `:kuilt-identity` gains the persona: signed statements with signer lists, a `PersonaId` that is the hash of the inception's layout, and a `PersonaGraph` whose validity is a pure function of the statements it holds (rules 1–9 of the spec). Rules are settled first by a bounded model checker, which also runs against the shipped rule engine afterwards. Key stores gain per-persona keys under random local handles. `Grant` goes to v2 (key-or-persona subject and issuer). `:kuilt-session` carries Challenge v2 / Proof v2 and the presented graph part, puts `Member.persona` on the roster and makes "who am I acting as" a required argument. `:kuilt-websocket`'s hub proof goes to v2.
+**Architecture:** `:kuilt-identity` gains the persona: signed statements with signer lists, a `PersonaId` that is the hash of the inception's layout, and a `PersonaGraph` whose validity is a pure function of the statements it holds (rules 1–10 of the spec). Causality is `:kuilt-crdt`'s (Decided 27): every signing key is a `ReplicaId`, every statement carries a `Dot`, a `VersionVector` context and `prev`, the hash of its signer's previous statement, and two statements under one dot remove the key. Rules are settled first by a bounded model checker, which also runs against the shipped rule engine afterwards. Key stores gain per-persona keys under random local handles. `Grant` goes to v2 (key-or-persona subject and issuer). `:kuilt-session` carries Challenge v2 / Proof v2 and the presented graph part, puts `Member.persona` on the roster and makes "who am I acting as" a required argument. `:kuilt-websocket`'s hub proof goes to v2.
 
-**Tech Stack:** Kotlin Multiplatform (JVM, Android, iOS, macOS, wasmJs). cryptography-kotlin (SHA-256, ECDSA P-256, ECDH P-256, as `:kuilt-identity` already uses). `:kuilt-store` (`DurableStore`). `:kuilt-conformance` suites. `:kuilt-identity-test` (`FakeKeyScheme`, `fakeKeyStore`). `:kuilt-test` (`assertAll`).
+**Tech Stack:** Kotlin Multiplatform (JVM, Android, iOS, macOS, wasmJs). `:kuilt-crdt` (`ReplicaId`, `Dot`, `VersionVector`, `DotContext`, `Causal`, `DotFun`). cryptography-kotlin (SHA-256, ECDSA P-256, ECDH P-256, as `:kuilt-identity` already uses). `:kuilt-store` (`DurableStore`). `:kuilt-conformance` suites. `:kuilt-identity-test` (`FakeKeyScheme`, `fakeKeyStore`). `:kuilt-test` (`assertAll`).
 
-**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–26 are binding. The spec's earlier rule sets, which the model checker's positive control must reject, are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c` (`git show 829219140c:docs/superpowers/specs/2026-12-01-personas-design.md`, § *Revocation, with no server ordering it*).
+**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` at `47112945ce` or later (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–27 are binding. The spec lists P9 before P8; that is a typo, and this plan reads them in order: P8 retirement, P9 equivocation. Its rules are 1–10: rule 9 is equivocation and rule 10 is retirement. The spec's earlier rule sets, which the model checker's positive control must reject, are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c` (`git show 829219140c:docs/superpowers/specs/2026-12-01-personas-design.md`, § *Revocation, with no server ordering it*).
 
 ## Rulings for this plan (Iain, 2026-12-01, from the dispatch arguments)
 
 1. **An epic, one GitHub sub-issue per task.** Each task below is one PR, one worker, one behaviour move. Its title line is the sub-issue title; its **Depends on** line is the sub-issue's blocking set.
-2. **Task 0.2 gates every format-freezing task.** No golden vector lands before 0.2 has merged green. Its positive control is that the checker rejects the two rule sets the Fable review broke, with the review's counterexamples C1–C4 and R1–R2 (mapping below).
+2. **Task 0.2 gates every format-freezing task.** No golden vector lands before 0.2 has merged green. Its positive control is that the checker rejects the two rule sets the Fable review broke, with the review's counterexamples C1–C4 and R1–R2 (mapping below), and the first draft with its builder-check counterexample.
+8. **Dots, contexts and hash chains (Decided 27, 2026-12-01).** The model checker models `dot`, `context` and `prev` and proves P9. Statement layouts carry them instead of hash parents. The storage tasks add a durable `seq` and last hash per key, written before a statement leaves the device.
 3. **Key stores: one task per platform** (JVM file, iOS Keychain, macOS file, Android Keystore, wasmJs WebCrypto) plus the conformance-suite task.
 4. **`ProtocolVersion` + 1 per wire PR**, not per release.
 5. **Every public primitive updates the `kuilt-primitives` skill reference and the cookbook in the same PR** (AGENTS.md).
@@ -22,23 +23,41 @@
 
 ## The counterexamples the checker must reproduce (ruling 2)
 
-The spec's § Rejected summarises them. The labels are this plan's; each one names the property its graph breaks.
+Given by the coordinator from the Fable review, 2026-12-01, and quoted verbatim. Notation: O inception key, T trusted key, RM recovery method, W witness, X→Y endorse, rev(X by Y, keep{…}). They are stated over an unordered set; under Decided 27 each becomes a graph by giving every statement its signer's next dot, a context covering what the signer had seen, and `prev`.
 
-| Label | Rule set it breaks (`829219140c`) | What goes wrong | Property |
-|---|---|---|---|
-| C1 | second-draft revocation rule | amendments have no single answer | P1 |
-| C2 | second-draft rule 6 (earliest receipt from *any* witness) | a witness lets the first mover keep the persona | P3 |
-| C3 | second-draft rules 1–4 | revoked keys jointly mint a live trusted key | P3 |
-| C4 | second-draft descendant rule | recovery-endorsed keys count as everybody's descendants, so the thief's revocation removes `N` | P5 |
-| R1 | rule 7, retirement judged over the whole set | evaluation loops (retire by `K` ↔ revoke `K`): no fixpoint | P1 |
-| R2 | rule 7, any trusted key may retire | a thief retires a persona that has a recovery method | P8 |
+> Against the SECOND-draft rules (unordered set, commit 829219140c):
+> - C1: O→T; T stolen; rev(O by T, keep{T}); amend(+RMx) signed by T alone; rev(O by RMx); rev(T by O). Two consistent fixed points: (A) amendment counts, RMx strips O, T valid — thief keeps; (B) O's revocation counts, T falls, RMx never exists.
+> - C2: inception lists W; O→T; T stolen; rev(O by T, keep{T}) receipted W#7; rev(T by O) receipted W#9. Rule 6 discounts the owner's revocation; valid = {T}: first mover keeps. (Without W the same set gives ∅.)
+> - C3: O→A, O→B (trusted); A→X, B→X; rev(A by O), rev(B by O). X is a descendant of neither, so valid and trusted: revoked keys jointly mint a live key; also a key that fell returns when a second endorsement arrives.
+> - C4: RM→N after total loss; rev(oldTablet by N) — N has no path to O, so is vacuously everyone's descendant and the keep-less revocation removes N itself. And: O→T, O→P0(ordinary), rev(P0 by T), rev(T by RM): P0's only revocation is voided, so P0 is valid again.
+> - R1: retirement signed by a "valid trusted key" voids all keys → signer invalid → retirement uncounts (liar loop).
+> - R2: (reading A) T retires, later rev(T by O/RM) uncounts the retirement and the persona returns; (reading B) any ever-trusted key retires a persona protected by an RM, and the owner cannot undo it.
+> - Also H2: O→L; L→P concurrent with rev(O by L2, keep{L,L2}) — P removed because not kept.
+> The FIRST-draft rule (revocation removes every key outside keep): A endorses B, C; rev(C by B, keep{A,B}) concurrent with A→D (unaware) — D dies though unrelated.
 
-**Spec gap (reported, not filled):** the concrete graphs are not written down in the spec or on #3907. Task 0.2's worker builds each from the row above and the `829219140c` rule text. If the Fable review transcript exists, the dispatcher attaches it to 0.2's brief.
+Each is pinned to the property it breaks. The rule set is the one at `829219140c` unless the row says otherwise.
+
+| Label | Rule set | Property it breaks |
+|---|---|---|
+| C1 | second draft | P1 (two fixed points: no single answer) |
+| C2 | second draft, rule 6 | P3 (first mover keeps) |
+| C3 | second draft | P3 and P4 (revoked keys mint a live key; a fallen key returns) |
+| C4 | second draft | P5 (first graph), P4 (second graph: P0 returns) |
+| R1 | second draft, rule 7 | P1 (no fixpoint) |
+| R2 | second draft, rule 7 | P8 (reading A: retirement uncounts; reading B: a key retires a persona with an RM) |
+| H2 | second draft | none of P1–P9; a fixture showing the candidate keeps `P` (0.1) |
+| FD | first draft, `02c7eba7a9` | none of P1–P9; a fixture showing the candidate keeps `D` (0.1) |
+
+H2 and FD are over-removals, which no safety property states. They are positive cases for the candidate in 0.1, and negative fixtures for their own rule sets in 0.2, but no property-based control.
 
 ## Plan decisions
 
 These are the builder's calls the spec leaves open. Reviewers may challenge them; workers do not change them.
 
+- **`:kuilt-identity` takes an `api` dependency on `:kuilt-crdt`** (Task 1.1), since `Dot`, `VersionVector` and `ReplicaId` appear in public statement types. The edge is legal: per AGENTS.md's module table `:kuilt-crdt` depends only on kotlinx-serialization and `:kuilt-math`, never on a kuilt module above it, so no cycle forms and nothing points back into `:kuilt-core`. The same PR edits `:kuilt-identity`'s AGENTS.md row ("Depends on `:kuilt-store`…" gains `:kuilt-crdt`, `api`, and the reason), the dependency paragraph of `kuilt-identity/module.md`, and the `"kuilt-identity"` branch of `moduleDescription()` in `build-logic/src/main/kotlin/kuilt.publish.gradle.kts` only if that text names dependencies (today it does not). It then reruns `python3 .github/scripts/llms-txt.py`.
+- **A key's replica is its `did:key` string:** `ReplicaId(key.value)`. In a layout, a dot is the signer's 33-byte compressed point and an 8-byte big-endian `seq`; a context is a list of such pairs, sorted by point bytes, with no zero entries; `prev` is 32 bytes, or empty at `seq` 1.
+- **The persona graph is a `Causal<DotFun<PersonaStatement>>` with two guards.** `DotFun.join` keeps one value when two replicas hold different values under one dot, and drops any dot the other side's context covers but its store lacks. The first would silently discard equivocation evidence, and the second would let a lying peer delete statements. So `PersonaGraph.merge` (2.1) checks every incoming statement against the dot it claims and records an equivocating pair in a separate evidence set **before** joining. It also never joins a received context: the context it joins is recomputed from the dots of the statements actually held. This is the phase-1 reading of the spec's "is a `Causal<DotFun<Statement>>`"; the self-review reports it.
+- **The durable chain head is a compare-and-set.** `ChainStore.advance(key, expected, next)` writes `(seq, hash)` only if the stored head is `expected`. A write composes at `head.seq + 1` with `prev = head.hash`, signs, advances, and only then returns the statement. A crash before the advance loses a statement that never left the device, so the same `seq` is reused safely. A lost race recomposes. Concurrent writers on one key serialise on the store's lock, never on a dispatcher.
 - **One rule engine, written once.** Task 0.1 writes it in `commonTest`, generic over key and hash types. Task 2.1 moves the file to `commonMain` unchanged (`git mv`) as `internal`, and the model checker then runs against the shipped copy. No model-only copy survives; a model of production rots.
 - **The flat package stays.** New types live in `us.tractat.kuilt.identity`, one file per type.
 - **Persona keys live under random handles in a separate interface first.** `PersonaKeyStore` lands with its suite and an in-memory implementation (3.1). Each platform store implements it in its own task (3.3–3.7). Task 3.8 then folds it into `DeviceKeyStore`. This keeps the five platform tasks parallel and off the critical path, since every room test runs on in-memory or fake stores.
@@ -51,6 +70,7 @@ These are the builder's calls the spec leaves open. Reviewers may challenge them
 - **The acting-as choice is a sealed `ActAs`** (`Device`, `Persona`, and `Ephemeral` from 8.1). Its placement on every factory is Task 6.1's design wall.
 - **Under `ActAs.Ephemeral` no device id is sent** and the provider is not called. A persisted app-wide id would link the throwaway persona to the device.
 - **Persona statements are tagged `kuilt/persona*` v1** and use the existing `Layout` header and `u16` field framing. The signer list is a trailing framed list, not `Layout.split`'s fixed 64 bytes.
+- **A multi-signer statement takes its proposer's dot** (spec § Statements); co-signers do not advance their chains. The proposer is the first entry of the signer list.
 
 ## Global Constraints
 
@@ -59,6 +79,8 @@ These are the builder's calls the spec leaves open. Reviewers may challenge them
 - No golden vector before Task 0.2 has merged (ruling 2).
 - A statement's hash is SHA-256 of its **layout only**, never its signatures (spec § Statements).
 - Persona statements carry **no timestamps** (Decided 25). Passes keep `issuedAt` and `notAfter`.
+- Every persona statement carries `dot`, `context` (a `VersionVector`) and `prev` (Decided 27). `seq` counts from 1; `prev` is empty at 1.
+- A key's chain head (`seq`, last hash) is written durably **before** a statement leaves the device (spec § Equivocation by accident).
 - `PersonaId` is `persona:z` + base58btc of the inception's hash. A commitment is `SHA-256(key ‖ the inception's 16 random bytes)`.
 - A key-store label is a **random local handle**, never derived from a `PersonaId` (spec § Storage).
 - An ephemeral persona is never written to any store (Decided 18).
@@ -74,29 +96,51 @@ These are the builder's calls the spec leaves open. Reviewers may challenge them
 
 ## Review Focus
 
-1. **A presented graph part that is hostile in size or shape:** near the 64 KiB field cap, statements naming parents that never arrive, a statement for another persona mixed in. The host must refuse in bounded time and memory, and hold rather than judge an incomplete statement. Tests: 2.1 (`heldUntilEveryAncestorArrives`, `foreignPersonaStatementIsRefused`), 5.2 (`oversizedGraphPartIsRejected`).
+1. **A presented graph part that is hostile in size or shape:** near the 64 KiB field cap, a context naming dots that never arrive, a context claim larger than the statements sent, a statement for another persona mixed in. The host must refuse in bounded time and memory, hold rather than judge an incomplete statement, and delete nothing on a peer's claim. Tests: 2.1 (`heldUntilEveryContextDotArrives`, `contextClaimWithoutStatementsDeletesNothing`, `foreignPersonaStatementIsRefused`), 5.2 (`oversizedGraphPartIsRejected`).
 2. **A key valid in persona B presented with persona A's id.** It must be refused, not admitted as A. Test: 5.2 (`keyValidOnlyInAnotherPersonaIsRefused`).
 3. **A signer list that lies:** the same signer twice, a signature by a key the layout's rule does not accept, a truncated WebAuthn entry. Duplicates count once; a bad signature drops the statement. Tests: 1.1 (`duplicateSignerCountsOnce`), 2.1 (`statementWithOneBadSignatureIsDropped`).
-4. **A crash between making a persona key and recording its handle.** The orphan handle is never offered as a persona and is reclaimed on next open. Test: 3.2 (`orphanHandleIsReclaimedOnOpen`).
+4. **An honest device equivocating by accident:** a crash between signing and recording the chain head, a device restored from a backup whose head is behind, two writers on one key at once. Each must reuse or skip forward safely and never put two statements under one dot (spec § Equivocation by accident). Tests: 2.2 (`crashBeforeAdvanceReusesTheSeqWithoutEvidence`, `headBehindTheGraphFastForwardsBeforeSigning`, `concurrentWritersOnOneKeyNeverShareASeq`), 3.2 (`chainHeadIsDurableBeforeTheStatementIsReturned`).
 5. **Two devices of one persona hosting with skewed clocks.** A pass the laptop issued is honoured by the phone inside the admission spec's five-minute allowance (Decided 24), and not past it. Test: 4.3 (`personaPassFromSkewedSiblingHonouredWithinAllowance`).
 
 ---
 
 ## Dependency graph
 
-```
-9.0 ─────────────────────────────────────────────── (before the first public primitive: 1.1)
-0.1 → 0.2 ┬→ 1.1 → 1.2 → 2.1 → 2.2 ┬→ 2.3
-          │    └→ 1.3              ├→ 3.2 ─┐
-          │                        │       ├→ 6.1 → 5.2 → 5.3 → 5.4 → 5.5 → 6.2 → 6.3
-     1.1 → 3.1 ─────────────────┼───────┘                 ↑
-          │    └→ 3.3 3.4 3.5 3.6 3.7 → 3.8                   │
-          ├→ 4.1 → 4.2 → 4.3 ─────────────────────────────────┘
-          │    └→ 3.9
-          ├→ 5.1 → 5.2
-          └→ 7.1 → 7.2 (after 6.1)
-3.2 → 3.10        6.1 + 2.2 + 5.4 → 8.1        8.1 + 3.10 + 5.4 → 8.2        everything → 9.1
-```
+Each task's **Depends on** line is authoritative; this is the same graph as a list. "Freeze" marks the format-freezing tasks that wait on 0.2.
+
+| Task | Depends on |
+|---|---|
+| 9.0 | none |
+| 0.1 | none |
+| 0.2 | 0.1 |
+| 1.1 (freeze; adds the `:kuilt-crdt` edge) | 0.2, 9.0 |
+| 1.2 (freeze) | 1.1 |
+| 1.3 (freeze; design wall) | 1.1 |
+| 2.1 | 1.2 |
+| 2.2 | 2.1 |
+| 2.3 (design wall) | 2.2 |
+| 3.1 | 1.1 |
+| 3.2 | 2.2, 3.1 |
+| 3.3, 3.4, 3.5, 3.6 (design wall), 3.7 | 3.1 |
+| 3.8 | 3.3–3.7 |
+| 3.9 | 4.1 |
+| 3.10 | 3.2 |
+| 4.1 (freeze) | 0.2, 1.1 |
+| 4.2 | 4.1 |
+| 4.3 | 2.1, 4.2 |
+| 5.1 (freeze) | 0.2, 1.1 |
+| 6.1 (design wall) | 3.2 |
+| 5.2 | 2.1, 5.1, 6.1 |
+| 5.3 | 5.2 |
+| 5.4 | 5.3, 4.3 |
+| 5.5 (design wall) | 5.4 |
+| 6.2 | 5.5 |
+| 6.3 (design wall) | 6.2 |
+| 7.1 (freeze) | 0.2, 2.1 |
+| 7.2 | 7.1, 6.1 |
+| 8.1 | 6.1, 2.2, 5.4 |
+| 8.2 | 8.1, 3.10, 5.4 |
+| 9.1 | 8.2, 6.3, 7.2 |
 
 ---
 
@@ -122,7 +166,7 @@ The session reference file is 4,064 of its 4,096 bytes, so the first persona rou
 
 ## Slice 0: the model checker (gates every format-freezing task)
 
-### Task 0.1: The persona rule engine, rules 1–9, over abstract statements
+### Task 0.1: The persona rule engine, rules 1–10, over abstract statements with dots
 
 **Files:**
 - Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaRules.kt`
@@ -131,99 +175,117 @@ The session reference file is 4,064 of its 4,096 bytes, so the first persona rou
 **Depends on:** none.
 
 **Interfaces:**
-- Produces (moved to `commonMain` unchanged by 2.1):
+- Produces (moved to `commonMain` unchanged by 2.1). The engine is generic over `K` (a key, which is also its replica) and `H` (a statement hash), and needs no `:kuilt-crdt` type, so the model runs on `Int`s:
   - `internal enum class Rank { Trusted, Ordinary }`
   - `internal data class Committed<K>(val key: K, val role: Role)`, `enum class Role { Recovery, Witness }`
-  - `internal sealed interface RuleStatement<K, H> { val hash: H; val parents: Set<H>; val signers: Set<K> }` with arms `Inception(hash, first: K, committed: Set<Committed<K>>)` (no parents; `signers = {first}`), `Endorse(…, key: K, rank: Rank)`, `Revoke(…, key: K, keep: Set<K>)`, `Amend(…, added: Set<Committed<K>>, removed: Set<Committed<K>>)`, `Retire(…)`, `Receipt(hash, witness: K, of: H, seq: Long, time: Long)` (no parents).
+  - `internal data class RuleDot<K>(val replica: K, val seq: Long)`
+  - `internal sealed interface RuleStatement<K, H> { val hash: H; val dot: RuleDot<K>; val context: Map<K, Long>; val prev: H?; val signers: Set<K> }`. Its arms are `Inception(hash, first: K, committed: Set<Committed<K>>)`, with dot `(first, 1)`, an empty context, a null `prev` and `signers = {first}`; `Endorse(…, key: K, rank: Rank)`; `Revoke(…, key: K, keep: Set<K>)`; `Amend(…, added: Set<Committed<K>>, removed: Set<Committed<K>>)`; and `Retire(…)`. A `Receipt(hash, witness: K, of: H, seq: Long, time: Long)` sits outside the dot order.
   - `internal data class RuleConfig(val graceWindowMillis: Long)`
-  - `internal data class Validity<K, H>(val keys: Map<K, Rank>, val retired: Boolean, val counted: Set<H>, val held: Set<H>)`
+  - `internal data class Evidence<K, H>(val key: K, val first: H, val second: H)`: two statements under one dot, or a statement and the one its `prev` should have named.
+  - `internal data class Validity<K, H>(val keys: Map<K, Rank>, val retired: Boolean, val counted: Set<H>, val held: Set<H>, val evidence: Set<Evidence<K, H>>)`
   - `internal object PersonaRules { fun <K : Comparable<K>, H : Comparable<H>> valid(statements: Collection<RuleStatement<K, H>>, config: RuleConfig): Validity<K, H> }`
 
-A recovery method or witness is **revealed** when it signs a statement in the set. Every rule judges a statement against its **context** (its ancestors), never the whole set; a statement whose ancestors have not all arrived is `held`. Iterate in a total order of `H` wherever a set is walked.
+A statement's **context** is, for each replica `r` at `n` in its `context`, `r`'s statements 1 to `n` (spec § Persona graph). A statement whose context is not all present is `held`. A recovery method or witness is **revealed** when it signs. Every rule judges a statement against its context, never the whole set. Iterate in a total order of `K` and `H` wherever a set is walked.
 
-- [ ] **Step 1: Write the failing tests.** One test per rule, each a hand-built graph over `Int` keys and hashes, with its expected `Validity`:
-  - `inceptionKeyIsTheOnlyRootWithNoRecovery` — `keys == mapOf(1 to Trusted)`.
+- [ ] **Step 1: Write the failing tests.** One test per rule, each a hand-built graph over `Int` keys and hashes with its expected `Validity`:
+  - `inceptionKeyIsTheOnlyRootWithNoRecovery`: `keys == mapOf(1 to Trusted)`.
   - `ordinaryKeyEndorsementDoesNotCount` (rule 2, P2's shape).
-  - `revokedKeyNeverComesBack` (rule 3): re-endorsing a removed key leaves it out.
+  - `revokedKeyNeverComesBack` (rule 3): re-endorsing a removed key leaves it out (C3's second half).
   - `keepReRootsSurvivors` (rule 4): replacing the first device keeps the others and their endorsees.
-  - `concurrentEndorsementSurvivesUnrelatedRevocation` — the first-draft defect: laptop endorses phone while tablet is revoked concurrently; phone stays valid.
-  - `revokedEndorserTakesItsOnlyDescendantsWithIt` and `secondPathKeepsADescendantAlive` (rule 5).
+  - `concurrentEndorsementSurvivesUnrelatedRevocation`: the first draft's counterexample (FD). A endorses B and C; rev(C by B, keep{A,B}) is concurrent with A→D; D stays valid.
+  - `endorsementConcurrentWithRevocationOfItsEndorsersEndorserSurvives`: H2. O→L; L→P concurrent with rev(O by L2, keep{L,L2}); P stays valid.
+  - `revokedEndorserTakesItsOnlyDescendantsWithIt` and `secondPathKeepsADescendantAlive` (rule 5). `twoRevokedEndorsersMintNothing` covers C3's first half.
   - `amendmentFallsWhenAContextKeyThatDidNotSignRevokesASigner` (rule 6).
-  - `recoveryRevokedKeyLosesAuthorityOverRecoveryRootedKeys` (rule 7), and its first-draft twin `keyRemovedByRecoveryHasNoPowerOverLaterDevices`.
+  - `recoveryRevokedKeyLosesAuthorityOverRecoveryRootedKeys` (rule 7). `recoveryEndorsedKeyIsNotEveryonesDescendant` covers C4's first graph.
   - `lateRevocationOutsideGraceWindowCountsAgainstNobody` and `raceInsideGraceWindowStaysMutual` (rule 8); `witnessesAreNeverCompared`.
-  - `countedRetirementLeavesNoKeyValid` and `laterRevocationOfRetirerCannotUncountIt` (rule 9).
-  - `heldUntilEveryParentArrives`.
+  - `twoStatementsUnderOneDotRemoveTheKeyAndBothStopCounting` and `brokenPrevIsEvidence` (rule 9). `evidenceRemovesAKeyEvenWhenItsOtherStatementsAreGood`. `statementWhoseContextCoversAnEquivocatedDotIsJudgedWithoutEither`.
+  - `countedRetirementLeavesNoKeyValid` and `laterRevocationOfRetirerCannotUncountIt` (rule 10).
+  - `heldUntilEveryContextDotArrives`; `seqGapIsHeldNotJudged` (a statement at `seq` 3 whose 2 is absent).
 - [ ] **Step 2:** Run `./gradlew :kuilt-identity:jvmTest --tests "*PersonaRulesTest*"`. Expected: FAIL, `PersonaRules` unresolved.
-- [ ] **Step 3:** Implement `PersonaRules.valid` exactly as the spec's rules 1–9 read. The recursion is on context, which is always smaller than the set; memoise per context hash.
-- [ ] **Step 4:** Run the tests on JVM and `:kuilt-identity:macosArm64Test --tests "*PersonaRulesTest*"`. Expected: PASS.
-- [ ] **Step 5:** Gate `G`. Commit: `identity: the persona rule engine, rules 1–9, test-only (#3907)`.
+- [ ] **Step 3:** Implement `PersonaRules.valid` exactly as the spec's rules 1–10 read. Find evidence first (rule 9 depends on nothing else). The recursion is on context, which is always smaller than the set; memoise per context.
+- [ ] **Step 4:** Run the tests on JVM and with `:kuilt-identity:macosArm64Test --tests "*PersonaRulesTest*"`. Expected: PASS.
+- [ ] **Step 5:** Gate `G`. Commit: `identity: the persona rule engine, rules 1–10, test-only (#3907)`.
 
-### Task 0.2: The bounded model checker, properties P1–P8, and its positive control
+### Task 0.2: The bounded model checker, properties P1–P9, and its positive control
 
-**Design wall:** if the candidate rules fail any property, stop after Step 4. Post the printed counterexample on the Draft PR and #3907 and return. The rules are the spec's to change, not the worker's.
+**Design wall:** if the candidate rules fail any property, stop after Step 4. Post the printed counterexample on the Draft PR and #3907, then return. The rules are the spec's to change, not the worker's.
+
+**Brief (verbatim, from the Fable review via the coordinator):** paste the quoted block from § *The counterexamples the checker must reproduce* above, all of it, into this task's sub-issue and the worker's brief.
 
 **Files:**
-- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaModelChecker.kt` (enumerator + properties)
-- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/RejectedPersonaRules.kt` (`SecondDraftRules`, `WholeSetRetirementRules`, from `829219140c`)
-- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaCounterexamples.kt` (C1–C4, R1–R2 as fixed graphs)
+- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaModelChecker.kt` (enumerator and properties)
+- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/RejectedPersonaRules.kt` (`FirstDraftRules` from `02c7eba7a9`, and `SecondDraftRules` with its rule 7 from `829219140c`, each lifted into the dot model: a rejected rule set reads `context` as the set of statements its signer had seen and otherwise ignores dots, as it did)
+- Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaCounterexamples.kt` (C1–C4, R1, R2 readings A and B, H2 and FD as fixed graphs with dots, contexts and `prev`)
 - Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaModelCheckerTest.kt`
 - Modify: `kuilt-identity/build.gradle.kts` (the deep-bound task)
 
 **Depends on:** 0.1.
 
 **Interfaces:**
-- Consumes: `PersonaRules`, `RuleStatement`, `Validity` (0.1).
-- Produces: `internal fun interface RuleSet { fun valid(statements: List<RuleStatement<Int, Int>>, config: RuleConfig): Validity<Int, Int> }`; `internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8 }`; `internal data class ModelBound(val keys: Int, val statements: Int)`; `internal class Violation(val property: Property, val graph: List<RuleStatement<Int, Int>>, val detail: String)` whose `toString` prints the graph one statement per line; `internal object PersonaModelChecker { fun check(rules: RuleSet, bound: ModelBound): List<Violation> }`; `internal val DEFAULT_BOUND: ModelBound`.
+- Consumes: `PersonaRules`, `RuleStatement`, `RuleDot`, `Validity`, `Evidence` (0.1).
+- Produces:
+  - `internal fun interface RuleSet { fun valid(statements: List<RuleStatement<Int, Int>>, config: RuleConfig): Validity<Int, Int> }`
+  - `internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9 }`
+  - `internal data class ModelBound(val keys: Int, val statements: Int)`
+  - `internal class Violation(val property: Property, val graph: List<RuleStatement<Int, Int>>, val detail: String)`, whose `toString` prints the graph one statement per line, with dot, context and `prev`.
+  - `internal object PersonaModelChecker { fun check(rules: RuleSet, bound: ModelBound): List<Violation> }`; `internal val DEFAULT_BOUND: ModelBound`.
 
-The properties are the spec's P1–P8, quantified as written. "What `T` can add" is every statement signed by `T` or by any key `T` endorsed, with any parents in the set so far. P1 is checked by evaluating every permutation of the input list. A rule set that does not terminate within an iteration cap is a P1 violation.
+The properties are the spec's P1–P9, quantified as written (P8 retirement, P9 equivocation). The enumerator models two kinds of signer. **Honest** keys, the owner's, take consecutive `seq`, a correct `prev` and a context that covers exactly what they hold. **Adversary** keys, `T` and every key `T` endorsed, may reuse a `seq`, skip one, break `prev`, or claim any context over statements that exist. "What `T` can add" is every adversary statement over the set so far. P1 is checked by evaluating every permutation of the input list. A rule set that does not terminate within an iteration cap is a P1 violation, and so is one whose result depends on evaluation order (C1's two fixed points).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `candidateRulesSatisfyEveryPropertyWithinTheBound`: `assertEquals(emptyList(), PersonaModelChecker.check(candidate, DEFAULT_BOUND))`, where a failure message is the violations' `toString`.
+  - `candidateRulesSatisfyEveryPropertyWithinTheBound`: `assertEquals(emptyList(), PersonaModelChecker.check(candidate, DEFAULT_BOUND))`, with the violations' `toString` as the failure message.
+  - `honestKeysNeverProduceEvidence`: across every graph the enumerator builds from honest keys only, `evidence` is empty. This is the model's half of § *Equivocation by accident*.
   - `boundCoversEveryCounterexample`: every graph in `PersonaCounterexamples` has at most `DEFAULT_BOUND.keys` keys and `DEFAULT_BOUND.statements` statements.
-  - Positive control, one test per row of the counterexample table: `secondDraftRulesFailC1OnP1`, `…C2OnP3`, `…C3OnP3`, `…C4OnP5`, `wholeSetRetirementFailsR1OnP1`, `…R2OnP8`. Each asserts two things with `assertAll`: the fixed graph breaks the named property under the rejected rules and satisfies it under the candidate; and `check(rejected, DEFAULT_BOUND)` reports at least one violation of that property, so the enumerator finds it unaided.
+  - The positive control is one test per property-backed row of the counterexample table: `secondDraftFailsC1OnP1`, `…C2OnP3`, `…C3OnP3`, `…C3OnP4`, `…C4OnP5`, `…C4SecondGraphOnP4`, `secondDraftFailsR1OnP1`, `…R2ReadingAOnP8`, `…R2ReadingBOnP8`. Each asserts two things with `assertAll`. The fixed graph breaks the named property under the rejected rules and satisfies it under the candidate. And `check(rejected, DEFAULT_BOUND)` reports at least one violation of that property, so the enumerator finds it unaided.
+  - The fixture-only rows: `firstDraftKillsDButCandidateKeepsIt` (FD) and `secondDraftRemovesPButCandidateKeepsIt` (H2).
+  - P9's own control is `ruleNineRemovedIsCaughtOnP9`. It runs the candidate with rule 9 switched off by a test-only `RuleSet` wrapper, which must red on P9. Without it, a P9 that passes vacuously would look the same as one that holds.
 - [ ] **Step 2:** Run `./gradlew :kuilt-identity:jvmTest --tests "*PersonaModelCheckerTest*"`. Expected: FAIL, unresolved symbols.
-- [ ] **Step 3:** Implement the enumerator (canonical graphs only: statements in hash order, keys renamed in first-use order, so isomorphic graphs are visited once) and the eight properties. Pick `DEFAULT_BOUND` as the smallest bound that covers the counterexamples and runs under 60 s on JVM.
-- [ ] **Step 4:** Run on JVM. Expected: PASS for all eight tests. **If `candidateRulesSatisfy…` fails, this is the design wall: stop here.**
-- [ ] **Step 5:** Register `:kuilt-identity:personaModelCheckDeep`, a JVM `Test` task that exists only under `-Ppersona.modelcheck.deep=true` and runs the checker with a larger bound passed as a system property. Never a self-skipping `@Test` (`forbidRuntimeSelfSkippingProbe`). Run it once and record the bound and wall time in the PR body.
-- [ ] **Step 6:** Run `:kuilt-identity:macosArm64Test --tests "*PersonaModelCheckerTest*"`; expected PASS. Gate `G`. Commit: `identity: model-check the persona rules, with the review's counterexamples as positive control (#3907)`.
+- [ ] **Step 3:** Implement the enumerator and the nine properties. Visit canonical graphs only: statements in `(replica, seq, hash)` order, with keys renamed in order of first use, so isomorphic graphs are visited once. Pick `DEFAULT_BOUND` as the smallest bound that covers the counterexamples and runs under 60 s on JVM.
+- [ ] **Step 4:** Run on JVM. Expected: PASS for every test. **If `candidateRulesSatisfy…` or `honestKeysNeverProduceEvidence` fails, this is the design wall: stop here.**
+- [ ] **Step 5:** Register `:kuilt-identity:personaModelCheckDeep`, a JVM `Test` task that exists only under `-Ppersona.modelcheck.deep=true` and runs the checker with a larger bound passed as a system property. It must never be a self-skipping `@Test` (`forbidRuntimeSelfSkippingProbe`). Run it once and record the bound and the wall time in the PR body.
+- [ ] **Step 6:** Run `:kuilt-identity:macosArm64Test --tests "*PersonaModelCheckerTest*"`. Expected: PASS. Gate `G`. Commit: `identity: model-check the persona rules, with the review's counterexamples as positive control (#3907)`.
 
 ---
 
 ## Slice 1: statements (format-freezing; after 0.2)
 
-### Task 1.1: The statement envelope, `PersonaId` and the inception
+### Task 1.1: The statement envelope, `PersonaId`, the inception, and the `:kuilt-crdt` edge
 
 **Files:**
-- Create in `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/`: `PersonaId.kt`, `StatementHash.kt`, `StatementSignature.kt` (with `SignatureKind`, `StatementSigner`), `PersonaSealingKey.kt`, `Commitment.kt`, `DeviceRank.kt`, `PersonaStatement.kt` (sealed, the inception arm only here), `PersonaStatementCodec.kt` (internal: signer-list framing)
+- Modify: `kuilt-identity/build.gradle.kts` (`api(project(":kuilt-crdt"))`), `AGENTS.md` (the `:kuilt-identity` row), `kuilt-identity/module.md` (its dependency paragraph), `llms.txt` (regenerated)
+- Create in `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/`: `PersonaId.kt`, `StatementHash.kt`, `StatementSignature.kt` (with `SignatureKind` and `StatementSigner`), `PersonaSealingKey.kt`, `Commitment.kt`, `DeviceRank.kt`, `PersonaStatement.kt` (sealed, with only the inception arm here), `PersonaStatementCodec.kt` (internal: dot, context and signer-list framing)
 - Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaIdTest.kt`, `PersonaInceptionTest.kt`
-- Modify: `kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt`, skill and cookbook (constraint), `kuilt-identity/api/*`
+- Modify: `kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt`, the skill and cookbook (see the constraints), `kuilt-identity/api/*`
 
 **Depends on:** 0.2, 9.0.
 
 **Interfaces:**
-- `public class StatementHash(bytes: ByteArray)` — `init { require(bytes.size == 32) }`; `public val bytes: ByteArray` (copy).
-- `public class PersonaId private constructor(public val value: String)` — `companion { public fun parse(value: String): PersonaId?; internal fun of(inception: StatementHash): PersonaId }`. `PREFIX = "persona:z"`.
+- `public class StatementHash(bytes: ByteArray)`: `init { require(bytes.size == 32) }`; `public val bytes: ByteArray` (a copy).
+- `public class PersonaId private constructor(public val value: String)`: `companion { public fun parse(value: String): PersonaId?; internal fun of(inception: StatementHash): PersonaId }`, with `PREFIX = "persona:z"`.
+- `public val DidKey.replica: ReplicaId` returns `ReplicaId(value)` (a plan decision).
 - `public enum class DeviceRank { Trusted, Ordinary }`
-- `public class PersonaSealingKey(compressedPoint: ByteArray)` — 33 bytes, leading `0x02`/`0x03`.
-- `public class Commitment(bytes: ByteArray)` — 32 bytes; `companion { public suspend fun of(key: DidKey, salt: ByteArray): Commitment }`.
+- `public class PersonaSealingKey(compressedPoint: ByteArray)`: 33 bytes, leading `0x02`/`0x03`.
+- `public class Commitment(bytes: ByteArray)`: 32 bytes; `companion { public suspend fun of(key: DidKey, salt: ByteArray): Commitment }`.
 - `public enum class SignatureKind { P256, WebAuthn }`; `public class StatementSignature(public val signer: DidKey, public val kind: SignatureKind, value: ByteArray)`.
 - `public interface StatementSigner { public val key: DidKey; public suspend fun sign(layout: ByteArray): StatementSignature }`; `public fun DeviceKey.asStatementSigner(): StatementSigner` (kind `P256`).
-- `public sealed interface PersonaStatement { val persona: PersonaId; val hash: StatementHash; val parents: List<StatementHash>; val signatures: List<StatementSignature>; val wire: ByteArray }` with `public class Inception` (`firstKey: DidKey`, `firstSealingKey: PersonaSealingKey`, `recoveryCommitments: List<Commitment>`, `witnessCommitments: List<Commitment>`, `salt: ByteArray` of 16). `companion { public fun decode(wire: ByteArray): PersonaStatement? }`.
+- `public sealed interface PersonaStatement { val persona: PersonaId; val hash: StatementHash; val dot: Dot; val context: VersionVector; val prev: StatementHash?; val proposer: DidKey; val signatures: List<StatementSignature>; val wire: ByteArray }`, where `proposer.replica == dot.replica`. Its arm here is `public class Inception`, holding `firstKey: DidKey`, `firstSealingKey: PersonaSealingKey`, `recoveryCommitments: List<Commitment>`, `witnessCommitments: List<Commitment>` and a 16-byte `salt: ByteArray`. Its dot is `(firstKey.replica, 1)`, with an empty context and a null `prev`. `companion { public fun decode(wire: ByteArray): PersonaStatement? }`.
 - `internal suspend fun inception(first: StatementSigner, firstSealingKey: PersonaSealingKey, recovery: List<Commitment>, witnesses: List<Commitment>, salt: ByteArray): PersonaStatement.Inception`
-- `public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey>` — signers whose signature checks over the layout; a duplicate signer counts once.
+- `public suspend fun PersonaStatement.verifiedSigners(scheme: KeyScheme): Set<DidKey>`: the signers whose signature checks over the layout. A duplicate signer counts once.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `personaIdIsPrefixPlusBase58OfLayoutHash`: a golden inception (fixed key `GENERATOR_KEY`, `PLACEHOLDER_SIGNATURE`, `countingBytes(0, 16)` salt, empty commitments) whose layout hex, hash hex and `PersonaId.value` are written out by hand.
-  - `idIgnoresSignatures`: the same layout with two different signatures gives one `PersonaId` (malleability).
-  - `inceptionRoundTripsAndRefusesEveryTamperedField` (field-by-field via `withField`).
+  - `personaIdIsPrefixPlusBase58OfLayoutHash`: a golden inception with `GENERATOR_KEY`, `PLACEHOLDER_SIGNATURE`, a salt of `countingBytes(0, 16)` and empty commitments. Write its layout hex, hash hex and `PersonaId.value` out by hand.
+  - `idIgnoresSignatures`: one layout with two different signatures gives one `PersonaId` (malleability).
+  - `inceptionRoundTripsAndRefusesEveryTamperedField`, field by field via `withField`.
+  - `inceptionDotIsFirstKeyAtOneWithEmptyContextAndPrev`; `decodeRefusesAnInceptionAtAnyOtherSeq`.
+  - `contextEncodesSortedWithoutZeroEntries` (golden hex for a two-entry vector); `decodeRefusesAnUnsortedOrZeroContext`.
   - `parseRefusesWrongPrefixAndBadBase58AndWrongLength`.
   - `duplicateSignerCountsOnce`; `signatureByAnotherKeyIsNotAVerifiedSigner`.
   - `commitmentIsSha256OfKeyThenSalt` (golden hex).
-  - `inceptionCarriesNoTimestamp`: the layout's field list has exactly the spec's five fields.
+  - `inceptionCarriesNoTimestamp`: the layout has exactly the spec's fields: the dot, then the five inception fields.
 - [ ] **Step 2:** Run `./gradlew :kuilt-identity:jvmTest --tests "*PersonaIdTest*" --tests "*PersonaInceptionTest*"`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Header and fields through `Layout.encode`; the signer list follows the layout as a `u16` count, then per entry a framed signer key, a kind byte (`0x01` P256, `0x02` WebAuthn) and a framed signature. `decode` refuses trailing bytes and an empty signer list.
+- [ ] **Step 3:** Add the `:kuilt-crdt` edge and its row, `module.md` and `llms.txt` edits, then implement. The header and fields go through `Layout.encode`; the signer list follows the layout as a `u16` count, then per entry a framed signer key, a kind byte (`0x01` P256, `0x02` WebAuthn) and a framed signature. `decode` refuses trailing bytes, an empty signer list, and a first signer whose replica is not the dot's.
 - [ ] **Step 4:** Run the tests on JVM and `macosArm64`. Expected: PASS.
-- [ ] **Step 5:** `updateKotlinAbi`; a `@sample` minting an inception; skill row and cookbook entry for `PersonaId`. Gate `G` plus the docs tasks. Commit: `identity: persona statements, PersonaId and the inception (#3907)`.
+- [ ] **Step 5:** `updateKotlinAbi`; add a `@sample` that mints an inception; add the skill row and cookbook entry for `PersonaId`. Run Gate `G` plus `verifyModuleTable` and `llms-txt.py --check`. Commit: `identity: persona statements, PersonaId and the inception, on :kuilt-crdt dots (#3907)`.
 
 ### Task 1.2: Endorsement, revocation, amendment and retirement statements
 
@@ -234,10 +296,16 @@ The properties are the spec's P1–P8, quantified as written. "What `T` can add"
 **Depends on:** 1.1.
 
 **Interfaces:**
-- `PersonaStatement.Endorsement(key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank)`, `Revocation(key: DidKey, keep: List<DidKey>)`, `Amendment(added: List<Commitment>, removed: List<Commitment>)` (a role byte per commitment: recovery or witness), `Retirement` — each with `persona` and `parents` (at least one; sorted by hash bytes on encode).
-- `internal suspend fun endorsement(…)`, `revocation(…)`, `amendment(…)`, `retirement(…)` builders taking `signers: List<StatementSigner>`.
+- `PersonaStatement.Endorsement(key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank)`, `Revocation(key: DidKey, keep: List<DidKey>)`, `Amendment(added: List<Commitment>, removed: List<Commitment>)` (one role byte per commitment: recovery or witness), and `Retirement`. Each carries `persona`, `dot`, `context` and `prev`, in the spec table's order.
+- `internal suspend fun endorsement(…)`, `revocation(…)`, `amendment(…)`, `retirement(…)` builders. Each takes `dot: Dot`, `context: VersionVector`, `prev: StatementHash?` and `signers: List<StatementSigner>`, the proposer first. Co-signers sign the same layout and take no dot.
 
-- [ ] **Step 1: Write the failing tests.** A golden vector per statement (tags `kuilt/persona-endorse`, `-revoke`, `-amend`, `-retire`, all v1; field order as the spec's table). Plus `emptyParentsAreRefused`, `parentsEncodeInHashOrder`, `unknownRankByteIsRefused`, `revocationKeepRoundTrips`, `retirementHasOnlyPersonaAndParents`.
+- [ ] **Step 1: Write the failing tests.**
+  - A golden vector per statement: tags `kuilt/persona-endorse`, `-revoke`, `-amend` and `-retire`, all v1, with fields in the spec table's order.
+  - `prevIsEmptyExactlyAtSeqOne`: `seq` 1 with a `prev`, or `seq` > 1 without one, is refused.
+  - `contextMustCoverTheSignersPreviousSeq`: a context with the proposer's own entry below `seq − 1` is refused.
+  - `unknownRankByteIsRefused`, `revocationKeepRoundTrips`.
+  - `retirementHasOnlyPersonaDotContextAndPrev`.
+  - `coSignerDoesNotAppearInTheDot`.
 - [ ] **Step 2:** Run `--tests "*PersonaStatementsTest*"`. Expected: FAIL.
 - [ ] **Step 3:** Implement the four arms on the 1.1 envelope.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS.
@@ -245,7 +313,7 @@ The properties are the spec's P1–P8, quantified as written. "What `T` can add"
 
 ### Task 1.3: The WebAuthn signature kind
 
-**Design wall:** the spec fixes the signed bytes (`authenticatorData ‖ SHA-256(clientDataJSON)`, challenge = the layout's hash). It is silent on whether kuilt checks `clientDataJSON.type`, `origin`, the `rpIdHash` and the user-presence flag, and on which values. Steps 1–2 write a one-screen proposal (offline verification needs no origin; a room cannot know an app's origin) on the Draft PR and stop.
+**Design wall:** the spec fixes the signed bytes: `authenticatorData ‖ SHA-256(clientDataJSON)`, with the layout's hash as the challenge. It does not say whether kuilt checks `clientDataJSON.type`, the `origin`, the `rpIdHash` or the user-presence flag, nor which values to accept. Steps 1–2 write a one-screen proposal on the Draft PR and stop. Note for the proposal: offline verification needs no origin, and a room cannot know an app's origin.
 
 **Files:**
 - Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/WebAuthnSignature.kt`
@@ -255,71 +323,123 @@ The properties are the spec's P1–P8, quantified as written. "What `T` can add"
 **Depends on:** 1.1.
 
 **Interfaces:**
-- `public class WebAuthnSignature(authenticatorData: ByteArray, clientDataJson: ByteArray, signature: ByteArray)` — `signature` is the ASN.1 DER ECDSA the authenticator returns; `internal suspend fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme): Boolean`.
+- `public class WebAuthnSignature(authenticatorData: ByteArray, clientDataJson: ByteArray, signature: ByteArray)`, where `signature` is the ASN.1 DER ECDSA signature the authenticator returns; `internal suspend fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme): Boolean`.
 
-- [ ] **Step 1:** Write the proposal: which `clientDataJSON` fields are checked, and how the challenge is compared (base64url of the layout's hash, no padding). Post and stop.
-- [ ] **Step 2 (after the ruling): Write the failing tests.** `assertionOverLayoutHashVerifies` (fixture built in-test with a software P-256 key, DER-encoded), `challengeForAnotherLayoutFails`, `truncatedAuthenticatorDataIsRefused`, `derSignatureWithHighSIsHandledAsTheJdkDoes`, and the ruled field checks.
+- [ ] **Step 1:** Write the proposal: which `clientDataJSON` fields are checked, and how the challenge is compared (base64url of the layout's hash, no padding). Post it and stop.
+- [ ] **Step 2 (after the ruling): Write the failing tests.**
+  - `assertionOverLayoutHashVerifies`: a fixture built in the test with a software P-256 key, DER-encoded.
+  - `challengeForAnotherLayoutFails`.
+  - `truncatedAuthenticatorDataIsRefused`.
+  - `derSignatureWithHighSIsHandledAsTheJdkDoes`.
+  - The field checks the ruling decides.
 - [ ] **Step 3:** Run `--tests "*WebAuthnSignatureTest*"`. Expected: FAIL.
-- [ ] **Step 4:** Implement; `verifiedSigners` dispatches on kind.
+- [ ] **Step 4:** Implement it; `verifiedSigners` dispatches on kind.
 - [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. `updateKotlinAbi`. Gate `G`. Commit: `identity: the WebAuthn statement signature (#3907)`.
 
 ---
 
 ## Slice 2: the persona graph
 
-### Task 2.1: `PersonaGraph`: the shipped rule engine, merge, held statements, the presented part
+### Task 2.1: `PersonaGraph`: the shipped rule engine, a guarded causal merge, evidence, the presented part
 
 **Files:**
-- Move: `kuilt-identity/src/commonTest/.../PersonaRules.kt` → `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaRules.kt` (`git mv`, no edits)
-- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaGraph.kt`
+- Move: `kuilt-identity/src/commonTest/.../PersonaRules.kt` to `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaRules.kt` (`git mv`, no edits)
+- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaGraph.kt`, `Equivocation.kt`
 - Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaGraphTest.kt`, `PersonaGraphPropertyTest.kt`
 
 **Depends on:** 1.2.
 
 **Interfaces:**
-- Consumes: `PersonaRules` (0.1), `PersonaStatement`, `verifiedSigners` (1.1, 1.2).
+- Consumes: `PersonaRules` (0.1); `PersonaStatement` and `verifiedSigners` (1.1, 1.2); `Causal`, `DotFun`, `DotContext`, `VersionVector` (`:kuilt-crdt`).
 - Produces:
-  - `public class PersonaGraph` — `public val persona: PersonaId`; `public val statements: List<PersonaStatement>` (hash order); `public val held: List<PersonaStatement>`; `public val validKeys: Map<DidKey, DeviceRank>`; `public val isRetired: Boolean`; `public fun isValid(key: DidKey): Boolean`; `public fun heads(): List<StatementHash>` (statements no other names as a parent); `public fun partFor(key: DidKey): List<PersonaStatement>`.
+  - `public class Equivocation(public val key: DidKey, public val first: PersonaStatement, public val second: PersonaStatement)`: two statements under one dot, or a statement and its signer's statement at `seq − 1` that its `prev` does not name. Anyone holding one can present both statements.
+  - `public class PersonaGraph`, with these members:
+    - `public val persona: PersonaId`.
+    - `public val statements: List<PersonaStatement>`, in dot order.
+    - `public val held: List<PersonaStatement>`.
+    - `public val evidence: List<Equivocation>`.
+    - `public val validKeys: Map<DidKey, DeviceRank>`.
+    - `public val isRetired: Boolean`.
+    - `public fun isValid(key: DidKey): Boolean`.
+    - `public val context: VersionVector`: what this graph holds, for a new statement's context.
+    - `public fun lastOf(key: DidKey): PersonaStatement?`: the highest-`seq` statement this graph holds for `key`.
+    - `public fun partFor(key: DidKey): List<PersonaStatement>`.
+    - `internal val causal: Causal<DotFun<PersonaStatement>>`, the representation `Quilter` replicates in phase 2.
   - `public companion object { public suspend fun of(inception: PersonaStatement.Inception, scheme: KeyScheme): PersonaGraph? }`
   - `public suspend fun PersonaGraph.merge(incoming: Collection<PersonaStatement>, scheme: KeyScheme): PersonaMerge`
-  - `public class PersonaMerge(public val graph: PersonaGraph, public val added: List<PersonaStatement>, public val refused: List<PersonaStatement>)` and `public fun PersonaMerge.endorsementsNotBy(own: Set<DidKey>): List<PersonaStatement.Endorsement>` (Decided 4's "a new device was added").
+  - `public class PersonaMerge(public val graph: PersonaGraph, public val added: List<PersonaStatement>, public val refused: List<PersonaStatement>, public val newEvidence: List<Equivocation>)` and `public fun PersonaMerge.endorsementsNotBy(own: Set<DidKey>): List<PersonaStatement.Endorsement>` (Decided 4's "a new device was added").
 
-`partFor(key)` is the spec's presented part: the inception, `key`'s endorsement paths, every revocation, amendment and retirement in the graph, and their signers' endorsement paths, closed under parents.
+`merge` applies both guards from § Plan decisions, so `DotFun.join` can neither keep one statement of an equivocating pair in silence nor delete a statement on a peer's word. `partFor(key)` is the spec's presented part: the inception, `key`'s endorsement paths, every revocation, amendment and retirement in the graph, their signers' endorsement paths, and every piece of evidence, closed under contexts.
 
-- [ ] **Step 1: Write the failing tests.** In `PersonaGraphTest`: `heldUntilEveryAncestorArrives`, `foreignPersonaStatementIsRefused`, `statementWithOneBadSignatureIsDropped`, `mergeIsIdempotentAndOrderFree`, `newEndorsementByAnotherDeviceIsReported`, `destroyedPersonaHasNoValidKeysAndSaysSo` (`validKeys.isEmpty() && !isRetired`). In `PersonaGraphPropertyTest`, seeded, keys and statements sorted before every draw, graphs beyond the checker's bound: `validDependsOnlyOnTheSet` (P1), `removalSticksUnderMerge` (P4), `partForAValidKeyKeepsItValid` (`valid(partFor(k))` contains `k`, for every valid `k`), `partCarriesEveryRevocation`.
-- [ ] **Step 2:** Repoint `PersonaModelChecker` at the moved engine; run `--tests "*PersonaModelCheckerTest*"` and confirm the positive control is still red where it should be and the candidate still green.
+- [ ] **Step 1: Write the failing tests.**
+  - In `PersonaGraphTest`:
+    - `heldUntilEveryContextDotArrives`
+    - `foreignPersonaStatementIsRefused`
+    - `statementWithOneBadSignatureIsDropped`
+    - `mergeIsIdempotentAndOrderFree`
+    - `newEndorsementByAnotherDeviceIsReported`
+    - `destroyedPersonaHasNoValidKeysAndSaysSo` (`validKeys.isEmpty() && !isRetired`)
+    - `equivocatingPairIsKeptAsEvidenceNotDroppedByTheJoin`: merging A's version then B's, and B's then A's, both end with the key removed and the evidence in `evidence`.
+    - `brokenPrevIsEvidence`
+    - `contextClaimWithoutStatementsDeletesNothing`: a peer sending one statement whose claimed coverage exceeds what it sent removes nothing already held.
+    - `evidenceTravelsInPartFor`
+  - In `PersonaGraphPropertyTest`: seeded, with keys and statements sorted before every draw, over graphs beyond the checker's bound:
+    - `validDependsOnlyOnTheSet` (P1)
+    - `removalSticksUnderMerge` (P4)
+    - `equivocationRemovesInEverySuperset` (P9)
+    - `partForAValidKeyKeepsItValid`: `valid(partFor(k))` contains `k`, for every valid `k`.
+    - `partCarriesEveryRevocation`
+- [ ] **Step 2:** Repoint `PersonaModelChecker` at the moved engine. Run `--tests "*PersonaModelCheckerTest*"`. Expected: the positive control is still red where it should be, and the candidate is still green.
 - [ ] **Step 3:** Run the new tests. Expected: FAIL.
-- [ ] **Step 4:** Implement `PersonaGraph` over `PersonaRules` with `K = DidKey`, `H = StatementHash` (comparable by unsigned bytes). Commitments are revealed by matching `Commitment.of(signer, inception.salt)`. No receipts decode in phase 1, so rule 8 runs on an empty receipt set.
+- [ ] **Step 4:** Implement `PersonaGraph` over `PersonaRules`, with `K = DidKey` (ordered by `replica`) and `H = StatementHash` (ordered by unsigned bytes). Hold statements in `Causal<DotFun<PersonaStatement>>` beside the evidence set. Commitments are revealed by matching `Commitment.of(signer, inception.salt)`. No receipts decode in phase 1, so rule 8 runs on an empty receipt set.
 - [ ] **Step 5:** Run on JVM, `macosArm64` and `:kuilt-identity:wasmJsTest --tests "*PersonaGraph*"`. Expected: PASS on all three.
-- [ ] **Step 6:** `updateKotlinAbi`; skill row and cookbook entry ("which of my devices still count?" → `PersonaGraph.validKeys`). Gate `G`. Commit: `identity: PersonaGraph over the model-checked rules (#3907)`.
+- [ ] **Step 6:** `updateKotlinAbi`. Add the skill row and a cookbook entry: "which of my devices still count?" routes to `PersonaGraph.validKeys`. Gate `G`. Commit: `identity: PersonaGraph over the model-checked rules, with equivocation evidence (#3907)`.
 
-### Task 2.2: Writing to a persona: incept, endorse, revoke, retire
+### Task 2.2: Writing to a persona: incept, endorse, revoke, retire, on a durable chain
 
 **Files:**
-- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaWrites.kt`
-- Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaWritesTest.kt`
+- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaWrites.kt`, `ChainStore.kt` (the interface and `InMemoryChainStore`)
+- Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaWritesTest.kt`, `ChainStoreTest.kt`
 
 **Depends on:** 2.1.
 
 **Interfaces:**
+- `public class ChainHead(public val seq: Long, public val hash: StatementHash)`
+- `public interface ChainStore { public suspend fun head(key: DidKey): ChainHead?; public suspend fun advance(key: DidKey, expected: ChainHead?, next: ChainHead): Boolean }`. `advance` is compare-and-set, durable when it returns `true`, and guarded by a real lock.
+- `public class InMemoryChainStore : ChainStore`. It is not crash-safe and is for tests and ephemeral personas. The durable one is 3.2's.
 - `public fun interface RecoveryKeySource { public suspend fun keyFor(salt: ByteArray): DidKey }` (Decided 26: a recovery key is derived from the persona's salt, so the salt is drawn first).
 - `public sealed interface PersonaWrite<out S : PersonaStatement> { public class Written<S>(public val statement: S); public class Refused(public val reason: String) }`
-- `public suspend fun incept(first: StatementSigner, firstSealingKey: PersonaSealingKey, recovery: List<RecoveryKeySource>, witnesses: List<DidKey>, random: Random): PersonaGraph`
-- `public suspend fun PersonaGraph.endorse(by: StatementSigner, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): PersonaWrite<PersonaStatement.Endorsement>`
-- `public suspend fun PersonaGraph.revoke(by: StatementSigner, key: DidKey, keep: List<DidKey>): PersonaWrite<PersonaStatement.Revocation>`
-- `public suspend fun PersonaGraph.retire(by: StatementSigner): PersonaWrite<PersonaStatement.Retirement>`
+- `public suspend fun incept(first: StatementSigner, firstSealingKey: PersonaSealingKey, recovery: List<RecoveryKeySource>, witnesses: List<DidKey>, chain: ChainStore, random: Random): PersonaGraph`
+- `public suspend fun PersonaGraph.endorse(by: StatementSigner, chain: ChainStore, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): PersonaWrite<PersonaStatement.Endorsement>`
+- `public suspend fun PersonaGraph.revoke(by: StatementSigner, chain: ChainStore, key: DidKey, keep: List<DidKey>): PersonaWrite<PersonaStatement.Revocation>`
+- `public suspend fun PersonaGraph.retire(by: StatementSigner, chain: ChainStore): PersonaWrite<PersonaStatement.Retirement>`
+- `public fun PersonaGraph.recoveryChain(): ChainStore`: a recovery method has no counter of its own, so its next `seq` and `prev` come from the merged graph (§ Equivocation by accident). Writes to it are not durable, and its KDoc says it is safe only on a device holding the persona's whole graph. Whether that suffices before phase 2 is phase 4's question.
 
-Each write uses `heads()` as parents and refuses when the row's signer requirement is not met in the current graph. The caller merges the statement and moves its bytes (phase 1 has no device-to-device transport).
+A write reads `chain.head(by.key)`. When `lastOf(by.key)` in the graph is ahead of that head, it first fast-forwards the head to the graph. It then composes at `seq + 1` with `prev` and with `context` set to the graph's context, signs, and calls `advance`. Only after `advance` succeeds does it return the statement. On a lost compare-and-set it recomposes. It refuses when the row's signer requirement is not met. The caller merges the statement and moves its bytes, since phase 1 has no transport between devices.
 
-- [ ] **Step 1: Write the failing tests.** `inceptThenEndorseMakesTwoValidKeys`; `ordinaryKeyCannotEndorse` (`Refused`); `revokedKeyCannotWrite`; `revokeWithKeepReplacesTheFirstDevice`; `retireByKeyIsRefusedWhenARecoveryMethodIsCommitted` (P8's second clause); `retireByRecoverySignerCounts`; `twoDevicesViaFixtureConvergeWhateverTheMergeOrder` (two graphs exchanging bytes both ways); `writesCarryNoTimestamp`.
-- [ ] **Step 2:** Run `--tests "*PersonaWritesTest*"`. Expected: FAIL.
-- [ ] **Step 3:** Implement on the 1.2 builders.
+- [ ] **Step 1: Write the failing tests.**
+  - `inceptThenEndorseMakesTwoValidKeys`
+  - `ordinaryKeyCannotEndorse` (`Refused`)
+  - `revokedKeyCannotWrite`
+  - `revokeWithKeepReplacesTheFirstDevice`
+  - `retireByKeyIsRefusedWhenARecoveryMethodIsCommitted` (P8's second clause)
+  - `retireByRecoverySignerCounts`
+  - `twoDevicesViaFixtureConvergeWhateverTheMergeOrder`: two graphs exchange bytes both ways.
+  - `writesCarryNoTimestamp`
+  - Chain tests:
+    - `consecutiveWritesTakeConsecutiveSeqAndChainPrev`
+    - `crashBeforeAdvanceReusesTheSeqWithoutEvidence`: a `ChainStore` fake that throws on `advance`; the statement is never returned; the retry's statement is the only one at that dot.
+    - `concurrentWritersOnOneKeyNeverShareASeq`: two coroutines on a multi-threaded test harness, guarded by `// ALLOW-realDispatcher: <reason>` if it uses one.
+    - `headBehindTheGraphFastForwardsBeforeSigning`: a restored backup must not equivocate.
+    - `twoDevicesUsingOneRecoveryMethodConcurrentlyEquivocate`: this pins the stated limit, so the phase 4 design meets it as a red test, not a surprise.
+- [ ] **Step 2:** Run `--tests "*PersonaWritesTest*" --tests "*ChainStoreTest*"`. Expected: FAIL.
+- [ ] **Step 3:** Implement it on the 1.2 builders.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS.
-- [ ] **Step 5:** `updateKotlinAbi`; `@sample` of incept → endorse → revoke; skill rows and cookbook entry. Gate `G`. Commit: `identity: incept, endorse, revoke and retire a persona (#3907)`.
+- [ ] **Step 5:** `updateKotlinAbi`. Add a `@sample` of incept → endorse → revoke, the skill rows and the cookbook entry. Gate `G`. Commit: `identity: incept, endorse, revoke and retire a persona on a durable chain (#3907)`.
 
 ### Task 2.3: Amendments signed by every valid key
 
-**Design wall:** an amendment needs every key valid in its context to sign (Decided 21), and phase 1 has no transport between devices. The shape for collecting signatures across devices is not in the spec. Step 1 posts a proposal and stops. The starting proposal: `PersonaGraph.proposeAmendment(added, removed): PendingAmendment`, where `PendingAmendment` exposes its `layout` bytes and `required: Set<DidKey>`, offers `suspend fun sign(by: StatementSigner)` and `fun addSignature(signature: StatementSignature)`, and returns the statement from `complete(): PersonaWrite<PersonaStatement.Amendment>`.
+**Design wall:** an amendment needs the signature of every key valid in its context (Decided 21), and phase 1 has no transport between devices. The spec fixes the dot rule: the proposer's dot, and co-signers do not advance. It does not give a shape for collecting signatures across devices. Step 1 posts a proposal and stops. The starting proposal is `PersonaGraph.proposeAmendment(by: StatementSigner, chain: ChainStore, added, removed): PendingAmendment`, which takes the proposer's dot and writes its chain head at proposal time. `PendingAmendment` exposes its `layout` bytes and `required: Set<DidKey>`, offers `suspend fun sign(by: StatementSigner)` and `fun addSignature(signature: StatementSignature)`, and returns the statement from `complete(): PersonaWrite<PersonaStatement.Amendment>`. An open question for the ruling: an abandoned proposal has used the proposer's dot. A second amendment at a new dot is not evidence, but re-proposing at the same dot is, so the proposal must never be recomposed.
 
 **Files:**
 - Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PendingAmendment.kt`
@@ -327,11 +447,18 @@ Each write uses `heads()` as parents and refuses when the row's signer requireme
 
 **Depends on:** 2.2.
 
-- [ ] **Step 1:** Post the proposal on the Draft PR and #3907. Stop.
-- [ ] **Step 2 (after the ruling): Write the failing tests.** `amendmentMissingOneValidSignerIsRefused`; `amendmentSignedByEveryValidKeyCounts`; `recoverySignerAloneSuffices`; `amendmentFallsWhenAContextKeyRevokesASigner` (rule 6 end to end); `pendingAmendmentGoesStaleWhenTheGraphGainsAKey`.
+- [ ] **Step 1:** Post the proposal on the Draft PR and on #3907. Stop.
+- [ ] **Step 2 (after the ruling): Write the failing tests.**
+  - `amendmentMissingOneValidSignerIsRefused`
+  - `amendmentSignedByEveryValidKeyCounts`
+  - `recoverySignerAloneSuffices`
+  - `amendmentFallsWhenAContextKeyRevokesASigner`: rule 6, end to end.
+  - `pendingAmendmentGoesStaleWhenTheGraphGainsAKey`
+  - `coSigningNeverAdvancesTheCoSignersChain`
+  - `abandonedProposalNeverRecomposesAtItsDot`
 - [ ] **Step 3:** Run `--tests "*PendingAmendmentTest*"`. Expected: FAIL.
-- [ ] **Step 4:** Implement the ruled shape.
-- [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. `updateKotlinAbi`, skill row, cookbook entry. Gate `G`. Commit: `identity: amendments signed by every valid key (#3907)`.
+- [ ] **Step 4:** Implement the shape the ruling decides.
+- [ ] **Step 5:** Run on JVM and `macosArm64`. Expected: PASS. `updateKotlinAbi`, the skill row and the cookbook entry. Gate `G`. Commit: `identity: amendments signed by every valid key (#3907)`.
 
 ---
 
@@ -362,18 +489,19 @@ Each write uses `heads()` as parents and refuses when the row's signer requireme
 ### Task 3.2: `PersonaStore`: this device's personas, their handles and graphs
 
 **Files:**
-- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaStore.kt`, `PersonaStoreLayout.kt` (internal)
-- Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaStoreTest.kt`
+- Create: `kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/PersonaStore.kt`, `PersonaStoreLayout.kt` (internal), `DurableChainStore.kt`
+- Test: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaStoreTest.kt`, `DurableChainStoreTest.kt`
 
 **Depends on:** 2.2, 3.1.
 
 **Interfaces:**
 - `public class StoredPersona(public val id: PersonaId, public val key: PersonaDeviceKey, public val generation: Int)`
-- `public class PersonaStore private constructor(…)` — `companion { public suspend fun open(store: DurableStore, keys: PersonaKeyStore, scheme: KeyScheme): PersonaStore }`; `public suspend fun mint(random: Random): StoredPersona` (Decided 10: no prompt, empty recovery and witnesses); `public suspend fun personas(): List<StoredPersona>`; `public suspend fun graph(persona: PersonaId): PersonaGraph?`; `public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>): PersonaMerge`; `public suspend fun adopt(key: PersonaDeviceKey, graph: PersonaGraph): StoredPersona?` (a key another device endorsed; the next generation when this device had one before).
+- `public class PersonaStore private constructor(…)` — `companion { public suspend fun open(store: DurableStore, keys: PersonaKeyStore, scheme: KeyScheme): PersonaStore }`; `public suspend fun mint(random: Random): StoredPersona` (Decided 10: no prompt, empty recovery and witnesses); `public suspend fun personas(): List<StoredPersona>`; `public suspend fun graph(persona: PersonaId): PersonaGraph?`; `public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>): PersonaMerge`; `public suspend fun adopt(key: PersonaDeviceKey, graph: PersonaGraph): StoredPersona?` (a key another device endorsed; the next generation when this device had one before); `public val chain: ChainStore`, the durable chain heads.
+- `internal class DurableChainStore(store: DurableStore) : ChainStore`: one `StoreKey` per key, holding `seq` and the last hash. `advance` returns `true` only after `DurableStore.write` has returned (spec § Equivocation by accident: written before the statement leaves the device). The compare-and-set runs under an atomicfu `reentrantLock` with the write outside it, and a per-key in-flight flag keeps a second writer out until the first has written.
 
-- [ ] **Step 1: Write the failing tests.** `mintedPersonaSurvivesReopen`; `twoMintsAreTwoPersonasWithDistinctHandles`; `orphanHandleIsReclaimedOnOpen` (key made, mapping never written); `handleIsNotDerivedFromThePersonaId`; `mergeIsKeptAndReadBack`; `adoptAfterRevocationIsTheNextGeneration`.
-- [ ] **Step 2:** Run `--tests "*PersonaStoreTest*"`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Write order: key, then inception, then mapping; reclaim a handle no mapping names on `open`.
+- [ ] **Step 1: Write the failing tests.** `mintedPersonaSurvivesReopen`; `twoMintsAreTwoPersonasWithDistinctHandles`; `orphanHandleIsReclaimedOnOpen` (key made, mapping never written); `handleIsNotDerivedFromThePersonaId`; `mergeIsKeptAndReadBack`; `adoptAfterRevocationIsTheNextGeneration`. In `DurableChainStoreTest`: `chainHeadIsDurableBeforeTheStatementIsReturned` (a `DurableStore` fake that records write order against the write's return; the statement is observed only after the head's write returned); `headSurvivesReopen`; `staleExpectedIsRefused`; `writeFailureLeavesTheOldHeadAndNoStatement`. Also run 2.2's chain tests against `DurableChainStore`.
+- [ ] **Step 2:** Run `--tests "*PersonaStoreTest*" --tests "*DurableChainStoreTest*"`. Expected: FAIL.
+- [ ] **Step 3:** Implement. Write order: key, then inception (whose chain head is written before `mint` returns), then mapping; reclaim a handle no mapping names on `open`.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS.
 - [ ] **Step 5:** `updateKotlinAbi`; `@sample`; skill row and cookbook entry ("give every install an identity with no sign-up" → `PersonaStore.mint`). Gate `G`. Commit: `identity: PersonaStore, a device's personas and their graphs (#3907)`.
 
@@ -385,7 +513,7 @@ Each write uses `heads()` as parents and refuses when the row's signer requireme
 
 - [ ] **Step 1:** Subclass `PersonaKeyStoreConformanceSuite` over a temp directory. Add `personaKeyFileIsSelfTestedOnRead` (same self-test the device key file gets).
 - [ ] **Step 2:** Run `:kuilt-identity:jvmTest --tests "*FilePersonaKeyStore*"`. Expected: FAIL.
-- [ ] **Step 3:** `FileDeviceKeyStore` implements `PersonaKeyStore`: one JWK file per handle (signing and sealing halves), written atomically like the device key.
+- [ ] **Step 3:** `FileDeviceKeyStore` implements `PersonaKeyStore`: one JWK file per handle (signing and sealing halves), written atomically like the device key. Its KDoc says a copied key file is a second replica: a copy that signs equivocates and is removed, which is the right answer for a key that left its device (spec § Equivocation by accident).
 - [ ] **Step 4:** Run. Expected: PASS. `updateKotlinAbi`. Gate `G`. Commit: `identity: the JVM file store keeps persona keys (#3907)`.
 
 ### Task 3.4: iOS Keychain store keeps persona keys
@@ -464,7 +592,7 @@ Each write uses `heads()` as parents and refuses when the row's signer requireme
 
 **Interfaces:**
 - `public suspend fun PersonaStore.recordRecovery(persona: PersonaId, method: DidKey)`; `public suspend fun PersonaStore.recoveryMethodsServingOnly(persona: PersonaId): List<DidKey>` (Decided 23's answer).
-- `public suspend fun PersonaStore.forget(persona: PersonaId)` — drops the keys of every generation and the graph; a retired persona keeps its tombstone (the retirement and its signer's path).
+- `public suspend fun PersonaStore.forget(persona: PersonaId)` — drops the keys of every generation, their chain heads, and the graph; a retired persona keeps its tombstone (the retirement and its signer's path). A chain head is dropped only with its key, never alone, since a key without its head would reuse a dot.
 
 - [ ] **Step 1: Write the failing tests.** `methodServingTwoPersonasIsNotOnlyEither`; `indexIsLocalAndNeverInAStatement`; `forgetDropsEveryGenerationsKey`; `forgetKeepsARetiredPersonasTombstone`; `forgetPublishesNothing` (no statement produced).
 - [ ] **Step 2:** Run `--tests "*PersonaStoreForgetTest*"`. Expected: FAIL.
@@ -567,7 +695,7 @@ Each write uses `heads()` as parents and refuses when the row's signer requireme
 **Depends on:** 5.3, 4.3.
 
 **Interfaces:**
-- `public class PersonaCache` — `companion { public fun inMemory(bound: Int): PersonaCache; public suspend fun open(store: DurableStore, bound: Int, scheme: KeyScheme): PersonaCache }`; `suspend fun merge(statements, admittedOrIssued: Boolean)`; `fun graph(persona): PersonaGraph?`; `suspend fun recordPassIssuedTo(persona)`; `fun isRetired(persona): Boolean`.
+- `public class PersonaCache` — `companion { public fun inMemory(bound: Int): PersonaCache; public suspend fun open(store: DurableStore, bound: Int, scheme: KeyScheme): PersonaCache }`; `suspend fun merge(statements, admittedOrIssued: Boolean)`; `fun graph(persona): PersonaGraph?`; `suspend fun recordPassIssuedTo(persona)`; `fun isRetired(persona): Boolean`. Equivocation evidence for a cached persona is merged and kept like a revocation, and presented back in `partFor`.
 
 The bound and eviction are the builder's, within two rules: never evict a tombstone, and never forget a revocation for a persona the host issued passes to.
 
@@ -669,7 +797,7 @@ The bound and eviction are the builder's, within two rules: never evict a tombst
 **Depends on:** 6.1, 2.2, 5.4.
 
 **Interfaces:**
-- `public class EphemeralPersona private constructor(…)` — `companion { public suspend fun mint(random: Random): EphemeralPersona }`; `public val id: PersonaId`. It exposes no graph to write to and no `PersonaDeviceKey`, so endorsement, pairing and pass storage refuse it by type.
+- `public class EphemeralPersona private constructor(…)` — `companion { public suspend fun mint(random: Random): EphemeralPersona }`; `public val id: PersonaId`. It exposes no graph to write to and no `PersonaDeviceKey`, so endorsement, pairing and pass storage refuse it by type. Its inception's chain head lives in an `InMemoryChainStore`.
 
 - [ ] **Step 1: Write the failing tests.** `ephemeralWritesNothingToAnyStore` (a counting `DurableStore` and key store both see zero writes, host included, with `PersonaCache.inMemory` and `RevocationList.inMemory`); `twoMintsAreStrangers`; `noDeviceIdIsSentAsEphemeral`; `oneOffRoomAdmitsAnEphemeralJoinerUnderOpenAdmission`.
 - [ ] **Step 2:** Run both classes. Expected: FAIL.
@@ -708,7 +836,7 @@ The bound and eviction are the builder's, within two rules: never evict a tombst
 
 ## Self-review notes
 
-- **Spec coverage.** Every § Rooms bullet maps to 5.2–5.5, 6.1–6.3 and 7.2. Every § Storage bullet maps to 3.1–3.10 and 8.1. Rules 1–9 and P1–P8 are covered by 0.1, 0.2 and 2.1. Decided 4 is covered by 2.1's `endorsementsNotBy` and Decided 23 by 3.10 and 8.2. The Testing section's three room-conformance checks are in 5.2, 5.5 and 6.3. Not in phase 1, per the spec: receipts and witnesses beyond their commitments (phase 4), link statements (phase 3), the compaction statement (reserved, designed later).
+- **Spec coverage.** Every § Rooms bullet maps to 5.2–5.5, 6.1–6.3 and 7.2. Every § Storage bullet maps to 3.1–3.10 and 8.1. Rules 1–10 and P1–P9 are covered by 0.1, 0.2 and 2.1; § Equivocation by accident by 2.2, 3.2 and 3.3. Decided 4 is covered by 2.1's `endorsementsNotBy` and Decided 23 by 3.10 and 8.2. The Testing section's three room-conformance checks are in 5.2, 5.5 and 6.3. Not in phase 1, per the spec: receipts and witnesses beyond their commitments (phase 4), link statements (phase 3), the compaction statement (reserved, designed later).
 - **Gaps found** (reported, and either marked as a design wall or given a plan decision):
   1. The C1–C4 / R1–R2 graphs are not written down anywhere the plan can cite (0.2 reconstructs them).
   2. WebAuthn's `clientDataJSON` checks (1.3).
@@ -717,3 +845,6 @@ The bound and eviction are the builder's, within two rules: never evict a tombst
   5. What `DepartedMembers` is keyed by under a persona host (5.5).
   6. Who mints a per-(persona, room) peer id when the fabric owns `selfId` (6.3).
   7. The `ActAs` API (6.1; left to the builder by the spec, but a public break across every host).
+  8. **`DotFun.join` and equivocation (Decided 27).** "The persona graph is a `Causal<DotFun<Statement>>`" cannot be taken literally. `DotFun.join` (`kuilt-crdt/.../DotFun.kt:26`) keeps one value where two replicas hold different values under one dot, which silently discards equivocation evidence. It also drops a dot covered by the other side's context but missing from its store, which lets a lying peer delete statements. The plan's reading: evidence is checked and kept beside the `Causal` before every join, and only a context recomputed from held statements is ever joined (§ Plan decisions, 2.1). Phase 2's `Quilter` replication needs the same guard, or a different store type.
+  9. **An abandoned multi-signer proposal uses its proposer's dot** (2.3). The spec does not say whether it is ever re-proposed.
+  10. The spec lists P9 before P8; the plan reads that as a typo.
