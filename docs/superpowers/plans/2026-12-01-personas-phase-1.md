@@ -164,6 +164,11 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
   - locks are real primitives, never `limitedParallelism(1)`.
 - A seeded generator sorts any set or map it walks before drawing from it. Property suites run on JVM, `macosArm64` and wasmJs.
 - PR body: `Part of #3907` plus the sub-issue. Auto-close is off, so close the sub-issue by hand on merge. Claim with a Draft PR first.
+- **Stack the critical path (Iain, 2026-12-01).**
+  - A task whose only blocker is an open PR starts on that PR's branch (`gh stack`). It does not wait for the merge.
+  - The code review runs while CI runs, not after it.
+  - When review changes a PR underneath, the stack above it is rebased.
+  - Format-freezing tasks may be developed as Drafts before 0.2 is green, but merge only after it.
 - A task marked **Design wall** stops at the step that says so. The worker posts the proposal written into the task (amended as needed) on the Draft PR and the sub-issue, and returns. Implementation resumes on Iain's ruling.
 
 ## Review Focus
@@ -221,7 +226,8 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | 3.9 | 3.2, 3.8, 4.1, 6.1 | | 8.2 | 8.1, 3.10, 5.4 |
 | | | | 8.3 | 1.3, 2.3, 3.10, 8.2 |
 | | | | 10.1 (Iain's go, PV) | 5.5, 6.3, 6.4, 7.2, 8.1–8.3 |
-| | | | 9.1–9.4 | see each |
+| | | | 9.1, 9.3 | 8.3, 6.5, 7.2 (not 10.1) |
+| | | | 9.2, 9.4 | see each |
 ---
 
 ## Slice 9 prep
@@ -744,6 +750,8 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 
 ### Task 3.1: `PersonaKeyStore` with the chain head beside each key, its suite, and the in-memory store
 
+**Why storage does not wait for the model checker.** 3.1 and the platform stores 3.3–3.7 need only 1.1's *types*: `StatementHash`, `StatementSignature` and `PersonaSealingKey`. Each store keeps a key's last statement as opaque wire bytes and never parses it. A rule change from 0.2 therefore changes no record these tasks write. The dot/`prev` chain that `signNext` composes is Decided 27, a ruling, not something the checker settles. So 3.1 stacks on 1.1's branch as soon as 1.1's types are pushed, and 3.3–3.7 stack on 3.1. They merge in order behind 1.1.
+
 **Files:**
 - Create: `…/identity/PersonaKeyStore.kt`, `InMemoryPersonaKeyStore.kt`.
 - Create: `kuilt-conformance/src/commonMain/kotlin/us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite.kt`.
@@ -967,6 +975,8 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 - Migrate every caller in `:kuilt-identity`, `:kuilt-session` and `:kuilt-websocket`.
 
 **Depends on:** 0.2, 1.1.
+
+**Why this one does wait for 0.2, to merge.** A v2 grant's golden vectors embed a `PersonaId`, the hash of the inception's layout. If 0.2's rule fixes change the layout of an inception or a recovery statement, those vectors move. #3971 already asks whether a recovery-signed layout should name its signer. So develop 4.1 as a Draft stacked on 1.1, and merge it only after 0.2 is green.
 
 **Interfaces:**
 - `public sealed interface GrantSubject`, with two arms:
@@ -1447,7 +1457,7 @@ Native passkeys stay in phase 4.
   - `Writerside/topics/overview.md` and `README.md`, only if personas change what kuilt is for, which the worker judges and states in the PR;
   - `llms.txt`.
 
-**Depends on:** 8.3, 6.5, 7.2, 10.1.
+**Depends on:** 8.3, 6.5, 7.2. Not 10.1 (Iain, 2026-12-01): phase 1's docs must not wait on his go for the v1 drop. 10.1 fixes any doc line about the v1 overlap.
 
 - [ ] **Step 1:** Write the section top-down, following AGENTS.md's "Write top-down" and `docs/voice.md`.
   - **The first screen is plain language** and carries two stories:
@@ -1496,7 +1506,7 @@ Native passkeys stay in phase 4.
 **Files:**
 - Modify: `kuilt-identity/module.md`, `kuilt-session/module.md`, `kuilt-identity/src/commonSamples/…/IdentitySamples.kt`, `kuilt-session/src/commonSamples/…`.
 
-**Depends on:** 8.3, 6.5, 7.2, 10.1.
+**Depends on:** 8.3, 6.5, 7.2. Not 10.1 (Iain, 2026-12-01): phase 1's docs must not wait on his go for the v1 drop. 10.1 fixes any doc line about the v1 overlap.
 
 - [ ] **Step 1:** List every public type that phase 1 added, from the ABI dump diff against the epic's base, `git diff <base> -- '*/api/*'`. For each, confirm its KDoc and that it has a fully qualified `@sample` starting its own line.
 - [ ] **Step 2:** Add any missing samples. Add a "Personas" section to each `module.md`, inlining sample bodies under `<!-- verbatim from … -->` (a `module.md` cannot use `@sample`).
