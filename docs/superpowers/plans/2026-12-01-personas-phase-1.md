@@ -220,10 +220,10 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | 0.0 | — | | 4.1 freeze | 0.2, 1.1 |
 | 0.1 | — | | 4.2 | 4.1 |
 | 0.2 (gate; expect wall) | 0.0, 0.1 | | 4.3 | 2.5, 4.2 |
-| 1.0 | — | | 5.0 wall | 2.2 |
+| 1.0 | — | | 5.0 wall (ruled) | 2.2 |
 | 1.1 freeze | 0.2, 1.0, 9.0 | | 5.1 freeze | 0.2, 1.1 |
 | 1.2 freeze | 1.1 | | 6.1 | 3.2 |
-| 1.3 freeze | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1 |
+| 1.3 freeze | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1, #4047 |
 | 2.1 | 1.2 | | 5.3 PV | 5.2 |
 | 2.2 | 2.1 | | 5.4 | 5.3, 2.5, 4.3 |
 | 2.3 | 2.1, 3.1 | | 5.5 PV | 5.4 |
@@ -1119,22 +1119,22 @@ A persona-issued pass is trusted only when `cache.graph(persona)?.isValid(grant.
 
 ### Task 5.0: Proof sizing, chunking, and the hub URL budget
 
-**Design wall.** The spec defers chunking to this slice. The deliverable is a measurement and a proposal.
+**Ruled (Iain, 2026-12-03, on #3944): recommendation A.** The measurements and the proposal are on #3944; the ruling is spec Decided 32. The minimal proof rides as a list of statement wires beside the signed Proof v2, news gets `budgetBytes = 16_384` and is dropped when it does not fit, and a host refuses a minimal proof over 256 KiB. 5.2 and 5.3 carry the constraints.
 
 **Files:**
 - Test: `kuilt-identity/src/jvmTest/…/PersonaProofSizeTest.kt`, which measures and records.
 
 **Depends on:** 2.2.
 
-- [ ] **Step 1:** Measure `proofFor` sizes for:
+- [x] **Step 1:** Measure `proofFor` sizes for:
   - a fresh persona;
   - 5 devices;
   - 50 revocations;
   - a removed key's 1,000 junk revocations.
 
-  Compare them against the admission frame's limit and the 64 KiB field cap.
-- [ ] **Step 2:** Measure the hub URL that 7.1 will build: the persona id, the key, a v2 pass and the nonce signature, base64url in the query string. Compare it against a 4 KiB request line (Netty's default initial-line limit) with today's path and other parameters included. The spec puts only these four items in the URL; the graph goes in the first frame or comes from the cache.
-- [ ] **Step 3:** Post the proposal. It decides where the admission proof rides: in the Proof, or in a frame beside it. It also gives the `budgetBytes` passed to `proofFor`, whether news is chunked over later frames or dropped, and the URL's measured headroom. Stop.
+  Compare them against the admission frame's limit and the 64 KiB field cap. `PersonaProofSizeTest` records the honest shapes and asserts each stays under a quarter of the ruled ceiling. The 1,000-junk shape is #4047's, and its test lands with that fix.
+- [x] **Step 2:** Measure the hub URL that 7.1 will build: the persona id, the key, a v2 pass and the nonce signature, base64url in the query string. Compare it against a 4 KiB request line (Netty's default initial-line limit) with today's path and other parameters included. The spec puts only these four items in the URL; the graph goes in the first frame or comes from the cache. Measured: 703 bytes today, 793 with v2, 861 with a separate persona parameter.
+- [x] **Step 3:** Post the proposal. It decides where the admission proof rides: in the Proof, or in a frame beside it. It also gives the `budgetBytes` passed to `proofFor`, whether news is chunked over later frames or dropped, and the URL's measured headroom. Stop.
 
 ### Task 5.1: Challenge v2 and admission proof v2, beside v1
 
@@ -1167,9 +1167,15 @@ What the v2 layouts sign, ruled on #3990 from the ProVerif model (spec § Rooms)
 - Modify in `kuilt-session/…/`: `admit/AdmitMessage.kt`, `admit/KeyAdmission.kt`, `admit/AdmissionPolicy.kt`, `Member.kt`, `SeamRoom.kt`, `RoomDevice.kt`, `admit/ProtocolVersion.kt`.
 - Test: `PersonaAdmissionTest.kt`, `RoomConformanceSuite.kt`.
 
-**Depends on:** 5.0, 5.1, 6.1.
+**Depends on:** 5.0, 5.1, 6.1, and #4047. #4047 is fixed first, so a thief cannot choose the size of an honest key's proof.
 
 v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
+
+The 5.0 ruling (spec Decided 32), which this task must meet:
+- **Where the proof goes.** The minimal proof travels as a list of statement wires added to `AdmitMessage.Proof`, outside the signed `Layout`. The list is not signed as a whole: each statement carries its own signature and links by hash back to the persona id the signed Proof v2 names.
+- **News.** The joiner calls `proofFor` with `budgetBytes = 16_384` in all. News that does not fit is dropped, not chunked.
+- **Ceiling.** The host refuses a minimal proof over 256 KiB with a typed reject, a new `RejectCode`. Compaction is the remedy, not a cut path.
+- **Trust.** The host trusts only statements that verify and hash-link back to the persona id named in the signed Proof. Nothing from the list is cached until it has been judged. A left-out statement leaves the key unproven, so the host refuses it. A left-out revocation is defended by the host's own cache and, later, by sync (#4049); the transport does not defend it.
 
 Two handshake rules from #3990 (spec § Rooms):
 - **The joiner checks the room it is signed into (F4).** `KeyAdmission.answerChallenge` refuses a v2 challenge whose signed target is not the target its own `Hello` sent. `Hello.targetRoom` travels unsigned, so the host's existing target check guards against accidents only.
@@ -1182,7 +1188,10 @@ Two handshake rules from #3990 (spec § Rooms):
   - `policySeesThePersona`.
   - `keyValidOnlyInAnotherPersonaIsRefused`.
   - `proofNotShowingTheKeyValidIsRejected`.
-  - `oversizedProofIsRejected`.
+  - `oversizedProofIsRejected`: a minimal proof over 256 KiB gets the typed reject.
+  - `aStatementFromAnotherPersonaIsIgnored`: a list carrying a valid statement of another persona beside an honest proof neither proves the key nor enters the host's cache, and the honest key is still admitted. With the stray statement alone in the list, the key is refused.
+  - `aForgedSignatureIsIgnored`: a statement whose signature does not verify proves nothing and is not cached, and a list whose only path to the key runs through it is refused.
+  - `nothingIsCachedBeforeItIsJudged`: a refused joiner's statements that do not verify or link to the signed persona id leave the host's cache unchanged.
   - `joinerAsDeviceIsUnchanged`.
   - `v9DeviceJoinerIsAdmittedByThisHost`: a recorded v1 Hello, Challenge reply and Proof from today's build, replayed.
   - Room conformance: `everyMemberSeesMemberPersona`.
@@ -1201,6 +1210,8 @@ Two handshake rules from #3990 (spec § Rooms):
 Two handshake rules from #3990 (spec § Rooms):
 - **The host signs the `Welcome` (F3)** with the key that signed the challenge, over the room, both persona device keys, both personas and both nonces. The signed bytes are a tagged layout of their own, built and decoded like `Challenge`'s. The joiner refuses a `Welcome` that key did not sign before it reads the host's graph part. A v1 exchange keeps today's unsigned `Welcome` (Decided 30).
 - **The host refuses a proof naming another host persona (F1).** Proof v2 signs the host's persona id (5.1); the host compares it with the persona it challenged as.
+
+The host's graph part follows 5.2's ruling (spec Decided 32): a list of statement wires beside the signed `Welcome` layout, news within 16 KiB, a 256 KiB ceiling the joiner refuses past, and the same trust rule, with the joiner trusting only statements that verify and hash-link to the host persona the signed `Welcome` names.
 
 - [ ] **Step 1: Write the failing tests.**
   - `helloGetsNoGraphBack`.
@@ -1725,7 +1736,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 9. **`DepartedMembers` keying** (5.5).
 10. **Per-persona peer ids** (6.3).
 11. **The `ActAs` API** (6.1).
-12. **Where the proof rides, and chunking** (5.0).
+12. ~~**Where the proof rides, and chunking** (5.0).~~ Ruled on #3944: spec Decided 32.
 
 Gaps 6–12 are design walls, each with a proposal written in.
 13. **The derived peer id's room input is unsettled.** The spec says per (persona, room). A host making a new room from a `Pattern` has no tag until `weave`, and `RoomId` is optional, so what "room" means for the derivation is left to 6.3's wall.
