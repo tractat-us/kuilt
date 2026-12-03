@@ -114,6 +114,12 @@ A host keeps its revocations across a restart with `RevocationList.open(store)`,
 returns once the write is committed. `RevocationList.inMemory()` keeps nothing, so every restart
 forgets every revocation.
 
+A pass can name a persona instead of a key, and `revoke(GrantSubject.Persona(id), notBefore)` voids
+the passes to it, whichever of the person's devices presents one. A key and a persona each have
+their own cutoff. A stored list that holds keys alone is written in the layout builds from before
+personas read, so a host that never revokes a persona can roll back to one. The first persona it
+revokes moves the list to a later layout, which such a build refuses to open rather than open empty.
+
 The design names two ways to lose state, and they go in opposite directions: "losing the store
 forgets every revocation (revoked friends return); losing the host key is the safe direction (every
 grant becomes `UntrustedIssuer`)." A store that comes back empty looks exactly like a host that
