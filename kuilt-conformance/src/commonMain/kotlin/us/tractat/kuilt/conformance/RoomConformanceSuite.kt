@@ -78,6 +78,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -372,6 +373,18 @@ public abstract class RoomConformanceSuite {
      * must run on its scheduler.
      */
     public abstract fun newReturnHarness(scope: TestScope): ReturnFixture
+
+    /**
+     * Bind the persona rows (personas Task 5.2) to the implementation under test.
+     *
+     * Abstract and not defaulted, for [newReturnHarness]'s reason: a default reference rig would let a
+     * room over another fabric pass these rows by testing the reference instead of itself. A harness
+     * that cannot make a room act as a persona says so with [PersonaFixture.Unsupported] and an issue.
+     *
+     * Suspending, since a persona is minted, and kept in a store, before any room can act as it.
+     * [scope] is the test's own: the rig's rooms, clock and fabric run on its scheduler.
+     */
+    public abstract suspend fun newPersonaHarness(scope: TestScope): PersonaFixture
 
     // ── (0) The friction bar: a device that comes back (#3159, Task 1.9) ─────
     //
@@ -2197,6 +2210,50 @@ public abstract class RoomConformanceSuite {
             hostRoom.leave()
         }
 
+    // ── (4·) a member acting as a persona, seen by every member (personas Task 5.2) ──
+
+    /**
+     * A member admitted as a persona appears as that persona on **every** roster: the host's, a
+     * member's admitted before it, which hears it on its roster copy, and a member's admitted after
+     * it, which hears it in its admission burst. A member admitted as its device shows no persona on
+     * any of them, which is the control: a room that stamped every member with some persona would
+     * pass the first three.
+     *
+     * The rig fired only if the host admitted the persona room under [PersonaHarness.personaKey], so
+     * that is asserted first: a persona room that joined as its device would leave nothing to see.
+     */
+    @Test
+    public fun everyMemberSeesMemberPersona(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = personaHarnessOrDeclaredGap("every member sees a member's persona") ?: return@runTest
+            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = openAdmission())
+            val before = h.deviceFactory.join(h.joinTag, memberName = "Before")
+            host.awaitRoster("the member before is admitted") { roster -> roster.any { it.id == before.selfId } }
+            val persona = h.personaFactory.join(h.joinTag, memberName = "Persona")
+            val admitted = host.awaitRoster("the persona member is admitted") { roster -> roster.any { it.id == persona.selfId } }
+            val after = h.deviceFactory.join(h.joinTag, memberName = "After")
+            host.awaitRoster("the member after is admitted") { roster -> roster.any { it.id == after.selfId } }
+            try {
+                val beforeSees = before.awaitRoster("the member before hears the persona member") { r -> r.any { it.id == persona.selfId } }
+                val afterSees = after.awaitRoster("the member after hears both") { r -> r.any { it.id == persona.selfId } && r.any { it.id == before.selfId } }
+                fun Set<Member>.personaOf(room: Room) = single { it.id == room.selfId }.persona
+                val hostSees = host.roster.value
+                assertAll(
+                    { assertEquals(h.personaKey, admitted.single { it.id == persona.selfId }.key, "rig: the host admitted the persona room under the persona's key") },
+                    { assertEquals(h.persona, hostSees.personaOf(persona), "the host sees the persona") },
+                    { assertEquals(h.persona, beforeSees.personaOf(persona), "a member admitted before sees it") },
+                    { assertEquals(h.persona, afterSees.personaOf(persona), "a member admitted after sees it") },
+                    { assertNull(hostSees.personaOf(before), "control: the host sees no persona for a device member") },
+                    { assertNull(afterSees.personaOf(before), "control: nor does a member admitted after it") },
+                )
+            } finally {
+                after.leave()
+                persona.leave()
+                before.leave()
+                host.leave()
+            }
+        }
+
     // ── (4a) incomingFrom holds an admitted member's frames from admission (#2802) ──
 
     /**
@@ -3325,6 +3382,22 @@ public abstract class RoomConformanceSuite {
                         "obligation must be tracked — ReturnFixture.Unsupported was declared with a blank " +
                         "trackingUrl. Point it at the issue that would have to close for this harness to " +
                         "return ReturnFixture.Supported, or return Supported and prove the obligation.",
+                )
+                null
+            }
+        }
+
+    /** The persona rig for one row, or `null` after asserting the harness's declared gap names an issue. */
+    private suspend fun TestScope.personaHarnessOrDeclaredGap(obligation: String): PersonaHarness? =
+        when (val fixture = newPersonaHarness(this)) {
+            is PersonaFixture.Supported -> fixture.harness
+            is PersonaFixture.Unsupported -> {
+                assertTrue(
+                    fixture.trackingUrl.isNotBlank(),
+                    "RoomConformanceSuite: \"$obligation\" is unproven on this harness, and an unproven " +
+                        "obligation must be tracked — PersonaFixture.Unsupported was declared with a blank " +
+                        "trackingUrl. Point it at the issue that would have to close for this harness to " +
+                        "return PersonaFixture.Supported, or return Supported and prove the obligation.",
                 )
                 null
             }

@@ -70,6 +70,10 @@ class RoomChannelStateAfterLeaveControlTest {
             // The one obligation run here needs no return rig.
             override fun newReturnHarness(scope: TestScope): ReturnFixture =
                 ReturnFixture.Unsupported("https://github.com/tractat-us/kuilt/issues/3129")
+
+            // Nor a persona rig.
+            override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture =
+                PersonaFixture.Unsupported("https://github.com/tractat-us/kuilt/issues/3129")
         }
 
     @Test
