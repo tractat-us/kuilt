@@ -53,7 +53,7 @@ class WebCryptoDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() 
         val database = freshDatabase()
         val grants = FaultingGrantMedium(IndexedDbGrantMedium(database))
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade -> WebCryptoDeviceKeyStore(database, grants, beforeKeyIsMade) },
+            reopen = { beforeKeyIsMade, _ -> WebCryptoDeviceKeyStore(database, grants, beforeKeyIsMade) },
             corruptKey = { putRecord(database, byteArrayOf(9, 9, 9).toUint8Array()) },
             plantMismatchedKey = {
                 val named = generateKeyPair()

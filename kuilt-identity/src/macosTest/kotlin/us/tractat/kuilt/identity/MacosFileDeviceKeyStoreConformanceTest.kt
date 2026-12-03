@@ -42,7 +42,7 @@ class MacosFileDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() 
         val directory = FileKeyMedium(freshDirectory("kuilt-device-key")).directory
         val keyFile = "$directory/${FileKeyMedium.KEY_FILE}"
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade -> fileDeviceKeyStore(directory, beforeKeyIsMade) },
+            reopen = { beforeKeyIsMade, _ -> fileDeviceKeyStore(directory, beforeKeyIsMade) },
             corruptKey = {
                 val held = checkNotNull(readFile(keyFile)) { "precondition: a key file to corrupt" }
                 writeFile(keyFile, held.copyOf(held.size / 2))

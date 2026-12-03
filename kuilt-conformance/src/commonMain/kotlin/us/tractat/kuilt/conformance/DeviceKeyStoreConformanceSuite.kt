@@ -28,6 +28,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Reusable contract test suite for [DeviceKeyStore] implementations.
@@ -53,7 +55,7 @@ import kotlin.test.assertTrue
  *     override suspend fun newFixture(): DeviceKeyStoreFixture {
  *         val place = freshKeychainService()
  *         return DeviceKeyStoreFixture.Durable(
- *             reopen = { beforeKeyIsMade -> SecureEnclaveDeviceKeyStore(place, beforeKeyIsMade) },
+ *             reopen = { beforeKeyIsMade, clock -> SecureEnclaveDeviceKeyStore(place, clock, beforeKeyIsMade) },
  *             corruptKey = { place.overwriteKeyItem(byteArrayOf(1, 2, 3)) },
  *             // …one hook per failure the store must survive
  *         )
@@ -122,6 +124,13 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
      */
     protected abstract suspend fun newFixture(): DeviceKeyStoreFixture
 
+    /**
+     * The clock every store the suite opens reads, held at [T]: no grant here has run out at [T], so no
+     * property but [keepingAPassDropsTheHeldPassesThatHaveRunOut], which moves a clock of its own, sees
+     * a pass dropped for its age.
+     */
+    private val clock: Clock = SuiteClock(T)
+
     // ── The key ──────────────────────────────────────────────────────────────
 
     /**
@@ -133,7 +142,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun aKeyIsMadeOnceAndSignsUnderItsOwnName(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val gate = KeyGate()
-        val store = newFixture().open(gate::pass)
+        val store = newFixture().open(clock, gate::pass)
 
         val first = store.deviceKey()
         val second = store.deviceKey()
@@ -165,7 +174,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
             yield() // let every other caller reach the store while this key is still being made
             callersInsideWhileMaking = callersInside
         }
-        val store = fixture.open(gate::pass)
+        val store = fixture.open(clock, gate::pass)
 
         val ids = List(CALLERS) {
             async {
@@ -181,7 +190,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
             { assertEquals(setOf(later), ids.toSet(), "every call, concurrent or later, names the same key") },
         )
         if (fixture is DeviceKeyStoreFixture.Durable) {
-            assertEquals(later, fixture.open { }.deviceKey().id, "and the one key agreed on is the one kept")
+            assertEquals(later, fixture.open(clock) { }.deviceKey().id, "and the one key agreed on is the one kept")
         }
     }
 
@@ -193,8 +202,8 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
      */
     @Test
     public fun distinctFixturesAreDistinctDevices(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val one = newFixture().open { }.deviceKey().id
-        val other = newFixture().open { }.deviceKey().id
+        val one = newFixture().open(clock) { }.deviceKey().id
+        val other = newFixture().open(clock) { }.deviceKey().id
         assertNotEquals(one, other, "two fresh fixtures must not share a key")
     }
 
@@ -213,10 +222,10 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         when (val fixture = newFixture()) {
             is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
             is DeviceKeyStoreFixture.Durable -> {
-                val store = fixture.open { }
+                val store = fixture.open(clock) { }
                 val key = store.deviceKey()
                 val gate = KeyGate()
-                val reopened = fixture.open(gate::pass)
+                val reopened = fixture.open(clock, gate::pass)
                 val reopenedKey = reopened.deviceKey()
                 val verifies = key.id.verify(MESSAGE, reopenedKey.sign(MESSAGE))
                 assertAll(
@@ -234,7 +243,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun grantsSurviveARestartOrAreForgotten(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = store.deviceKey().id
         val host = DeviceKey.generate()
         val roomA = grant(host, me, T, GrantScope.Room("A"))
@@ -243,7 +252,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         store.keepGrant(anyRoom)
         val before = store.grants().toSet()
 
-        val after = fixture.open { }.grants().toSet()
+        val after = fixture.open(clock) { }.grants().toSet()
 
         assertAll(
             { assertEquals(setOf(roomA, anyRoom), before, "precondition: both grants are held before the restart") },
@@ -271,7 +280,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     public fun aForgottenStoreIsAStrangerAtOnce(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
         val gate = KeyGate()
-        val store = fixture.open(gate::pass)
+        val store = fixture.open(clock, gate::pass)
         val before = store.deviceKey().id
         val held = keepTwoGrants(store, before)
         val heldBefore = store.grants().toSet()
@@ -281,7 +290,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val after = store.deviceKey()
         val verifies = after.id.verify(MESSAGE, after.sign(MESSAGE))
         val grantsAfter = store.grants()
-        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants() }
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.let { it.deviceKey().id to it.grants() }
 
         assertAll(
             { assertEquals(1, madeBefore, "precondition: a key was made before the forget") },
@@ -310,15 +319,15 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun aForgottenStoreIsAStrangerAfterARestart(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val before = store.deviceKey().id
         val held = keepTwoGrants(store, before)
         val heldBefore = store.grants().toSet()
-        val control = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants().toSet() }
+        val control = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.let { it.deviceKey().id to it.grants().toSet() }
 
         store.forget()
         val gate = KeyGate()
-        val reopened = fixture.open(gate::pass)
+        val reopened = fixture.open(clock, gate::pass)
         val after = reopened.deviceKey().id
         val grantsAfter = reopened.grants()
 
@@ -345,7 +354,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     public fun forgettingTwiceIsHarmless(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
         val gate = KeyGate()
-        val store = fixture.open(gate::pass)
+        val store = fixture.open(clock, gate::pass)
         val before = store.deviceKey().id
         val held = keepTwoGrants(store, before)
         val heldBefore = store.grants().toSet()
@@ -355,7 +364,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val grantsAfterTwice = store.grants()
 
         val neverGate = KeyGate()
-        val neverMade = newFixture().open(neverGate::pass)
+        val neverMade = newFixture().open(clock, neverGate::pass)
         val forgetBeforeAnyKey = failureOf {
             neverMade.forget()
             neverMade.forget()
@@ -367,7 +376,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val resumed = (fixture as? DeviceKeyStoreFixture.Durable)?.let { durable ->
             store.forget()
             val resumeGate = KeyGate()
-            val resumedStore = durable.open(resumeGate::pass)
+            val resumedStore = durable.open(clock, resumeGate::pass)
             val resumeFailure = failureOf { resumedStore.forget() }
             Triple(resumeFailure, resumedStore.deviceKey().id, resumeGate.made)
         }
@@ -416,7 +425,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
             yield() // let the forget arrive while this key is still being made
             making = false
         }
-        val store = fixture.open(gate::pass)
+        val store = fixture.open(clock, gate::pass)
         val held = grant(DeviceKey.generate(), DeviceKey.generate().id, T)
         store.keepGrant(held)
         val heldBefore = store.grants()
@@ -431,7 +440,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         forgetting.await()
         val after = store.deviceKey().id
         val grantsAfter = store.grants()
-        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.let { it.deviceKey().id to it.grants() }
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.let { it.deviceKey().id to it.grants() }
 
         assertAll(
             { assertEquals(listOf(held), heldBefore, "precondition: a grant was held before the race") },
@@ -462,7 +471,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun keepsTheNewestGrantPerIssuerAndScope(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = store.deviceKey().id
         val host = DeviceKey.generate()
         val other = DeviceKey.generate()
@@ -484,7 +493,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val expected = setOf(newer, roomA, fromOther)
         // Read as a list, not a set, on both sides: a medium that appended a duplicate would collapse
         // back into the expected set and pass.
-        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
 
         assertAll(
             { assertNotEquals(middle, sameInstant, "precondition: the tie is two different grants") },
@@ -510,7 +519,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun anOlderRenewalNeverDisplacesTheHeldPass(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = store.deviceKey().id
         val host = DeviceKey.generate()
         val held = grant(host, me, T + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS + HOUR)
@@ -518,11 +527,65 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         store.keepGrant(held)
         store.keepGrant(replayed)
         val kept = store.grants()
-        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
 
         assertAll(
             { assertEquals(listOf(held), kept, "an older renewal, however much older, is ignored") },
             { if (keptAcrossRestart != null) assertEquals(listOf(held), keptAcrossRestart, "and the kept medium holds the held pass") },
+        )
+    }
+
+    /**
+     * Keeping a pass drops every held pass that ran out more than
+     * [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] ago by the store's clock, whoever issued it and whatever
+     * slot it sat in, so a host that mints a room per connection does not grow the store by one dead
+     * pass per connection (#4044). The allowance is the one a host gives a pass's date: a pass the
+     * store's clock calls expired by less than that may still be good on the clock of the host that
+     * will check it, so it is kept. A pass that never expires is never dropped.
+     *
+     * Every pass is kept while the clock reads [T], when none has run out, so the precondition shows the
+     * store held each one; then the clock moves and one more pass is kept. The edge is a knob of its
+     * own: a pass exactly the allowance past its [Grant.notAfter] goes, and one a millisecond short of
+     * it stays, so a store that compared without the allowance, or with `>` for `>=`, reds on one line.
+     * On the durable arm the drop is read again after a restart, so a store whose cache drops the
+     * passes while its medium keeps them reds too.
+     */
+    @Test
+    public fun keepingAPassDropsTheHeldPassesThatHaveRunOut(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val clock = SuiteClock(T)
+        val fixture = newFixture()
+        val store = fixture.open(clock) { }
+        val me = store.deviceKey().id
+        val host = DeviceKey.generate()
+        val now = T + 10 * HOUR
+        val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+        suspend fun pass(room: String, notAfter: Long) = Grant.issue(host, me, GrantScope.Room(room), T, notAfter)
+        val longGone = pass("long-gone", T + HOUR)
+        val atTheEdge = pass("at-the-edge", now - allowance)
+        val withinAllowance = pass("within-allowance", now - allowance + 1)
+        val live = pass("live", now + HOUR)
+        val forever = pass("forever", Grant.NO_EXPIRY)
+        val held = listOf(longGone, atTheEdge, withinAllowance, live, forever)
+        held.forEach { store.keepGrant(it) }
+        val heldBefore = store.grants()
+
+        clock.at = now
+        val next = Grant.issue(DeviceKey.generate(), me, GrantScope.AnyRoomOfIssuer, now, now + HOUR)
+        store.keepGrant(next)
+        val kept = store.grants()
+        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
+        val expected = setOf(withinAllowance, live, forever, next)
+
+        assertAll(
+            { assertEquals(held.toSet(), heldBefore.toSet(), "precondition: every pass is held while none has run out") },
+            { assertEquals(expected, kept.toSet(), "the passes run out by more than the allowance are gone; the rest stay beside the new one") },
+            { assertEquals(expected.size, kept.size, "each exactly once") },
+            {
+                if (keptAcrossRestart != null) {
+                    assertEquals(expected, keptAcrossRestart.toSet(), "and the kept medium no longer holds them")
+                    assertEquals(expected.size, keptAcrossRestart.size, "each exactly once")
+                }
+            },
         )
     }
 
@@ -555,13 +618,13 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         /** The issue dates kept after [firstAt] then [secondAt], each kept freshly or not, and after a restart. */
         suspend fun kept(firstAt: Long, firstFresh: Boolean, secondAt: Long, secondFresh: Boolean): Pair<List<Long>, List<Long>?> {
             val fixture = newFixture()
-            val store = fixture.open { }
+            val store = fixture.open(clock) { }
             val me = store.deviceKey().id
             for ((at, fresh) in listOf(firstAt to firstFresh, secondAt to secondFresh)) {
                 val grant = grant(host, me, at)
                 if (fresh) store.keepFreshGrant(grant) else store.keepGrant(grant)
             }
-            val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+            val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
             return store.grants().map { it.issuedAt } to restarted?.map { it.issuedAt }
         }
 
@@ -605,7 +668,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun keepsTheNewestGrantPerIssuerScopeAndSubject(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = GrantSubject.Key(store.deviceKey().id)
         val work = GrantSubject.Persona(PERSONA_A)
         val home = GrantSubject.Persona(PERSONA_B)
@@ -630,7 +693,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         store.keepGrant(olderFromPhone)
         val kept = store.grants()
         val expected = setOf(toMe, toWork, toHome, phonesToWork, laptopAsItselfToWork)
-        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
 
         assertAll(
             {
@@ -664,7 +727,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
 
         /** The post-dated pass and the fresh one, and what the store holds after keeping both. */
         suspend fun kept(freshSubject: GrantSubject): Triple<Grant, Grant, Set<Grant>> {
-            val store = newFixture().open { }
+            val store = newFixture().open(clock) { }
             val postDated = grant(host, asHost, GrantSubject.Persona(PERSONA_A), postDatedAt)
             val fresh = grant(host, asHost, freshSubject, T)
             store.keepGrant(postDated)
@@ -691,7 +754,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun forgetGrantsErasesOnlyThePassesNamingThePersona(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = GrantSubject.Key(store.deviceKey().id)
         val host = DeviceKey.generate()
         val personasKey = DeviceKey.generate()
@@ -714,7 +777,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val again = failureOf { store.forgetGrants(PERSONA_A, setOf(personasKey.id)) }
         val nothingNamed = failureOf { store.forgetGrants(PERSONA_C, setOf(DeviceKey.generate().id)) }
         val afterAgain = store.grants().toSet()
-        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()?.toSet()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()?.toSet()
 
         assertAll(
             { assertEquals(held, before, "precondition: all seven passes were held") },
@@ -734,7 +797,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     @Test
     public fun forgetErasesPersonaPasses(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newFixture()
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val me = GrantSubject.Key(store.deviceKey().id)
         val host = DeviceKey.generate()
         val held = setOf(
@@ -747,7 +810,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
 
         store.forget()
         val after = store.grants()
-        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
 
         assertAll(
             { assertEquals(held, before, "precondition: two personas' passes and one issued in a persona's name were held") },
@@ -811,19 +874,19 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         when (val fixture = newFixture()) {
             is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
             is DeviceKeyStoreFixture.Durable -> {
-                val held = fixture.open { }.deviceKey().id
+                val held = fixture.open(clock) { }.deviceKey().id
                 val crashOverHeld = fixture.interruptKeyWrite()
                 val residueOverHeld = (crashOverHeld as? KeyWriteInterruption.LeftResidue)?.residue?.invoke()
                 val overHeld = KeyGate()
-                val afterCrashOverHeld = fixture.open(overHeld::pass).deviceKey().id
+                val afterCrashOverHeld = fixture.open(clock, overHeld::pass).deviceKey().id
 
                 fixture.clearKey()
                 val crashOverNothing = fixture.interruptKeyWrite()
                 val planted = (crashOverNothing as? KeyWriteInterruption.LeftResidue)?.residue?.invoke()
                 val overNothing = KeyGate()
-                val fresh = fixture.open(overNothing::pass).deviceKey().id // writes a key over the residue
+                val fresh = fixture.open(clock, overNothing::pass).deviceKey().id // writes a key over the residue
                 val residueAfterWrite = (crashOverNothing as? KeyWriteInterruption.LeftResidue)?.residue?.invoke()
-                val freshAgain = fixture.open { }.deviceKey().id
+                val freshAgain = fixture.open(clock) { }.deviceKey().id
 
                 assertAll(
                     {
@@ -864,13 +927,13 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         when (val fixture = newFixture()) {
             is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
             is DeviceKeyStoreFixture.Durable -> {
-                val held = fixture.open { }.deviceKey().id
+                val held = fixture.open(clock) { }.deviceKey().id
                 when (val rig = fixture.makeKeyUnreadable()) {
                     is UnreadableKey.Rigged -> {
                         val gate = KeyGate()
-                        val failure = failureOf { fixture.open(gate::pass).deviceKey() }
+                        val failure = failureOf { fixture.open(clock, gate::pass).deviceKey() }
                         rig.restore()
-                        val afterRestore = fixture.open { }.deviceKey().id
+                        val afterRestore = fixture.open(clock) { }.deviceKey().id
                         assertAll(
                             { assertNotNull(failure, "a key the medium cannot read throws, rather than starting a new device") },
                             { assertEquals(0, gate.made, "and no key is made") },
@@ -878,7 +941,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
                         )
                     }
                     is UnreadableKey.CannotOccur ->
-                        assertEquals(held, fixture.open { }.deviceKey().id, "the key is still the key")
+                        assertEquals(held, fixture.open(clock) { }.deviceKey().id, "the key is still the key")
                 }
             }
         }
@@ -900,8 +963,8 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
             is DeviceKeyStoreFixture.Durable -> {
                 val gateA = KeyGate { yield() }
                 val gateB = KeyGate { yield() }
-                val a = fixture.open(gateA::pass)
-                val b = fixture.open(gateB::pass)
+                val a = fixture.open(clock, gateA::pass)
+                val b = fixture.open(clock, gateB::pass)
                 val idA = async { a.deviceKey().id }
                 val idB = async { b.deviceKey().id }
                 val me = idA.await()
@@ -913,7 +976,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
                 a.keepGrant(intoA)
                 b.keepGrant(intoB)
                 val seenByA = a.grants().toSet()
-                val kept = fixture.open { }.grants().toSet()
+                val kept = fixture.open(clock) { }.grants().toSet()
 
                 assertAll(
                     { assertNotSame(a, b, "precondition: two stores, not one") },
@@ -936,19 +999,19 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         when (val fixture = newFixture()) {
             is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
             is DeviceKeyStoreFixture.Durable -> {
-                val store = fixture.open { }
+                val store = fixture.open(clock) { }
                 val me = store.deviceKey().id
                 val host = DeviceKey.generate()
                 store.keepGrant(grant(host, me, T))
-                val control = fixture.open { }.grants().size
+                val control = fixture.open(clock) { }.grants().size
 
                 fixture.corruptGrants()
-                val reopened = fixture.open { }
+                val reopened = fixture.open(clock) { }
                 val keyAfter = reopened.deviceKey().id
                 val grantsAfter = reopened.grants()
                 val next = grant(host, me, T + 1_000)
                 reopened.keepGrant(next)
-                val keptAfterward = fixture.open { }.grants()
+                val keptAfterward = fixture.open(clock) { }.grants()
 
                 assertAll(
                     { assertEquals(1, control, "precondition: the grant was kept before the damage") },
@@ -984,12 +1047,12 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         when (val fixture = newFixture()) {
             is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
             is DeviceKeyStoreFixture.Durable -> {
-                val store = fixture.open { }
+                val store = fixture.open(clock) { }
                 val me = store.deviceKey().id
                 val host = DeviceKey.generate()
                 val held = grant(host, me, T)
                 store.keepGrant(held)
-                val control = fixture.open { }.grants()
+                val control = fixture.open(clock) { }.grants()
                 val newer = grant(host, me, T + 1_000)
 
                 val rig = fixture.makeGrantsUnreadable()
@@ -1001,12 +1064,12 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
                 try {
                     probeFailure = thrownBy { rig.probe() }
                     writeFailure = thrownBy { rig.probeWrite() }
-                    readFailure = thrownBy { fixture.open { }.grants() }
-                    keepFailure = thrownBy { fixture.open { }.keepGrant(newer) }
+                    readFailure = thrownBy { fixture.open(clock) { }.grants() }
+                    keepFailure = thrownBy { fixture.open(clock) { }.keepGrant(newer) }
                 } finally {
                     rewritten = rig.restore()
                 }
-                val afterRestore = fixture.open { }.grants()
+                val afterRestore = fixture.open(clock) { }.grants()
 
                 assertAll(
                     { assertEquals(listOf(held), control, "precondition: the grant was kept before the fault") },
@@ -1044,10 +1107,10 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
      * durable store that declared this arm reds here.
      */
     private suspend fun assertForgets(fixture: DeviceKeyStoreFixture.KeepsNothing) {
-        val store = fixture.open { }
+        val store = fixture.open(clock) { }
         val before = store.deviceKey().id
         store.keepGrant(grant(DeviceKey.generate(), before, T))
-        val restarted = fixture.open { }
+        val restarted = fixture.open(clock) { }
         val after = restarted.deviceKey().id
         val grants = restarted.grants()
         assertAll(
@@ -1069,15 +1132,15 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         what: String,
         damage: suspend () -> Unit,
     ): DidKey {
-        val original = fixture.open { }.deviceKey().id
-        val control = fixture.open { }.deviceKey().id
+        val original = fixture.open(clock) { }.deviceKey().id
+        val control = fixture.open(clock) { }.deviceKey().id
 
         damage()
         val gate = KeyGate()
-        val reopened = fixture.open(gate::pass)
+        val reopened = fixture.open(clock, gate::pass)
         val replacement = reopened.deviceKey()
         val verifies = replacement.id.verify(MESSAGE, replacement.sign(MESSAGE))
-        val kept = fixture.open { }.deviceKey().id
+        val kept = fixture.open(clock) { }.deviceKey().id
 
         assertAll(
             { assertEquals(original, control, "precondition: an undamaged reopen keeps the key") },
@@ -1156,6 +1219,11 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         }
     }
 
+    /** A clock a property sets by hand, in epoch milliseconds. */
+    private class SuiteClock(var at: Long) : Clock {
+        override fun now(): Instant = Instant.fromEpochMilliseconds(at)
+    }
+
     private companion object {
         const val CALLERS = 50
         const val T = 1_700_000_000_000L
@@ -1173,10 +1241,15 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
 /**
  * How a [DeviceKeyStoreConformanceSuite] reaches the store under test, and what its medium can suffer.
  *
- * Every arm opens a store through `open(beforeKeyIsMade)`. The store must call `beforeKeyIsMade` each
- * time it is about to make a key — the first one, and every replacement — and at no other time. It is
- * how the suite counts the keys a store makes and forces concurrent first calls to overlap, so a store
- * takes it through an internal constructor or factory, and its public entry points pass a no-op.
+ * Every arm opens a store through `open(clock, beforeKeyIsMade)`. The store must call `beforeKeyIsMade`
+ * each time it is about to make a key — the first one, and every replacement — and at no other time. It
+ * is how the suite counts the keys a store makes and forces concurrent first calls to overlap, so a
+ * store takes it through an internal constructor or factory, and its public entry points pass a no-op.
+ *
+ * The store must read the time from `clock` and from nothing else: it is the clock a kept pass's
+ * [us.tractat.kuilt.identity.Grant.notAfter] is judged by when the store drops the passes that have run
+ * out. The suite holds it at a fixed instant, and moves it only in the property that checks the drop,
+ * so no other property depends on what the wall clock reads.
  *
  * ## Why this is two-armed and not nullable
  *
@@ -1197,18 +1270,18 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
  * new objects that made no key; and it cannot tell stable storage from a page cache.
  */
 public sealed interface DeviceKeyStoreFixture {
-    /** Opens a store over this fixture's medium; see [DeviceKeyStoreFixture] for `beforeKeyIsMade`. */
-    public suspend fun open(beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore
+    /** Opens a store over this fixture's medium, reading the time from [clock]; see [DeviceKeyStoreFixture]. */
+    public suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore
 
     /**
      * A store with no medium. Each [open] is a new process: a new device, holding no grants.
      *
-     * @param start opens a new store, passing it `beforeKeyIsMade`.
+     * @param start opens a new store, passing it `beforeKeyIsMade` and the clock it reads.
      */
     public class KeepsNothing(
-        private val start: suspend (beforeKeyIsMade: suspend () -> Unit) -> DeviceKeyStore,
+        private val start: suspend (beforeKeyIsMade: suspend () -> Unit, clock: Clock) -> DeviceKeyStore,
     ) : DeviceKeyStoreFixture {
-        override suspend fun open(beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = start(beforeKeyIsMade)
+        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = start(beforeKeyIsMade, clock)
     }
 
     /**
@@ -1217,7 +1290,8 @@ public sealed interface DeviceKeyStoreFixture {
      *
      * Each damage hook leaves the medium as that failure would, with no store open.
      *
-     * @param reopen opens a new store over this fixture's medium, passing it `beforeKeyIsMade`.
+     * @param reopen opens a new store over this fixture's medium, passing it `beforeKeyIsMade` and the
+     *   clock it reads.
      * @param corruptKey makes the stored key unreadable: truncated, or bytes that are not a key at all.
      * @param plantMismatchedKey stores a key that decodes, but whose private half does not sign for the
      *   name it carries, and returns that name. A store that cannot represent such a pair at all (a key
@@ -1237,7 +1311,7 @@ public sealed interface DeviceKeyStoreFixture {
      *   undo it; see [UnreadableGrants].
      */
     public class Durable(
-        private val reopen: suspend (beforeKeyIsMade: suspend () -> Unit) -> DeviceKeyStore,
+        private val reopen: suspend (beforeKeyIsMade: suspend () -> Unit, clock: Clock) -> DeviceKeyStore,
         public val corruptKey: suspend () -> Unit,
         public val plantMismatchedKey: suspend () -> DidKey,
         public val clearKey: suspend () -> Unit,
@@ -1246,7 +1320,7 @@ public sealed interface DeviceKeyStoreFixture {
         public val makeKeyUnreadable: suspend () -> UnreadableKey,
         public val makeGrantsUnreadable: suspend () -> UnreadableGrants,
     ) : DeviceKeyStoreFixture {
-        override suspend fun open(beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = reopen(beforeKeyIsMade)
+        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = reopen(beforeKeyIsMade, clock)
     }
 
     /**
