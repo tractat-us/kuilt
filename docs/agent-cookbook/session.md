@@ -1072,7 +1072,7 @@ internal suspend fun samplePersonaWrites(keys: PersonaKeyStore, secureRandom: Ra
 }
 ```
 
-**A host's record of other people's personas:** `PersonaCache`. Joiners present their persona's statements, and you are reaching for a per-person list of keys, a cache of what each joiner brought, or a map of every persona anyone ever presented. `PersonaCache.open(store, bound, scheme)` keeps one `PersonaGraph` per persona, across restarts. `merge(statements, admittedOrIssued)` caches a persona only once you admitted it or issued it a pass, so throwaway personas buy nothing; from a joiner you refuse, it still takes the revocations and retirements that stand. `recordPassIssuedTo(persona)` pins that persona's entry, and a retired persona keeps a tombstone; neither is ever evicted, and everything else is evicted least recently admitted first past `bound`. To ask whether a key speaks for a persona now, use `graph(persona)?.isValid(key)`, never `hasAuthority`, which a revoked device keeps in its own context.
+**A host's record of other people's personas:** `PersonaCache`. Joiners present their persona's statements, and you are reaching for a per-person list of keys, a cache of what each joiner brought, or a map of every persona anyone ever presented. `PersonaCache.open(store, bound, scheme)` keeps one `PersonaGraph` per persona, across restarts. `merge(persona, statements, admittedOrIssued)` caches a persona only once you admitted it or issued it a pass, so throwaway personas buy nothing; from a joiner you refuse, it still takes the revocations and retirements that stand. `recordPassIssuedTo(persona)` pins that persona's entry, and a retired persona keeps a tombstone; neither is ever evicted, and everything else is evicted least recently admitted first past `bound`. To ask whether a key speaks for a persona now, use `graph(persona)?.isValid(key)`, never `hasAuthority`, which a revoked device keeps in its own context.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaCacheSamples.kt#samplePersonaCache -->
 ```kotlin
@@ -1080,9 +1080,9 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
     val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
 
-    // A joiner presents its persona's statements. Admitted, they are cached; refused, only the
-    // revocations and retirements that stand reach a persona already cached.
-    cache.merge(presented.mapNotNull { PersonaStatement.decode(it) }, admittedOrIssued = admitted)
+    // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
+    // only the revocations and retirements that stand reach a persona already cached.
+    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, admittedOrIssued = admitted)
 
     // A pass for the persona pins its entry, so a revocation heard for it is never evicted.
     if (admitted) cache.recordPassIssuedTo(persona)

@@ -7,9 +7,9 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
     val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
 
-    // A joiner presents its persona's statements. Admitted, they are cached; refused, only the
-    // revocations and retirements that stand reach a persona already cached.
-    cache.merge(presented.mapNotNull { PersonaStatement.decode(it) }, admittedOrIssued = admitted)
+    // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
+    // only the revocations and retirements that stand reach a persona already cached.
+    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, admittedOrIssued = admitted)
 
     // A pass for the persona pins its entry, so a revocation heard for it is never evicted.
     if (admitted) cache.recordPassIssuedTo(persona)

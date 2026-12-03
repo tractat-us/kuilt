@@ -43,10 +43,12 @@ import us.tractat.kuilt.store.StoreKey
  * and writes nothing anywhere. [open] keeps the whole cache in a [DurableStore], so a restarted host
  * still knows the revocations, passes and tombstones it heard.
  *
- * Safe under a multi-threaded dispatcher: one lock guards the entries and nothing suspends while it
- * is held, and one [Mutex] serialises every change with its write, so concurrent merges lose
- * nothing and the store never ends on an older snapshot than one already written. That also means
- * merges run one at a time, signature checks included.
+ * Safe under a multi-threaded dispatcher: one lock guards the cache's state and nothing suspends
+ * while it is held, and one [Mutex] serialises every change with its write, so concurrent merges
+ * lose nothing and the store never ends on an older snapshot than one already written. That also
+ * means merges run one at a time, signature checks included. On a cache from [open] a change is
+ * written first and only then seen by readers, so this process never answers from a state its store
+ * does not hold, and a change whose write failed is made again, in full, by a retry.
  *
  * @sample us.tractat.kuilt.identity.samplePersonaCache
  */
@@ -59,34 +61,29 @@ public class PersonaCache private constructor(
 ) {
     private val lock = reentrantLock()
 
-    /** Every cached graph, least recently admitted first. Guarded by [lock]. */
-    private val entries = LinkedHashMap<PersonaId, PersonaGraph>()
-
-    /** The personas the host issued a pass to. Guarded by [lock]. */
-    private val issued = HashSet(initialIssued)
-
-    /** How many entries the bound has evicted, for the tests that prove it fired. Guarded by [lock]. */
-    private var evicted = 0
+    /** What readers see. Replaced whole, never changed in place. Guarded by [lock]. */
+    private var state: State
 
     /** Held across a change and its write, so changes reach the store in the order they were made. */
     private val changes = Mutex()
 
     init {
         require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
-        initialEntries.forEach { entries[it.persona] = it }
+        state = State(LinkedHashMap(initialEntries.associateBy { it.persona }), initialIssued.toSet(), evicted = 0)
     }
 
-    internal val evictions: Int get() = lock.withLock { evicted }
+    internal val evictions: Int get() = lock.withLock { state.evicted }
 
     /** The cached personas, least recently admitted first. */
-    internal fun personas(): List<PersonaId> = lock.withLock { entries.keys.toList() }
+    internal fun personas(): List<PersonaId> = lock.withLock { state.entries.keys.toList() }
 
     /**
-     * Merges [statements], one persona's, into the cache, and returns what changed, or `null` when
-     * nothing about that persona is cached and may not be.
+     * Merges [statements] about [persona] into the cache, and returns what changed, or `null` when
+     * nothing about [persona] is cached and may not be.
      *
-     * The persona is the one the first persona statement names; statements of another persona are
-     * [refused][PersonaMerge.refused]. Pass [admittedOrIssued] `true` when the host admitted the
+     * Statements about any other persona are [refused][PersonaMerge.refused] and cache nothing, so a
+     * bundle carrying a stranger's inception beside the presenter's cannot win the stranger space.
+     * Pass [admittedOrIssued] `true` when the host admitted the
      * presenter or issued its persona a pass: then the persona is cached if it was not (its inception
      * must be among [statements]) and becomes the most recently admitted. Pass `false` for anyone
      * else, a joiner being refused included: then nothing is cached that was not, and for a cached
@@ -99,49 +96,51 @@ public class PersonaCache private constructor(
      * [PersonaMerge.graph]; a merge into a tombstone stores nothing.
      *
      * On a cache from [open], returns only once the whole cache, this change included, is written to
-     * its store; the change holds in this process before its write starts. If the write throws, so
-     * does this, and what the store holds is unknown; the next change writes the whole cache again.
-     * The write runs to its end even when the caller is cancelled.
+     * its store, and the change is seen by [graph] only once its write returns. If the write throws,
+     * so does this, the cache answers as before, and what the store holds is unknown; calling again
+     * makes the same change and writes it again. The write runs to its end even when the caller is
+     * cancelled.
      *
      * @throws IllegalStateException when the cache's [KeyScheme] cannot run on this platform at all,
      *   which is not a verdict on any signature.
      */
-    public suspend fun merge(statements: Collection<PersonaStatement>, admittedOrIssued: Boolean): PersonaMerge? = changes.withLock {
-        val persona = statements.firstNotNullOfOrNull { (it as? PersonaScopedStatement)?.persona } ?: return@withLock null
-        val (current, cacheable) = lock.withLock { entries[persona] to (admittedOrIssued || persona in issued) }
+    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, admittedOrIssued: Boolean): PersonaMerge? = changes.withLock {
+        val (own, foreign) = statements.partition { (it as? PersonaScopedStatement)?.persona == persona }
+        val now = lock.withLock { state }
+        val current = now.entries[persona]
+        val cacheable = admittedOrIssued || persona in now.issued
         val merge = when {
-            current != null && current.isRetired -> PersonaMerge(current, emptyList(), statements.toList(), emptyList(), 0)
-            current != null && cacheable -> current.merge(statements, scheme)
-            current != null -> mergeNews(current, statements, persona)
+            current != null && current.isRetired -> PersonaMerge(current, emptyList(), own, emptyList(), 0)
+            current != null && cacheable -> current.merge(own, scheme)
+            current != null -> mergeNews(current, own, persona)
             !cacheable -> return@withLock null
-            else -> start(statements, persona) ?: return@withLock null
+            else -> start(own, persona) ?: return@withLock null
         }
         val stored = if (merge.graph.isRetired && merge.graph !== current) tombstoneOf(merge.graph) else merge.graph
         val changed = current == null || !current.sameContentAs(stored)
-        val snapshot = lock.withLock {
-            if (cacheable) entries.remove(persona)
-            entries[persona] = stored
-            val evictedNow = evictOverBound()
-            if (changed || evictedNow || cacheable) snapshot() else null
-        }
-        snapshot?.let { write(it) }
-        PersonaMerge(stored, merge.added, merge.refused, merge.newForks, merge.discardedCoSignatures)
+        val entries = LinkedHashMap(now.entries)
+        if (cacheable) entries.remove(persona)
+        entries[persona] = stored
+        val evictedNow = evictOverBound(entries, now.issued)
+        if (changed || evictedNow > 0 || cacheable) commit(State(entries, now.issued, now.evicted + evictedNow))
+        PersonaMerge(stored, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
     /** The graph cached for [persona], or `null` when none is. */
-    public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { entries[persona] }
+    public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { state.entries[persona] }
 
     /**
      * Records that the host issued [persona] a pass, so its entry is never evicted and a joiner
      * presenting it is cached as if admitted. The host keeps no passes ([RevocationList] keeps only
      * cutoffs), so this set of ids is what the never-evict rule reads. It only grows.
      *
-     * On a cache from [open], returns once the set is written, as [merge] does.
+     * On a cache from [open], returns once the set is written, and a write that throws leaves the
+     * pass unrecorded, so calling again records and writes it, as [merge] does.
      */
     public suspend fun recordPassIssuedTo(persona: PersonaId) {
         changes.withLock {
-            val snapshot = lock.withLock { if (issued.add(persona)) snapshot() else null }
-            snapshot?.let { write(it) }
+            val now = lock.withLock { state }
+            if (persona !in now.issued) commit(State(now.entries, now.issued + persona, now.evicted))
         }
     }
 
@@ -191,35 +190,52 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * Drops the least recently admitted entries that are neither issued a pass nor retired until at
-     * most [bound] remain. Under [lock]. Whether it evicted any.
+     * Drops from [entries] the least recently admitted that are neither in [issued] nor retired until
+     * at most [bound] remain. How many it dropped.
      */
-    private fun evictOverBound(): Boolean {
+    private fun evictOverBound(entries: LinkedHashMap<PersonaId, PersonaGraph>, issued: Set<PersonaId>): Int {
         val evictable = entries.entries.filter { (persona, graph) -> persona !in issued && !graph.isRetired }.map { it.key }
         val excess = evictable.size - bound
-        if (excess <= 0) return false
+        if (excess <= 0) return 0
         evictable.take(excess).forEach { entries.remove(it) }
-        evicted += excess
-        return true
+        return excess
     }
 
-    /** The whole cache as [PersonaCacheLayout] writes it. Under [lock]. */
-    private fun snapshot(): ByteArray = PersonaCacheLayout.encode(
-        issued,
-        entries.values.map { graph ->
+    /**
+     * Makes [next] the cache: on a store, writes it first and only then lets readers see it, so a
+     * write that throws leaves the cache as it was and a retry makes the whole change again.
+     */
+    private suspend fun commit(next: State) {
+        when (keeping) {
+            Keeping.InMemory -> lock.withLock { state = next }
+            // Shielded, so cancelling a change cannot release `changes` while its write is still in
+            // flight, which would let the next change's newer snapshot be overwritten by this one,
+            // and so a write that returned is always seen: memory never lags what the store holds.
+            is Keeping.InStore -> withContext(NonCancellable) {
+                keeping.store.write(keeping.key, snapshot(next))
+                lock.withLock { state = next }
+            }
+        }
+    }
+
+    /** [state] as [PersonaCacheLayout] writes it: each entry's inception first. */
+    private fun snapshot(state: State): ByteArray = PersonaCacheLayout.encode(
+        state.issued,
+        state.entries.values.map { graph ->
             val (inception, rest) = graph.statements.partition { it is Inception }
             (inception + rest + graph.held).map { it.wire }
         },
     )
 
-    private suspend fun write(snapshot: ByteArray) {
-        when (keeping) {
-            Keeping.InMemory -> Unit
-            // Shielded, so cancelling a change cannot release `changes` while its write is still in
-            // flight, which would let the next change's newer snapshot be overwritten by this one.
-            is Keeping.InStore -> withContext(NonCancellable) { keeping.store.write(keeping.key, snapshot) }
-        }
-    }
+    /** One whole state of the cache. Never changed once built; a change builds the next one. */
+    private class State(
+        /** Every cached graph, least recently admitted first. */
+        val entries: LinkedHashMap<PersonaId, PersonaGraph>,
+        /** The personas the host issued a pass to. */
+        val issued: Set<PersonaId>,
+        /** How many entries the bound has evicted, for the tests that prove it fired. */
+        val evicted: Int,
+    )
 
     /** Where a cache is kept beyond its own memory. */
     private sealed interface Keeping {
