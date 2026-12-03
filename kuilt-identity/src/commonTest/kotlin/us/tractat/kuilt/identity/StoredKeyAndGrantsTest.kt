@@ -10,7 +10,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -184,12 +186,15 @@ class StoredKeyAndGrantsTest {
             Grant.issue(host, me, GrantScope.AnyRoomOfIssuer, T, Grant.NO_EXPIRY),
         )
         assertAll(
-            { assertEquals(grants, StoredGrants.decode(StoredGrants.encode(grants))) },
-            { assertEquals(emptyList(), StoredGrants.decode(StoredGrants.encode(emptyList()))) },
+            { assertEquals(grants, StoredGrants.decode(StoredGrants.encode(grants))?.grants) },
+            { assertEquals(emptyList(), StoredGrants.decode(StoredGrants.encode(emptyList()))?.grants) },
         )
     }
 
-    /** Every way a record can be damaged makes the whole of it unreadable; none yields part of it. */
+    /**
+     * Every way a record's frame can be damaged makes the whole of it unreadable; none yields part of
+     * it. A pass this build cannot read is not damage to the frame: see the next test.
+     */
     @Test
     fun aDamagedGrantsRecordIsUnreadable() = runTest {
         val grant = Grant.issue(DeviceKey.generate(), DeviceKey.generate().id, GrantScope.AnyRoomOfIssuer, T, T + HOUR)
@@ -200,14 +205,17 @@ class StoredKeyAndGrantsTest {
         // Byte 6 is the low byte of the grant's own tag length (after the version byte and the 4-byte
         // record length): the record frames it intact, and the grant inside no longer decodes. A flipped
         // signature byte would not do — that grant still decodes, and only its signature check fails.
-        val badGrant = record.copyOf().also { it[6] = (it[6] + 1).toByte() }
+        val garbledHeader = record.copyOf().also { it[6] = (it[6] + 1).toByte() }
+        // Framed intact and a whole layout, but another statement's: not a pass at all.
+        val notAGrant = record + framed(Layout.encode("kuilt/challenge", 1, listOf(byteArrayOf(1))) + ByteArray(Layout.SIGNATURE_SIZE))
         assertAll(
-            { assertEquals(listOf(grant), StoredGrants.decode(record), "precondition: the undamaged record reads") },
+            { assertEquals(listOf(grant), StoredGrants.decode(record)?.grants, "precondition: the undamaged record reads") },
             { assertNull(StoredGrants.decode(ByteArray(0)), "empty") },
             { assertNull(StoredGrants.decode(wrongVersion), "another version") },
             { assertNull(StoredGrants.decode(truncated), "a length running past the end") },
             { assertNull(StoredGrants.decode(trailing), "bytes left over") },
-            { assertNull(StoredGrants.decode(badGrant), "a grant that does not decode") },
+            { assertNull(StoredGrants.decode(garbledHeader), "an element whose kuilt/grant header is garbled") },
+            { assertNull(StoredGrants.decode(notAGrant), "an element with another statement's tag") },
         )
     }
 
@@ -230,8 +238,32 @@ class StoredKeyAndGrantsTest {
             { assertEquals(1, v1.wire[2 + 11].toInt(), "precondition: the readable pass is a v1 one") },
             { assertNull(Grant.decode(v3), "precondition: this build cannot read the v3 pass") },
             { assertNull(Grant.decode(newArm), "precondition: nor the v2 pass with a later subject arm") },
-            { assertEquals(listOf(v1), StoredGrants.decode(withV3), "a later version is skipped") },
-            { assertEquals(listOf(v1), StoredGrants.decode(withNewArm), "a later v2 arm is skipped") },
+            { assertEquals(listOf(v1), StoredGrants.decode(withV3)?.grants, "a later version is skipped") },
+            { assertEquals(listOf(v1), StoredGrants.decode(withNewArm)?.grants, "a later v2 arm is skipped") },
+        )
+    }
+
+    /**
+     * A pass this build skipped is still in the record after it keeps another: a store writes the
+     * skipped bytes back as they were, so the newer build that wrote them finds them again.
+     */
+    @Test
+    fun keepingAGrantCarriesTheOnesThisBuildCannotRead() = runTest {
+        val host = DeviceKey.generate()
+        val me = DeviceKey.generate().id
+        val held = Grant.issue(host, me, GrantScope.Room("A"), T, T + HOUR)
+        val added = Grant.issue(host, me, GrantScope.Room("B"), T, T + HOUR)
+        val newArm = futureV2Arm(host)
+        val read = assertNotNull(StoredGrants.decode(StoredGrants.encode(listOf(held)) + framed(newArm)))
+        val kept = read.keeping(added, fresh = false)
+        val reread = assertNotNull(StoredGrants.decode(kept.encode()), "the record written back reads")
+        val ignored = read.keeping(held, fresh = false)
+        assertAll(
+            { assertEquals(1, read.unreadCount, "precondition: one pass was skipped") },
+            { assertEquals(listOf(held, added), reread.grants, "the readable passes, with the one kept") },
+            { assertEquals(1, reread.unreadCount, "the skipped pass is still in the record") },
+            { assertTrue(newArm.toHexString() in kept.encode().toHexString(), "byte for byte") },
+            { assertSame(read, ignored, "a grant the rule ignores leaves the record as it was, so nothing is written") },
         )
     }
 
