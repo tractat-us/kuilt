@@ -15,64 +15,26 @@ import kotlin.test.fail
 /**
  * The rejected rule sets, model-checked at [DEFAULT_BOUND] (#3919): the part that fits `jvmTest`.
  * The adopted six rules are gated in [SixRulesModelCheckTest] on v1's space; this class keeps the
- * evidence that the drafts and [TenRules] fail, and that the enumerator reaches every shape. One
- * full [TenRules] run, which admits every statement kind, is shared by the coverage tests; every
- * other enumeration stops at its first counterexample. The full runs of the variants, the three
- * slow mutants and the enumeration arms of the counterexamples [DEFAULT_BOUND] cannot hold are in
- * [PersonaModelCheckerDeepTest].
+ * evidence that the drafts and [TenRules] fail. Apart from one full [TenRules] run in
+ * RecoveryAfterLoss, every enumeration here stops at its first counterexample. The full [TenRules]
+ * run over the whole of [DEFAULT_BOUND] took 496 s of a GitHub runner's 15-minute `jvmTest` budget
+ * (#4010), so it and the rows that read it are in [PersonaModelCheckerDeepTest], still at
+ * [DEFAULT_BOUND]: the enumerator's coverage (every feature visited, every precondition met, each
+ * scenario meeting its property), the ten rules breaking P3, P4 and P10 within the bound, and the
+ * rule-6 mutant. So are the full runs of the variants, the other slow mutants and the enumeration
+ * arms of the counterexamples [DEFAULT_BOUND] cannot hold.
  */
 class PersonaModelCheckerTest {
     private val bound = DEFAULT_BOUND
 
-    // ---- the ten-rule candidate over the whole bound: rejected (#3971 S1) ----
+    // ---- the ten-rule candidate: rejected (#3971 S1) ----
 
-    /** The default bound and every scenario under [TenRules]: the enumerator's coverage. */
-    private fun gateReports(): List<CheckReport> = listOf(reportFor(TenRules, bound)) + Scenario.original.map { reportFor(TenRules, it) }
-
-    /** Why the ten rules were rejected: within the bound they break P3, P4 and P10, all of which the six rules hold. */
-    @Test
-    fun theTenRulesBreakWhatTheSixRulesHoldWithinTheBound() {
-        val report = reportFor(TenRules, bound)
-        val held = listOf(Property.P3, Property.P4, Property.P10).filter { report.violationCounts.getValue(it) == 0L }
-        assertTrue(held.isEmpty(), "TenRules no longer breaks $held at $bound: re-read #3971 S1\n${report.summary()}")
-    }
-
-    /** And in RecoveryAfterLoss, where the six rules hold P4 and P10. */
+    /** Why the ten rules were rejected, in RecoveryAfterLoss: they break P4 and P10, which the six rules hold. */
     @Test
     fun theTenRulesBreakWhatTheSixRulesHoldAfterRecovery() {
         val report = reportFor(TenRules, Scenario.RecoveryAfterLoss)
         val held = listOf(Property.P4, Property.P10).filter { report.violationCounts.getValue(it) == 0L }
         assertTrue(held.isEmpty(), "TenRules no longer breaks $held in RecoveryAfterLoss\n${report.summary()}")
-    }
-
-    @Test
-    fun everyFeatureIsVisited() {
-        val reports = gateReports()
-        // The six-rule review's shapes run only in v1's space; SixRulesModelCheckTest asserts each is visited.
-        val missing = (Feature.entries - Feature.reviewOf4005 - Feature.sixRulesReview).filter { f -> reports.all { it.visits.getValue(f) == 0L } }
-        assertTrue(missing.isEmpty(), "$bound and the scenarios: never visited $missing; visits ${reports.map { it.visits }}")
-    }
-
-    @Test
-    fun everyPropertysPreconditionIsMet() {
-        val reports = gateReports()
-        // P12 and P5's survival clause read the six rules' merge and restated recovery; SixRulesModelCheckTest asserts both are reached.
-        val missing = (Property.entries - Property.P12 - Property.Survival).filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
-        assertTrue(missing.isEmpty(), "$bound and the scenarios: precondition never met for $missing; met ${reports.map { it.preconditionsMet }}")
-    }
-
-    /** P5, P6 and P7 each need their scenario: the plain bound meets P5 0 times. */
-    @Test
-    fun eachScenarioMeetsThePropertyItIsFor() {
-        val wanted = mapOf(
-            Scenario.RecoveryAfterLoss to Property.P5,
-            Scenario.TheftWithRecoveryMethod to Property.P5,
-            Scenario.LateRecovery to Property.P6,
-            Scenario.Witness to Property.P7,
-            Scenario.RecoveryEndorsedTheft to Property.P3,
-        )
-        val missing = wanted.filter { (s, p) -> reportFor(TenRules, s).preconditionsMet.getValue(p) == 0L }
-        assertTrue(missing.isEmpty(), "scenarios that never meet their property: $missing")
     }
 
     /**
@@ -169,7 +131,7 @@ class PersonaModelCheckerTest {
         assertTrue(full.breaks(Property.P6) || full.breaks(Property.P8), "K5 passes the full P6/P8:\n$full")
     }
 
-    // ---- per-rule mutation controls (rules 1, 7 and 8 through the scenarios that reach them) ----
+    // ---- per-rule mutation controls (rules 1, 7 and 8 through the scenarios that reach them; rule 6 is deep) ----
 
     @Test fun mutatingRule1RedsSomeProperty() = mutant(1, Scenario.RecoveryAfterLoss)
 
@@ -184,8 +146,6 @@ class PersonaModelCheckerTest {
     @Test fun mutatingRule4RedsSomeProperty() = mutant(4, bound)
 
     @Test fun mutatingRule5RedsSomeProperty() = mutant(5, bound)
-
-    @Test fun mutatingRule6RedsSomeProperty() = mutant(6, bound)
 
     @Test fun mutatingRule9RedsSomeProperty() = mutant(9, bound)
 
