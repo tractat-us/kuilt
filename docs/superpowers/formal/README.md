@@ -18,7 +18,7 @@ signing recovery statements, in
 
 `.github/scripts/alloy-personas.py` runs every command and checks each verdict against
 `personas.expected`, one line per command. The `alloy-personas` CI job runs it on every PR,
-docs-only ones included, and `ci-required` needs it to pass. A full solve takes about 2 minutes.
+docs-only ones included, and `ci-required` needs it to pass. A full solve takes about 4 minutes on CI and about 70 s on a 16-core laptop.
 The script downloads the pinned Alloy jar and checks its SHA-256. It fails on a changed verdict, a
 timeout, or a command missing from either file. It also fails when any of the four positive
 controls below is missing or not SAT, which it checks apart from the file. It needs Java 17 or

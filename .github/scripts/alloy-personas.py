@@ -29,8 +29,9 @@ Usage:
     python3 .github/scripts/alloy-personas.py --write-expected  # regenerate the file
     python3 .github/scripts/alloy-personas.py --only P5_six,P8_deviceRetires
 
-The `alloy-personas` job in ci.yml runs it on every PR; a full solve takes
-about 2 minutes.
+The `alloy-personas` job in ci.yml runs it on every PR; a full solve takes about
+4 minutes there (214 s on #4003, the two `P3P10_six*` checks being the slow ones)
+and about 70 s on a 16-core laptop.
 
 `--write-expected` refuses to write when any command has no verdict. A
 rule-change PR updates the model and the expected file together, and its body

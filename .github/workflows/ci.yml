@@ -819,10 +819,13 @@ jobs:
   # script pins is missing or not SAT (#4002). The model is the gate for a change to the persona
   # rules, and such a change can be a spec-only edit, which is docs-class; so this job, like
   # doc-citations, has no docs-only guard and no path filter, and ci-required requires its
-  # success on every run. A full solve takes about 2 minutes, on its own runner in parallel with
-  # the build, so it adds nothing to a code PR's critical path; a path filter or a cache skip
-  # would buy nothing worth its complexity. A sibling job rather than a doc-citations step,
-  # because it needs only the JDK the runner already has.
+  # success on every run. A full solve takes about 4 minutes on this runner (214 s wall on #4003,
+  # 4 commands at a time; the two `P3P10_six*` checks take ~210 s each, the rest under 30 s). It
+  # runs on its own runner in parallel with the build, so it adds nothing to a code PR's critical
+  # path; a path filter or a cache skip would buy nothing worth its complexity. The 480 s
+  # per-command timeout gives the slowest command over 2x headroom and still fits inside the
+  # job's 10 min. A sibling job rather than a doc-citations step, because it needs only the JDK
+  # the runner already has.
   alloy-personas:
     needs: detect
     runs-on: ubuntu-latest
@@ -833,7 +836,7 @@ jobs:
       # JDK 21 is preinstalled on ubuntu-latest (Alloy needs 17+), so no setup-java step. The
       # runner's JAVA_HOME_21_X64 is a shell variable, not part of the `env` expression context.
       - name: Run the persona rules' Alloy model and compare every verdict
-        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 300
+        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 480
 
   # ── capability-probes ───────────────────────────────────────────────────────
   # The GATING half of the probe split (#1768's option 2). Runs only the
