@@ -19,7 +19,7 @@ class OffCurvePointTest {
     @Test
     fun theProviderRefusesAgreementWithAnOffCurvePoint() = runTest {
         // x = 0, y = 7 — on no curve this module uses (P-256 has no point with x = 0 and y = 7).
-        val offCurve = ByteArray(SealPublicKey.ENCODED_SIZE).also { it[0] = 0x04; it[64] = 7 }
+        val offCurve = ByteArray(P256_ENCODED_SIZE).also { it[0] = 0x04; it[64] = 7 }
         // Outside the try: a provider that cannot run must fail the test, not read as a refusal.
         val ecdh = algorithms().ecdh
         val outcome = try {
