@@ -30,9 +30,9 @@ import kotlin.time.Instant
  * The world is one persona P: its first key, which endorsed the device, and a revocation of the
  * device by that first key. The host states:
  * - **absent**: a gate built without the host's cache, while the host's own cache holds the
- *   revocation. Only reachable through [cachelessGates], empty on this head because the one
- *   constructor requires a [PersonaCache]; `DeviceProofGateConstructionTest` (jvmTest) pins that,
- *   since common code cannot list constructors.
+ *   revocation. The column exists only to red: on this head no public path builds such a gate, so
+ *   [cachelessGates] is empty and the column has no cells. `DeviceProofGateConstructionTest`
+ *   (jvmTest) is what keeps it empty, since common code cannot list constructors.
  * - **cold**: the host has heard nothing of P.
  * - **warm**: the host admitted a device of P and has not heard the revocation.
  * - **stale**: the host has also heard the revocation as news, so what the device presents is
@@ -42,9 +42,14 @@ import kotlin.time.Instant
  * - **pinned**: evicted's history, but the host issued P a pass first, so P is never evicted and
  *   the revocation stays.
  *
- * What the device presents: P's first key with P's graph; the revoked device withholding the
- * revocation; the revoked device presenting it; a stranger claiming P with P's graph; the device
- * claiming no persona.
+ * What the device presents: P's first key with P's graph, and with nothing; the revoked device
+ * withholding the revocation, presenting it, and presenting nothing; a stranger claiming P with P's
+ * graph; the device claiming no persona.
+ *
+ * A warm cache is not simply stricter than a cold one. A device whose persona the server holds
+ * presents nothing, and the cache decides, so warm accepts what cold refuses there by design. What
+ * holds is narrower: every difference from cold is either a revocation the cache holds and the frame
+ * lacks, refused, or a graph the cache supplied to an empty frame, accepted.
  *
  * The verdict a server acts on is [answer]'s: [DeviceProofGate.verify], then, for a proof that
  * claims a persona, [DeviceProofGate.judgePersona]. A claim is accepted only as the persona
@@ -65,24 +70,25 @@ class DeviceProofGateCacheMatrixTest {
     fun aRevocationTheHostHoldsIsNeverWithheldIntoAProof() = runTest {
         // Whatever the gate itself was built on: the host heard it, so no gate on this host proves P.
         val matrix = matrix()
-        val withheld = matrix.cells.filter { it.row == Row.RevokedWithholds }
+        val withheld = matrix.cells.filter { it.row == Row.RevokedWithholds || it.row == Row.RevokedPresentsNothing }
         val heard = withheld.filter { it.hostHoldsRevocation }
         assertAll(
             { assertTrue(heard.map { it.state }.containsAll(listOf(State.Stale, State.Pinned)), "the rig: the host holds it in stale and pinned, held ${heard.map { it.state }}") },
             *heard.map { cell ->
-                { assertNotEquals(Outcome.AcceptedAs(matrix.world.p), cell.outcome, "${cell.state}: a revoked device withholding its revocation, ${cell.raw}") }
+                { assertNotEquals(Outcome.AcceptedAs(matrix.world.p), cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
             }.toTypedArray(),
         )
     }
 
     @Test
     fun aFailedClaimIsNeverAnAccept() = runTest {
-        // Not as P, and not as the bare key either: the device asked to be P's, and is not.
+        // Not as P, and not as the bare key either: the device asked to be P's, and is not. Refused
+        // by the judge, so the claim was judged, not turned away before it.
         val failed = matrix().cells.filter { it.row == Row.FailedClaim || it.row == Row.RevokedPresents }
         assertAll(
             { assertEquals(2 * (State.entries.size - 1) + 2 * cachelessCount, failed.size, "the rig: every state ran both failing rows") },
             *failed.map { cell ->
-                { assertEquals(Outcome.Refused, cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
+                { assertEquals(JUDGE_REFUSED, cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
             }.toTypedArray(),
         )
     }
@@ -90,25 +96,29 @@ class DeviceProofGateCacheMatrixTest {
     @Test
     fun cacheStatesDifferOnlyWhereTheCacheHoldsWhatTheDeviceWithheld() = runTest {
         val matrix = matrix()
-        val unexplained = matrix.cells.filter { cell ->
-            !cell.gateCacheHoldsWhatTheFrameLacks && cell.outcome != matrix.at(State.Cold, cell.row).outcome
-        }
+        val unexplained = matrix.cells.filter { cell -> !cell.gateCacheHoldsWhatTheFrameLacks && cell.differsFromCold(matrix) }
         val explained = matrix.cells.filter { it.gateCacheHoldsWhatTheFrameLacks }
         assertAll(
-            { assertEquals(setOf(State.Stale, State.Pinned), explained.map { it.state }.toSet(), "the rig: the revocation is what stale and pinned hold that a frame lacks") },
-            { assertTrue(explained.any { it.outcome != matrix.at(State.Cold, it.row).outcome }, "the rig: somewhere the cache does change a verdict") },
+            { assertEquals(setOf(State.Warm, State.Stale, State.Pinned), explained.map { it.state }.toSet(), "the rig: every warm cache holds something some frame lacks") },
+            { assertTrue(explained.any { it.differsFromCold(matrix) }, "the rig: somewhere the cache does change a verdict") },
             { assertEquals(emptyList(), unexplained.map { "${it.state} × ${it.row}: ${it.raw}" }, "differ from cold with nothing withheld") },
         )
     }
 
     @Test
-    fun aWarmCacheIsNeverLessStrictThanCold() = runTest {
+    fun everyDifferenceFromColdIsARevocationRefusedOrAGraphSupplied() = runTest {
         val matrix = matrix()
-        val warm = matrix.cells.filter { it.state.warm }
-        val looser = warm.filter { it.outcome != Outcome.Refused && matrix.at(State.Cold, it.row).outcome == Outcome.Refused }
+        val revocation = matrix.world.revocation.hash
+        val p = matrix.world.p
+        fun Cell.revocationRefused(): Boolean =
+            outcome == JUDGE_REFUSED && gateGraph?.statements?.any { it.hash == revocation } == true && frame.none { it.hash == revocation }
+        fun Cell.graphSupplied(): Boolean = outcome == Outcome.AcceptedAs(p) && frame.isEmpty() && gateGraph != null
+        val differences = matrix.cells.filter { it.differsFromCold(matrix) }
+        val other = differences.filterNot { it.revocationRefused() || it.graphSupplied() }
         assertAll(
-            { assertEquals(setOf(State.Warm, State.Stale, State.Pinned), warm.map { it.state }.toSet(), "the rig: three warm states ran") },
-            { assertEquals(emptyList(), looser.map { "${it.state} × ${it.row}: ${it.raw}" }, "accepted warm, refused cold") },
+            { assertTrue(differences.any { it.revocationRefused() }, "the rig: a cached revocation refused somewhere") },
+            { assertTrue(differences.any { it.graphSupplied() }, "the rig: a cached graph accepted an empty frame somewhere") },
+            { assertEquals(emptyList(), other.map { "${it.state} × ${it.row}: ${it.raw}, cold ${matrix.at(State.Cold, it.row).raw}" }, "a difference from cold that is neither") },
         )
     }
 
@@ -146,17 +156,22 @@ class DeviceProofGateCacheMatrixTest {
     /** Who knocks, claiming P or not, presenting which of P's statements. */
     private enum class Row {
         ValidKey,
+        KnownPresentsNothing,
         RevokedWithholds,
         RevokedPresents,
+        RevokedPresentsNothing,
         FailedClaim,
         NoClaim,
     }
+
+    /** Where a refusal came from: [DeviceProofGate.verify], or [DeviceProofGate.judgePersona]. */
+    private enum class Stage { Verify, Judge }
 
     /** What a server makes of a device: accepted as a persona, or as itself (`null`), or refused. */
     private sealed interface Outcome {
         data class AcceptedAs(val persona: PersonaId?) : Outcome
 
-        data object Refused : Outcome
+        data class Refused(val at: Stage) : Outcome
     }
 
     /** [outcome], with [raw], the gate's own verdicts, kept for the failure message. */
@@ -166,13 +181,24 @@ class DeviceProofGateCacheMatrixTest {
         val state: State,
         val row: Row,
         val answer: Answer,
-        /** Whether the cache the gate reads holds a statement of P the device's frame lacks. */
-        val gateCacheHoldsWhatTheFrameLacks: Boolean,
+        /** The persona statements the device sent after its proof. */
+        val frame: List<PersonaStatement>,
+        /** The graph of P in the cache the gate reads, or `null` when it holds none or has no cache. */
+        val gateGraph: PersonaGraph?,
         /** Whether the host's own cache, the one its rooms keep, holds the revocation. */
         val hostHoldsRevocation: Boolean,
     ) {
         val outcome: Outcome get() = answer.outcome
         val raw: String get() = answer.raw
+
+        /**
+         * Whether the gate's cache holds a statement of P the frame lacks. A proof that claims no
+         * persona has no frame to withhold from: nothing of P is judged.
+         */
+        val gateCacheHoldsWhatTheFrameLacks: Boolean
+            get() = row != Row.NoClaim && gateGraph?.let { g -> (g.statements + g.held).any { s -> frame.none { it.hash == s.hash } } } == true
+
+        fun differsFromCold(matrix: Matrix): Boolean = outcome != matrix.at(State.Cold, row).outcome
     }
 
     private class Matrix(val world: World, val caches: Map<State, PersonaCache>, val cells: List<Cell>) {
@@ -186,11 +212,17 @@ class DeviceProofGateCacheMatrixTest {
         val whole: List<PersonaStatement> get() = graph + revocation
     }
 
-    /** The verdict table: P's first key and a bare key always pass; a withheld revocation passes only where the gate never heard it. */
+    /**
+     * The verdict table. P's first key with P's graph, and a bare key, always pass. An empty frame
+     * passes only where the gate's cache holds P, and for the revoked device only where it holds P
+     * without the revocation. A withheld revocation passes only where the gate never heard it.
+     */
     private fun expected(state: State, row: Row, p: PersonaId): Outcome = when (row) {
         Row.ValidKey -> Outcome.AcceptedAs(p)
-        Row.RevokedWithholds -> if (state == State.Stale || state == State.Pinned || state == State.Absent) Outcome.Refused else Outcome.AcceptedAs(p)
-        Row.RevokedPresents, Row.FailedClaim -> Outcome.Refused
+        Row.KnownPresentsNothing -> if (state.warm) Outcome.AcceptedAs(p) else JUDGE_REFUSED
+        Row.RevokedWithholds -> if (state == State.Stale || state == State.Pinned || state == State.Absent) JUDGE_REFUSED else Outcome.AcceptedAs(p)
+        Row.RevokedPresentsNothing -> if (state == State.Warm) Outcome.AcceptedAs(p) else JUDGE_REFUSED
+        Row.RevokedPresents, Row.FailedClaim -> JUDGE_REFUSED
         Row.NoClaim -> Outcome.AcceptedAs(null)
     }
 
@@ -212,12 +244,10 @@ class DeviceProofGateCacheMatrixTest {
             Row.entries.map { row ->
                 val frame = frame(row, world)
                 val proof = proof(row, world.p, nonces.issue())
-                // A proof that claims no persona has no frame to withhold from: nothing of P is judged.
-                val lacked = row != Row.NoClaim &&
-                    gateCache?.graph(world.p)?.let { g -> (g.statements + g.held).any { s -> frame.none { it.hash == s.hash } } } == true
                 val hostCache = gateCache ?: stale
                 val hostHolds = hostCache.graph(world.p)?.statements?.any { it.hash == world.revocation.hash } == true
-                Cell(state, row, answer(gate, proof, frame, wall.now().toEpochMilliseconds()), lacked, hostHolds)
+                val answer = answer(gate, proof, frame, wall.now().toEpochMilliseconds())
+                Cell(state, row, answer, frame, gateCache?.graph(world.p), hostHolds)
             }
         }
         return Matrix(world, caches, cells)
@@ -261,14 +291,14 @@ class DeviceProofGateCacheMatrixTest {
     private fun frame(row: Row, world: World): List<PersonaStatement> = when (row) {
         Row.ValidKey, Row.RevokedWithholds, Row.FailedClaim -> world.graph
         Row.RevokedPresents -> world.whole
-        Row.NoClaim -> emptyList()
+        Row.KnownPresentsNothing, Row.RevokedPresentsNothing, Row.NoClaim -> emptyList()
     }
 
     private suspend fun proof(row: Row, p: PersonaId, nonce: ByteArray): ByteArray {
         val signer = when (row) {
-            Row.ValidKey -> Graphs.key(P_FIRST)
+            Row.ValidKey, Row.KnownPresentsNothing -> Graphs.key(P_FIRST)
             Row.FailedClaim -> fakeDeviceKey(STRANGER)
-            Row.RevokedWithholds, Row.RevokedPresents, Row.NoClaim -> fakeDeviceKey(DEVICE)
+            Row.RevokedWithholds, Row.RevokedPresents, Row.RevokedPresentsNothing, Row.NoClaim -> fakeDeviceKey(DEVICE)
         }
         val proof = if (row == Row.NoClaim) DeviceProof.sign(signer, AUDIENCE, RESOURCE, nonce) else DeviceProof.sign(signer, AUDIENCE, RESOURCE, nonce, p)
         return proof.wire
@@ -289,11 +319,11 @@ class DeviceProofGateCacheMatrixTest {
     /** What a server makes of [proof] and the persona statements [frame] sent after it. */
     private suspend fun answer(gate: DeviceProofGate, proof: ByteArray, frame: List<PersonaStatement>, now: Long): Answer {
         val verdict = gate.verify(proof, null, RESOURCE, now)
-        if (verdict !is DeviceProofVerdict.Proven) return Answer(Outcome.Refused, "$verdict")
+        if (verdict !is DeviceProofVerdict.Proven) return Answer(Outcome.Refused(Stage.Verify), "$verdict")
         if (verdict.claimed == null) return Answer(Outcome.AcceptedAs(null), "$verdict")
         return when (val judged = gate.judgePersona(verdict, frame, now)) {
             is PersonaVerdict.Proven -> Answer(Outcome.AcceptedAs(judged.persona), "$verdict then $judged")
-            is PersonaVerdict.Unproven, PersonaVerdict.TooLarge -> Answer(Outcome.Refused, "$verdict then $judged")
+            is PersonaVerdict.Unproven, PersonaVerdict.TooLarge -> Answer(Outcome.Refused(Stage.Judge), "$verdict then $judged")
         }
     }
 
@@ -308,5 +338,8 @@ class DeviceProofGateCacheMatrixTest {
         const val P_FIRST = 21
         const val Q_FIRST = 31
         const val T = 1_700_000_000_000L
+
+        /** Every refusal in the table: the claim reached [DeviceProofGate.judgePersona], and it said no. */
+        val JUDGE_REFUSED: Outcome = Outcome.Refused(Stage.Judge)
     }
 }
