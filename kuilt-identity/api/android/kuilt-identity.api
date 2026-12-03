@@ -705,6 +705,17 @@ public final class us/tractat/kuilt/identity/PersonaMerge {
 	public final fun getRefused ()Ljava/util/List;
 }
 
+public final class us/tractat/kuilt/identity/PersonaProof {
+	public fun <init> (Ljava/util/List;)V
+	public final fun getStatements ()Ljava/util/List;
+	public final fun getWireSize ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaProofKt {
+	public static final fun proofFor-FWQZRWY (Lus/tractat/kuilt/identity/PersonaGraph;Ljava/lang/String;Ljava/util/Set;I)Lus/tractat/kuilt/identity/PersonaProof;
+}
+
 public abstract interface class us/tractat/kuilt/identity/PersonaScopedStatement : us/tractat/kuilt/identity/PersonaStatement {
 	public abstract fun getCausal ()Lus/tractat/kuilt/identity/CausalFields;
 	public abstract fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;

@@ -52,8 +52,11 @@ public class PersonaGraph private constructor(
     /** The statements that count (rules 1 and 2), for the property tests' P4. */
     internal val counted: Set<StatementHash> get() = validity.counted
 
-    /** Rule 3's killed endorsements, for the property tests' P4. */
-    internal fun killed(): Set<StatementHash> = PersonaEngine(translation.rules, mutant = null).killed()
+    /**
+     * Rule 3's killed endorsements: read by a proof on every admission, and by the property tests'
+     * P4. The judgement that gave [validKeys] gave these too, so reading them judges nothing again.
+     */
+    internal fun killed(): Set<StatementHash> = validity.killed
 
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.map { fork ->
