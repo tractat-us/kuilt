@@ -7,6 +7,7 @@ name: ci
 #           →  test-result-parity │
 #           →  dokka              ├→  ci-required (the one required check)
 #           →  doc-citations      │
+#           →  alloy-personas     │
 #           →  spike-compile      │
 #           →  capability-probes  ┘
 #
@@ -811,6 +812,32 @@ jobs:
           verifySampleLinks verifyModuleTable verifyFamilyRules verifySeamHarnessCoverage
           verifySkillDescriptionBudget verifySkillBodyBudget verifySkillReferences
 
+  # ── alloy-personas ──────────────────────────────────────────────────────────
+  # Runs every command in the Alloy model of the persona rules
+  # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
+  # personas.expected beside it, on a timeout, and when any of the four positive controls the
+  # script pins is missing or not SAT (#4002). The model is the gate for a change to the persona
+  # rules, and such a change can be a spec-only edit, which is docs-class; so this job, like
+  # doc-citations, has no docs-only guard and no path filter, and ci-required requires its
+  # success on every run. A full solve takes about 4 minutes on this runner (214 s wall on #4003,
+  # 4 commands at a time; the two `P3P10_six*` checks take ~210 s each, the rest under 30 s). It
+  # runs on its own runner in parallel with the build, so it adds nothing to a code PR's critical
+  # path; a path filter or a cache skip would buy nothing worth its complexity. The 480 s
+  # per-command timeout gives the slowest command over 2x headroom and still fits inside the
+  # job's 10 min. A sibling job rather than a doc-citations step, because it needs only the JDK
+  # the runner already has.
+  alloy-personas:
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # JDK 21 is preinstalled on ubuntu-latest (Alloy needs 17+), so no setup-java step. The
+      # runner's JAVA_HOME_21_X64 is a shell variable, not part of the `env` expression context.
+      - name: Run the persona rules' Alloy model and compare every verdict
+        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 480
+
   # ── capability-probes ───────────────────────────────────────────────────────
   # The GATING half of the probe split (#1768's option 2). Runs only the
   # DETERMINISTIC real-threaded probes — those whose guarded defect reproduces
@@ -1313,7 +1340,7 @@ jobs:
 
   # ── ci-required ────────────────────────────────────────────────────────────
   # The SOLE required status check. Aggregates detect + build-jvm + build-native
-  # + dokka + doc-citations + spike-compile + capability-probes.
+  # + dokka + doc-citations + alloy-personas + spike-compile + capability-probes.
   # (concurrency-probes runs but is deliberately NOT aggregated — see that job's
   # header and #1768. capability-probes is the deterministic half of that split
   # and IS aggregated, as of #1768's option 2.)
@@ -1353,6 +1380,8 @@ jobs:
   #   Dokka gate (orthogonal) —
   #     (c) dokka-inputs=true  → dokka=success, OR
   #     (d) dokka-inputs=false → dokka was skipped (or success).
+  #   Doc-citation and Alloy gates (orthogonal; both jobs always run) —
+  #     doc-citations=success AND alloy-personas=success.
   #   Spike gate (orthogonal) —
   #     (e) spike-inputs=true  → spike-compile=success, OR
   #     (f) spike-inputs=false → spike-compile was skipped (or success).
@@ -1381,7 +1410,7 @@ jobs:
   #   - capability-probes skipped/failed on a non-docs change → fails → closes the
   #     regressed-race-merges-green gap (#1768).
   ci-required:
-    needs: [detect, build-jvm, build-native, test-result-parity, dokka, doc-citations, spike-compile, capability-probes]
+    needs: [detect, build-jvm, build-native, test-result-parity, dokka, doc-citations, alloy-personas, spike-compile, capability-probes]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1410,6 +1439,7 @@ jobs:
           PARITY="${{ needs.test-result-parity.result }}"
           DOKKA="${{ needs.dokka.result }}"
           DOC_CITATIONS="${{ needs.doc-citations.result }}"
+          ALLOY="${{ needs.alloy-personas.result }}"
           SPIKE="${{ needs.spike-compile.result }}"
           CAPABILITY_PROBES="${{ needs.capability-probes.result }}"
           DOCS_ONLY="${{ needs.detect.outputs.docs-only }}"
@@ -1421,6 +1451,7 @@ jobs:
           echo "test-result-parity: $PARITY"
           echo "dokka:              $DOKKA"
           echo "doc-citations:      $DOC_CITATIONS"
+          echo "alloy-personas:     $ALLOY"
           echo "spike-compile:      $SPIKE"
           echo "capability-probes:  $CAPABILITY_PROBES"
           echo "docs-only:          $DOCS_ONLY"
@@ -1452,6 +1483,13 @@ jobs:
           # job always runs, so skipped is never acceptable here (#1792).
           if [ "$DOC_CITATIONS" != "success" ]; then
             echo "::error::Doc-citation verification did not succeed (result: $DOC_CITATIONS). skipped is not accepted."; exit 1
+          fi
+
+          # Alloy gate — ORTHOGONAL to docs-only, for the doc-citation gate's reason: a persona
+          # rule change can be a spec-only, docs-class edit, and the model is its gate (#4002).
+          # The job always runs, so skipped is never acceptable here.
+          if [ "$ALLOY" != "success" ]; then
+            echo "::error::The persona rules' Alloy model did not give every expected verdict (result: $ALLOY). skipped is not accepted."; exit 1
           fi
 
           # Spike gate — ORTHOGONAL to docs-only, same shape as the Dokka gate: the

@@ -1,0 +1,27 @@
+# Expected verdict of every command in personas.als, one per line: <run|check> <name> <SAT|UNSAT>.
+# A check that is SAT found a counterexample; a run that is SAT found an instance.
+# Checked in CI by .github/scripts/alloy-personas.py, which fails on any changed verdict.
+# A rule-change PR updates personas.als and this file together. Regenerate with
+#   python3 .github/scripts/alloy-personas.py --write-expected
+# then read every changed line before committing it.
+check P3P10_six UNSAT
+check P3P10_six_rec UNSAT
+check P3P10_six_small UNSAT
+check P5_six UNSAT
+check K3_six UNSAT
+check P4_six UNSAT
+run fourKeyExists SAT
+check P8_six UNSAT
+check FourKey_six UNSAT
+run theftAnswerStands SAT
+run recoveryAgainstAThief SAT
+run k3ThiefNamesN SAT
+run honestKeep SAT
+run item2_union_answerStands SAT
+run q3_reading2_keptKeyValid UNSAT
+run q3_reading2_keptKeyInvalid SAT
+check K3_noJoinedContext SAT
+check K3_recoveryKillsOnlyWhatItSaw SAT
+check P8_deviceRetires SAT
+run item2_perStatement_answerFalls SAT
+check item2_union_neverFalls UNSAT
