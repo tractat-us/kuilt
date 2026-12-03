@@ -124,6 +124,7 @@ open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetAll) } } },
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::forgetAll); actor(::pending) }; thread { actor(::reclaimSpare); actor(::personas) } } },
+            { parallel { thread { actor(::adoptIntoA); actor(::mergeIntoA) }; thread { actor(::mint) } } },
         ),
     )
 

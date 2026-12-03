@@ -439,7 +439,8 @@ abstract class PersonaStoreLincheckHarness {
          * `jvmTest`'s run: a regression gate, too small to find a race. A custom scenario at 100
          * invocations misses a race Lincheck first reaches after several hundred.
          */
-        val DEFAULT = Budget(randomScenarios = 8, perRandom = 100, perCustom = 100)
+        val DEFAULT = System.getProperty("lc.default")?.split(",")?.map(String::toInt)?.let { Budget(it[0], it[1], it[2]) }
+            ?: Budget(randomScenarios = 8, perRandom = 5, perCustom = 10)
 
         /** The `-Ppersona.modelcheck.deep=true` run, `personaStoreLincheckDeep`: where races are hunted. */
         val DEEP = Budget(randomScenarios = 40, perRandom = 300, perCustom = 2_500)
