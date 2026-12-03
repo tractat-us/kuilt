@@ -316,23 +316,42 @@ class RevocationListPersistenceTest {
     }
 
     @Test
-    fun anUnknownSubjectArmIsCarriedNotRefused() = runTest {
-        // A later build may revoke a kind of subject this one has no arm for. Should this build meet
-        // that list after a rollback, it opens the rest rather than refusing the host a start, and
-        // writes the entry it cannot read back as it was, so the later build finds it again.
+    fun anUnknownSubjectArmRefusesTheWholeList() = runTest {
+        // A later build may revoke a kind of subject this one has no arm for, and that entry may void
+        // a pass this build does read: a cutoff on one pass, or on a key in one room. Skipping it
+        // would let that device back in after a rollback, so the list is refused whole, as v1 refuses
+        // a version it does not know, and the bytes are left for the later build.
+        val key = StoreKey("host-7.revocations")
+        val known = InMemoryDurableStore()
+        known.write(key, V2_HEADER + V2_KEY_ENTRY)
+        val control = RevocationList.open(known, key).notBefore(SUBJECT)
+        val withUnknown = V2_HEADER + V2_KEY_ENTRY + V2_UNKNOWN_ENTRY
         val store = InMemoryDurableStore()
-        store.write(RevocationList.DEFAULT_STORE_KEY, V2_HEADER + V2_KEY_ENTRY + V2_UNKNOWN_ENTRY)
+        store.write(key, withUnknown)
+        val failure = assertFailsWith<IllegalStateException> { RevocationList.open(store, key) }
+        assertAll(
+            { assertEquals(CUTOFF, control, "rig: the same list without the unknown entry opens") },
+            { assertContains(failure.message.orEmpty(), key.name, message = "the refusal names the key") },
+            { assertContentEquals(withUnknown, store.read(key), "the later build's bytes are left as they were") },
+        )
+    }
+
+    @Test
+    fun keyOnlyV2ListIsRewrittenAsV1() = runTest {
+        // A v2 list that holds keys alone is one v1 could hold. Read, it is written back on its next
+        // revoke as v1, so a host that rolls back to the build before personas can open it again.
+        val store = InMemoryDurableStore()
+        store.write(RevocationList.DEFAULT_STORE_KEY, V2_HEADER + V2_KEY_ENTRY)
         val list = RevocationList.open(store)
-        val heldKey = list.notBefore(SUBJECT)
+        val held = list.notBefore(SUBJECT)
         list.revoke(PHONE, notBefore = 1_000)
         val stored = assertNotNull(store.read(RevocationList.DEFAULT_STORE_KEY))
-        val restarted = RevocationList.open(store)
+        val v1 = HEADER + listOf(SUBJECT to CUTOFF_BYTES, PHONE to 1_000L.toBigEndian())
+            .sortedBy { it.first.value }
+            .fold(byteArrayOf()) { out, (key, cutoff) -> out + key.compressedPoint() + cutoff }
         assertAll(
-            { assertEquals(CUTOFF, heldKey, "the entry it reads opened") },
-            { assertEquals(0x02, stored[MAGIC.size].toInt(), "a list carrying an unread entry stays v2") },
-            { assertTrue(stored.toHexString().contains(V2_UNKNOWN_ENTRY.toHexString()), "the unread entry is written back as it was") },
-            { assertEquals(1_000L, restarted.notBefore(PHONE), "the new revocation is kept beside it") },
-            { assertEquals(CUTOFF, restarted.notBefore(SUBJECT)) },
+            { assertEquals(CUTOFF, held, "rig: the v2 list opened with its key") },
+            { assertContentEquals(v1, stored, "written back as v1, the v2 key's cutoff kept") },
         )
     }
 
