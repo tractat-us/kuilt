@@ -80,6 +80,40 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * the grants the other kept. A store remembers the key it read, so a key replaced by another store
  * afterwards is seen at the next launch.
  *
+ * ## Persona keys
+ *
+ * It is also a [PersonaKeyStore]. Each persona key is two Keystore keys and one file. The signing key
+ * is an EC P-256 key for signing alone, under `<alias>-persona-<handle>-signing`; the sealing key is an
+ * EC P-256 key for key agreement alone (`PURPOSE_AGREE_KEY`, from Android 12, kuilt's `minSdk`), under
+ * `<alias>-persona-<handle>-sealing`. Both are made when the key is, and never rewritten; neither ever
+ * leaves the Keystore. Beside the grants, `persona-<handle>.head` holds the key's chain head, and its
+ * presence is what makes the handle a key of this store. [PersonaDeviceKey.signNext] writes it whole to
+ * a temporary file that is forced and renamed over the old one, so the head moves in one write. The
+ * rename is the commit: a failure before it throws and keeps the old head, and a failure after it
+ * (forcing the directory) is logged and the statement is returned, since its head is already kept.
+ *
+ * The head is not in the keys' write. It does not need to be, because the keys are never rewritten and
+ * neither the Keystore nor the no-backup directory is copied by Auto Backup or a device-to-device
+ * transfer, so Android's own restore never brings back an old head beside a surviving key. A backup
+ * tool running as root that restores the app's files alone does: the head rewinds, the keys survive,
+ * and the next `signNext` reuses a seq, which the persona sees as a fork and raises an alert. A crash
+ * while a key is made or forgotten can also leave Keystore keys that no head file names, and nothing
+ * reclaims them yet.
+ *
+ * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
+ * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
+ * fresh key in the Keystore as its certificate's public half does in software. A key that fails
+ * either, a key missing from the Keystore, or a head file that is not one is refused with
+ * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
+ * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
+ * the Android version.
+ *
+ * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
+ * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
+ * processes. Two stores, or two processes of one app, signing for one key take turns, and each signs
+ * the seq after the other's. [personaKey] holds the lock too, so it waits behind another process's
+ * `signNext`, and a `compose` that calls [personaKey] or `signNext` on its own handle waits forever.
+ *
  * @param alias the Keystore alias the key is kept under.
  * @param directory where the grants, the failing-since time, the marker and the lock file live.
  * @param backend the Keystore itself; a seam only so the store can be tested off a device.
@@ -87,6 +121,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * @param now the time in epoch milliseconds, read when a failure of unknown cause starts or continues.
  * @param selfTestVerifier the self-test's verify, which runs in the software provider, not the
  *   Keystore: the provider's own, or a test's that fails where the provider will not.
+ * @param beforePersonaHeadRename called before each persona head file is renamed into place: the
+ *   persona key suite's failed write.
+ * @param beforePersonaDirectoryForce called after a persona head file is renamed into place, before
+ *   the directory is forced: a test's failing force.
+ * @param afterPersonaHeadRead called by [personaKey] between reading the head file and reading the
+ *   Keystore, under the handle's lock: a test's place to park a read.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
  */
@@ -97,13 +137,26 @@ internal class AndroidKeystoreDeviceKeyStore(
     private val sdkInt: Int,
     private val now: () -> Long,
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
+    beforePersonaHeadRename: () -> Unit = {},
+    beforePersonaDirectoryForce: () -> Unit = {},
+    afterPersonaHeadRead: suspend () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore {
+) : DeviceKeyStore, PersonaKeyStore {
     private val directory: File = directory.absoluteFile
 
     // Constructed first: it creates the directory.
     private val store = FileChannelDurableStore(this.directory)
     private val lockFile = File(this.directory, LOCK_FILE)
+
+    private val personaKeys = AndroidKeystorePersonaKeys(
+        alias,
+        this.directory,
+        backend,
+        selfTestVerifier,
+        beforePersonaHeadRename,
+        beforePersonaDirectoryForce,
+        afterPersonaHeadRead,
+    )
 
     /** Shared by every store over this alias in this process; the file lock orders processes. */
     private val inProcess: Mutex = ALIAS_MUTEXES.computeIfAbsent(alias) { Mutex() }
@@ -136,6 +189,14 @@ internal class AndroidKeystoreDeviceKeyStore(
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
+
+    override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
+
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
+
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
+
+    override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = personaKeys.forgetPersonaKey(handle)
 
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = keep(grant, fresh = true)
@@ -433,7 +494,7 @@ internal fun platformStore(appId: String, noBackupDir: File, backend: KeystoreBa
         "appId must be one segment of letters, digits, '.', '_' and '-', and not '.' or '..': \"$appId\""
     }
     val name = "kuilt-identity-$appId"
-    return AndroidKeystoreDeviceKeyStore(name, File(noBackupDir, name), backend, sdkInt, now) {}
+    return AndroidKeystoreDeviceKeyStore(name, File(noBackupDir, name), backend, sdkInt, now, beforeKeyIsMade = {})
 }
 
 private val APP_ID = Regex("[A-Za-z0-9._-]+")

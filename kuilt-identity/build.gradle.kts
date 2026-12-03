@@ -306,10 +306,11 @@ tasks.named("check") { dependsOn("compileDebugAndroidTestKotlinAndroid") }
 // How many rows each device's result file must hold. AGP reports a connected run that executed
 // nothing as a success, so without this an un-run class reads as green. Adding or removing a device
 // test means changing this number in the same commit. That includes a test added to
-// `:kuilt-conformance`'s `DeviceKeyStoreConformanceSuite`, which the device conformance class
-// inherits: #3863 added four there and the nightly went red on 24. A row an assumption skipped still
-// counts, and the verify names every skipped row, so a device that could not reach a rig says so.
-val expectedDeviceTestRows = 28
+// `:kuilt-conformance`'s `DeviceKeyStoreConformanceSuite` or `PersonaKeyStoreConformanceSuite`, which
+// the two device conformance classes inherit: #3863 added four to the first and the nightly went red
+// on 24. A row an assumption skipped still counts, and the verify names every skipped row, so a
+// device that could not reach a rig says so. A run filtered to one class reds here by design.
+val expectedDeviceTestRows = 40
 
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     val results = layout.buildDirectory.dir("outputs/androidTest-results/connected/debug")
