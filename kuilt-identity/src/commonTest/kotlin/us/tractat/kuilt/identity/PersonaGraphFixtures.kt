@@ -68,7 +68,10 @@ internal object Graphs {
 /**
  * A fake passkey: its "authenticator" signs `authenticatorData ‖ SHA-256(clientDataJSON)` with the
  * fake scheme, DER-encoded, so a WebAuthn entry verifies on the fake scheme exactly as a real one does
- * on P-256: the rpId hash, user presence, the type and the challenge all checked.
+ * on P-256: the rpId hash, user presence, the type, the challenge and the origin all checked. The
+ * origin is written out here as `https://` and the rpId, the one a browser on the passkey's own site
+ * reports, rather than read from the verifier, so a change to the verifier's origin rule reds these
+ * tests instead of moving the fixture with it.
  */
 internal class FakePasskey(index: Int, private val rpId: String) : StatementSigner {
     private val device = fakeDeviceKey(index)
@@ -80,7 +83,7 @@ internal class FakePasskey(index: Int, private val rpId: String) : StatementSign
     override suspend fun sign(layout: ByteArray): StatementSignature {
         val hash = StatementHash.of(layout)
         val authenticatorData = Sha256.digest(rpId.encodeToByteArray()) + byteArrayOf(0x01, 0, 0, 0, 0)
-        val clientData = """{"type":"webauthn.get","challenge":"${WebAuthnSignature.challenge(hash)}"}""".encodeToByteArray()
+        val clientData = """{"type":"webauthn.get","challenge":"${WebAuthnSignature.challenge(hash)}","origin":"https://$rpId"}""".encodeToByteArray()
         val raw = device.sign(authenticatorData + Sha256.digest(clientData))
         return WebAuthnSignature(rpId, authenticatorData, clientData, der(raw)).toStatementSignature(key)
     }
