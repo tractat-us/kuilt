@@ -18,11 +18,11 @@ import kotlin.test.fail
  * evidence that the drafts and [TenRules] fail. Apart from one full [TenRules] run in
  * RecoveryAfterLoss, every enumeration here stops at its first counterexample. The full [TenRules]
  * run over the whole of [DEFAULT_BOUND] took 496 s of a GitHub runner's 15-minute `jvmTest` budget
- * (#4010), so it and the rows that read it are in [PersonaModelCheckerDeepTest], still at
- * [DEFAULT_BOUND]: the enumerator's coverage (every feature visited, every precondition met, each
- * scenario meeting its property), the ten rules breaking P3, P4 and P10 within the bound, and the
- * rule-6 mutant. So are the full runs of the variants, the other slow mutants and the enumeration
- * arms of the counterexamples [DEFAULT_BOUND] cannot hold.
+ * (#4010), so it and the rows that read it are in [PersonaModelCheckerNightlyTest], still at
+ * [DEFAULT_BOUND] and run nightly (#4022): the enumerator's coverage (every feature visited, every
+ * precondition met, each scenario meeting its property), the ten rules' breaks within the bound,
+ * and the rule-6 mutant. The full runs of the variants, the other slow mutants and the enumeration
+ * arms of the counterexamples [DEFAULT_BOUND] cannot hold are in [PersonaModelCheckerDeepTest].
  */
 class PersonaModelCheckerTest {
     private val bound = DEFAULT_BOUND
