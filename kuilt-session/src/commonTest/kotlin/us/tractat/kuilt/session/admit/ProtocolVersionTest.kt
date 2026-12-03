@@ -26,24 +26,29 @@ import kotlin.test.assertTrue
  * v9 (#3222) reads the pass: a joiner presents it in its Proof, and a host lets a device inside it
  * back in unvetted, marking the Welcome. A v8 joiner presents none, so it is refused.
  *
+ * v10 (#3951) adds the election priority, a lobby frame sent before any admission. A v9 peer drops
+ * that frame and counts every peer as priority 0, which is what a v10 lobby counts it as, so v9 stays
+ * admitted (Decided 30 keeps the minimum at 9 for the personas epic).
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 9`() {
+    fun `the version line is 10 and still admits 9`() {
         assertAll(
-            { assertEquals(9, ProtocolVersion.CURRENT) },
+            { assertEquals(10, ProtocolVersion.CURRENT) },
             { assertEquals(9, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(9, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(10, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only version 9 is admitted`() {
+    fun `only versions 9 and 10 are admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
             { assertTrue(ProtocolVersion.isSupported(9)) },
+            { assertTrue(ProtocolVersion.isSupported(10)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -53,7 +58,7 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(6), "a v6 peer checks no answer against its Hello") },
             { assertFalse(ProtocolVersion.isSupported(7), "a v7 peer keeps no pass, and retries an app's terminal refusal") },
             { assertFalse(ProtocolVersion.isSupported(8), "a v8 peer presents no pass") },
-            { assertFalse(ProtocolVersion.isSupported(10)) },
+            { assertFalse(ProtocolVersion.isSupported(11)) },
         )
     }
 }
