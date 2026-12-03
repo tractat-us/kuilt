@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.runTest
 import org.slf4j.LoggerFactory
+import us.tractat.kuilt.store.FileChannelDurableStore
 import us.tractat.kuilt.test.assertAll
 import java.io.IOException
 import java.nio.file.Files
@@ -290,6 +291,35 @@ class FileDeviceKeyStoreTest {
                 )
             },
             { assertEquals(setOf(FileDeviceKeyStore.LOCK_FILE), after, "only the lock file is left") },
+        )
+    }
+
+    /**
+     * A grants record holding a pass this build cannot read, as a newer build of the app would leave
+     * it: the store answers the passes it reads, and keeping another writes the unread one back. Read
+     * off the record on disk, not through the store.
+     */
+    @Test
+    fun aPassThisBuildCannotReadSurvivesKeepingAnother() = runTest {
+        val directory = createTempDirectory("kuilt-device-key")
+        val store = FileDeviceKeyStore(directory)
+        val me = store.deviceKey().id
+        val host = DeviceKey.generate()
+        val held = Grant.issue(host, me, GrantScope.Room("A"), issuedAt = 1_000, notAfter = 2_000)
+        val added = Grant.issue(host, me, GrantScope.Room("B"), issuedAt = 1_000, notAfter = 2_000)
+        val later = Layout.encode("kuilt/grant", 3, listOf(byteArrayOf(7))) + ByteArray(Layout.SIGNATURE_SIZE)
+        val disk = FileChannelDurableStore(directory.toFile())
+        val length = ByteArray(4) { (later.size ushr (8 * (3 - it))).toByte() }
+        disk.write(FileDeviceKeyStore.GRANTS, StoredGrants.encode(listOf(held)) + length + later)
+
+        val before = store.grants()
+        store.keepGrant(added)
+        val written = StoredGrants.decode(checkNotNull(disk.read(FileDeviceKeyStore.GRANTS)))
+
+        assertAll(
+            { assertEquals(listOf(held), before, "the store answers the pass it reads") },
+            { assertEquals(listOf(held, added), written?.grants, "and keeps another beside it") },
+            { assertEquals(1, written?.unreadCount, "the pass it cannot read is still on disk") },
         )
     }
 
