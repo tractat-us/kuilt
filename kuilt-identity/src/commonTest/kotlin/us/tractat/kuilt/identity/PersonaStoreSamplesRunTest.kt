@@ -25,4 +25,19 @@ class PersonaStoreSamplesRunTest {
             { assertEquals(me.localDeviceId, reopened.single { it.id == me.id }.localDeviceId) },
         )
     }
+
+    @Test
+    fun forgetPersonaSampleRuns() = runTest {
+        val durable = InMemoryDurableStore()
+        val keys = InMemoryDeviceKeyStore()
+        sampleForgetPersona(durable, keys, Random(3941), DeviceKey.generate().id)
+        val reopened = PersonaStore.open(durable, keys, KeyScheme.P256)
+        val handles = keys.personaKeyHandles()
+        val stored = durable.read(PersonaStore.DEFAULT_STORE_KEY)
+        assertAll(
+            { assertEquals(emptyList(), reopened.personas()) },
+            { assertEquals(emptyList(), handles) },
+            { assertEquals(null, stored) },
+        )
+    }
 }

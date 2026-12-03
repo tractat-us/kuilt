@@ -46,6 +46,8 @@ public class StoredPersona internal constructor(
  * the WebAuthn credential id a passkey method needs to be asked for again, or `null`.
  *
  * Two are equal when their methods and credential ids are.
+ *
+ * @sample us.tractat.kuilt.identity.sampleForgetPersona
  */
 public class RecordedRecovery internal constructor(
     /** The recovery method's key. */
@@ -178,6 +180,7 @@ public class PersonaStore private constructor(
      * @throws IllegalArgumentException when this device does not hold [persona], or [credentialId] is
      *   empty or longer than 1023 bytes.
      * @throws IllegalStateException when this store cannot be written.
+     * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
     public suspend fun recordRecovery(persona: PersonaId, method: DidKey, credentialId: ByteArray? = null) {
         require(credentialId == null || credentialId.size in 1..PersonaStoreLayout.MAX_CREDENTIAL_ID) {
@@ -229,6 +232,7 @@ public class PersonaStore private constructor(
      * @throws IllegalStateException when this store cannot be written, or a [forgetAll] is under way.
      * @throws Exception whatever [DeviceKeyStore.forgetGrants], [DeviceKeyStore.forgetPersonaKey] or
      *   [DeviceKeyStore.personaKeyHandles] throws, unchanged, with the mark kept.
+     * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
     public suspend fun forget(persona: PersonaId) {
         val marked = change { current ->
@@ -251,6 +255,7 @@ public class PersonaStore private constructor(
      * @throws IllegalStateException when this store cannot be written.
      * @throws Exception whatever [DeviceKeyStore.forget] or [DurableStore.delete] throws, unchanged,
      *   with the mark kept.
+     * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
     public suspend fun forgetAll() {
         change(whileWiping = true) { current -> if (current.wiping) current to Unit else State.WIPING to Unit }

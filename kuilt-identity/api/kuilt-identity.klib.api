@@ -967,12 +967,18 @@ final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.id
 final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identity/PersonaStore|null[0]
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun personas(): kotlin.collections/List<us.tractat.kuilt.identity/StoredPersona> // us.tractat.kuilt.identity/PersonaStore.personas|personas(){}[0]
+    final fun recoveryMethods(us.tractat.kuilt.identity/PersonaId): kotlin.collections/List<us.tractat.kuilt.identity/RecordedRecovery> // us.tractat.kuilt.identity/PersonaStore.recoveryMethods|recoveryMethods(us.tractat.kuilt.identity.PersonaId){}[0]
+    final fun recoveryMethodsServingOnly(us.tractat.kuilt.identity/PersonaId): kotlin.collections/List<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/PersonaStore.recoveryMethodsServingOnly|recoveryMethodsServingOnly(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaStore.toString|toString(){}[0]
+    final fun tombstone(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.tombstone|tombstone(us.tractat.kuilt.identity.PersonaId){}[0]
     final suspend fun adopt(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/PersonaGraph): us.tractat.kuilt.identity/StoredPersona? // us.tractat.kuilt.identity/PersonaStore.adopt|adopt(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.PersonaGraph){}[0]
+    final suspend fun forget(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaStore.forget|forget(us.tractat.kuilt.identity.PersonaId){}[0]
+    final suspend fun forgetAll() // us.tractat.kuilt.identity/PersonaStore.forgetAll|forgetAll(){}[0]
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/PersonaStore.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
     final suspend fun mint(kotlin.random/Random, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource> = ...): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.identity/PersonaStore.mint|mint(kotlin.random.Random;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>){}[0]
     final suspend fun pending(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaStore.pending|pending(){}[0]
     final suspend fun reclaimPending(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/PersonaStore.reclaimPending|reclaimPending(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    final suspend fun recordRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, kotlin/ByteArray? = ...) // us.tractat.kuilt.identity/PersonaStore.recordRecovery|recordRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;kotlin.ByteArray?){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaStore.Companion|null[0]
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
@@ -1006,6 +1012,17 @@ final class us.tractat.kuilt.identity/ProofNonces { // us.tractat.kuilt.identity
 
         final suspend fun create(kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/TimeSource = ..., kotlin.time/Clock = ...): us.tractat.kuilt.identity/ProofNonces // us.tractat.kuilt.identity/ProofNonces.Companion.create|create(kotlin.time.Duration;kotlin.Int;kotlin.time.TimeSource;kotlin.time.Clock){}[0]
     }
+}
+
+final class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery|null[0]
+    final val credentialId // us.tractat.kuilt.identity/RecordedRecovery.credentialId|{}credentialId[0]
+        final fun <get-credentialId>(): kotlin/ByteArray? // us.tractat.kuilt.identity/RecordedRecovery.credentialId.<get-credentialId>|<get-credentialId>(){}[0]
+    final val method // us.tractat.kuilt.identity/RecordedRecovery.method|{}method[0]
+        final fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.method.<get-method>|<get-method>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/RecordedRecovery.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/RecordedRecovery.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/RecordedRecovery.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/Retirement : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Retirement|null[0]
