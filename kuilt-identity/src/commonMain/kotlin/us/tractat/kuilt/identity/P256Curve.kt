@@ -70,12 +70,14 @@ internal object P256 {
  * an `x` at which the curve has no point (`rhs`'s candidate root does not square back to it). `0x02` picks the even `y`, `0x03` the
  * odd one.
  *
- * kuilt decompresses the point itself rather than hand the provider 33 bytes, for two reasons.
- * Safari's and WebKit's WebCrypto refuse a compressed `importKey("raw")` with a `DataError`, while
- * the 65-byte form imports in every browser (#3232). And cryptography-kotlin 0.6.0's JDK decoder
- * takes `rhs^((p+1)/4)` without checking that it squares back to `rhs`, or that `x < p`, so an
- * off-curve `x` would decode there (#3201). Doing both here, in common code, gives every provider
- * the same bytes and the same answer.
+ * kuilt expands the point before any provider sees it, rather than hand the provider 33 bytes, for
+ * two reasons. Safari's and WebKit's WebCrypto refuse a compressed `importKey("raw")` with a
+ * `DataError`, while the 65-byte form imports in every browser (#3232). And cryptography-kotlin
+ * 0.6.0's JDK decoder takes `rhs^((p+1)/4)` without checking that it squares back to `rhs`, or that
+ * `x < p`, so an off-curve `x` would decode there (#3201). On the JVM, Android and wasmJs kuilt takes
+ * the root itself; on Apple it takes CryptoKit's `y` and checks it against `y² ≡ x³ − 3x + b` before
+ * using it (#4032, see [expandPoint]). Every refusal is decided here, in common code, so every
+ * provider gets the same bytes and the same answer.
  *
  * Each coordinate is exactly 32 bytes, big-endian, padded with leading zeros: about one point in 256
  * has a `y` below `2^248`, and a provider refuses a 64-byte point.
