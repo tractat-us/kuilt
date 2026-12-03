@@ -194,6 +194,9 @@ kotlin {
             // Compile scope: FileDeviceKeyStoreTest reads the replacement warning off a Logback
             // ListAppender, the line an operator would actually see.
             implementation(libs.logback)
+            // DeviceProofGateConstructionTest reads the gate's builders through Kotlin reflection,
+            // which sees a defaulted parameter and a suspend factory where Java reflection does not.
+            implementation(kotlin("reflect"))
         }
         // For the WebKit run above, declared whatever the flag so the shared yarn.lock does not
         // change with it. playwright-core downloads no browser on install; its version fixes which
@@ -350,6 +353,12 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
+    // DeviceProofGateConstructionTest reads every module's committed ABI dumps for a builder of a
+    // device-proof gate. They are inputs here, so a builder added in another module re-runs it
+    // rather than being served the cached green of a classpath that never changed.
+    inputs.files(fileTree(rootDir) { include("*/api/jvm/*.api", "*/api/*.klib.api") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("abiDumps")
 }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
