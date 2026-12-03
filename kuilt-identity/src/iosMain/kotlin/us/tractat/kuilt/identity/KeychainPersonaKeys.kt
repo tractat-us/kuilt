@@ -62,7 +62,7 @@ import kotlin.io.encoding.Base64
 internal class KeychainPersonaKeys(
     private val service: String,
     private val keychain: KeychainBackend,
-) : PersonaKeyStore {
+) : PersonaKeyRecords {
 
     override suspend fun newPersonaKey(): PersonaDeviceKey {
         val signing = SoftwareDeviceKey.generate()
@@ -141,6 +141,15 @@ internal class KeychainPersonaKeys(
             errSecSuccess, errSecItemNotFound -> Unit
             else -> throw keychainFailed(handle, "could not be deleted", status)
         }
+    }
+
+    /**
+     * Deletes every handle's item, each under its handle's mutex. A Keychain that cannot list the
+     * service throws, as [personaKeyHandles] does, rather than erase none and answer success. An item
+     * is written whole by one add, so a crash leaves no partial item to sweep.
+     */
+    override suspend fun forgetEveryPersonaKey() {
+        personaKeyHandles().forEach { forgetPersonaKey(it) }
     }
 
     override fun toString(): String = "KeychainPersonaKeys($service)"

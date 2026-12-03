@@ -16,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
-import us.tractat.kuilt.conformance.PersonaKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -47,11 +46,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * [AndroidKeystoreDeviceKeyStore]'s persona keys against the whole [PersonaKeyStoreConformanceSuite],
- * over a [FakeKeystore] and a fresh temp directory per fixture, plus what only this store has: two
- * Keystore keys per handle, self-tested on read, and a head file whose rename is the commit.
+ * [AndroidKeystoreDeviceKeyStore]'s persona keys: what only this store has, beyond the persona half of
+ * the conformance suite that [AndroidKeystoreDeviceKeyStoreConformanceTest] runs over [Rig.fixture]. Two
+ * Keystore keys per handle, self-tested on read, a head file whose rename is the commit, and a sweep of
+ * the Keystore keys a crash left with no head file.
  *
- * The fixture's hooks:
+ * [Rig.fixture]'s hooks:
  * - **reopen:** a new store over the same fake Keystore, alias and directory, as a new launch;
  * - **backup:** every file in the directory but the lock file, and every entry the fake Keystore
  *   holds, put back together. A real Keystore key never travels with a backup; this is the suite's
@@ -59,17 +59,72 @@ import kotlin.time.Duration.Companion.seconds
  * - **failed write:** the store's own hook throws once, after the new head file is written and forced
  *   and before it is renamed into place, which is the write that carries the head;
  * - **damaged key:** the handle's signing key deleted from the Keystore while its head file stays, as
- *   a Keystore that lost a key leaves it;
- * - **device key store:** a new store over the same alias and directory on every call.
+ *   a Keystore that lost a key leaves it.
  *
- * Like [AndroidKeystoreDeviceKeyStoreConformanceTest] it runs the store's logic over a fake of the
- * Keystore, which signs and agrees in the JVM's own provider; `androidInstrumentedTest`'s
- * `AndroidKeystorePersonaKeyStoreDeviceConformanceTest` runs the same suite over the real one.
+ * It runs the store's logic over a fake of the Keystore, which signs and agrees in the JVM's own
+ * provider; `androidInstrumentedTest`'s `AndroidKeystoreDeviceKeyStoreDeviceConformanceTest` runs the
+ * same properties over the real one.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
-class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
-    override suspend fun newFixture(): PersonaKeyStoreFixture = Rig().fixture()
+class AndroidKeystorePersonaKeyStoreTest {
+    /**
+     * The first listing on a store deletes the Keystore keys of a handle that has no head file, as a
+     * crash between making the keys and committing the head leaves them, and keeps every key a head
+     * file names. A second store's first listing finds nothing more to sweep.
+     */
+    @Test
+    fun theFirstListingSweepsKeysNoHeadFileNames(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig()
+        val kept = rig.open().newPersonaKey()
+        val orphan = PersonaKeyHandle("ab".repeat(16))
+        rig.keystore.generate(rig.signingAlias(orphan))
+        rig.keystore.generateSealing(rig.sealingAlias(orphan))
+        val plantedBefore = rig.keystore.holds(rig.signingAlias(orphan)) && rig.keystore.holds(rig.sealingAlias(orphan))
+        val headlessBefore = !rig.headFile(orphan).exists()
+
+        val listed = rig.open().personaKeyHandles()
+        val listedAgain = rig.open().personaKeyHandles()
+        val keptReadsBack = rig.open().personaKey(kept.handle)
+
+        assertAll(
+            { assertTrue(plantedBefore && headlessBefore, "precondition: both keys planted, no head file") },
+            { assertEquals(listOf(kept.handle), listed, "the kept key is listed, the orphan is not") },
+            { assertEquals(listed, listedAgain, "a second store lists the same") },
+            { assertFalse(rig.keystore.holds(rig.signingAlias(orphan)), "the orphan's signing key is swept") },
+            { assertFalse(rig.keystore.holds(rig.sealingAlias(orphan)), "the orphan's sealing key is swept") },
+            { assertTrue(rig.keystore.holds(rig.signingAlias(kept.handle)), "the kept key's signing key stays") },
+            { assertTrue(rig.keystore.holds(rig.sealingAlias(kept.handle)), "the kept key's sealing key stays") },
+            { assertNotNull(keptReadsBack, "the kept key still reads back") },
+        )
+    }
+
+    /**
+     * Forgetting the device deletes every persona Keystore key under the store's alias, a handle with no
+     * head file included, and every head file; keys under another store's alias stay.
+     */
+    @Test
+    fun forgetDeletesEveryPersonaKeystoreKey(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig()
+        val store = rig.open()
+        val kept = store.newPersonaKey()
+        val orphan = PersonaKeyHandle("cd".repeat(16))
+        rig.keystore.generate(rig.signingAlias(orphan))
+        val otherAlias = AndroidKeystorePersonaKeys.signingAlias("${rig.alias}-other", kept.handle)
+        rig.keystore.generate(otherAlias)
+        val plantedBefore = rig.keystore.holds(rig.signingAlias(orphan)) && rig.headFile(kept.handle).exists()
+
+        store.forget()
+
+        assertAll(
+            { assertTrue(plantedBefore, "precondition: an orphan key and a head file were there") },
+            { assertFalse(rig.keystore.holds(rig.signingAlias(kept.handle)), "the kept key's signing key is gone") },
+            { assertFalse(rig.keystore.holds(rig.sealingAlias(kept.handle)), "the kept key's sealing key is gone") },
+            { assertFalse(rig.keystore.holds(rig.signingAlias(orphan)), "the orphan's key is gone") },
+            { assertFalse(rig.headFile(kept.handle).exists(), "the head file is gone") },
+            { assertTrue(rig.keystore.holds(otherAlias), "another store's key stays") },
+        )
+    }
 
     /**
      * Every way a persona key's record can fail its read-back is refused on a reopened store, left as
@@ -348,7 +403,7 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
-    private class Rig(private val afterHeadRead: suspend () -> Unit = {}) {
+    internal class Rig(private val afterHeadRead: suspend () -> Unit = {}) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
         val directory: File = Files.createTempDirectory("kuilt-keystore-persona").toFile()
@@ -382,9 +437,9 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
         fun lockFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.lockFile(directory, handle)
 
         fun fixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
-            override suspend fun newStore(): PersonaKeyStore = open()
+            override suspend fun newStore(): DeviceKeyStore = open()
 
-            override suspend fun reopen(): PersonaKeyStore = open()
+            override suspend fun reopen(): DeviceKeyStore = open()
 
             override suspend fun snapshot(): PersonaKeyStoreBackup {
                 val files = backedUp().associate { it.name to it.readBytes() }
@@ -404,8 +459,6 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
                 check(keystore.holds(signing) && headFile(handle).exists()) { "rig: no persona key under $handle to damage" }
                 keystore.delete(signing)
             }
-
-            override suspend fun deviceKeyStore(): DeviceKeyStore = open()
         }
 
         /** Every regular file in the directory but the lock files: what a backup holds. */
@@ -470,7 +523,7 @@ class AndroidKeystorePersonaKeyStoreConformanceTest : PersonaKeyStoreConformance
 }
 
 /**
- * The other process in [AndroidKeystorePersonaKeyStoreConformanceTest.anotherProcessHoldingTheLockFileKeepsSignNextWaiting]:
+ * The other process in [AndroidKeystorePersonaKeyStoreTest.anotherProcessHoldingTheLockFileKeepsSignNextWaiting]:
  * locks the file at `args[0]`, prints `LOCKED` (after [PROTOCOL]), waits for a line on stdin, lets go,
  * and prints `RELEASED`. Plain `java.nio`, so it runs outside Robolectric.
  */

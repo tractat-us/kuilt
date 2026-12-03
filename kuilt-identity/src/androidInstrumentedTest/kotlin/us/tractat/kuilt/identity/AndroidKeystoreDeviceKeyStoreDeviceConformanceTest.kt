@@ -9,6 +9,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.FileChannelDurableStore
 import us.tractat.kuilt.store.StoreKey
 import java.io.File
@@ -43,17 +44,25 @@ import kotlin.test.AfterTest
  * - **unreadable key** (`Rigged`): the Keystore daemon stopped. Needs root, so it runs on an emulator's
  *   `google_apis` image and is skipped on a retail phone. On Android 11 and earlier the store sees "no
  *   key" there, and this property is the check on its made-here marker.
+ *
+ * The persona keys' properties run over [androidKeystorePersonaKeyFixture], at every Android version:
+ * the assumption below is the device key's damage properties', not theirs.
  */
 class AndroidKeystoreDeviceKeyStoreDeviceConformanceTest : DeviceKeyStoreConformanceSuite() {
     private val aliases = mutableListOf<String>()
     private val directories = mutableListOf<File>()
+    private val personaKeystores = mutableListOf<RestorableKeystore>()
 
     @AfterTest
     fun cleanUp() {
         if (DeviceShell.hasRoot) KeystoreFaults.startKeystore()
         aliases.forEach(KeystoreFaults::deleteTolerantly)
+        personaKeystores.forEach(RestorableKeystore::deleteEverything)
         directories.forEach { it.deleteRecursively() }
     }
+
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture =
+        androidKeystorePersonaKeyFixture(personaKeystores, directories)
 
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         // As the unit-test subclass, for the reason it gives: below 33 every failure is of unknown cause

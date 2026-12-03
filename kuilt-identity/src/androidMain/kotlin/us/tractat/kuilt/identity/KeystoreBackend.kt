@@ -71,6 +71,9 @@ internal interface KeystoreBackend {
 
     /** `KeyStore.deleteEntry(alias)`. */
     fun delete(alias: String)
+
+    /** `KeyStore.aliases()`: every alias the Keystore holds an entry under for this app. */
+    fun aliases(): List<String>
 }
 
 /** Signs with a key the Keystore holds: ECDSA over SHA-256, as the DER `ECDSA-Sig-Value` JCA returns. */
@@ -161,4 +164,6 @@ internal object AndroidKeystoreBackend : KeystoreBackend {
     override fun delete(alias: String) {
         keyStore.deleteEntry(alias)
     }
+
+    override fun aliases(): List<String> = keyStore.aliases().toList()
 }

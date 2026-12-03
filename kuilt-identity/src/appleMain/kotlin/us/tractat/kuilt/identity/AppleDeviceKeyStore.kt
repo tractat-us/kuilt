@@ -66,6 +66,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDevice
  *   the conformance suite's gate.
  * @param selfTestVerifier the self-test's verify: the provider's, or a test's that fails where
  *   CryptoKit will not.
+ * @param personaKeys the persona keys, kept beside the device key in the medium's own place: answers
+ *   every [PersonaKeyStore] member, and [forget] erases them.
  */
 internal class AppleDeviceKeyStore(
     private val medium: KeyMedium,
@@ -74,7 +76,8 @@ internal class AppleDeviceKeyStore(
     mediumId: String,
     private val beforeKeyIsMade: suspend () -> Unit,
     private val selfTestVerifier: SelfTestVerifier,
-) : DeviceKeyStore {
+    private val personaKeys: PersonaKeyRecords,
+) : DeviceKeyStore, PersonaKeyStore by personaKeys {
     private val inProcess: Mutex = mutexFor(mediumId)
 
     @Volatile
@@ -89,8 +92,9 @@ internal class AppleDeviceKeyStore(
 
     /**
      * Deletes the grants record and the temporary copy a crash in its write can leave, flushes the grants
-     * directory, then erases the key and whatever the medium set aside ([KeyMedium.erase]); then drops
-     * the key this store read. It holds this process's mutex for the medium throughout. On macOS it
+     * directory, erases every persona key ([PersonaKeyRecords.forgetEveryPersonaKey], each under its
+     * handle's lock), then erases the key and whatever the medium set aside ([KeyMedium.erase]); then
+     * drops the key this store read. It holds this process's mutex for the medium throughout. On macOS it
      * also holds the `flock` on `device-key.lock`, which orders processes; the iOS Keychain medium takes
      * no lock across processes.
      *
@@ -106,6 +110,7 @@ internal class AppleDeviceKeyStore(
             check(code == ENOENT) { "kuilt-identity: could not delete $temp (errno=$code)" }
         }
         flushDirectory(grantsDirectory)
+        personaKeys.forgetEveryPersonaKey()
         medium.erase()
         key = null
     }

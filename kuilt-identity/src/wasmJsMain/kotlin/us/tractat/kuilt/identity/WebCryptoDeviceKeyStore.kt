@@ -70,7 +70,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *
  * ## Persona keys
  *
- * The same database keeps this device's persona keys, as a [PersonaKeyStore]: one record per handle,
+ * The same database keeps this device's persona keys: one record per handle,
  * under `persona-key/<handle>` in the same `kv` object store. A record holds a non-extractable ECDSA
  * P-256 key pair that signs, a non-extractable ECDH P-256 key pair whose public half is the
  * [PersonaDeviceKey.sealingKey], and the key's chain head: its last seq, the hash of that statement's
@@ -93,7 +93,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * A persona record is never overwritten for damage, as the device key is: a record that is not a usable
  * pair of key pairs, or whose signing key fails the self-test, makes [personaKey] throw
  * [IllegalStateException] and stays as it is, since a persona key cannot be made again. [forget] erases
- * the device key and the grants and leaves the persona keys, which [forgetPersonaKey] erases one by one.
+ * every persona record with the device key and the grants; [forgetPersonaKey] erases one.
  *
  * ## Changing the record means changing the version
  *
@@ -125,7 +125,7 @@ internal class WebCryptoDeviceKeyStore(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val personaLocks: InPageLocks = InPageLocks.SHARED,
     private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
-) : DeviceKeyStore, PersonaKeyStore {
+) : DeviceKeyStore {
     /** A store holding the mutex every store over [database] in this page shares. */
     constructor(database: String, grantMedium: GrantMedium, beforeKeyIsMade: suspend () -> Unit) :
         this(database, grantMedium, mutexFor(database), beforeKeyIsMade)
@@ -141,13 +141,14 @@ internal class WebCryptoDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it).grants } }
 
     /**
-     * Deletes, under the in-page mutex and the Web Lock, the grants record and then the key pair, each
-     * in its own IndexedDB transaction that has reached `complete` before the next starts, which is the
-     * commit [IndexedDbDurableStore.write] waits for too; then drops the key this store read. A record
+     * Deletes, under the in-page mutex and the Web Lock, the grants record, then every persona record,
+     * then the key pair, each in its own IndexedDB transaction that has reached `complete` before the
+     * next starts, which is the commit [IndexedDbDurableStore.write] waits for too; then drops the key this store read. A record
      * already gone is deleted again without complaint, so a second forget passes.
      */
     override suspend fun forget(): Unit = exclusively {
         grantMedium.use { grants -> grants.delete(GRANTS) }
+        forgetEveryPersonaKey()
         idbCall<Unit>("deleting the device key") { onSuccess, onError ->
             idbPutValue(database, DEVICE_KEY, null, { onSuccess(Unit) }, onError)
         }
@@ -223,6 +224,22 @@ internal class WebCryptoDeviceKeyStore(
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle) {
         idbCall<Unit>("forgetting persona key ${handle.value}") { onSuccess, onError ->
             idbDeleteStrictly(database, recordKey(handle), { onSuccess(Unit) }, onError)
+        }
+    }
+
+    /**
+     * Deletes every record under the persona key prefix, a damaged one and one that names no handle
+     * included, each in one strictly durable transaction that has reached `complete`. Never reads a
+     * record. Like [forgetPersonaKey] it takes no Web Lock: a [PersonaDeviceKey.signNext] in flight
+     * finds its record gone when it comes to write its head, and throws.
+     */
+    private suspend fun forgetEveryPersonaKey() {
+        val keys = idbCall<String>("listing the persona keys to forget them") { onSuccess, onError ->
+            idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
+        }
+        keys.split('
+').filter { it.isNotEmpty() }.forEach { key ->
+            idbCall<Unit>("forgetting $key") { onSuccess, onError -> idbDeleteStrictly(database, key, { onSuccess(Unit) }, onError) }
         }
     }
 

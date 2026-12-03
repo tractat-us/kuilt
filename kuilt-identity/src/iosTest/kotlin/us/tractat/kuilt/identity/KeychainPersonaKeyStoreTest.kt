@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 /**
  * What the iOS store promises for persona keys beyond the shared contract
- * ([KeychainPersonaKeyStoreConformanceTest]): where each key lives in the Keychain, that the head goes
+ * ([KeychainDeviceKeyStoreConformanceTest], over [keychainPersonaKeyFixture]): where each key lives in the Keychain, that the head goes
  * in the key's own item in one update, and that a Keychain which cannot answer is never read as one
  * holding no keys. Over [FakeKeychain].
  */

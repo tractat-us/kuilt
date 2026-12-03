@@ -7,6 +7,7 @@ import platform.posix.symlink
 import platform.posix.unlink
 import us.tractat.kuilt.conformance.DeviceKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.NSFileManagerDurableStore
 
 /**
@@ -30,8 +31,13 @@ import us.tractat.kuilt.store.NSFileManagerDurableStore
  *   while the key itself waits aside, untouched (`Rigged`);
  * - **unreadable grants:** every permission taken off the grants record, so opening it fails with
  *   `EACCES` while the directory still takes a new file ([unreadableGrantsRecord]).
+ *
+ * The persona keys' properties run over [macosFilePersonaKeyFixture], which says what each of its hooks
+ * does.
  */
 class MacosFileDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = macosFilePersonaKeyFixture()
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val directory = FileKeyMedium(freshDirectory("kuilt-device-key")).directory
         val keyFile = "$directory/${FileKeyMedium.KEY_FILE}"

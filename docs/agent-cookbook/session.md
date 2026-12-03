@@ -1034,14 +1034,14 @@ internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolea
 }
 ```
 
-**A persona's key, and the chain it signs:** `PersonaKeyStore`. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in one write before it returns. A crash or a failed write keeps nothing, and a restore never rewinds the head without the key: either the head is written with the key record, or the key is never rewritten and the head is kept where no backup restores it alone (each store's KDoc says which, and any path it leaves open). Test a store of your own with `PersonaKeyStoreConformanceSuite`.
+**A persona's key, and the chain it signs:** `PersonaKeyStore`, which every `DeviceKeyStore` is. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in one write before it returns. A crash or a failed write keeps nothing, and a restore never rewinds the head without the key: either the head is written with the key record, or the key is never rewritten and the head is kept where no backup restores it alone (each store's KDoc says which, and any path it leaves open). `DeviceKeyStore.forget()` erases every persona key with the device key. Test a store of your own with `DeviceKeyStoreConformanceSuite`, which runs the persona properties too, over the fixture its `newPersonaFixture()` returns.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaKeySamples.kt#samplePersonaKeyStore -->
 ```kotlin
 internal suspend fun samplePersonaKeyStore() {
-    // One persona key per persona, under a random local handle. An app uses a platform store;
-    // this one forgets with the process.
-    val store: PersonaKeyStore = InMemoryPersonaKeyStore()
+    // Every DeviceKeyStore keeps one persona key per persona, under a random local handle. An app
+    // uses a platform store; this one forgets with the process.
+    val store: DeviceKeyStore = InMemoryDeviceKeyStore()
     val key = store.newPersonaKey()
     check(key.lastSigned() == null)
 
@@ -1061,6 +1061,11 @@ internal suspend fun samplePersonaKeyStore() {
     // Forgetting the handle erases the key and its head.
     store.forgetPersonaKey(key.handle)
     check(store.personaKey(key.handle) == null && store.personaKeyHandles().isEmpty())
+
+    // Forgetting the device erases every persona key with the device key and its grants.
+    store.newPersonaKey()
+    store.forget()
+    check(store.personaKeyHandles().isEmpty())
 }
 ```
 

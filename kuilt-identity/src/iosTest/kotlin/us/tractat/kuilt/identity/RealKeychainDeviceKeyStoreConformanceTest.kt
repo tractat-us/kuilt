@@ -40,6 +40,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.NSFileManagerDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -78,8 +79,13 @@ import kotlin.test.assertNotNull
  *
  * Each fixture has a fresh app id, so its own service. Nothing is deleted after a row: the nightly
  * creates the simulator for the run and deletes it after, and its Keychain with it.
+ *
+ * The persona keys' properties run over [realKeychainPersonaKeyFixture] (#3933), which says what each
+ * of its hooks does.
  */
 class RealKeychainDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = realKeychainPersonaKeyFixture()
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val keychain = RefusingKeychain(SecItemKeychain)
         val appId = freshAppId()
@@ -137,6 +143,27 @@ class RealKeychainDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite
         val accessible = attributes[bridged(kSecAttrAccessible)]
         val synchronizable = attributes[bridged(kSecAttrSynchronizable)] as? NSNumber
         assertAll(
+            { assertEquals<Any?>(bridged(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly), accessible, "kept this device only, readable after first unlock") },
+            { assertNotNull(synchronizable, "the item says whether it synchronizes") },
+            { assertEquals(false, synchronizable?.boolValue, "never synchronized to iCloud Keychain") },
+        )
+    }
+
+    /**
+     * A persona key's item, as the real Keychain keeps it, is under account = its handle in the app's
+     * service, this device only and readable after first unlock (`pdmn=cku`), never synchronized.
+     */
+    @Test
+    fun thePersonaItemIsThisDeviceOnlyAndUnsyncedUnderItsHandle() = runTest {
+        val appId = freshAppId()
+        val service = KEYCHAIN_SERVICE_PREFIX + appId
+        val key = keychainDeviceKeyStore(appId, freshDirectory("kuilt-real-keychain-persona"), SecItemKeychain) {}.newPersonaKey()
+
+        val attributes = itemAttributes(service, key.handle.value)
+        val accessible = attributes[bridged(kSecAttrAccessible)]
+        val synchronizable = attributes[bridged(kSecAttrSynchronizable)] as? NSNumber
+        assertAll(
+            { assertEquals(listOf(key.handle.value), accountsIn(service), "one item, under the handle") },
             { assertEquals<Any?>(bridged(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly), accessible, "kept this device only, readable after first unlock") },
             { assertNotNull(synchronizable, "the item says whether it synchronizes") },
             { assertEquals(false, synchronizable?.boolValue, "never synchronized to iCloud Keychain") },

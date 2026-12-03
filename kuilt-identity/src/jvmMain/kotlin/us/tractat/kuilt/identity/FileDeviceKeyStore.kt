@@ -73,7 +73,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  *
  * ## Persona keys
  *
- * It is also a [PersonaKeyStore]. Each persona key is one owner-only file in the same directory,
+ * Each persona key is one owner-only file in the same directory,
  * `persona-<handle>.jwk`: a JSON object holding the signing key and the sealing key, each as a JWK
  * carrying `x`, `y` and `d`, and the key's chain head (the last seq, the hash of its layout and its
  * wire form) once it has signed. [PersonaDeviceKey.signNext] writes the whole file again, head
@@ -113,7 +113,7 @@ public class FileDeviceKeyStore internal constructor(
     beforePersonaKeyRename: () -> Unit = {},
     /** Called after a persona key file is renamed into place, before the directory is forced: a test's failing force. */
     beforePersonaKeyDirectoryForce: () -> Unit = {},
-) : DeviceKeyStore, PersonaKeyStore {
+) : DeviceKeyStore {
     /** A store over [directory]. */
     public constructor(directory: Path) : this(directory, {})
 
@@ -141,14 +141,16 @@ public class FileDeviceKeyStore internal constructor(
 
     /**
      * Deletes, under the lock, the grants record and the temporary copy a crash in its write can leave,
-     * then every refused key set aside and every temporary key file a crash left, then
+     * then every persona key file with any temporary file a crash left for one, each under its handle's
+     * lock, then every refused key set aside and every temporary key file a crash left, then
      * `device-key.jwk`, and forces the directory; then drops the key this store read. A refused key is a
-     * key too, and would tie the device to its past if anyone put it back. The lock file stays: it holds
-     * nothing and is the lock this call is holding.
+     * key too, and would tie the device to its past if anyone put it back. The lock files stay: they
+     * hold nothing, and one is the lock this call is holding.
      */
     override suspend fun forget(): Unit = exclusively {
         grantStore.delete(GRANTS)
         Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
+        personaKeys.forgetEveryPersonaKey()
         Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
         Files.deleteIfExists(keyFile)
         if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }

@@ -37,7 +37,6 @@ import platform.posix.flock
 import platform.posix.open
 import platform.posix.unlink
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
-import us.tractat.kuilt.conformance.PersonaKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -54,58 +53,80 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The macOS file store's persona keys against the whole [PersonaKeyStoreConformanceSuite], over a fresh
- * temporary directory per fixture on the real file system, plus what only a file store has: a key file
- * read back with a self-test, a lock that holds across stores and across descriptors, and a rename that
- * is the commit point.
- *
- * The fixture's hooks:
+ * The persona half of [MacosFileDeviceKeyStoreConformanceTest]'s fixture, over a fresh temporary
+ * directory on the real file system:
  * - **reopen:** a brand-new store over the directory, sharing no memory with the last but the
  *   process-wide per-handle mutex every store over the directory shares;
  * - **backup:** every regular file in the directory but the lock files, copied, and put back by
  *   deleting the rest and writing the copies;
  * - **failed write:** the store's own hook throws once, after the new file is written and flushed and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
- * - **damaged key:** the key file cut to half its length, so it no longer parses;
- * - **device key store:** a new store over the same directory on every call, since a store caches the
- *   device key it read and would hide damage to it.
+ * - **damaged key:** the key file cut to half its length, so it no longer parses.
  */
-class MacosFilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
-    override suspend fun newFixture(): PersonaKeyStoreFixture {
-        val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
-        val rig = reentrantLock()
-        var failNext = false
-        fun open() = macosFileKeyStore(
-            directory,
-            beforePersonaKeyRename = {
-                val fail = rig.withLock { failNext.also { failNext = false } }
-                if (fail) throw IllegalStateException("rig: the disk is full")
-            },
-        )
-        return object : PersonaKeyStoreFixture {
-            override suspend fun newStore(): PersonaKeyStore = open()
+internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
+    val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
+    val rig = reentrantLock()
+    var failNext = false
+    fun open() = macosFileKeyStore(
+        directory,
+        beforePersonaKeyRename = {
+            val fail = rig.withLock { failNext.also { failNext = false } }
+            if (fail) throw IllegalStateException("rig: the disk is full")
+        },
+    )
+    return object : PersonaKeyStoreFixture {
+        override suspend fun newStore(): DeviceKeyStore = open()
 
-            override suspend fun reopen(): PersonaKeyStore = open()
+        override suspend fun reopen(): DeviceKeyStore = open()
 
-            override suspend fun snapshot(): PersonaKeyStoreBackup {
-                val files = backedUp(directory).associateWith { checkNotNull(readFile("$directory/$it")) { "rig: could not read $it" } }
-                return PersonaKeyStoreBackup {
-                    backedUp(directory).forEach { check(unlink("$directory/$it") == 0) { "rig: could not delete $it (errno=$errno)" } }
-                    files.forEach { (name, bytes) -> writeFile("$directory/$name", bytes) }
-                }
+        override suspend fun snapshot(): PersonaKeyStoreBackup {
+            val files = backedUp(directory).associateWith { checkNotNull(readFile("$directory/$it")) { "rig: could not read $it" } }
+            return PersonaKeyStoreBackup {
+                backedUp(directory).forEach { check(unlink("$directory/$it") == 0) { "rig: could not delete $it (errno=$errno)" } }
+                files.forEach { (name, bytes) -> writeFile("$directory/$name", bytes) }
             }
-
-            override fun failNextWrite() = rig.withLock { failNext = true }
-
-            /** The key file cut to half its length, so it is no longer JSON: a crash mid-copy, say. */
-            override suspend fun damageKey(handle: PersonaKeyHandle) {
-                val file = keyFile(directory, handle)
-                val held = checkNotNull(readFile(file)) { "rig: no key file under $handle to damage" }
-                writeFile(file, held.copyOf(held.size / 2))
-            }
-
-            override suspend fun deviceKeyStore(): DeviceKeyStore = open()
         }
+
+        override fun failNextWrite() = rig.withLock { failNext = true }
+
+        /** The key file cut to half its length, so it is no longer JSON: a crash mid-copy, say. */
+        override suspend fun damageKey(handle: PersonaKeyHandle) {
+            val file = keyFile(directory, handle)
+            val held = checkNotNull(readFile(file)) { "rig: no key file under $handle to damage" }
+            writeFile(file, held.copyOf(held.size / 2))
+        }
+    }
+}
+
+/**
+ * The macOS file store's persona keys: what only a file store has, beyond the persona half of the
+ * conformance suite that [MacosFileDeviceKeyStoreConformanceTest] runs over
+ * [macosFilePersonaKeyFixture]. A key file read back with a self-test, a lock that holds across stores
+ * and across descriptors, a rename that is the commit point, and a forget that sweeps what a crash left.
+ */
+class MacosFilePersonaKeyStoreTest {
+    /**
+     * A forget erases every key file and every temporary file a crash left for a key, one whose key
+     * file was never renamed into place included. Only lock files are left, which hold nothing.
+     */
+    @Test
+    fun forgetSweepsTheTemporaryFilesACrashLeft(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
+        val store = macosFileKeyStore(directory)
+        val kept = store.newPersonaKey()
+        val leftover = "$directory/${FileKeyMedium.PERSONA_PREFIX}${"ab".repeat(16)}${FileKeyMedium.PERSONA_SUFFIX}.Ab12Cd.tmp"
+        writeFile(leftover, byteArrayOf(1, 2, 3))
+        val before = readFile(leftover) != null && readFile(keyFile(directory, kept.handle)) != null
+
+        store.forget()
+        val left = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null).orEmpty()
+            .filterIsInstance<String>().filter { it.startsWith(FileKeyMedium.PERSONA_PREFIX) }
+
+        assertAll(
+            { assertTrue(before, "precondition: a key file and a crash's temporary file were there") },
+            { assertTrue(left.all { it.endsWith(FileKeyMedium.PERSONA_LOCK_SUFFIX) }, "only lock files are left: $left") },
+            { assertTrue(left.isNotEmpty(), "precondition: the listing saw the directory") },
+        )
     }
 
     /** A persona key file is created `rw-------`: only this user can read the key. */

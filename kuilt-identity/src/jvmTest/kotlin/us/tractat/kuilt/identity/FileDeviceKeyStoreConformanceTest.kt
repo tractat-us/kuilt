@@ -2,6 +2,7 @@ package us.tractat.kuilt.identity
 
 import us.tractat.kuilt.conformance.DeviceKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.FileChannelDurableStore
 import us.tractat.kuilt.store.StoreKey
 import java.nio.file.Files
@@ -33,8 +34,12 @@ import kotlin.io.path.writeBytes
  *   while the key itself waits aside, untouched (`Rigged`);
  * - **unreadable grants:** every permission taken off the grants record, so opening it fails with
  *   `EACCES` while the directory still takes a new file — see [unreadableGrantsRecord].
+ *
+ * The persona keys' properties run over [filePersonaKeyFixture], which says what each of its hooks does.
  */
 class FileDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = filePersonaKeyFixture()
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val directory = createTempDirectory("kuilt-device-key")
         val keyFile = directory.resolve(FileDeviceKeyStore.KEY_FILE)

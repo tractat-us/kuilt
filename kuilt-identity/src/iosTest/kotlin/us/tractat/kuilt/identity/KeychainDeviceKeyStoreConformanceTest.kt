@@ -5,6 +5,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.NSFileManagerDurableStore
 
 /**
@@ -34,8 +35,13 @@ import us.tractat.kuilt.store.NSFileManagerDurableStore
  *   `EACCES`, while the directory still takes a new file ([unreadableGrantsRecord]). It stands in for
  *   the file's protection class keeping it closed after a restart until the first unlock; the store
  *   throws on any failed read but a missing file, so the errno is not what the property turns on.
+ *
+ * The persona keys' properties run over [keychainPersonaKeyFixture], which says what each of its hooks
+ * does.
  */
 class KeychainDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = keychainPersonaKeyFixture()
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val keychain = FakeKeychain()
         val appId = freshAppId()

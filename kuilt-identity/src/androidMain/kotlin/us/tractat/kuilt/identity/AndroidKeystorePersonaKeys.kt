@@ -22,6 +22,7 @@ import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyAgreement
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeystoreDeviceKeyStore")
@@ -53,7 +54,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * A crash between making the keys and writing the first head file, or between deleting the head file
  * and deleting the keys in a forget, leaves Keystore keys that no head file names: [personaKeyHandles]
- * does not list them, the store never reads them, and nothing reclaims them.
+ * does not list them and the store never reads them. The first [personaKeyHandles] call on each store
+ * sweeps them ([sweepOrphans]): it lists the Keystore's aliases under `<storeAlias>-persona-`, and
+ * deletes a handle's keys only when, under that handle's lock, its head file is certainly absent. The
+ * lock keeps a key being made, here or in another process, from being swept. A sweep that fails is
+ * logged and tried again on the next listing.
  *
  * **The rename is the commit point.** A failure up to and including it leaves the old head, and
  * [PersonaDeviceKey.signNext] throws with nothing kept. Once the new file is renamed into place the
@@ -88,11 +93,14 @@ internal class AndroidKeystorePersonaKeys(
     private val beforeRename: () -> Unit,
     private val beforeDirectoryForce: () -> Unit,
     private val afterHeadRead: suspend () -> Unit = {},
-) : PersonaKeyStore {
+) : PersonaKeyRecords {
     private val directory: File = directory.absoluteFile
 
     /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
     private val realDirectory: String = this.directory.canonicalPath
+
+    /** Whether this store has swept the keys no head file names; set once a sweep finishes. */
+    private val swept = AtomicBoolean(false)
 
     override suspend fun newPersonaKey(): PersonaDeviceKey {
         while (true) {
@@ -125,10 +133,75 @@ internal class AndroidKeystorePersonaKeys(
         }
     }
 
-    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> =
-        Files.newDirectoryStream(directory.toPath(), "$PREFIX*$SUFFIX").use { files ->
+    /** Every handle with a head file; the first call on each store also sweeps keys no head file names. */
+    override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
+        if (!swept.get()) {
+            try {
+                sweepOrphans()
+                swept.set(true)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                logger.warn { "kuilt-identity: could not sweep persona keys no head file names (${e::class.simpleName}); the next listing tries again" }
+            }
+        }
+        return Files.newDirectoryStream(directory.toPath(), "$PREFIX*$SUFFIX").use { files ->
             files.mapNotNull { HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
         }.sorted().map(::PersonaKeyHandle)
+    }
+
+    /**
+     * Deletes the Keystore keys of every handle whose head file is certainly absent, each under the
+     * handle's lock, so a key being made, here or in another process, is not swept: its maker holds the
+     * lock from before the keys exist until the head file is committed. `Files.notExists` answers `true`
+     * only when the file is known to be absent, so a head file that cannot be checked keeps its keys.
+     *
+     * A handle whose head file is there is passed over before its lock is taken, so a `compose` that
+     * lists the handles never waits on the lock its own `signNext` holds.
+     */
+    internal suspend fun sweepOrphans() {
+        val headless = orphanCandidates().map(::PersonaKeyHandle).filter { Files.notExists(headFile(directory, it).toPath()) }
+        headless.forEach { handle ->
+            exclusively(handle) {
+                if (Files.notExists(headFile(directory, handle).toPath())) {
+                    deleteLeftovers(handle)
+                    keystore("delete the keys of persona key $handle, which no head file names") { deleteKeys(handle) }
+                    logger.warn { "kuilt-identity: deleted the keys of persona key $handle, which a crash left with no head file" }
+                }
+            }
+        }
+    }
+
+    /**
+     * Deletes every head file, each with the temporary files a crash left for it, and then every Keystore
+     * key made for a persona under this store's alias, each under its handle's lock: what a forget of
+     * the whole device erases. Neither step reads a record, and the second reaches the keys no head file
+     * names. A directory or a Keystore that cannot be listed throws.
+     */
+    override suspend fun forgetEveryPersonaKey() {
+        val heads = Files.newDirectoryStream(directory.toPath(), "$PREFIX*").use { files ->
+            files.mapNotNull { ANY_HEAD_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
+        }
+        (heads.toSet() + orphanCandidates()).sorted().map(::PersonaKeyHandle).forEach { handle ->
+            exclusively(handle) {
+                deleteLeftovers(handle)
+                Files.deleteIfExists(headFile(directory, handle).toPath())
+                keystore("delete persona key $handle") { deleteKeys(handle) }
+            }
+        }
+        settle()
+    }
+
+    /** Every handle the Keystore holds a persona key alias for under this store's alias. */
+    private suspend fun orphanCandidates(): List<String> {
+        val pattern = Regex("${Regex.escape(storeAlias)}-persona-([0-9a-f]{32})-(?:signing|sealing)")
+        val aliases = keystore("list the Keystore's aliases") { backend.aliases() }
+        return aliases.mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }.distinct()
+    }
+
+    private fun deleteKeys(handle: PersonaKeyHandle) {
+        backend.delete(signingAlias(storeAlias, handle))
+        backend.delete(sealingAlias(storeAlias, handle))
+    }
 
     /**
      * Deletes, under the handle's lock, any temporary file a crash left, then the head file, which is
@@ -433,6 +506,9 @@ internal class AndroidKeystorePersonaKeys(
         private const val TEMP_SUFFIX = ".tmp"
 
         private val HANDLE_FILE = Regex("${Regex.escape(PREFIX)}([0-9a-f]{32})${Regex.escape(SUFFIX)}")
+
+        /** A head file or a temporary file left for one, never a lock file. */
+        private val ANY_HEAD_FILE = Regex("${Regex.escape(PREFIX)}([0-9a-f]{32})${Regex.escape(SUFFIX)}(?:\\..*${Regex.escape(TEMP_SUFFIX)})?")
 
         /** The Keystore alias of [handle]'s signing key, under the store whose device key is [storeAlias]. */
         fun signingAlias(storeAlias: String, handle: PersonaKeyHandle): String = "$storeAlias-persona-${handle.value}-signing"

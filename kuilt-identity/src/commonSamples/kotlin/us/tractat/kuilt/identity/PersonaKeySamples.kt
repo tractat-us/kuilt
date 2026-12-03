@@ -2,9 +2,9 @@ package us.tractat.kuilt.identity
 
 /** @suppress — sample only */
 internal suspend fun samplePersonaKeyStore() {
-    // One persona key per persona, under a random local handle. An app uses a platform store;
-    // this one forgets with the process.
-    val store: PersonaKeyStore = InMemoryPersonaKeyStore()
+    // Every DeviceKeyStore keeps one persona key per persona, under a random local handle. An app
+    // uses a platform store; this one forgets with the process.
+    val store: DeviceKeyStore = InMemoryDeviceKeyStore()
     val key = store.newPersonaKey()
     check(key.lastSigned() == null)
 
@@ -24,6 +24,11 @@ internal suspend fun samplePersonaKeyStore() {
     // Forgetting the handle erases the key and its head.
     store.forgetPersonaKey(key.handle)
     check(store.personaKey(key.handle) == null && store.personaKeyHandles().isEmpty())
+
+    // Forgetting the device erases every persona key with the device key and its grants.
+    store.newPersonaKey()
+    store.forget()
+    check(store.personaKeyHandles().isEmpty())
 }
 
 /**

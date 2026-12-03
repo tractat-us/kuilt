@@ -9,7 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
-import us.tractat.kuilt.conformance.PersonaKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.test.assertAll
 import kotlin.js.JsAny
@@ -21,8 +20,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * [WebCryptoDeviceKeyStore]'s persona keys against the whole [PersonaKeyStoreConformanceSuite], over a
- * fresh IndexedDB database per fixture, in the browser the wasmJs tests run in, on real WebCrypto keys.
+ * [WebCryptoDeviceKeyStore]'s persona keys: what only this store has, beyond the persona half of the
+ * conformance suite that [WebCryptoDeviceKeyStoreConformanceTest] runs over [Fixture], a fresh IndexedDB
+ * database per fixture, in the browser the wasmJs tests run in, on real WebCrypto keys. [Fixture]'s
+ * hooks:
  *
  * - **reopen** is a new store over the same database, as a page reload is;
  * - **snapshot** copies every record of the database, `CryptoKey`s included, and **restore** clears it
@@ -33,13 +34,11 @@ import kotlin.test.assertTrue
  *   checks the rig fired;
  * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
  *   record keeps its shape and fails the self-test;
- * - every store the fixture makes, **deviceKeyStore**'s on every call included, is a new store over the
- *   one database, holding the in-page locks every store over it in this page shares, as production's
- *   do: the device key and the persona keys share one database, as they do in production.
+ * - every store the fixture makes is a new store over the one database, holding the in-page locks
+ *   every store over it in this page shares, as production's do: the device key and the persona keys
+ *   share one database, as they do in production.
  */
-class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
-    override suspend fun newFixture(): PersonaKeyStoreFixture = Fixture(freshDatabase())
-
+class WebCryptoPersonaKeyStoreTest {
     /**
      * Two stores that share no in-page lock, as two tabs share none, signing on one key at once, take
      * consecutive seqs in one chain: the handle's Web Lock alone orders them.
@@ -139,12 +138,12 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
         )
     }
 
-    private class Fixture(private val database: String) : PersonaKeyStoreFixture {
+    internal class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
 
-        override suspend fun newStore(): PersonaKeyStore = store()
+        override suspend fun newStore(): DeviceKeyStore = store()
 
-        override suspend fun reopen(): PersonaKeyStore {
+        override suspend fun reopen(): DeviceKeyStore {
             checkRig()
             return store()
         }
@@ -176,8 +175,6 @@ class WebCryptoPersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite(
                 idbPutValue(database, key, withSigning(record, mismatched), { onSuccess(Unit) }, onError)
             }
         }
-
-        override suspend fun deviceKeyStore(): DeviceKeyStore = store()
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
             database,

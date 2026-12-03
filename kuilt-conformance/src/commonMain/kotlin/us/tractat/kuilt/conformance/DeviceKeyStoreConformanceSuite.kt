@@ -34,13 +34,19 @@ import kotlin.test.assertTrue
  * and when what it kept is damaged, hand back a *new* key rather than a crash. Every [Test] here is a
  * required invariant of that contract.
  *
- * Subclass and implement [newFixture]. Lives in `commonMain` of `:kuilt-conformance`, beside
- * [DurableStoreConformanceSuite], so every store — the in-memory one, each platform store in
- * `:kuilt-identity`, and a store a consumer writes against the public interface — subclasses it from
- * its own test source set on whichever targets it exists for.
+ * Subclass and implement [newFixture] and [newPersonaFixture]. Lives in `commonMain` of
+ * `:kuilt-conformance`, beside [DurableStoreConformanceSuite], so every store — the in-memory one, each
+ * platform store in `:kuilt-identity`, and a store a consumer writes against the public interface —
+ * subclasses it from its own test source set on whichever targets it exists for.
+ *
+ * Every [DeviceKeyStore] is also a [us.tractat.kuilt.identity.PersonaKeyStore], so this suite extends
+ * [PersonaKeyStoreConformanceSuite] and runs its properties too, over the fixture [newPersonaFixture]
+ * returns: the persona keys need a medium a reopen shares even where the device key keeps nothing.
  *
  * ```kotlin
  * class SecureEnclaveDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+ *     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = TODO("the persona keys' hooks")
+ *
  *     override suspend fun newFixture(): DeviceKeyStoreFixture {
  *         val place = freshKeychainService()
  *         return DeviceKeyStoreFixture.Durable(
@@ -102,7 +108,7 @@ import kotlin.test.assertTrue
  * *kept* — file permissions, a Keychain accessibility class, a non-extractable browser key — is each
  * platform store's own test, since the contract cannot see where a key lives.
  */
-public abstract class DeviceKeyStoreConformanceSuite {
+public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanceSuite() {
 
     /**
      * Returns a **fresh medium** for one test: a new temp directory, a new Keychain service name, a new

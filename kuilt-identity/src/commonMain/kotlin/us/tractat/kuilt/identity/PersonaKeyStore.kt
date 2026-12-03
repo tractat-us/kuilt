@@ -135,8 +135,13 @@ public interface PersonaDeviceKey : DeviceKey {
  * The store knows handles, not personas. Which persona a handle belongs to is kept elsewhere, by the
  * persona store; this store keeps a key's last statement as opaque bytes and never parses it.
  *
+ * Every [DeviceKeyStore] is one, keeping its persona keys beside the device key, and
+ * [DeviceKeyStore.forget] erases them with it. A platform store's are kept as well as its device key
+ * is; [InMemoryDeviceKeyStore]'s forget with the process.
+ *
  * Every implementation must be safe to call from many coroutines at once, on a multi-threaded
- * dispatcher. Subclass `PersonaKeyStoreConformanceSuite` from `:kuilt-conformance` to check one.
+ * dispatcher. `DeviceKeyStoreConformanceSuite` from `:kuilt-conformance` checks a store's persona keys
+ * through `PersonaKeyStoreConformanceSuite`, which it extends.
  *
  * @sample us.tractat.kuilt.identity.samplePersonaKeyStore
  */
@@ -169,4 +174,18 @@ public interface PersonaKeyStore {
      * store does not keep does nothing.
      */
     public suspend fun forgetPersonaKey(handle: PersonaKeyHandle)
+}
+
+/**
+ * A platform store's persona keys as the [DeviceKeyStore] that holds them reaches them: the
+ * [PersonaKeyStore] members, and an erase of every key at once for [DeviceKeyStore.forget].
+ */
+internal interface PersonaKeyRecords : PersonaKeyStore {
+    /**
+     * Erases every persona key and head this store keeps, a damaged record and anything a crash left
+     * for a key included, and returns once the erase is committed. It never reads a record, so a
+     * record it cannot read cannot survive it; it takes each handle's lock as [forgetPersonaKey] does.
+     * A medium that cannot list what it holds throws rather than erase what it happened to see.
+     */
+    suspend fun forgetEveryPersonaKey()
 }

@@ -82,7 +82,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * ## Persona keys
  *
- * It is also a [PersonaKeyStore]. Each persona key is two Keystore keys and one file. The signing key
+ * Each persona key is two Keystore keys and one file. The signing key
  * is an EC P-256 key for signing alone, under `<alias>-persona-<handle>-signing`; the sealing key is an
  * EC P-256 key for key agreement alone (`PURPOSE_AGREE_KEY`, from Android 12, kuilt's `minSdk`), under
  * `<alias>-persona-<handle>-sealing`. Both are made when the key is, and never rewritten; neither ever
@@ -97,8 +97,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * transfer, so Android's own restore never brings back an old head beside a surviving key. A backup
  * tool running as root that restores the app's files alone does: the head rewinds, the keys survive,
  * and the next `signNext` reuses a seq, which the persona sees as a fork and raises an alert. A crash
- * while a key is made or forgotten can also leave Keystore keys that no head file names, and nothing
- * reclaims them yet.
+ * while a key is made or forgotten can also leave Keystore keys that no head file names. The first
+ * [personaKeyHandles] of each store sweeps them, each under its handle's lock, and [forget] deletes
+ * every persona key alias whatever its head file says.
  *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
@@ -141,7 +142,7 @@ internal class AndroidKeystoreDeviceKeyStore(
     beforePersonaDirectoryForce: () -> Unit = {},
     afterPersonaHeadRead: suspend () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore, PersonaKeyStore {
+) : DeviceKeyStore {
     private val directory: File = directory.absoluteFile
 
     // Constructed first: it creates the directory.
@@ -173,8 +174,9 @@ internal class AndroidKeystoreDeviceKeyStore(
 
     /**
      * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
-     * leave, then the key-made marker and the failing-since time, then the Keystore entry; then drops
-     * the key this store read. The marker goes before the key for the reason [replace] gives: a cut
+     * leave, then every persona key ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file
+     * and every Keystore alias a persona key was made under), then the key-made marker and the
+     * failing-since time, then the Keystore entry; then drops the key this store read. The marker goes before the key for the reason [replace] gives: a cut
      * short wipe leaves a key the next launch reads and re-marks, never a marker with no key, which
      * below Android 12 would make the next launches wait out an hour before making one. `deleteEntry`
      * on an alias the Keystore does not hold is not a failure there, so a second forget passes.
@@ -182,6 +184,7 @@ internal class AndroidKeystoreDeviceKeyStore(
     override suspend fun forget(): Unit = exclusively {
         store.delete(GRANTS)
         File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
+        personaKeys.forgetEveryPersonaKey()
         store.delete(KEY_MADE)
         store.delete(FAILING_SINCE)
         backend.delete(alias)

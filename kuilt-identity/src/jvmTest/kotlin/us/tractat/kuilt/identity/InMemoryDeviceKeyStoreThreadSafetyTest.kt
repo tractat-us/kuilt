@@ -13,16 +13,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * [InMemoryPersonaKeyStore.signNext][PersonaDeviceKey.signNext] on real threads. The conformance suite
+ * [InMemoryDeviceKeyStore]'s persona [signNext][PersonaDeviceKey.signNext] on real threads. The conformance suite
  * runs on `runTest`'s single thread, where callers meet only at suspension points, so a gate whose
  * check and claim were two steps instead of one locked step would pass it. Here [CALLERS] coroutines
  * on [Dispatchers.Default], released together by one signal, each take [PER_CALLER] statements from one
  * key through their own key object, and every seq must still be taken once, in one chain.
  */
-class InMemoryPersonaKeyStoreThreadSafetyTest {
+class InMemoryDeviceKeyStoreThreadSafetyTest {
     @Test
     fun signNextOnRealThreadsNeverSharesASeq() = runBlocking {
-        val store = InMemoryPersonaKeyStore()
+        val store = InMemoryDeviceKeyStore()
         val handle = store.newPersonaKey().handle
         val start = CompletableDeferred<Unit>()
         val composed = ConcurrentLinkedQueue<Pair<Long, Pair<StatementHash?, ByteArray>>>()
