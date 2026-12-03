@@ -381,6 +381,38 @@ class ChallengeTest {
         )
     }
 
+    /**
+     * The echoed target is written behind a marker byte, so its UTF-8 fits one byte fewer than a plain
+     * string field's. The early check a host runs on a Hello's target must refuse exactly what
+     * [Challenge.signV2] refuses: here the plain-field rule, [requireSignableText], which is one byte
+     * too generous.
+     */
+    @Test
+    fun anEchoedTargetIsCheckedAsSigningChecksIt() = runTest {
+        val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
+        val limit = Layout.MAX_FIELD_SIZE - 1
+        val values = listOf("x".repeat(limit), "x".repeat(limit + 1), "r\uD800")
+        val verdicts = values.map { value ->
+            val signs = try {
+                signV2(host, hostPersona = null, targetRoom = value)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            val checks = try {
+                requireSignableText(value, "targetRoom")
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            signs to checks
+        }
+        assertAll(
+            { assertEquals(listOf(true, false, false), verdicts.map { it.first }, "rig: 65 534 bytes signs, 65 535 and a surrogate do not") },
+            { assertEquals(verdicts.map { it.first }, verdicts.map { it.second }, "the early check agrees with signing on every value") },
+        )
+    }
+
     @Test
     fun v2DecodeRefusesMalformedFieldsWithoutThrowing() = runTest {
         val challenge = signV2(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE), PERSONA, TARGET)
