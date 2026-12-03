@@ -1,5 +1,6 @@
 package us.tractat.kuilt.heddle
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +12,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -24,6 +26,7 @@ import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
@@ -45,14 +48,21 @@ import kotlin.time.Instant
  * any other way (an atomic, or a field read outside that lock) answers `true` to every thread while
  * any merge is running, and a waiter on a dispatching dispatcher then throws for no reason.
  *
- * The rig makes that window wide without loading the machine. Peer B charges its own leaf from a
- * plain feeder thread, [FEEDS] times, and each charge reaches A as a merge on A's replicator
- * collector. A collector of A's ledger on a dispatcher that never dispatches runs on each merge's
- * stack, under A's replicator lock, and parks there for [HOLD_NANOS]: the merge stays open while A's
- * [WAITERS] waiters, on a four-thread pool, queue three to a leaf that holds two, and take turns
- * through [ROUNDS] reservations each. Every merge wakes the heads, so takes keep arriving while a
- * merge is held open, and the rig counts the held merges that found another thread queued on A's
- * replicator lock.
+ * The rig holds that window open until a waiter is in it, without loading the machine. Peer B
+ * charges its own leaf from a plain feeder thread, [FEEDS] times, and each charge reaches A as a
+ * merge on A's replicator collector. A collector of A's ledger on a dispatcher that never dispatches
+ * runs on each merge's stack, under A's replicator lock, and holds the merge open there until another
+ * thread queues on that lock. A's [WAITERS] waiters, on a four-thread pool, queue three to a leaf that
+ * holds two and take turns through [ROUNDS] reservations each. They start only once the first merge
+ * is held, so at least one merge meets them. While all three run, a queue at the leaf always forms,
+ * and its head's next try asks the replicator's lock and queues behind the held merge. So every
+ * merge held while all three run is contended by construction, not by timing (#4041: holding a merge
+ * for a fixed 200 µs let a busy runner see 80 held merges and no contention at all).
+ *
+ * Once one waiter has finished, only two remain for two slots, no queue forms and no try asks the
+ * lock, so a merge held then could wait forever. The hold lets it go at once and leaves it out of
+ * the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
+ * contended, which reds the rig's arm, and stops later merges waiting.
  *
  * Real threads and real time, deliberately: a false positive needs the merge and the take on two
  * threads at once, which no single-threaded dispatcher can produce.
@@ -89,16 +99,35 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val b = HeddleNode(scope, seamB, idB, funded, clock, replicationClock, config(seed = 2), epoch = 0L)
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
-            // On every merge's stack, under A's replicator lock: hold the merge open, then note whether
-            // another thread queued on the lock meanwhile.
+            // On every merge's stack, under A's replicator lock: hold the merge open until another
+            // thread queues on the lock, while all three waiters run.
             val held = AtomicInteger(0)
             val contended = AtomicInteger(0)
+            val released = AtomicInteger(0)
+            val aWaiterFinished = AtomicBoolean(false)
+            val gaveUp = AtomicBoolean(false)
+            val firstHold = CompletableDeferred<Unit>()
             CoroutineScope(holdJob + NeverDispatches).launch {
                 a.ledger.collect {
                     if (quilterLock.isHeldByCurrentThread) {
-                        LockSupport.parkNanos(HOLD_NANOS)
-                        held.incrementAndGet()
-                        if (quilterLock.hasQueuedThreads()) contended.incrementAndGet()
+                        firstHold.complete(Unit)
+                        val deadline = System.nanoTime() + HOLD_BOUND.inWholeNanoseconds
+                        while (!quilterLock.hasQueuedThreads() && !aWaiterFinished.get() && !gaveUp.get() &&
+                            System.nanoTime() < deadline
+                        ) {
+                            LockSupport.parkNanos(POLL_NANOS)
+                        }
+                        when {
+                            quilterLock.hasQueuedThreads() -> {
+                                held.incrementAndGet()
+                                contended.incrementAndGet()
+                            }
+                            aWaiterFinished.get() -> released.incrementAndGet()
+                            else -> {
+                                held.incrementAndGet()
+                                gaveUp.set(true)
+                            }
+                        }
                     }
                 }
             }
@@ -107,17 +136,23 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val reserved = AtomicInteger(0)
             val waiters = (0 until WAITERS).map {
                 scope.launch {
-                    repeat(ROUNDS) {
-                        try {
-                            val outcome = a.awaitReserve(g1, 1L)
-                            val id = (outcome as ReserveOutcome.Reserved).id
-                            reserved.incrementAndGet()
-                            yield()
-                            a.complete(id, actualCost = 0L)
-                        } catch (refused: IllegalStateException) {
-                            currentCoroutineContext().ensureActive()
-                            refusals += refused
+                    // Bounded, so a rig whose merges never reach the hold still runs and reds on `held`.
+                    withTimeoutOrNull(HOLD_BOUND) { firstHold.await() }
+                    try {
+                        repeat(ROUNDS) {
+                            try {
+                                val outcome = a.awaitReserve(g1, 1L)
+                                val id = (outcome as ReserveOutcome.Reserved).id
+                                reserved.incrementAndGet()
+                                yield()
+                                a.complete(id, actualCost = 0L)
+                            } catch (refused: IllegalStateException) {
+                                currentCoroutineContext().ensureActive()
+                                refusals += refused
+                            }
                         }
+                    } finally {
+                        aWaiterFinished.set(true)
                     }
                 }
             }
@@ -136,7 +171,14 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             assertAll(
                 { assertEquals(FEEDS, fed.get(), "the rig: the feeder charged B's leaf every time") },
                 { assertTrue(held.get() > 0, "the rig: merges were held open under A's replicator lock (${held.get()})") },
-                { assertTrue(contended.get() > 0, "the rig: another thread queued on A's replicator lock during a held merge (${contended.get()} of ${held.get()})") },
+                {
+                    assertEquals(
+                        held.get(),
+                        contended.get(),
+                        "the rig: every merge held while all three waiters ran found another thread queued on A's " +
+                            "replicator lock (${contended.get()} of ${held.get()}; ${released.get()} let go after a waiter finished)",
+                    )
+                },
                 { assertEquals(emptyList(), refusals.map { it.message }, "no waiter refused on a thread the merge was not on") },
                 { assertEquals(WAITERS * ROUNDS, reserved.get(), "every waiter reserved every round") },
                 { assertEquals(0L, a.earmarked(g1), "nothing is left earmarked") },
@@ -176,7 +218,13 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
         const val ROUNDS = 300
         const val FEEDS = 600
 
-        /** How long each merge is held open: 200 µs, so 600 merges hold the lock for about 120 ms in all. */
-        const val HOLD_NANOS = 200_000L
+        /** How often a held merge looks for a thread queued on A's replicator lock. */
+        const val POLL_NANOS = 20_000L
+
+        /**
+         * How long a held merge waits for a queued thread before the rig gives up and reds, well inside
+         * [TEST_WEDGE_BACKSTOP] so the assertions report rather than the waiters' join timing out.
+         */
+        val HOLD_BOUND = 5.seconds
     }
 }
