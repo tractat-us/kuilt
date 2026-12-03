@@ -139,7 +139,7 @@ class ChallengeTest {
             Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, ByteArray(15), HOST_NONCE, 1, null, null, ByteArray(0))
         }
         assertFailsWith<IllegalArgumentException>("15-byte host nonce at version 2") {
-            Challenge.signV2(host, PERSONA, ROOM, TARGET, HOST_PEER, JOINER_PEER, JOINER_NONCE, ByteArray(15))
+            Challenge.signV2(host, PERSONA, ROOM, EchoedTarget.ofOrNull(TARGET), HOST_PEER, JOINER_PEER, JOINER_NONCE, ByteArray(15))
         }
         // The control: sixteen bytes each is a challenge.
         val control = sign(host, ByteArray(16), ByteArray(16)).isSignedByHost()
