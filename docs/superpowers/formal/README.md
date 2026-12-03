@@ -16,9 +16,26 @@ signing recovery statements, in
 
 ## Running it
 
-Alloy is a Java jar; nothing is installed. Download `org.alloytools.alloy.dist.jar` from the
-[AlloyTools releases](https://github.com/AlloyTools/org.alloytools.alloy/releases) (6.2.0 was used)
-to a scratch directory, then run one command headless:
+`.github/scripts/alloy-personas.py` runs every command and checks each verdict against
+`personas.expected`, one line per command. The `alloy-personas` CI job runs it on every PR,
+docs-only ones included, and `ci-required` needs it to pass. A full solve takes about 2 minutes.
+The script downloads the pinned Alloy jar and checks its SHA-256. It fails on a changed verdict, a
+timeout, or a command missing from either file. It also fails when any of the four positive
+controls below is missing or not SAT, which it checks apart from the file. It needs Java 17 or
+newer.
+
+```bash
+JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem python3 .github/scripts/alloy-personas.py
+python3 .github/scripts/alloy-personas.py --only P5_six,P8_deviceRetires   # a few commands
+```
+
+**A PR that changes the persona rules updates `personas.als` and `personas.expected` together.**
+`--write-expected` rewrites the file from a run. Read every line that moved, and say in the PR
+body which verdicts changed and why.
+
+To run one command by hand, download `org.alloytools.alloy.dist.jar` from the
+[AlloyTools releases](https://github.com/AlloyTools/org.alloytools.alloy/releases) (the script
+pins the version) to a scratch directory, then:
 
 ```bash
 JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem
