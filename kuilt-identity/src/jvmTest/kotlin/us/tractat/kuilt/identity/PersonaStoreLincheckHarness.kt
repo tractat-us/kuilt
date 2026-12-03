@@ -552,9 +552,13 @@ private const val MARKED = "every persona on this device is being forgotten"
 private const val WIPING = "every persona and the device key are being forgotten"
 private const val FORGET_RAN = "a forget ran while this mint was under way"
 
-/** The in-memory key store's refusal of a `signNext` whose key a forget erased: "a forget wins" on [PersonaStore.mint]. */
+/**
+ * The in-memory key store's refusals of a key a forget erased, before or while it signed: how "a
+ * forget that runs while a mint is under way wins" on [PersonaStore.mint] reaches the caller.
+ */
 private const val FORGOTTEN_WHILE_SIGNING = "was forgotten or restored while it signed"
-private val MINT_REFUSALS = listOf(MARKED, FORGET_RAN, FORGOTTEN_WHILE_SIGNING)
+private const val FORGOTTEN = "has been forgotten"
+private val MINT_REFUSALS = listOf(MARKED, FORGET_RAN, FORGOTTEN_WHILE_SIGNING, FORGOTTEN)
 private const val BUSY = "is being minted, adopted or reclaimed already"
 private const val NOT_HELD = "this device does not hold persona"
 private const val NOT_PENDING = "it is not pending"
