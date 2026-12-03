@@ -147,7 +147,9 @@ internal data class Fork<K, H>(val key: K, val first: H?, val second: H)
 /**
  * The verdict on a set of statements. [keys] are the valid device keys with their ranks (recovery
  * methods are roots, not devices, and are not listed). [counted] are the statements that count,
- * [held] those still waiting on their context, [forks] the equivocation evidence among the rest.
+ * [held] those still waiting on their context, [forks] the equivocation evidence among the rest,
+ * and [killed] rule 3's killed endorsements. Only the shipped engine fills [killed]; the rejected
+ * rule sets the checker keeps leave it empty, and nothing reads it from them.
  */
 internal data class Validity<K, H>(
     val keys: Map<K, Rank>,
@@ -155,6 +157,7 @@ internal data class Validity<K, H>(
     val counted: Set<H>,
     val held: Set<H>,
     val forks: Set<Fork<K, H>>,
+    val killed: Set<H> = emptySet(),
 )
 
 /**
@@ -335,7 +338,7 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
     fun validity(): Validity<K, H> {
         val j = judge(readySet)
         val forks = if (mutant == SixMutant.ForksUnreported) emptySet() else forks()
-        return Validity(j.keys, j.retired, j.standing, byHash.keys - readySet, forks)
+        return Validity(j.keys, j.retired, j.standing, byHash.keys - readySet, forks, j.killed)
     }
 
     fun killed(): Set<H> = judge(readySet).killed

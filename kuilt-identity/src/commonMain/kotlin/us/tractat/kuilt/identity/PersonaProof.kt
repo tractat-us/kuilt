@@ -5,14 +5,18 @@ package us.tractat.kuilt.identity
  * picks them: enough for the host to see the key is valid, and then whatever news fits.
  *
  * A host builds a graph from them like any other statements, by [PersonaGraph.of] the inception and
- * [merge] the rest; nothing here is trusted on its own say-so. [wireSize] is what they take on the
- * wire, each statement's [wire][PersonaStatement.wire] added up, before any framing a transport adds.
+ * [merge] the rest; nothing here is trusted on its own say-so.
+ *
+ * **[wireSize] is not the size of a frame.** It is each statement's [wire][PersonaStatement.wire]
+ * added up and nothing else: no count of the statements, no length prefix before each one, nothing a
+ * transport wraps around them. A caller sizing a frame adds its own list and length framing on top,
+ * and passes [PersonaGraph.proofFor] a budget that leaves room for it.
  */
 public class PersonaProof(statements: List<PersonaStatement>) {
     /** The statements, in the order they were picked: the minimal proof in hash order, then the news. */
     public val statements: List<PersonaStatement> = statements.toList()
 
-    /** The bytes [statements] take on the wire, before framing. */
+    /** The bytes [statements] take on the wire, each statement's own, with no list or length framing. */
     public val wireSize: Int = this.statements.sumOf { it.wire.size }
 
     override fun toString(): String = "PersonaProof(${statements.size} statements, $wireSize bytes)"
@@ -38,8 +42,10 @@ public class PersonaProof(statements: List<PersonaStatement>) {
  *
  * News is every other statement the graph judges, added in priority order while it fits: retirements
  * first, then revocations of a trusted key (the first key, or a key some endorsement names as
- * trusted), then the rest. Within each, statements that count come before those that do not, then
- * by hash. Each comes with what its context names, and one that does not fit is skipped for the next.
+ * trusted), then the rest, and last every statement that does not count, whatever its kind: it never
+ * will (rule 1) and changes no verdict, so a thief's retirements that cannot stand never crowd out a
+ * revocation of the thief. Within each, by hash. Each comes with what its context names, and one
+ * that does not fit is skipped for the next.
  *
  * **When the minimal proof alone is larger than [budgetBytes]** the proof is returned whole, with no
  * news, and its [wireSize][PersonaProof.wireSize] is over the budget: that is the report. A path is
@@ -56,7 +62,7 @@ public fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budgetBy
     val byHash = judged.associateBy { it.hash }
     val inception = judged.filterIsInstance<Inception>().single()
     val counted = counted
-    val killed = killedEndorsements
+    val killed = killed()
 
     // The endorsement paths: walk up from [key] through endorsements that count and are not killed.
     val live = judged.filterIsInstance<Endorsement>().filter { it.hash in counted && it.hash !in killed }.groupBy { it.key }
@@ -86,15 +92,19 @@ public fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budgetBy
     var size = picked.sumOf(::sizeOf)
 
     val trusted = judged.filterIsInstance<Endorsement>().filter { it.rank == DeviceRank.Trusted }.map { it.key }.toSet() + inception.firstKey
+    // A statement that does not count never will (rule 1) and changes no verdict, so it goes last
+    // whatever its kind: a thief's retirements that cannot stand must not crowd out a revocation of it.
     fun tier(s: PersonaScopedStatement): Int = when {
+        s.hash !in counted -> 3
         s is Retirement -> 0
         s is Revocation && s.key in trusted -> 1
         else -> 2
     }
-    val news = judged.filter { it.hash !in picked }
-        .sortedWith(compareBy<PersonaScopedStatement>({ tier(it) }, { if (it.hash in counted) 0 else 1 }).thenBy { it.hash })
+    val news = judged.filter { it.hash !in picked }.sortedWith(compareBy<PersonaScopedStatement> { tier(it) }.thenBy { it.hash })
     for (s in news) {
         if (s.hash in picked) continue
+        // The statement alone does not fit, so neither does it with its context: skip the walk.
+        if (size + sizeOf(s.hash) > budgetBytes) continue
         val extra = closure(listOf(s.hash), byHash) - picked
         val extraSize = extra.sumOf(::sizeOf)
         if (size + extraSize > budgetBytes) continue
