@@ -284,7 +284,7 @@ class ChallengeTest {
             { assertEquals(2, decoded.version) },
             { assertEquals(PERSONA, decoded.hostPersona) },
             { assertEquals(TARGET, decoded.targetRoom) },
-            // The negative control: the persona's length prefix one short, and the vector no longer decodes.
+            // The negative control: the persona's length prefix one long, and the vector no longer decodes.
             { assertNull(Challenge.decode((expected + PLACEHOLDER_SIGNATURE).withLowBitFlipped(V2_PERSONA_LENGTH_OFFSET)), "mutated") },
         )
     }
@@ -383,33 +383,47 @@ class ChallengeTest {
 
     /**
      * The echoed target is written behind a marker byte, so its UTF-8 fits one byte fewer than a plain
-     * string field's. The early check a host runs on a Hello's target must refuse exactly what
-     * [Challenge.signV2] refuses: here the plain-field rule, [requireSignableText], which is one byte
-     * too generous.
+     * string field's. [EchoedTarget.ofOrNull] must refuse exactly what the layout cannot carry: no
+     * more, or a host refuses a Hello it could have answered, and no less, or [Challenge.signV2]
+     * throws inside the admit path on a target an unauthenticated joiner chose. The values sit on
+     * both sides of the limit, reached once with one-byte and once with a three-byte character, and
+     * include an unpaired surrogate. The plain-field check, [requireSignableText], is one byte too
+     * generous here, which is why the target has its own type.
      */
     @Test
-    fun anEchoedTargetIsCheckedAsSigningChecksIt() = runTest {
+    fun anEchoedTargetIsRefusedExactlyWhereTheLayoutCannotCarryIt() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val limit = Layout.MAX_FIELD_SIZE - 1
-        val values = listOf("x".repeat(limit), "x".repeat(limit + 1), "r\uD800")
-        val verdicts = values.map { value ->
-            val signs = try {
-                signV2(host, hostPersona = null, targetRoom = value)
+        val values = listOf(
+            "x".repeat(limit), "x".repeat(limit + 1),
+            "x".repeat(limit - 3) + "部", "x".repeat(limit - 2) + "部",
+            "r\uD800",
+        )
+        // What the layout can carry, asked of the encoder itself rather than of the rule under test.
+        val carried = values.map { value ->
+            try {
+                Layout.encode(TAG, 2, listOf(StatementCodec.optionalText(value)))
                 true
             } catch (_: IllegalArgumentException) {
                 false
             }
-            val checks = try {
-                requireSignableText(value, "targetRoom")
-                true
-            } catch (_: IllegalArgumentException) {
-                false
-            }
-            signs to checks
+        }
+        val plainCheckPasses = try {
+            requireSignableText(values[1], "targetRoom")
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+        val targets = values.map { EchoedTarget.ofOrNull(it) }
+        val signed = targets.filterNotNull().map { target ->
+            Challenge.signV2(host, null, ROOM, target, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
         }
         assertAll(
-            { assertEquals(listOf(true, false, false), verdicts.map { it.first }, "rig: 65 534 bytes signs, 65 535 and a surrogate do not") },
-            { assertEquals(verdicts.map { it.first }, verdicts.map { it.second }, "the early check agrees with signing on every value") },
+            { assertEquals(listOf(true, false, true, false, false), carried, "rig: the layout carries 65 534 bytes, not 65 535 or a surrogate") },
+            { assertEquals(carried, targets.map { it != null }, "ofOrNull accepts exactly what the layout carries") },
+            { assertEquals(listOf(values[0], values[2]), signed.map { Challenge.decode(it.wire)?.targetRoom }, "each accepted target signs and decodes back") },
+            { assertEquals(listOf(Layout.MAX_FIELD_SIZE, Layout.MAX_FIELD_SIZE), signed.map { v2Fields(it)[TARGET_ROOM_FIELD].size }, "rig: they fill the field") },
+            { assertTrue(plainCheckPasses, "the plain-field check would have let 65 535 bytes through") },
         )
     }
 
@@ -477,8 +491,10 @@ class ChallengeTest {
     private fun v2Fields(challenge: Challenge): List<ByteArray> =
         assertNotNull(Layout.decode(assertNotNull(Layout.split(challenge.wire)).first, TAG, 2, V2_FIELD_COUNT))
 
-    private suspend fun signV2(host: DeviceKey, hostPersona: PersonaId?, targetRoom: String?): Challenge =
-        Challenge.signV2(host, hostPersona, ROOM, targetRoom, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+    private suspend fun signV2(host: DeviceKey, hostPersona: PersonaId?, targetRoom: String?): Challenge {
+        val target = targetRoom?.let { assertNotNull(EchoedTarget.ofOrNull(it), "the target $it can be echoed") }
+        return Challenge.signV2(host, hostPersona, ROOM, target, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+    }
 
     private suspend fun signFixed(host: DeviceKey): Challenge = sign(host)
 
