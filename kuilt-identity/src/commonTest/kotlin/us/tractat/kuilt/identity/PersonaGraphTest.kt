@@ -485,4 +485,84 @@ class PersonaGraphTest {
             { assertTrue(nextCounts, "a statement signed from the authority context is judged at once") },
         )
     }
+
+    /**
+     * A device-form statement's layout fixes its proposer's kind as P-256 (its dot is a device
+     * key's), so a passkey assertion by the same point is never checked, and a copy carrying only
+     * that is refused and not stored.
+     */
+    @Test
+    fun aDeviceFormStatementTakesNoPasskeyAssertionFromItsProposer() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val plain = endorse(p, o, device(o, inception), a.id)
+        val passkey = FakePasskey(1, "a.example")
+        val asPasskey = relisted(plain, listOf(passkey.sign(plain.layout)))
+        val merge = graphOf(inception).merge(listOf(asPasskey), scheme)
+        val control = graphOf(inception).merge(listOf(plain), scheme)
+        assertAll(
+            { assertEquals(o.id, passkey.key, "the rig: the passkey is the proposer's own point") },
+            { assertEquals(plain.hash, asPasskey.hash) },
+            { assertEquals(SignatureKind.WebAuthn, asPasskey.signatures.single().kind) },
+            { assertEquals(listOf(asPasskey.hash), merge.refused.map { it.hash }, "no good P-256 signature by its proposer: refused") },
+            { assertEquals(listOf(inception.hash), merge.graph.statements.map { it.hash }, "and not stored") },
+            { assertFalse(merge.graph.isValid(a.id)) },
+            { assertTrue(control.refused.isEmpty(), "the control: the P-256 original is taken in") },
+            { assertTrue(control.graph.isValid(a.id)) },
+        )
+    }
+
+    /**
+     * A `prev` that skips the signer's own statement one place earlier is a fork whose [PersonaFork.first]
+     * is that earlier statement and whose [PersonaFork.second] is the one that broke the chain. A
+     * fork already reported is not reported as new again.
+     */
+    @Test
+    fun aBrokenChainIsReportedOnceWithTheStatementItSkippedFirst() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
+        // A's seq 2, whose prev names O's statement instead of A's own seq 1.
+        val skips = endorse(p, a, CausalFields.Device(Dot(a.id.replica, 2), oa.hash, listOf(entryOf(oa))), c.id)
+        val broken = graphOf(inception).with(oa, ab).merge(listOf(skips), scheme)
+        val fork = broken.newForks.singleOrNull()
+        val later = broken.graph.merge(listOf(endorse(p, o, device(o, oa), key(5).id)), scheme)
+        assertAll(
+            { assertTrue(skips.hash in broken.graph.judged, "the rig: the chain-breaking statement is judged, not held") },
+            { assertEquals(a.id, fork?.key) },
+            { assertEquals(ab.hash, fork?.first?.hash, "first: the statement its prev should have named") },
+            { assertEquals(skips.hash, fork?.second?.hash, "second: the statement that broke the chain") },
+            { assertEquals(listOf(fork), later.graph.forks, "the rig: the fork is still there after the next merge") },
+            { assertTrue(later.newForks.isEmpty(), "and is not new again") },
+        )
+    }
+
+    /**
+     * Ready is decided before the rules see anything (the class KDoc): a statement whose context
+     * entry names a hash at the wrong seq, whose `prev` has not arrived, or whose context names a
+     * statement that is itself held, is held and never handed to the rules. The engine would hold
+     * each too, so [PersonaGraph.held] alone cannot tell; [PersonaGraph.judged] can.
+     */
+    @Test
+    fun theRulesAreHandedNoStatementWhoseContextOrPrevIsIncomplete() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val wrongSeq = endorse(p, a, CausalFields.Device(Dot(a.id.replica, 1), null, listOf(ContextEntry(o.id.replica, 5, oa.hash))), b.id)
+        val missing = endorse(p, o, device(o, oa), b.id)
+        // Its context names only what is here; its prev alone names what is not.
+        val prevMissing = endorse(p, o, CausalFields.Device(Dot(o.id.replica, 4), missing.hash, listOf(entryOf(oa))), c.id)
+        val junk = StatementHash(ByteArray(StatementHash.SIZE) { 0x77 })
+        val heldBelow = endorse(p, c, CausalFields.Device(Dot(c.id.replica, 1), null, listOf(entryOf(oa), ContextEntry(b.id.replica, 1, junk))), key(5).id)
+        val onHeld = endorse(p, a, device(a, null, listOf(oa, heldBelow)), key(6).id)
+        val graph = graphOf(inception).with(oa, wrongSeq, prevMissing, heldBelow, onHeld)
+        val control = graphOf(inception).with(oa, endorse(p, a, device(a, null, listOf(oa)), b.id))
+        assertAll(
+            { assertEquals(setOf(wrongSeq.hash, prevMissing.hash, heldBelow.hash, onHeld.hash), graph.held.map { it.hash }.toSet()) },
+            { assertEquals(setOf(inception.hash, oa.hash), graph.judged, "the rules saw none of the held") },
+            { assertTrue(graph.isValid(a.id)) },
+            { assertTrue(control.isValid(b.id), "the control: the same entry at the right seq is judged and counts") },
+        )
+    }
 }
