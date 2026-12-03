@@ -460,7 +460,7 @@ final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/C
 
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/Challenge? // us.tractat.kuilt.identity/Challenge.Companion.decode|decode(kotlin.ByteArray){}[0]
         final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
-        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, kotlin/String?, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;kotlin.String?;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
+        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, us.tractat.kuilt.identity/EchoedTarget?, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;us.tractat.kuilt.identity.EchoedTarget?;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
     }
 }
 
@@ -548,6 +548,19 @@ final class us.tractat.kuilt.identity/DeviceProofGate { // us.tractat.kuilt.iden
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DeviceProofGate.toString|toString(){}[0]
     final suspend fun issueNonce(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProofGate.issueNonce|issueNonce(){}[0]
     final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long){}[0]
+}
+
+final class us.tractat.kuilt.identity/EchoedTarget { // us.tractat.kuilt.identity/EchoedTarget|null[0]
+    final val value // us.tractat.kuilt.identity/EchoedTarget.value|{}value[0]
+        final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/EchoedTarget.value.<get-value>|<get-value>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/EchoedTarget.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/EchoedTarget.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/EchoedTarget.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/EchoedTarget.Companion|null[0]
+        final fun ofOrNull(kotlin/String): us.tractat.kuilt.identity/EchoedTarget? // us.tractat.kuilt.identity/EchoedTarget.Companion.ofOrNull|ofOrNull(kotlin.String){}[0]
+    }
 }
 
 final class us.tractat.kuilt.identity/Endorsement : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Endorsement|null[0]
