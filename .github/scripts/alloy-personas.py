@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run every command in the persona rules' Alloy model and check each verdict.
 
-`docs/superpowers/formal/personas.als` is the gate for a change to persona rules
-1-10 (#4002). This script runs every `check` and `run` in it headless, each in
+`docs/superpowers/formal/personas.als` is the gate for a change to the persona
+rules (#4002). This script runs every `check` and `run` in it headless, each in
 its own JVM under its own timeout, and compares each command's verdict with
 `docs/superpowers/formal/personas.expected`. It fails, naming the command, when:
 
@@ -10,9 +10,10 @@ its own JVM under its own timeout, and compares each command's verdict with
   * a command timed out, crashed, or printed no verdict (a timeout is never a
     pass: it has no verdict at all);
   * the model has a command the expected file does not list, or the reverse;
-  * the positive control `F2_asWritten` is not SAT. That is checked here, apart
-    from the expected file, so editing the file cannot quietly turn it off: F2
-    is a hole the model must keep finding, and a model that finds nothing
+  * any of the positive controls in POSITIVE_CONTROLS is missing from the model
+    or is not SAT. That is checked here, apart from the expected file, so
+    editing the file cannot quietly turn one off. Each control weakens one rule
+    and must keep finding the hole that rule closes: a model that finds nothing
     would pass every UNSAT line.
 
 `check` SAT means Alloy found a counterexample; `run` SAT means it found an
@@ -26,13 +27,10 @@ Usage:
 
     python3 .github/scripts/alloy-personas.py                   # run and compare
     python3 .github/scripts/alloy-personas.py --write-expected  # regenerate the file
-    python3 .github/scripts/alloy-personas.py --only F2_asWritten,F4_fixed
+    python3 .github/scripts/alloy-personas.py --only P5_six,P8_deviceRetires
 
-CI skips the solve when a passing run of the same inputs is cached: the
-`alloy-personas` job in ci.yml keys it on hashFiles() of the model, the expected
-file and this script. That is sound only while those three files are all this
-script reads. Make it read another (an included .als module, a config) and that
-file joins the key in the same PR.
+The `alloy-personas` job in ci.yml runs it on every PR; a full solve takes
+about 2 minutes.
 
 `--write-expected` refuses to write when any command has no verdict. A
 rule-change PR updates the model and the expected file together, and its body
@@ -64,7 +62,14 @@ ALLOY_URL = (
 ALLOY_SHA256 = "6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d"
 
 SOLVER = "glucose"
-POSITIVE_CONTROL = ("check", "F2_asWritten", "SAT")
+# Each weakens one rule through a `Flag` and must find the hole that rule closes. They are pinned
+# here as well as in the expected file, so a control cannot be dropped by editing that file alone.
+POSITIVE_CONTROLS = (
+    ("check", "K3_noJoinedContext", "SAT"),
+    ("check", "K3_recoveryKillsOnlyWhatItSaw", "SAT"),
+    ("check", "P8_deviceRetires", "SAT"),
+    ("run", "item2_perStatement_answerFalls", "SAT"),
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "docs/superpowers/formal/personas.als"
@@ -242,8 +247,8 @@ def summary_table(outcomes: list[Outcome], expected: dict[str, tuple[str, str]])
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--timeout", type=float, default=1800,
-                        help="seconds allowed to each command before it fails (default 1800)")
+    parser.add_argument("--timeout", type=float, default=600,
+                        help="seconds allowed to each command before it fails (default 600)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                         help="commands solved at once (default: the CPU count)")
     parser.add_argument("--jar-dir", type=Path,
@@ -315,14 +320,16 @@ def main() -> int:
         for name in sorted(set(expected) - set(by_name)):
             failures.append(f"{name}: in {args.expected.name} but not in the model; remove the line")
 
-    control_kind, control_name, control_verdict = POSITIVE_CONTROL
-    control = by_name.get(control_name)
-    if not args.only or control_name in by_name:
+    for control_kind, control_name, control_verdict in POSITIVE_CONTROLS:
+        if args.only and control_name not in by_name:
+            continue
+        control = by_name.get(control_name)
         if control is None or control.command.kind != control_kind:
             failures.append(f"positive control: the model has no `{control_kind} {control_name}`")
         elif control.verdict != control_verdict:
             failures.append(f"positive control: {control_name} must be {control_verdict}, got "
-                            f"{control.verdict or 'no verdict'}; the model has stopped finding F2")
+                            f"{control.verdict or 'no verdict'}; the model has stopped finding "
+                            "the hole it plants")
 
     table = summary_table(outcomes, expected)
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -338,7 +345,8 @@ def main() -> int:
             if os.environ.get("GITHUB_ACTIONS") and "\n" in failure:
                 print(failure, file=sys.stderr)
         return 1
-    print(f"All {len(outcomes)} verdicts match {args.expected.name}; {control_name} is {control_verdict}.")
+    print(f"All {len(outcomes)} verdicts match {args.expected.name}; "
+          f"the {len(POSITIVE_CONTROLS)} positive controls are SAT.")
     return 0
 
 
