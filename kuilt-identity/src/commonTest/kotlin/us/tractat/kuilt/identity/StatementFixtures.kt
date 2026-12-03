@@ -41,3 +41,15 @@ internal fun ByteArray.withLowBitFlipped(index: Int): ByteArray = copyOf().also 
 /** [fields] with field [index] replaced by [replacement]. */
 internal fun List<ByteArray>.withField(index: Int, replacement: ByteArray): List<ByteArray> =
     mapIndexed { i, field -> if (i == index) replacement else field }
+
+/**
+ * The [IllegalArgumentException] [build] throws, or `null` when it returns: a refusal captured as a
+ * value, so one `assertAll` reports it beside the arms after it instead of stopping at it.
+ */
+internal inline fun refusalOf(build: () -> Any): IllegalArgumentException? =
+    try {
+        build()
+        null
+    } catch (refused: IllegalArgumentException) {
+        refused
+    }

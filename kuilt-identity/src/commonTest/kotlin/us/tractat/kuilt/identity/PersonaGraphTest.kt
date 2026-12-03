@@ -20,7 +20,6 @@ import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -415,11 +414,11 @@ class PersonaGraphTest {
             fields.withField(Inception.RECOVERY, PersonaStatementCodec.commitments(listOf(Commitment.of(o.id, control.salt)))),
         )
         val ownWire = PersonaStatementCodec.wire(ownLayout, listOf(o.asStatementSigner().sign(ownLayout)))
-        val refused = assertFailsWith<IllegalArgumentException> { incept(1, recovery = listOf(CommittedKey(o.id, SignatureKind.P256, ""))) }
+        val refused = refusalOf { incept(1, recovery = listOf(CommittedKey(o.id, SignatureKind.P256, ""))) }
         assertAll(
             { assertEquals(setOf(oa.hash, aRevokesO.hash), controlGraph.judged - control.hash, "the rig: both statements are judged") },
             { assertEquals(setOf(a.id), controlGraph.validKeys.keys, "control: A's revocation of O stands") },
-            { assertTrue("first key" in refused.message.orEmpty(), refused.message) },
+            { assertTrue("first key" in assertNotNull(refused, "an inception committing O itself").message.orEmpty(), refused?.message) },
             { assertNull(PersonaStatement.decode(ownWire), "O's own signature over the layout is no inception either") },
         )
     }

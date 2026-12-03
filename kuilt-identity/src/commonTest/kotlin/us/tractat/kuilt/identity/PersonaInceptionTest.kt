@@ -116,18 +116,18 @@ class PersonaInceptionTest {
         val ownAmongOthers = signedWith(listOf(own, other))
 
         val created = Inception.create(signer, SEALING_KEY, listOf(CommittedKey(OTHER_KEY, SignatureKind.P256, "")))
-        val createdOwn = assertFailsWith<IllegalArgumentException> {
+        val createdOwn = refusalOf {
             Inception.create(signer, SEALING_KEY, listOf(CommittedKey(OTHER_KEY, SignatureKind.P256, ""), CommittedKey(first.id, SignatureKind.P256, "")))
         }
-        val inceptedOwn = assertFailsWith<IllegalArgumentException> { Inception.incept(signer, SEALING_KEY, listOf(own), salt) }
+        val inceptedOwn = refusalOf { Inception.incept(signer, SEALING_KEY, listOf(own), salt) }
         assertAll(
             { assertContentEquals(control.layout, otherOnly.copyOfRange(0, control.layout.size), "the rig: the control re-signs the same layout") },
             { assertNotNull(PersonaStatement.decode(otherOnly), "control: another key's commitment decodes") },
             { assertNull(PersonaStatement.decode(ownOnly), "the first key committed alone") },
             { assertNull(PersonaStatement.decode(ownAmongOthers), "the first key committed beside another") },
             { assertEquals(listOf(Commitment.of(OTHER_KEY, created.salt)), created.recoveryCommitments, "control: create commits another key") },
-            { assertTrue("first key" in createdOwn.message.orEmpty(), createdOwn.message) },
-            { assertTrue("first key" in inceptedOwn.message.orEmpty(), inceptedOwn.message) },
+            { assertTrue("first key" in assertNotNull(createdOwn, "create committing the first key").message.orEmpty(), createdOwn?.message) },
+            { assertTrue("first key" in assertNotNull(inceptedOwn, "incept committing the first key").message.orEmpty(), inceptedOwn?.message) },
         )
     }
 
