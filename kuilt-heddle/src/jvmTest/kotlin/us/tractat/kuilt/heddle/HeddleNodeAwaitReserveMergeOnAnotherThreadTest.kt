@@ -66,6 +66,12 @@ import kotlin.time.Instant
  * the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
  * contended, which reds the rig's arm, and stops later merges waiting.
  *
+ * A red on either rig arm carries the evidence that decides it (#4074): how each of the first holds
+ * ended, on which thread and after how long; who was queued on A's replicator lock as the first hold
+ * let go; and, per waiter, when it ran relative to the first hold, how many of its reservations came
+ * through `arrive`'s fast path (which never asks the replicator's lock) or a woken `takeTurn`, and how
+ * many returned on a thread inside that lock. No arm asserts on any of it.
+ *
  * Real threads and real time, deliberately: a false positive needs the merge and the take on two
  * threads at once, which no single-threaded dispatcher can produce.
  */
