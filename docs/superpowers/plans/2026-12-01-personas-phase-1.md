@@ -1124,9 +1124,16 @@ A persona-issued pass is trusted only when `cache.graph(persona)?.isValid(grant.
 
 There is no wire change here: v1 stays decodable, and session is untouched.
 
+What the v2 layouts sign, ruled on #3990 from the ProVerif model (spec § Rooms). Every field below is **inside** the signed bytes, never beside the signature:
+- **Challenge v2** adds the host's persona id (F2) and the target room the joiner's `Hello` named (F4), null when the `Hello` named none.
+- **Proof v2** adds the joiner's persona id and the **host's** persona id (F1).
+
 - [ ] **Step 1: Write the failing tests.**
   - Golden v2 vectors, with and without a persona.
-  - `personaIdIsInsideTheSignedBytes`.
+  - `personaIdIsInsideTheSignedBytes`: the joiner's, in the proof.
+  - `hostPersonaIdIsInsideTheSignedChallenge` (F2): a golden vector, where changing the id breaks the signature.
+  - `hostPersonaIdIsInsideTheSignedProof` (F1).
+  - `targetRoomIsInsideTheSignedChallenge` (F4).
   - `v1StillDecodes`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
@@ -1142,7 +1149,12 @@ There is no wire change here: v1 stays decodable, and session is untouched.
 
 v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
 
+Two handshake rules from #3990 (spec § Rooms):
+- **The joiner checks the room it is signed into (F4).** `KeyAdmission.answerChallenge` refuses a v2 challenge whose signed target is not the target its own `Hello` sent. `Hello.targetRoom` travels unsigned, so the host's existing target check guards against accidents only.
+- **The host checks revocation when it decides, never at the `Hello` (F5).** Read the persona's revocations under the deciding lock, as `SeamRoom` already does for device keys. Nothing remembered from the `Hello` counts. 5.4 carries the test.
+
 - [ ] **Step 1: Write the failing tests.**
+  - `joinerRefusesAChallengeForAnotherRoom` (F4).
   - `joinerAsPersonaAppearsWithItsPersonaOnTheRoster`.
   - `aThirdMemberSeesTheJoinersPersona`: member C's roster view carries `Member.persona` for joiner B, not only the host's `AdmissionRequest`.
   - `policySeesThePersona`.
@@ -1164,10 +1176,16 @@ v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
 
 **Depends on:** 5.2.
 
+Two handshake rules from #3990 (spec § Rooms):
+- **The host signs the `Welcome` (F3)** with the key that signed the challenge, over the room, both persona device keys, both personas and both nonces. The signed bytes are a tagged layout of their own, built and decoded like `Challenge`'s. The joiner refuses a `Welcome` that key did not sign before it reads the host's graph part. A v1 exchange keeps today's unsigned `Welcome` (Decided 30).
+- **The host refuses a proof naming another host persona (F1).** Proof v2 signs the host's persona id (5.1); the host compares it with the persona it challenged as.
+
 - [ ] **Step 1: Write the failing tests.**
   - `helloGetsNoGraphBack`.
   - `welcomeCarriesTheHostProofAfterTheJoinersProofVerifies`.
   - `joinerRefusesAWelcomeWhoseProofDoesNotShowTheChallengeKeyValid`.
+  - `joinerRefusesAWelcomeNotSignedByTheChallengeKey` (F3).
+  - `proofNamingAnotherHostPersonaIsRefused` (F1).
   - `everyMemberSeesTheHostPersona`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it, and bump `ProtocolVersion` by 1.
@@ -1181,10 +1199,13 @@ v1 stays readable for `ActAs.Device` (Decided 30). `MIN_SUPPORTED` stays 9.
 
 **Depends on:** 5.3, 2.5, 4.3.
 
+Revocation is checked when the host decides, never at the `Hello` (F5, #3990; spec § Rooms). A revocation merged into the cache between a joiner's `Hello` and its proof refuses that proof.
+
 - [ ] **Step 1: Write the failing tests.**
   - `revocationFromARefusedJoinerIsStillMerged`.
   - `retiredPersonaIsRefusedAtAdmission`.
   - `revokedPersonaKeyIsRefusedOnceTheHostHeardTheRevocation`.
+  - `revocationArrivingMidHandshakeIsRefused` (F5): the thief's `Hello` arrives, then the owner's revocation, then the thief's proof, which is refused.
   - Room conformance: `revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it.
@@ -1361,8 +1382,11 @@ On a keyed hub link, the label stays the caller's. Step 1 sizes the change and p
 
 The v2 layout carries the persona id, the key, the pass and the nonce signature, and **no graph**. The graph arrives in the first frame after the upgrade, or comes from the host's `PersonaCache` (spec § Rooms, *Hub links*). v1 stays readable (Decided 30).
 
+The v2 signature covers the subject, the persona id, the audience, the path (`resource`) and the nonce (F6, #3990). A signature that leaves out the persona id lets the network move a victim's key into a persona of its own and re-label the victim's hub link.
+
 - [ ] **Step 1: Write the failing tests.**
   - Golden v2 vectors, with and without a persona.
+  - `changedPersonaIdIsBadSignature` (F6): a golden v2 vector with its persona id changed gets `DeviceProofVerdict.BadSignature` from the gate.
   - `v2UrlFitsTheRequestLineBudget`, measured against 5.0's figure.
   - `gateProvesAPersonaWhenTheGraphShowsTheKeyValid`.
   - `gateUsesTheCacheWhenNoGraphFrameArrives`.

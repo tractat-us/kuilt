@@ -363,9 +363,22 @@ frame is designed with the wire (slice 5).
 
 ## Rooms
 
+The handshake requirements marked F1–F6 below were found by the ProVerif model of this exchange,
+`docs/superpowers/formal/admission-v2.pv`, and adopted on #3990. Its README gives each one's attack.
+
 - **New statement versions.** The admission `Challenge` and proof are fixed-count signed layouts,
-  so carrying a persona means `kuilt/challenge` v2 and `kuilt/admit-proof` v2, with the persona id
-  **inside** the signed proof, plus `ProtocolVersion` + 1.
+  so carrying a persona means `kuilt/challenge` v2 and `kuilt/admit-proof` v2, plus
+  `ProtocolVersion` + 1. Every field below is **inside** the signed bytes, never beside the
+  signature:
+  - **Challenge v2** signs the host's persona id (F2), and the target room from the joiner's `Hello`
+    (F4). An id riding beside the signature lets the network swap the host's persona with no key
+    stolen.
+  - **Proof v2** signs the joiner's persona id and the **host's** persona id too (F1). Without the
+    host's, a thief holding the host's device key can show the joiner one host persona while the
+    host admits it as another.
+  - **The joiner compares the challenge's target with its own `Hello`'s** (F4) and refuses a
+    challenge for another room. `Hello.targetRoom` travels unsigned, so today's host-side target
+    check guards against accidents, not attackers.
 - **What a joiner presents:** its `PersonaId` and the **minimal proof** of § Persona graph, *Size*:
   the inception, its own endorsement path, the revocations and retirement that touch keys the host
   has seen with their signers' paths, closed under contexts, plus prioritised news.
@@ -373,6 +386,17 @@ frame is designed with the wire (slice 5).
   `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
   joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
   checks it there, and the `Welcome` carries the host's persona to every member.
+- **The host signs the `Welcome`** (F3), with the key that signed the challenge, over the room, both
+  persona device keys, both personas and both nonces. The joiner refuses a `Welcome` that key did
+  not sign. Today's `Welcome` is unsigned and answers a nonce the `Hello` sends in the clear, and the
+  host's graph part is public, so without the signature anyone who can forge a frame could Welcome
+  the joiner with the host's real graph, and the joiner's check would pass for a host that never
+  admitted it. A v1 exchange keeps today's unsigned `Welcome` until the wire chain ends
+  (Decided 30).
+- **Revocation is checked when the host decides, never at the `Hello`** (F5). A revocation that
+  arrives mid-handshake must still refuse the proof that follows, so the check reads the host's
+  revocations under the deciding lock, as `SeamRoom` already does for device keys. A check made at
+  the `Hello` and remembered would admit a thief whose key was revoked in between.
 - **The host keeps what it learns, within limits.** It merges presented statements into a cache
   per persona, but only for personas it has admitted or issued passes to, so a flood of throwaway
   inceptions buys no space. A revocation or retirement for a cached persona is merged even from a
@@ -410,7 +434,11 @@ frame is designed with the wire (slice 5).
   persona (`KtorDeviceProof.kt:70`). A browser cannot set headers on a WebSocket upgrade, so the
   proof rides in the query string, and a server's request line is small (Netty's default is
   4 KiB). The URL therefore carries only the persona id, the key, the pass and the nonce signature;
-  the graph part goes in the first frame after the upgrade, or comes from the host's cache. v1
+  the graph part goes in the first frame after the upgrade, or comes from the host's cache. The v2
+  signature covers the subject, the persona id, the audience, the path and the nonce (F6). A
+  signature over the nonce alone would let the network move a victim's key into a persona of its
+  own and re-label the victim's hub link, since an endorsement carries no signature from the key it
+  endorses. v1
   stays readable through the epic (Decided 30), since bee's board gate is built on it. `DeviceProofDialer` proves the persona
   device key, the keyed peer id is built from it (Decided 24), and each persona gets its own link.
 - **`deviceId` and peer ids are derived, not passed** (Decided 16 and 24). The `deviceId` is the
@@ -586,8 +614,9 @@ These constrain phase 1; each gets its own design pass before building.
 3. Keys per persona and generation in `DeviceKeyStore`, one slice per platform plus the
    conformance suite; passes per persona; the local recovery index; per-persona forgetting.
 4. Grant v2 and `GrantTrust` for persona subjects and persona issuers.
-5. The wire: Challenge v2, proof v2, the `Welcome`'s host graph, the host's cache and tombstones,
-   `Member.persona`, `AdmissionRequest.persona`, persona-keyed host tables, `ProtocolVersion` + 1.
+5. The wire: Challenge v2, proof v2, the signed `Welcome` and its host graph, the host's cache
+   and tombstones, `Member.persona`, `AdmissionRequest.persona`, persona-keyed host tables,
+   `ProtocolVersion` + 1.
 6. Per-persona `deviceId` and peer ids, and the required persona choice on join and host.
 7. Hub links: `DeviceProof` v2, the dialer and keyed peer ids.
 8. Ephemeral personas, and retirement with its tombstone push and recovery-method answer.
