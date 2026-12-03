@@ -1,0 +1,323 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.Graphs.device
+import us.tractat.kuilt.identity.Graphs.endorse
+import us.tractat.kuilt.identity.Graphs.incept
+import us.tractat.kuilt.identity.Graphs.key
+import us.tractat.kuilt.identity.Graphs.retire
+import us.tractat.kuilt.identity.Graphs.revoke
+import us.tractat.kuilt.identity.Graphs.scheme
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.store.DurableStore
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * [PersonaCache]: which personas a host keeps, what it merges from whom, and the two kinds of entry
+ * it never evicts. Every arm asserting that something was kept past the bound first shows that the
+ * bound evicted something in the same run, so a cache that never evicts cannot pass it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent
+class PersonaCacheTest {
+    private val o = key(1)
+    private val a = key(2)
+    private val b = key(3)
+    private val c = key(4)
+
+    /** A persona with two devices beside its first: O endorses A, then B. */
+    private class History(val inception: Inception, val oa: Endorsement, val ob: Endorsement) {
+        val persona: PersonaId get() = inception.persona
+        val all: List<PersonaStatement> get() = listOf(inception, oa, ob)
+    }
+
+    private suspend fun history(first: Int = 1): History {
+        val owner = key(first)
+        val inception = incept(first)
+        val p = inception.persona
+        val oa = endorse(p, owner, device(owner, inception), a.id)
+        val ob = endorse(p, owner, device(owner, oa), b.id)
+        return History(inception, oa, ob)
+    }
+
+    /** O's revocation of B, signed after [h]'s last statement. */
+    private suspend fun revokeB(h: History, first: Int = 1): Revocation = revoke(h.persona, key(first), device(key(first), h.ob), b.id)
+
+    /** Admits [count] fresh personas, each with nothing but its inception: the flood that makes the bound evict. */
+    private suspend fun PersonaCache.flood(count: Int, from: Int = 500) {
+        repeat(count) { assertNotNull(merge(listOf(incept(from + it)), admittedOrIssued = true), "flood persona $it was not cached") }
+    }
+
+    @Test
+    fun throwawayInceptionsBuyNoSpace() = runTest {
+        val cache = PersonaCache.inMemory(bound = 4, scheme)
+        val kept = (0 until 4).map { incept(200 + it) }
+        kept.forEach { assertNotNull(cache.merge(listOf(it), admittedOrIssued = true)) }
+        val throwaways = (0 until 200).map { incept(1_000 + it) }
+        val answers = throwaways.map { cache.merge(listOf(it), admittedOrIssued = false) }
+        val control = PersonaCache.inMemory(bound = 4, scheme)
+        val admitted = control.merge(listOf(throwaways[0]), admittedOrIssued = true)
+        assertAll(
+            { assertTrue(answers.all { it == null }, "a persona nobody admitted is merged nowhere") },
+            { assertTrue(throwaways.none { cache.graph(it.persona) != null }) },
+            { assertEquals(kept.map { it.persona }.toSet(), cache.personas().toSet(), "every admitted persona is still here") },
+            { assertEquals(0, cache.evictions, "the throwaways evicted nobody") },
+            { assertNotNull(admitted, "the control: the same inception, admitted, is cached") },
+            { assertNotNull(control.graph(throwaways[0].persona)) },
+        )
+    }
+
+    @Test
+    fun boundIsHeldAndTheLeastRecentlyAdmittedGoesFirst() = runTest {
+        val cache = PersonaCache.inMemory(bound = 3, scheme)
+        val personas = (0 until 10).map { incept(300 + it) }
+        val presentRightAfterMerge = personas.map {
+            cache.merge(listOf(it), admittedOrIssued = true)
+            cache.graph(it.persona) != null
+        }
+        val afterTen = cache.personas()
+        val evictedByTen = cache.evictions
+        // Admitting the oldest of the three again makes it the newest, so the next newcomer evicts the one after it.
+        cache.merge(listOf(personas[7]), admittedOrIssued = true)
+        val newcomer = incept(399)
+        cache.merge(listOf(newcomer), admittedOrIssued = true)
+        assertAll(
+            { assertTrue(presentRightAfterMerge.all { it }, "the rig: each persona was cached when it was admitted") },
+            { assertEquals(personas.takeLast(3).map { it.persona }, afterTen, "the bound holds, newest kept") },
+            { assertEquals(7, evictedByTen, "seven evicted to hold three") },
+            { assertNull(cache.graph(personas[0].persona)) },
+            { assertEquals(listOf(personas[9], personas[7]).map { it.persona } + newcomer.persona, cache.personas()) },
+            { assertEquals(8, cache.evictions) },
+        )
+    }
+
+    @Test
+    fun revocationForACachedPersonaIsMergedFromAnyone() = runTest {
+        val h = history()
+        val p = h.persona
+        val cache = PersonaCache.inMemory(bound = 4, scheme)
+        assertNotNull(cache.merge(h.all, admittedOrIssued = true))
+        val before = assertNotNull(cache.graph(p))
+        val rev = revokeB(h)
+        // B, still valid when it signed, endorses C: not news, so a refused joiner cannot add it.
+        val junk = endorse(p, b, device(b, null, listOf(h.ob)), c.id)
+        // A stranger signs a "revocation" of A in the persona: well formed, but it never stands.
+        val x = key(9)
+        val forged = revoke(p, x, device(x, null, listOf(h.inception)), a.id)
+        val merge = cache.merge(listOf(rev, junk, forged), admittedOrIssued = false)
+        val after = assertNotNull(cache.graph(p))
+        val hashes = after.statements.map { it.hash }.toSet()
+
+        val control = PersonaCache.inMemory(bound = 4, scheme)
+        control.merge(h.all, admittedOrIssued = true)
+        control.merge(listOf(rev, junk, forged), admittedOrIssued = true)
+        val controlHashes = assertNotNull(control.graph(p)).statements.map { it.hash }.toSet()
+
+        val uncached = PersonaCache.inMemory(bound = 4, scheme)
+        val unknown = uncached.merge(h.all + rev, admittedOrIssued = false)
+        assertAll(
+            { assertTrue(before.isValid(b.id), "the precondition: B was valid before the revocation") },
+            { assertNotNull(merge) },
+            { assertTrue(rev.hash in hashes, "the owner's revocation was merged from a refused joiner") },
+            { assertFalse(after.isValid(b.id)) },
+            { assertFalse(junk.hash in hashes, "an endorsement is not news") },
+            { assertFalse(forged.hash in hashes, "a revocation that never stands buys no space") },
+            { assertTrue(after.isValid(a.id)) },
+            { assertTrue(junk.hash in controlHashes && forged.hash in controlHashes, "the control: admitted, both are stored") },
+            { assertNull(unknown, "news about a persona the host never cached is not merged") },
+            { assertNull(uncached.graph(p)) },
+            // Why the cache's readers ask isValid: B, revoked, keeps authority in its own context,
+            // which is how an owner a thief revoked revokes the thief back. It is not leave to act now.
+            { assertTrue(after.hasAuthority(b.id), "hasAuthority is a writer's question, not a host's") },
+        )
+    }
+
+    @Test
+    fun tombstoneIsNeverEvictedAndReplacesTheEntry() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        // A endorses B: on no path the retirement needs.
+        val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
+        val retired = retire(p, o, device(o, oa))
+        val cache = PersonaCache.inMemory(bound = 2, scheme)
+        cache.merge(listOf(inception, oa, ab), admittedOrIssued = true)
+        val before = assertNotNull(cache.graph(p))
+        cache.merge(listOf(retired), admittedOrIssued = false)
+        val tomb = assertNotNull(cache.graph(p))
+        cache.flood(6)
+        val afterFlood = cache.graph(p)
+        val live = incept(505).persona
+        cache.merge(listOf(ab, endorse(p, a, device(a, null, listOf(oa)), c.id)), admittedOrIssued = true)
+        assertAll(
+            { assertEquals(setOf(inception.hash, oa.hash, ab.hash), before.statements.map { it.hash }.toSet()) },
+            { assertTrue(tomb.isRetired) },
+            { assertEquals(setOf(inception.hash, oa.hash, retired.hash), tomb.statements.map { it.hash }.toSet(), "the tombstone replaces the rest") },
+            { assertTrue(cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
+            { assertNotNull(afterFlood, "the tombstone outlived the flood") },
+            { assertTrue(cache.isRetired(p)) },
+            { assertEquals(tomb.statements.map { it.hash }, assertNotNull(cache.graph(p)).statements.map { it.hash }, "nothing grows on a tombstone") },
+            { assertFalse(cache.isRetired(live), "the control: a live persona is not retired") },
+            { assertNotNull(cache.graph(live), "and that persona is cached") },
+        )
+    }
+
+    @Test
+    fun revocationForAPersonaWithIssuedPassesIsNeverEvicted() = runTest {
+        val issued = history(first = 1)
+        val other = history(first = 5)
+        val cache = PersonaCache.inMemory(bound = 2, scheme)
+        cache.merge(issued.all, admittedOrIssued = true)
+        cache.merge(other.all, admittedOrIssued = true)
+        cache.recordPassIssuedTo(issued.persona)
+        cache.merge(listOf(revokeB(issued, first = 1)), admittedOrIssued = false)
+        cache.merge(listOf(revokeB(other, first = 5)), admittedOrIssued = false)
+        cache.flood(6)
+        val kept = cache.graph(issued.persona)
+        assertAll(
+            { assertTrue(cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
+            { assertNull(cache.graph(other.persona), "the control: the same history, no pass issued, is evicted") },
+            { assertNotNull(kept, "a persona the host issued a pass to is kept past the bound") },
+            { assertEquals(false, kept?.isValid(b.id), "and so is its revocation") },
+            { assertEquals(true, kept?.isValid(a.id)) },
+        )
+    }
+
+    @Test
+    fun issuedSetSurvivesReopen() = runTest {
+        val h = history()
+        val store = InMemoryDurableStore()
+        PersonaCache.open(store, bound = 2, scheme).recordPassIssuedTo(h.persona)
+        val reopened = PersonaCache.open(store, bound = 2, scheme)
+        val merged = reopened.merge(h.all, admittedOrIssued = false)
+        reopened.flood(5)
+        val control = PersonaCache.open(InMemoryDurableStore(), bound = 2, scheme).merge(h.all, admittedOrIssued = false)
+        val again = PersonaCache.open(store, bound = 2, scheme)
+        assertAll(
+            { assertNotNull(merged, "a persona with an issued pass is cached even from a joiner not yet admitted") },
+            { assertNull(control, "the control: on an empty store the same merge caches nothing") },
+            { assertTrue(reopened.evictions >= 3, "the rig: the flood evicted ${reopened.evictions}") },
+            { assertNotNull(reopened.graph(h.persona), "and it is never evicted") },
+            { assertEquals(h.all.map { it.hash }.toSet(), again.graph(h.persona)?.statements?.map { it.hash }?.toSet(), "its graph survives a second reopen") },
+        )
+    }
+
+    @Test
+    fun cacheSurvivesReopenInRecencyOrderWithItsTombstone() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val retired = retire(p, o, device(o, oa))
+        val store = InMemoryDurableStore()
+        val cache = PersonaCache.open(store, bound = 2, scheme)
+        cache.merge(listOf(inception, oa, retired), admittedOrIssued = true)
+        cache.flood(3)
+        val reopened = PersonaCache.open(store, bound = 2, scheme)
+        assertAll(
+            { assertEquals(cache.personas(), reopened.personas()) },
+            { assertTrue(reopened.isRetired(p)) },
+            { assertEquals(cache.graph(p)?.statements?.map { it.wire.toHexString() }, reopened.graph(p)?.statements?.map { it.wire.toHexString() }) },
+        )
+    }
+
+    @Test
+    fun inMemoryCacheWritesNothing() = runTest {
+        // An in-memory cache is handed no store, so it has nothing to write to; what this pins is
+        // that it needs none: the same run gives the same answers it gives on a store, and the
+        // store run is shown to write.
+        val h = history()
+        val counting = CountingStore()
+        val durable = PersonaCache.open(counting, bound = 2, scheme)
+        val memory = PersonaCache.inMemory(bound = 2, scheme)
+        for (cache in listOf(durable, memory)) {
+            cache.merge(h.all, admittedOrIssued = true)
+            cache.recordPassIssuedTo(h.persona)
+            cache.merge(listOf(revokeB(h)), admittedOrIssued = false)
+            cache.flood(3)
+        }
+        assertAll(
+            { assertTrue(counting.writes > 0, "the control: the same run on a store writes (${counting.writes})") },
+            { assertEquals(durable.personas(), memory.personas()) },
+            { assertEquals(durable.graph(h.persona)?.statements?.map { it.hash }, memory.graph(h.persona)?.statements?.map { it.hash }) },
+        )
+    }
+
+    @Test
+    fun damagedStoreIsRefusedNotOpenedEmpty() = runTest {
+        val store = InMemoryDurableStore()
+        store.write(PersonaCache.DEFAULT_STORE_KEY, byteArrayOf(1, 2, 3))
+        val failure = assertFailsWith<IllegalStateException> { PersonaCache.open(store, bound = 2, scheme) }
+        assertTrue(failure.message.orEmpty().contains(PersonaCache.DEFAULT_STORE_KEY.name), failure.message)
+    }
+
+    @Test
+    fun storeNeverEndsOnAnOlderSnapshot() = runTest {
+        val h = history()
+        val store = GatedStore()
+        val cache = PersonaCache.open(store, bound = 4, scheme)
+        cache.merge(h.all, admittedOrIssued = true)
+        val gate = CompletableDeferred<Unit>()
+        store.gate = gate
+        val revocation = launch { cache.merge(listOf(revokeB(h)), admittedOrIssued = false) }
+        runCurrent()
+        val issue = launch { cache.recordPassIssuedTo(h.persona) }
+        runCurrent()
+        val gateHeld = store.gate == null && !gate.isCompleted
+        gate.complete(Unit)
+        revocation.join()
+        issue.join()
+        val reopened = PersonaCache.open(store, bound = 1, scheme)
+        reopened.flood(2)
+        assertAll(
+            { assertTrue(gateHeld, "the rig: the revocation's write was held at the gate") },
+            { assertTrue(reopened.evictions >= 1, "the rig: the flood evicted ${reopened.evictions}") },
+            { assertEquals(false, reopened.graph(h.persona)?.isValid(b.id), "the revocation reached the store") },
+            { assertNotNull(reopened.graph(h.persona), "and so did the issued pass, which pins it past the flood") },
+        )
+    }
+
+    private class CountingStore : DurableStore {
+        private val inner = InMemoryDurableStore()
+        var writes = 0
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            writes++
+            inner.write(key, bytes)
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    /** A store whose next write, once [gate] is set, waits for it to complete. */
+    private class GatedStore : DurableStore {
+        private val inner = InMemoryDurableStore()
+        var gate: CompletableDeferred<Unit>? = null
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            val held = gate
+            gate = null
+            held?.await()
+            inner.write(key, bytes)
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+}
