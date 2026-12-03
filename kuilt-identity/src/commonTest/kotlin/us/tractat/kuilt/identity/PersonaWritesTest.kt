@@ -175,13 +175,33 @@ class PersonaWritesTest {
         val revocation = written(graph.revoke(d, o.id))
         val after = graph.with(revocation)
         val stillSigns = after.endorseTrusted(d, x)
-        val ownParent = graph.revoke(d, a.id)
         assertAll(
             { assertEquals(listOf(a.id), revocation.keep, "keep is extended by D's own chain, through A") },
             { assertEquals(mapOf(a.id to DeviceRank.Trusted, d.id to DeviceRank.Trusted), after.validKeys) },
             { assertIs<PersonaWrite.Written<*>>(stillSigns, "D still signs afterwards") },
-            { assertIs<PersonaWrite.Refused>(ownParent, "revoking its own parent would cut D") },
             { assertFalse(afterBare.isValid(d.id), "control: without the extension D's chain is cut") },
+        )
+    }
+
+    /**
+     * Ruling D's second half: a revocation of anything but the first key that would cut the writer
+     * is refused, since `keep` spares nothing there. D's first write, so its head and the graph agree
+     * and only the self-cut check can refuse it; the control is the same D revoking a sibling.
+     */
+    @Test
+    fun revokingItsOwnParentIsRefusedAsACut() = runTest {
+        val o = keys.newPersonaKey()
+        val a = keys.newPersonaKey()
+        val b = keys.newPersonaKey()
+        val d = keys.newPersonaKey()
+        val graph = incept(o).endorsing(o, a).endorsing(o, b).endorsing(a, d)
+        val ownParent = graph.revoke(d, a.id)
+        val head = d.lastSigned()
+        val sibling = graph.revoke(d, b.id)
+        assertAll(
+            { assertTrue((ownParent as? PersonaWrite.Refused)?.reason.orEmpty().contains("would cut"), "$ownParent") },
+            { assertNull(head, "the refusal spent nothing") },
+            { assertIs<PersonaWrite.Written<*>>(sibling, "control: a revocation that leaves D its chain is written") },
         )
     }
 
@@ -262,7 +282,7 @@ class PersonaWritesTest {
         )
         val control = graph.endorseTrusted(o, a)
         assertAll(
-            { assertTrue(writes.all { it is PersonaWrite.Refused }, "$writes") },
+            { assertTrue(writes.all { (it as? PersonaWrite.Refused)?.reason.orEmpty().contains("recovery methods") }, "$writes") },
             { assertIs<PersonaWrite.Written<*>>(control, "control: any other key is endorsed") },
         )
     }
@@ -281,20 +301,35 @@ class PersonaWritesTest {
         )
     }
 
-    /** `hasAuthority` alone stays true for a device that never saw the retirement; the writer checks both. */
+    /**
+     * `hasAuthority` alone stays true for a device that never saw the retirement; the writer checks
+     * both. Each write gets its own rig, so a write that wrongly signed cannot leave the next one
+     * refused for a head mismatch instead, and each refusal must name the retirement.
+     */
     @Test
     fun aRetiredPersonaRefusesEveryWrite() = runTest {
-        val o = keys.newPersonaKey()
-        val a = keys.newPersonaKey()
+        class Rig(val o: PersonaDeviceKey, val a: PersonaDeviceKey, val graph: PersonaGraph, val retired: PersonaGraph)
+        suspend fun rig(): Rig {
+            val o = keys.newPersonaKey()
+            val a = keys.newPersonaKey()
+            val graph = incept(o).endorsing(o, a)
+            return Rig(o, a, graph, graph.with(graph.retire(o)))
+        }
         val x = keys.newPersonaKey()
-        val graph = incept(o).endorsing(o, a)
-        val retired = graph.with(graph.retire(o))
-        val writes = listOf(retired.endorseTrusted(a, x), retired.revoke(a, o.id, keep = setOf(a.id)), retired.retire(a))
-        val control = graph.endorseTrusted(a, x)
+        val forEndorse = rig()
+        val forRevoke = rig()
+        val forRetire = rig()
+        val endorse = forEndorse.retired.endorseTrusted(forEndorse.a, x)
+        val revoke = forRevoke.retired.revoke(forRevoke.a, forRevoke.o.id, keep = setOf(forRevoke.a.id))
+        val retire = forRetire.retired.retire(forRetire.a)
+        val control = rig().let { it.graph.endorseTrusted(it.a, x) }
+        fun refusedAsRetired(write: PersonaWrite<*>) = (write as? PersonaWrite.Refused)?.reason.orEmpty().contains("retired")
         assertAll(
-            { assertTrue(retired.isRetired) },
-            { assertTrue(retired.hasAuthority(a.id), "precondition: A never saw the retirement and keeps authority in its own context") },
-            { assertTrue(writes.all { it is PersonaWrite.Refused }, "$writes") },
+            { assertTrue(forEndorse.retired.isRetired) },
+            { assertTrue(forEndorse.retired.hasAuthority(forEndorse.a.id), "precondition: A never saw the retirement and keeps authority in its own context") },
+            { assertTrue(refusedAsRetired(endorse), "$endorse") },
+            { assertTrue(refusedAsRetired(revoke), "$revoke") },
+            { assertTrue(refusedAsRetired(retire), "$retire") },
             { assertIs<PersonaWrite.Written<*>>(control, "control: before it, A writes") },
         )
     }
@@ -312,7 +347,7 @@ class PersonaWritesTest {
         )
         val control = graph.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted)
         assertAll(
-            { assertTrue(writes.all { it is PersonaWrite.Refused }, "$writes") },
+            { assertTrue(writes.all { (it as? PersonaWrite.Refused)?.reason.orEmpty().contains("retired") }, "$writes") },
             { assertIs<PersonaWrite.Written<*>>(control, "control: before it, the recovery method writes") },
         )
     }
