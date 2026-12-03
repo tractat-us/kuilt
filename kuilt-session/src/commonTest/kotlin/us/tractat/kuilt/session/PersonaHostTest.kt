@@ -36,6 +36,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
@@ -123,6 +124,7 @@ class PersonaHostTest {
             { assertTrue(burst.filter { it !== direct }.all { it.hostWelcome == null && it.hostPersonaStatements.isEmpty() }, "the rest of the burst carries neither") },
             { assertTrue(burst.size >= 3, "rig: the burst also held Carol's Welcome and the host's intro") },
             { assertTrue(personas.graph(stored.id) != null, "rig: the host's store holds its persona") },
+            { assertEquals(stored.id.value, burst.single { it.assignedPeerId == KEY_SEAT_HOST.value }.persona, "the host's intro names its persona") },
         )
         host.room.leave()
     }
@@ -177,6 +179,87 @@ class PersonaHostTest {
             { assertEquals(true, versionOne.admitted(), "control: a version-1 exchange takes the unsigned Welcome") },
         )
         listOf(unsigned, otherKey, tampered, honest, versionOne).forEach { it.room.leave() }
+    }
+
+    /**
+     * F3, field by field: a `Welcome` the challenge key did sign, but over another exchange than the
+     * one this joiner answered, admits nobody. Each arm changes one signed field: the room, the host's
+     * persona, the joiner's key, the joiner's persona, either nonce. The `otherKey` arm above covers
+     * the host key. The control signs the exchange as it was.
+     */
+    @Test
+    fun joinerRefusesAWelcomeSignedOverAnotherExchange() = runTest {
+        val host = TEST_DEVICE_B
+        val stranger = mint(fakeKeyStore(50), seed = 5).second.id
+        val otherNonce = ByteArray(Challenge.NONCE_SIZE) { 9 }
+        val arms: List<Pair<String, suspend HandHost.(Challenge) -> ByteArray>> = listOf(
+            "another room" to { c -> HostWelcome.sign(host, "room-elsewhere", joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
+            "another host persona" to { c -> HostWelcome.sign(host, c.roomId, joinerKey, stranger, null, c.joinerNonce, c.hostNonce).wire },
+            "another joiner key" to { c -> HostWelcome.sign(host, c.roomId, TEST_KEY_A, null, null, c.joinerNonce, c.hostNonce).wire },
+            "another joiner persona" to { c -> HostWelcome.sign(host, c.roomId, joinerKey, null, stranger, c.joinerNonce, c.hostNonce).wire },
+            "another Hello's nonce" to { c -> HostWelcome.sign(host, c.roomId, joinerKey, null, null, otherNonce, c.hostNonce).wire },
+            "another challenge's nonce" to { c -> HostWelcome.sign(host, c.roomId, joinerKey, null, null, c.joinerNonce, otherNonce).wire },
+            "control: this exchange" to { c -> HostWelcome.sign(host, c.roomId, joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
+        )
+        val admitted = arms.map { (name, signed) ->
+            val hand = handHost()
+            assertTrue(hand.joinerKey != TEST_KEY_A, "rig: the joiner's own key is not the other one")
+            val c = hand.challenge(host)
+            hand.welcome(c, signed = hand.signed(c))
+            name to hand.admitted().also { hand.room.leave() }
+        }
+        assertEquals(
+            arms.map { (name, _) -> name to name.startsWith("control") },
+            admitted,
+            "only the Welcome signed over this exchange admits",
+        )
+    }
+
+    /**
+     * F3's order: the joiner checks the signature before it reads one host statement. A `Welcome` whose
+     * signature was tampered with, carrying statements past the ceiling, is refused for its signature,
+     * not for its statements. The control carries the same statements under a sound signature, and is
+     * refused for them.
+     */
+    @Test
+    fun theSignatureIsCheckedBeforeTheHostStatementsAreRead() = runTest {
+        val store = fakeKeyStore(HOST_DEVICE)
+        val (_, stored, _) = personaHost(store)
+        val joiner = fakeKeyStore(41).deviceKey().id
+        val joinerNonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
+        val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
+        val challenge = Challenge.signV2(stored.key, stored.id, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
+        val sound = HostWelcome.sign(stored.key, KEY_SEAT_ROOM.value, joiner, stored.id, null, joinerNonce, hostNonce).wire
+        val tampered = sound.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
+        val oversized = listOf(ByteArray(KeyAdmission.MAX_PERSONA_PROOF_BYTES + 1))
+        fun welcome(signed: ByteArray) = AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, answers = joinerNonce, hostWelcome = signed, hostPersonaStatements = oversized)
+        val forged = KeyAdmission.checkWelcome(welcome(tampered), challenge, joiner, null, store.keyScheme)
+        val honest = KeyAdmission.checkWelcome(welcome(sound), challenge, joiner, null, store.keyScheme)
+        assertAll(
+            { assertEquals("the challenge key did not sign it", assertIs<KeyAdmission.WelcomeVerdict.Refused>(forged).reason, "the forgery is refused for its signature") },
+            { assertTrue(assertIs<KeyAdmission.WelcomeVerdict.Refused>(honest).reason.contains("bytes"), "control: under a sound signature the same statements are refused for their size") },
+        )
+    }
+
+    /**
+     * The joiner's roster shows the persona the host's signed `Welcome` proved, never the one its
+     * unsigned intro names. A host acting as its device whose intro names a persona is seen with none;
+     * the control, a host that proved its persona, is seen with it.
+     */
+    @Test
+    fun theHostsRosterEntryCarriesTheProvenPersona() = runTest {
+        val store = fakeKeyStore(HOST_DEVICE)
+        val (personas, stored, _) = personaHost(store)
+        val claimed = handHost().apply {
+            val c = challenge(TEST_DEVICE_B)
+            welcome(c, signed = sign(TEST_DEVICE_B, c), introPersona = stored.id)
+        }
+        val proven = personaWelcomed(stored, proofOf(personas, stored))
+        val seen = listOf(claimed, proven).map { hand ->
+            assertTrue(hand.admitted(), "rig: admitted")
+            hand.room.roster.value.single { it.id == KEY_SEAT_HOST }.persona.also { hand.room.leave() }
+        }
+        assertEquals(listOf(null, stored.id), seen, "only the persona the signed Welcome proved reaches the roster")
     }
 
     /**
@@ -363,8 +446,11 @@ class PersonaHostTest {
         suspend fun sign(host: DeviceKey, challenge: Challenge, hostPersona: PersonaId? = null): ByteArray =
             HostWelcome.sign(host, challenge.roomId, joinerKey, hostPersona, null, challenge.joinerNonce, challenge.hostNonce).wire
 
-        /** Inject the direct Welcome answering [challenge]'s Hello, carrying [signed] and [statements], then the host's intro. */
-        suspend fun welcome(challenge: Challenge, signed: ByteArray?, statements: List<ByteArray> = emptyList()) {
+        /**
+         * Inject the direct Welcome answering [challenge]'s Hello, carrying [signed] and [statements],
+         * then the host's intro, naming [introPersona].
+         */
+        suspend fun welcome(challenge: Challenge, signed: ByteArray?, statements: List<ByteArray> = emptyList(), introPersona: PersonaId? = null) {
             val nonce = challenge.joinerNonce
             board.inject(
                 KEY_SEAT_HOST,
@@ -381,7 +467,7 @@ class PersonaHostTest {
                     hostPersonaStatements = statements,
                 ),
             )
-            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, challenge.hostKey, answers = nonce))
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, challenge.hostKey, answers = nonce, persona = introPersona?.value))
             test.testScheduler.runCurrent()
         }
 

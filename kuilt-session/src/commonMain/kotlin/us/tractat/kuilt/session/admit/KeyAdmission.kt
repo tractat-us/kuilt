@@ -400,7 +400,6 @@ internal object KeyAdmission {
             signed.joinerPersona != joinerPersona -> "it admits another persona"
             !signed.joinerNonce.contentEquals(challenge.joinerNonce) -> "it answers another Hello"
             !signed.hostNonce.contentEquals(challenge.hostNonce) -> "it names another challenge"
-            !welcome.answers.contentEquals(challenge.joinerNonce) -> "it answers another Hello than it signs"
             else -> null
         }
         if (fault != null) return WelcomeVerdict.Refused(fault)
