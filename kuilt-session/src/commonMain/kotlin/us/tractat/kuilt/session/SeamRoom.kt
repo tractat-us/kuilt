@@ -57,6 +57,8 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
+import us.tractat.kuilt.identity.GrantHost
+import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
@@ -1157,7 +1159,7 @@ internal class SeamRoom(
      * from the room's own key rather than taken from a caller, so the key that issues and the key that
      * checks cannot differ. Null on a joiner.
      */
-    private val grantTrust: GrantTrust? = admission?.let { GrantTrust(device.key.id, it.revocations, device.scheme) }
+    private val grantTrust: GrantTrust? = admission?.let { GrantTrust(GrantHost.Key(device.key.id), it.revocations, device.scheme) }
 
     /**
      * **Host only.** For each seat a Proof exchange is asking the window controller about, that
@@ -3603,7 +3605,7 @@ internal class SeamRoom(
     /** [GrantTrust.verify], or null when the check could not run on this platform, logged. */
     private suspend fun verifyOrNull(sender: PeerId, trust: GrantTrust, grant: Grant, subject: DidKey, now: Long): GrantVerdict? =
         try {
-            trust.verify(grant, subject, signedRoomId(), now)
+            trust.verify(grant, GrantPresenter.Key(subject), signedRoomId(), now)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -3633,7 +3635,7 @@ internal class SeamRoom(
         val trust = checkNotNull(grantTrust) { "only a host checks a presented pass" }
         val now = clock().toEpochMilliseconds()
         val roomId = signedRoomId()
-        val candidates = grants.mapNotNull(Grant::decode).filter { it.mayApply(trust.hostKey, subject, roomId, now) }
+        val candidates = grants.mapNotNull(Grant::decode).filter { it.mayApply(device.key.id, subject, roomId, now) }
         if (candidates.size < grants.size) {
             logger.info { "room.pass.set-aside peer=${sender.value} presented=${grants.size} candidates=${candidates.size}" }
         }

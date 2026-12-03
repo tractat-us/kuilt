@@ -8,33 +8,37 @@ package us.tractat.kuilt.identity
  */
 public sealed interface GrantVerdict {
     /**
-     * Issued by this host, signed by it, to this device, for this room, not revoked, not dated ahead,
-     * not expired.
+     * Issued by this host, signed by it, to this device or its persona, for this room, not revoked,
+     * not dated ahead, not expired.
      */
     public data object Valid : GrantVerdict
 
     /**
-     * Issued by some other key than this host's. A grant is good only with the host that issued it:
-     * after a host change, a returning device's old pass is this, and the device goes through
-     * ordinary admission.
+     * Issued by someone this host does not trust now. A grant is good only with the host that issued
+     * it: after a host change, a returning device's old pass is this, and the device goes through
+     * ordinary admission. A host hosting as a persona also answers this for a pass its persona issued
+     * from a device that no longer speaks for it: revoked since, or the persona retired.
      */
     public data object UntrustedIssuer : GrantVerdict
 
-    /** Names this host as issuer, but the signature is not this host's over these exact terms. */
+    /** Names a trusted issuer, but the signature is not that issuer's signer's over these exact terms. */
     public data object BadSignature : GrantVerdict
 
-    /** A good grant, but for another device: its subject is not the key the presenter proved it holds. */
+    /**
+     * A good grant, but not for this presenter: its subject is not the key the presenter proved it
+     * holds, nor a persona that key speaks for now.
+     */
     public data object WrongSubject : GrantVerdict
 
     /** A good grant for another room this host runs: a [GrantScope.Room] whose id is not this room's. */
     public data object WrongScope : GrantVerdict
 
-    /** Issued before the host revoked this device: see [RevocationList]. */
+    /** Issued before the host revoked its subject, a key or a persona: see [RevocationList]. */
     public data object Revoked : GrantVerdict
 
     /**
      * Dated in the future: its [Grant.issuedAt] is more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS]
-     * past the time it was checked at. The host's clock ran ahead when it issued the pass and has
+     * past the time it was checked at. The issuing clock ran ahead when it issued the pass, or has
      * since been set back. The pass is refused rather than trusted, and the device goes through
      * ordinary admission, which the host's policy may refuse.
      *
@@ -52,22 +56,30 @@ public sealed interface GrantVerdict {
  * Decides whether a presented [Grant] lets a device back into this host's room now.
  *
  * A device that comes back shows the pass the host gave it. Before letting it skip vetting, the host
- * checks that the pass is its own ([hostKey] issued and signed it), that it names the device that is
- * presenting it, that it is for this room, that the device was not revoked since ([revocations]), that
- * it is not dated in the future, and that it has not run out. [verify] answers with the first check that fails, in that order, or
- * [GrantVerdict.Valid]:
+ * checks that the pass is its own ([host] issued and signed it), that it names the device presenting
+ * it or that device's persona, that it is for this room, that its subject was not revoked since
+ * ([revocations]), that it is not dated in the future, and that it has not run out. [verify] answers
+ * with the first check that fails, in that order, or [GrantVerdict.Valid]:
  *
- * 1. [GrantVerdict.UntrustedIssuer] — [Grant.issuer] is not [hostKey] as itself
- *    ([GrantAuthority.Key]). A pass issued in a persona's name is untrusted here.
- * 2. [GrantVerdict.BadSignature] — the signature is not [hostKey]'s over the grant's terms.
- * 3. [GrantVerdict.WrongSubject] — [Grant.subject] is not the presenting device's key
- *    ([GrantSubject.Key]). A pass to a persona is the wrong subject here.
+ * 1. [GrantVerdict.UntrustedIssuer] — [Grant.issuer] is not [host]. A [GrantHost.Key] trusts only
+ *    [GrantAuthority.Key] of its key, so a pass issued in a persona's name is untrusted there. A
+ *    [GrantHost.Persona] trusts only [GrantAuthority.Persona] of its persona, and only while the
+ *    signer is [valid][PersonaGraph.isValid] in its cache's graph of that persona: a pass a sibling
+ *    issued before the persona revoked it, or before the persona retired, is untrusted, and so is
+ *    every pass while the cache holds no graph of the persona.
+ * 2. [GrantVerdict.BadSignature] — the signature is not the issuer's [signer][GrantAuthority.signer]'s
+ *    over the grant's terms.
+ * 3. [GrantVerdict.WrongSubject] — [Grant.subject] does not name the presenter. A [GrantSubject.Key]
+ *    names a presenter that proved that key. A [GrantSubject.Persona] names only a
+ *    [GrantPresenter.PersonaKey] whose graph is that persona's and holds the presenter's key valid.
  * 4. [GrantVerdict.WrongScope] — a [GrantScope.Room] for another room id.
- *    [GrantScope.AnyRoomOfIssuer] is good in every room [hostKey] hosts.
- * 5. [GrantVerdict.Revoked] — [Grant.issuedAt] is before the subject's [RevocationList.notBefore].
+ *    [GrantScope.AnyRoomOfIssuer] is good in every room [host] hosts.
+ * 5. [GrantVerdict.Revoked] — [Grant.issuedAt] is before the [subject][Grant.subject]'s
+ *    [RevocationList.notBefore], whether that subject is a key or a persona.
  * 6. [GrantVerdict.NotYetValid] — [Grant.issuedAt] is more than [CLOCK_SKEW_ALLOWANCE_MILLIS] past
  *    `now`. A grant dated up to the allowance ahead is accepted, so a clock nudged back a little
- *    between issuing and checking does not turn a good pass away.
+ *    between issuing and checking, or a sibling device's clock a little ahead, does not turn a good
+ *    pass away.
  * 7. [GrantVerdict.Expired] — `now` is at or past [Grant.notAfter]. A grant with
  *    [Grant.NO_EXPIRY] never expires, not even at `now = Long.MAX_VALUE`.
  *
@@ -81,58 +93,88 @@ public sealed interface GrantVerdict {
  * From then on it is good again, so a host that must void such a pass for good still picks a cutoff
  * past the latest [Grant.issuedAt] it gave the device.
  *
- * The only trusted issuer is the host's own key. So losing that key is the safe direction: every
- * grant the host ever issued becomes [GrantVerdict.UntrustedIssuer], and those devices are vetted
- * again. Losing the revocations is the dangerous one, since revoked devices come back on their old passes.
+ * The only trusted issuer is the host itself. So losing the host's key, or its persona, is the safe
+ * direction: every grant the host ever issued becomes [GrantVerdict.UntrustedIssuer], and those
+ * devices are vetted again. Losing the revocations is the dangerous one, since revoked devices come
+ * back on their old passes.
  *
- * [verify] reads no clock and keeps no state of its own: given the same grant, subject, room, time
- * and revocations it gives the same verdict. It reads [revocations] as they are at the call.
+ * [verify] reads no clock and keeps no state of its own: given the same grant, presenter, room, time,
+ * revocations and persona graphs it gives the same verdict. It reads [revocations], and a
+ * [GrantHost.Persona]'s cache, as they are at the call.
  *
- * @property hostKey The verifying host's own key: the one issuer this host trusts. A room builds this
+ * @property host Who the verifying host checks as: its own key, or its persona. A room builds this
  *   from its own device key, so the key that issues grants and the key that checks them cannot differ.
  * @property revocations The host's revocations, consulted on every [verify].
  * @param scheme The scheme the signature is checked in: the room's own [DeviceKeyStore.keyScheme].
- *   The two-argument constructor checks in [KeyScheme.P256].
+ *   The two-argument constructors check in [KeyScheme.P256].
  * @sample us.tractat.kuilt.identity.sampleGrantTrust
+ * @sample us.tractat.kuilt.identity.samplePersonaGrantTrust
  */
 public class GrantTrust @IdentityInternalApi constructor(
-    public val hostKey: DidKey,
+    public val host: GrantHost,
     public val revocations: RevocationList,
     private val scheme: KeyScheme,
 ) {
     /** A trust that checks signatures in [KeyScheme.P256]: ECDSA through the platform's provider. */
-    public constructor(hostKey: DidKey, revocations: RevocationList) : this(hostKey, revocations, KeyScheme.P256)
+    public constructor(host: GrantHost, revocations: RevocationList) : this(host, revocations, KeyScheme.P256)
+
+    /** A host checking as its own key [hostKey]: [GrantHost.Key] of it, in [scheme]. */
+    @IdentityInternalApi
+    public constructor(hostKey: DidKey, revocations: RevocationList, scheme: KeyScheme) : this(GrantHost.Key(hostKey), revocations, scheme)
+
+    /** A host checking as its own key [hostKey]: [GrantHost.Key] of it, in [KeyScheme.P256]. */
+    public constructor(hostKey: DidKey, revocations: RevocationList) : this(GrantHost.Key(hostKey), revocations, KeyScheme.P256)
 
     /**
-     * The verdict on [grant], presented by the device whose key is [subject], to the room [roomId],
-     * at [now] in epoch milliseconds. [subject] must be a key the presenter has *proved* it holds,
-     * not one it merely claims: the grant names a key, and is worth nothing to anyone without it.
+     * The verdict on [grant], presented by [presenter], to the room [roomId], at [now] in epoch
+     * milliseconds. [presenter]'s key must be one it has *proved* it holds, not one it merely claims,
+     * and a [GrantPresenter.PersonaKey]'s graph one the host built from statements it checked.
      *
      * Never throws on a bad grant: every defect is a verdict. It throws [IllegalStateException] only
      * when this platform's cryptographic provider cannot run at all.
      */
-    public suspend fun verify(grant: Grant, subject: DidKey, roomId: String, now: Long): GrantVerdict = when {
-        grant.issuer != GrantAuthority.Key(hostKey) -> GrantVerdict.UntrustedIssuer
+    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long): GrantVerdict = when {
+        !trustsIssuer(grant.issuer) -> GrantVerdict.UntrustedIssuer
         !grant.isSignedByIssuer(scheme) -> GrantVerdict.BadSignature
-        grant.subject != GrantSubject.Key(subject) -> GrantVerdict.WrongSubject
+        !grant.subject.names(presenter) -> GrantVerdict.WrongSubject
         !grant.scope.covers(roomId) -> GrantVerdict.WrongScope
-        grant.isRevoked(subject) -> GrantVerdict.Revoked
+        grant.isRevoked() -> GrantVerdict.Revoked
         grant.isPostDatedAt(now) -> GrantVerdict.NotYetValid
         grant.isExpiredAt(now) -> GrantVerdict.Expired
         else -> GrantVerdict.Valid
     }
 
-    override fun toString(): String = "GrantTrust(hostKey=${hostKey.value})"
+    /** [verify] for a device presenting as itself, with the key [subject] it proved it holds: [GrantPresenter.Key]. */
+    public suspend fun verify(grant: Grant, subject: DidKey, roomId: String, now: Long): GrantVerdict =
+        verify(grant, GrantPresenter.Key(subject), roomId, now)
 
-    /** Whether a grant in this scope, already known to be [hostKey]'s, is good in the room [roomId]. */
+    override fun toString(): String = "GrantTrust(host=$host)"
+
+    /**
+     * Whether [issuer] is [host] now. For a persona, the signer must speak for it in the cache's graph
+     * this instant: [PersonaGraph.isValid], never [PersonaGraph.hasAuthority], which a revoked device
+     * keeps in its own context.
+     */
+    private fun trustsIssuer(issuer: GrantAuthority): Boolean = when (val host = host) {
+        is GrantHost.Key -> issuer == GrantAuthority.Key(host.key)
+        is GrantHost.Persona -> false
+    }
+
+    /** Whether this subject names [presenter]: its proved key, or a persona that key speaks for now. */
+    private fun GrantSubject.names(presenter: GrantPresenter): Boolean = when (this) {
+        is GrantSubject.Key -> key == presenter.key
+        is GrantSubject.Persona -> false
+    }
+
+    /** Whether a grant in this scope, already known to be [host]'s, is good in the room [roomId]. */
     private fun GrantScope.covers(roomId: String): Boolean = when (this) {
         is GrantScope.Room -> this.roomId == roomId
         GrantScope.AnyRoomOfIssuer -> true
     }
 
-    /** Whether this grant, already known to name [subject], was issued before [subject]'s cutoff. */
-    private fun Grant.isRevoked(subject: DidKey): Boolean {
-        val cutoff = revocations.notBefore(subject) ?: return false
+    /** Whether this grant was issued before its subject's cutoff, a key's or a persona's. */
+    private fun Grant.isRevoked(): Boolean {
+        val cutoff = (subject as? GrantSubject.Key)?.let { revocations.notBefore(it) } ?: return false
         return issuedAt < cutoff
     }
 
@@ -151,11 +193,13 @@ public class GrantTrust @IdentityInternalApi constructor(
          * accepted: five minutes. One millisecond further and [verify] answers
          * [GrantVerdict.NotYetValid].
          *
-         * A host checks only grants it issued itself, so the one clock in play is its own, read
-         * twice: when it issued the pass and when the pass comes back. Between the two a time sync
-         * can set that clock back, usually by well under a second, and on a device left unsynced for
-         * weeks by a minute or two. Five minutes covers that. A pass dated further ahead was issued
-         * while the clock was badly wrong, and is refused until its date comes near.
+         * A host hosting as its key checks only grants it issued itself, so the one clock in play is
+         * its own, read twice: when it issued the pass and when the pass comes back. Between the two
+         * a time sync can set that clock back, usually by well under a second, and on a device left
+         * unsynced for weeks by a minute or two. A host hosting as a persona also checks passes its
+         * sibling devices issued, each dated by that device's clock, so two clocks are in play, and
+         * the same five minutes covers the drift between them. A pass dated further ahead was issued
+         * while a clock was badly wrong, and is refused until its date comes near.
          */
         public const val CLOCK_SKEW_ALLOWANCE_MILLIS: Long = 5 * 60 * 1000L
     }
