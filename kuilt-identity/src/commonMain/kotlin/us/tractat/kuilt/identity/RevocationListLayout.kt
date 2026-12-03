@@ -10,8 +10,8 @@ package us.tractat.kuilt.identity
  * writing it for as long as the list holds keys alone. A host that never revokes a persona stays
  * readable by the build before it.
  *
- * **Version `0x02`** is written once the list holds anything v1 cannot: a persona, or an entry this
- * build carries without reading. One entry per subject:
+ * **Version `0x02`** is written once the list holds anything v1 cannot: a persona. One entry per
+ * subject:
  *
  * | Field | Bytes |
  * |---|---|
@@ -23,13 +23,15 @@ package us.tractat.kuilt.identity
  * Entries are sorted by their bytes before the cutoff (arm, length, subject), unsigned, so keys come
  * before personas and one list always encodes to the same bytes.
  *
- * [decode] is strict about everything this encoder writes: anything it would not have written is
- * `null`, never a partial list, because a list read short is revocations forgotten. The one thing it
- * does not refuse is a v2 entry under an arm it does not know but whose frame is whole: a later
- * build's kind of subject. That entry is kept as bytes in [Contents.unread], and [encode] writes it
- * back in its place, so a rollback to this build neither refuses the host a start nor drops the later
- * build's revocations. Skipping it here is safe: this build cannot decode a [Grant] to a subject it
- * has no arm for, so no pass that entry would void can reach [GrantTrust] here.
+ * [decode] answers `null`, never a partial list, because a list read short is revocations
+ * forgotten. It is strict about framing, entry sizes, order and duplicates, and about the subject
+ * itself: a key must be a compressed point. It refuses a version it does not know, and a v2 entry under
+ * an arm it does not know, however well framed. A later build's arm may narrow a subject this build
+ * reads, such as one pass or one room, and skipping that entry would let a device it revoked back in
+ * after a rollback. Refusing fails closed, as v1 refuses an unknown version.
+ *
+ * It accepts two things [encode] never writes: a v2 list holding keys alone, and a bare v2 header.
+ * Both are lists v1 could hold, so the next [encode] writes them as v1.
  */
 internal object RevocationListLayout {
     private val MAGIC = byteArrayOf('K'.code.toByte(), 'R'.code.toByte(), 'L'.code.toByte())
@@ -46,26 +48,21 @@ internal object RevocationListLayout {
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFFL
 
-    /**
-     * A list as its store holds it: the [cutoffs] this build reads, and the v2 entries it does not,
-     * each whole (arm, length, subject, cutoff), to be written back unchanged.
-     */
-    class Contents(val cutoffs: Map<GrantSubject, Long>, val unread: List<ByteArray>)
-
-    /** [cutoffs], with [unread] carried, as v1 when every subject is a key and nothing is carried; else v2. */
-    fun encode(cutoffs: Map<GrantSubject, Long>, unread: List<ByteArray> = emptyList()): ByteArray {
+    /** [cutoffs] as v1 when every subject is a key, else as v2. */
+    fun encode(cutoffs: Map<GrantSubject, Long>): ByteArray {
         val keys = cutoffs.keys.filterIsInstance<GrantSubject.Key>()
-        return if (unread.isEmpty() && keys.size == cutoffs.size) {
+        return if (keys.size == cutoffs.size) {
             encodeV1(keys.associate { it.key to cutoffs.getValue(it) })
         } else {
-            encodeV2(cutoffs, unread)
+            encodeV2(cutoffs)
         }
     }
 
-    fun decode(bytes: ByteArray): Contents? {
+    /** The cutoffs [bytes] hold, or `null` when they are not a list this build reads whole. */
+    fun decode(bytes: ByteArray): Map<GrantSubject, Long>? {
         if (bytes.size < HEADER_SIZE || !bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) return null
         return when (bytes[MAGIC.size]) {
-            V1 -> decodeV1(bytes)?.let { Contents(it, emptyList()) }
+            V1 -> decodeV1(bytes)
             V2 -> decodeV2(bytes)
             else -> null
         }
@@ -99,15 +96,24 @@ internal object RevocationListLayout {
         return cutoffs
     }
 
-    private fun encodeV2(cutoffs: Map<GrantSubject, Long>, unread: List<ByteArray>): ByteArray {
-        val entries = cutoffs.map { (subject, cutoff) -> head(subject) + cutoff.toBigEndian() } + unread
-        val sorted = entries.sortedWith { a, b -> compareUnsigned(a.headOf(), b.headOf()) }
-        return sorted.fold(MAGIC + byteArrayOf(V2)) { out, entry -> out + entry }
+    private fun encodeV2(cutoffs: Map<GrantSubject, Long>): ByteArray {
+        val entries = cutoffs.map { (subject, cutoff) -> head(subject) to cutoff }
+            .sortedWith { a, b -> compareUnsigned(a.first, b.first) }
+        // One buffer sized up front, as v1 does: appending entry by entry copies the list once per entry.
+        val out = ByteArray(HEADER_SIZE + entries.sumOf { (head, _) -> head.size + CUTOFF_SIZE })
+        MAGIC.copyInto(out)
+        out[MAGIC.size] = V2
+        var at = HEADER_SIZE
+        for ((head, cutoff) in entries) {
+            head.copyInto(out, at)
+            cutoff.toBigEndian().copyInto(out, at + head.size)
+            at += head.size + CUTOFF_SIZE
+        }
+        return out
     }
 
-    private fun decodeV2(bytes: ByteArray): Contents? {
+    private fun decodeV2(bytes: ByteArray): Map<GrantSubject, Long>? {
         val cutoffs = LinkedHashMap<GrantSubject, Long>()
-        val unread = mutableListOf<ByteArray>()
         var previous: ByteArray? = null
         var at = HEADER_SIZE
         while (at < bytes.size) {
@@ -124,11 +130,12 @@ internal object RevocationListLayout {
             when (bytes[at]) {
                 ARM_KEY -> cutoffs[GrantSubject.Key(keyOrNull(subject) ?: return null)] = cutoff
                 ARM_PERSONA -> cutoffs[GrantSubject.Persona(personaOrNull(subject) ?: return null)] = cutoff
-                else -> unread += bytes.copyOfRange(at, end)
+                // A later build's arm: refused, not skipped, since skipping a revocation fails open.
+                else -> return null
             }
             at = end
         }
-        return Contents(cutoffs, unread)
+        return cutoffs
     }
 
     /** The arm, length and subject of [subject]'s v2 entry: everything before its cutoff. */
@@ -139,9 +146,6 @@ internal object RevocationListLayout {
         }
         return byteArrayOf(arm, (body.size ushr BYTE_BITS).toByte(), body.size.toByte()) + body
     }
-
-    /** A whole v2 entry's bytes before its cutoff. */
-    private fun ByteArray.headOf(): ByteArray = copyOfRange(0, size - CUTOFF_SIZE)
 
     /** The key whose compressed point is [point], or `null` unless it is 33 bytes led by `0x02` or `0x03`. */
     private fun keyOrNull(point: ByteArray): DidKey? {

@@ -113,8 +113,7 @@ class RevocationListPersistenceTest {
             "v2 uncompressed lead byte" to V2_HEADER + byteArrayOf(0x01, 0x00, 0x21, 0x04) + POINT.copyOfRange(1, POINT.size) + CUTOFF_BYTES,
             "v2 one subject twice" to V2_HEADER + V2_PERSONA_ENTRY + V2_PERSONA_ENTRY,
             "v2 out of order" to V2_HEADER + V2_PERSONA_ENTRY + V2_KEY_ENTRY,
-            "v2 unknown arm runs past the end" to V2_HEADER + byteArrayOf(0x7f, 0x00, 0x40) + ByteArray(8) + CUTOFF_BYTES,
-            "v2 unknown arm out of order" to V2_HEADER + V2_UNKNOWN_ENTRY + V2_KEY_ENTRY,
+            "v2 unknown arm" to V2_HEADER + V2_KEY_ENTRY + V2_UNKNOWN_ENTRY,
             "truncated entry" to HEADER + entry.copyOf(entry.size - 1),
             "uncompressed lead byte" to HEADER + byteArrayOf(0x04) + POINT.copyOfRange(1, POINT.size) + CUTOFF_BYTES,
             "one subject twice" to HEADER + entry + entry,
@@ -363,19 +362,19 @@ class RevocationListPersistenceTest {
         val encoded = RevocationListLayout.encode(mapOf(GrantSubject.Key(SUBJECT) to CUTOFF))
         assertAll(
             { assertEquals(GOLDEN, encoded.toHexString()) },
-            { assertEquals(mapOf<GrantSubject, Long>(GrantSubject.Key(SUBJECT) to CUTOFF), assertNotNull(RevocationListLayout.decode(encoded)).cutoffs) },
-            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(HEADER), "a header alone is an empty list").cutoffs) },
-            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(V2_HEADER), "a v2 header alone is an empty list").cutoffs) },
+            { assertEquals(mapOf<GrantSubject, Long>(GrantSubject.Key(SUBJECT) to CUTOFF), assertNotNull(RevocationListLayout.decode(encoded))) },
+            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(HEADER), "a header alone is an empty list")) },
+            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(V2_HEADER), "a v2 header alone is an empty list")) },
             {
                 // The control for "out of order": the same two entries in the order the encoder writes them.
                 val inOrder = HEADER + LOW_POINT + CUTOFF_BYTES + HIGH_POINT + CUTOFF_BYTES
-                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "two sorted entries decode").cutoffs.size)
+                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "two sorted entries decode").size)
             },
             {
-                // The v2 control for "out of order", "twice" and "unknown arm out of order": the entries
-                // in the order the encoder writes them, an unread arm last.
-                val inOrder = V2_HEADER + V2_KEY_ENTRY + V2_PERSONA_ENTRY + V2_UNKNOWN_ENTRY
-                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "sorted v2 entries decode").cutoffs.size)
+                // The v2 control for "out of order" and "twice": the entries in the order the encoder
+                // writes them.
+                val inOrder = V2_HEADER + V2_KEY_ENTRY + V2_PERSONA_ENTRY
+                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "sorted v2 entries decode").size)
             },
         )
     }
@@ -506,7 +505,7 @@ class RevocationListPersistenceTest {
         val V2_KEY_ENTRY = byteArrayOf(0x01, 0x00, 0x21) + POINT + CUTOFF_BYTES
         val V2_PERSONA_ENTRY = byteArrayOf(0x02, 0x00, 0x20) + PERSONA_HASH + CUTOFF_BYTES
 
-        /** An arm no build has yet, well framed: what a later build might write. */
+        /** An arm no build has yet, well framed: what a later build might write, and this one refuses. */
         val V2_UNKNOWN_ENTRY = byteArrayOf(0x7f, 0x00, 0x03, 0x0a, 0x0b, 0x0c) + CUTOFF_BYTES
 
         const val GOLDEN_V2 = "4b524c02" +

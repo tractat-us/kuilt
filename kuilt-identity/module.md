@@ -114,9 +114,9 @@ A host keeps its revocations across a restart with `RevocationList.open(store)`,
 returns once the write is committed. `RevocationList.inMemory()` keeps nothing, so every restart
 forgets every revocation.
 
-A pass can name a persona instead of a key, and `revoke(GrantSubject.Persona(id), notBefore)` voids
-the passes to it, whichever of the person's devices presents one. A key and a persona each have
-their own cutoff. A stored list that holds keys alone is written in the layout builds from before
+A pass can name a persona instead of a key, and `revoke(GrantSubject.Persona(id), notBefore)` records
+a cutoff for it. `GrantTrust` does not read that cutoff yet; it will once it checks passes to a
+persona. A key and a persona each have their own cutoff. A stored list that holds keys alone is written in the layout builds from before
 personas read, so a host that never revokes a persona can roll back to one. The first persona it
 revokes moves the list to a later layout, which such a build refuses to open rather than open empty.
 

@@ -17,9 +17,11 @@ import us.tractat.kuilt.store.StoreKey
  * back on one; [GrantTrust] answers [GrantVerdict.Revoked] for it. A grant issued at or after the
  * cutoff still works, so a device that is welcome again simply gets a fresh pass.
  *
- * A pass can also name a persona ([GrantSubject.Persona]): every device of one person. Revoking the
- * persona voids the passes to it, whichever device presents one. A key and a persona are different
- * subjects, each with its own cutoff, so revoking one never touches the other's passes.
+ * A pass can also name a persona ([GrantSubject.Persona]): every device of one person. The list
+ * records a cutoff for a persona as it does for a key, and [notBefore] reads it back. [GrantTrust]
+ * does not yet read a persona's cutoff; it will honour it once it checks passes to a persona. A key
+ * and a persona are different subjects, each with its own cutoff, so revoking one never moves the
+ * other's.
  *
  * Revoking voids passes; it is not a ban. A revoked device that knocks again is a newcomer, and the
  * host's admission policy decides it like any other. A cutoff cannot be taken back, so an app that
@@ -52,16 +54,10 @@ import us.tractat.kuilt.store.StoreKey
  */
 public class RevocationList private constructor(
     private val keeping: Keeping,
-    initial: RevocationListLayout.Contents,
+    initial: Map<GrantSubject, Long>,
 ) {
     private val lock = reentrantLock()
-    private val cutoffs = HashMap(initial.cutoffs)
-
-    /**
-     * Entries of a stored list under a subject arm this build does not know, written by a later one.
-     * Never read; written back unchanged with every write, so a rollback does not drop them.
-     */
-    private val unread = initial.unread
+    private val cutoffs = HashMap(initial)
 
     /**
      * The cutoff for [subject]: grants issued to it before this epoch millisecond are revoked. `null`
@@ -123,7 +119,7 @@ public class RevocationList private constructor(
                 // flight: a store may commit after its caller stops waiting, and the next revoke's newer
                 // list would then be overwritten by this older one.
                 withContext(NonCancellable) {
-                    keeping.store.write(keeping.key, RevocationListLayout.encode(snapshot, unread))
+                    keeping.store.write(keeping.key, RevocationListLayout.encode(snapshot))
                 }
             }
         }
@@ -156,7 +152,7 @@ public class RevocationList private constructor(
         public val DEFAULT_STORE_KEY: StoreKey = StoreKey("kuilt.identity.revocations")
 
         /** An empty list held in memory, which forgets every revocation when the process ends. */
-        public fun inMemory(): RevocationList = RevocationList(Keeping.InMemory, RevocationListLayout.Contents(emptyMap(), emptyList()))
+        public fun inMemory(): RevocationList = RevocationList(Keeping.InMemory, emptyMap())
 
         /**
          * The list kept in [store] under [key], with every revocation it held when the host last
@@ -172,8 +168,9 @@ public class RevocationList private constructor(
          * The list is stored in the layout builds from before personas read for as long as it holds
          * keys alone, so a host that only revokes keys can roll back to one. Its first persona
          * revocation, and every write after, uses a later layout, which such a build refuses to open
-         * rather than open as empty. An entry under a kind of subject this build does not know, from a
-         * later build, is carried: never read, and written back as it was.
+         * rather than open as empty. A list in which a later build has revoked a kind of subject this
+         * build does not know is refused the same way: skipping that entry could let a device the
+         * later build revoked back in.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a revocation list.
          *   Opening a damaged list as empty would forget every revocation without a word, so it does
@@ -183,15 +180,15 @@ public class RevocationList private constructor(
          */
         public suspend fun open(store: DurableStore, key: StoreKey = DEFAULT_STORE_KEY): RevocationList {
             val bytes = store.read(key)
-            val contents = if (bytes == null) {
-                RevocationListLayout.Contents(emptyMap(), emptyList())
+            val cutoffs = if (bytes == null) {
+                emptyMap()
             } else {
                 checkNotNull(RevocationListLayout.decode(bytes)) {
                     "the ${bytes.size} bytes under store key \"${key.name}\" are not a revocation list; " +
                         "refusing to open it as empty, which would let every revoked device back in on its old pass"
                 }
             }
-            return RevocationList(Keeping.InStore(store, key), contents)
+            return RevocationList(Keeping.InStore(store, key), cutoffs)
         }
     }
 }
