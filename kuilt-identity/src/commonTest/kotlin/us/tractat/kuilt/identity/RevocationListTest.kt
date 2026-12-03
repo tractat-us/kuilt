@@ -94,6 +94,7 @@ class RevocationListTest {
         // revoking one leaves the other's passes alone, in both directions.
         val list = RevocationList.inMemory()
         val phone = DeviceKey.generate().id
+        val laptop = DeviceKey.generate().id
         list.revoke(GrantSubject.Key(phone), notBefore = 1_000)
         list.revoke(GrantSubject.Persona(ALICE), notBefore = 3_000)
         assertAll(
@@ -101,7 +102,7 @@ class RevocationListTest {
             { assertEquals(1_000L, list.notBefore(phone), "the key form reads the key arm") },
             { assertEquals(3_000L, list.notBefore(GrantSubject.Persona(ALICE))) },
             { assertNull(list.notBefore(GrantSubject.Persona(BOB))) },
-            { assertNull(list.notBefore(DeviceKey.generate().id)) },
+            { assertNull(list.notBefore(laptop)) },
         )
     }
 
