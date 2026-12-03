@@ -1,7 +1,8 @@
-@file:OptIn(TestOnlyKeyScheme::class)
+@file:OptIn(TestOnlyKeyScheme::class, ExperimentalCoroutinesApi::class)
 
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
