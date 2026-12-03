@@ -2,6 +2,7 @@ package us.tractat.kuilt.session
 
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaId
 import kotlin.time.Instant
 
 /**
@@ -37,6 +38,15 @@ import kotlin.time.Instant
  *
  * **Not unique.** One device may hold several seats under one key (two tabs of one browser), so a
  * roster can name a key more than once; never look a member up by its key alone.
+ *
+ * [persona] is the persona the member joined as, or `null` when it joined as its device (personas
+ * Task 5.2). A member joining as a persona signs its persona into its proof and shows the host the
+ * statements that make [key] one of that persona's keys now; the host admits it only when they do,
+ * and then names the persona to every member. So on the host it is **verified**, and on every other
+ * member it is **host-asserted**, like a member's [key]. It is how an app recognises a *person*
+ * rather than a device: one person's phone and laptop are two keys of one persona, and a key can be
+ * replaced, so merge a player's rows across rooms on `persona ?: key`. The host's own persona is not
+ * on a joiner's roster yet: a host proving its persona is the next step.
  */
 public data class Member(
     val id: PeerId,
@@ -44,6 +54,7 @@ public data class Member(
     val key: DidKey,
     val liveness: Liveness,
     val principal: Principal? = null,
+    val persona: PersonaId? = null,
 )
 
 /**

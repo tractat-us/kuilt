@@ -2035,6 +2035,17 @@ internal class SeamRoom(
                             )
                             runCatchingCancellable { seam.sendTo(sender, rejectBytes) }
                         }
+                    } else if (KeyAdmission.challengeForm(msg) == null) {
+                        // A v11 Hello's target is echoed inside the signed challenge (F4, personas
+                        // Task 5.2), and a target with no UTF-8 or more than 65 534 bytes of it cannot
+                        // be. No room key is that long, so it names no room this host serves.
+                        logger.debug { "Rejecting Hello from $sender: room-mismatch (a target this host cannot echo)" }
+                        scope.launch {
+                            val rejectBytes = AdmitMessage.encode(
+                                AdmitMessage.Reject("room-mismatch: a target this host cannot echo", RejectCode.RoomMismatch, answers = keyed.joinerNonce),
+                            )
+                            runCatchingCancellable { seam.sendTo(sender, rejectBytes) }
+                        }
                     } else if (target != null && roomKey != null && target != roomKey) {
                         // Room-bound admission gate (A2, #1172). Reject only a *positive*
                         // mismatch — both sides name a room and they differ. A null target
@@ -2225,6 +2236,7 @@ internal class SeamRoom(
     private suspend fun seatProvenJoiner(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         generation: Long,
         deadline: Instant,
         pass: ReturnPass?,
@@ -2232,7 +2244,7 @@ internal class SeamRoom(
     ) {
         val exchange = SeatExchange()
         try {
-            seatProvenJoiner(joinerPeerId, keyed, generation, deadline, pass, helloPrincipal, exchange)
+            seatProvenJoiner(joinerPeerId, keyed, persona, generation, deadline, pass, helloPrincipal, exchange)
         } finally {
             // Every pass that does not ask releases the claim already; this covers a throw, a
             // cancellation, and the controller's own failure.
@@ -2252,6 +2264,7 @@ internal class SeamRoom(
     private suspend fun seatProvenJoiner(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         generation: Long,
         deadline: Instant,
         pass: ReturnPass?,
@@ -2262,7 +2275,7 @@ internal class SeamRoom(
         var released: PeerId? = null
         var vetted: AdmissionDecision? = null
         while (true) {
-            val seating = settleSeat(joinerPeerId, keyed, generation, pass, helloPrincipal, asked, released, vetted, exchange)
+            val seating = settleSeat(joinerPeerId, keyed, persona, generation, pass, helloPrincipal, asked, released, vetted, exchange)
             seatSettledForTest?.invoke(seating::class.simpleName.orEmpty())
             when (seating) {
                 SeatOutcome.Stale -> return logStaleAdmission(joinerPeerId)
@@ -2543,6 +2556,7 @@ internal class SeamRoom(
     private fun settleSeat(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         generation: Long,
         pass: ReturnPass?,
         helloPrincipal: Principal?,
@@ -2559,7 +2573,7 @@ internal class SeamRoom(
         val decision = decideUnderRevocation(joinerPeerId, keyed.key, pass, decidedAtMs)
         val outcome = settleSpentWindow(joinerPeerId, current, decision, asked) ?: toldSuperseded(joinerPeerId, keyed, generation, asked) ?: when (decision) {
             is SeatDecision.Restore -> settleRestore(joinerPeerId, generation, current, asked, decidedAtMs)
-            is SeatDecision.ReleaseAndAdmit -> settleRelease(joinerPeerId, keyed, generation, current, decision.released, pass, helloPrincipal, vetted, decidedAtMs)
+            is SeatDecision.ReleaseAndAdmit -> settleRelease(joinerPeerId, keyed, persona, generation, current, decision.released, pass, helloPrincipal, vetted, decidedAtMs)
             SeatDecision.KeyConflict -> if (retire(joinerPeerId, generation)) {
                 SeatOutcome.Refused(
                     AdmitMessage.Reject("key-conflict: ${joinerPeerId.value} is held by another device", RejectCode.KeyConflict, keyed.joinerNonce),
@@ -2568,9 +2582,9 @@ internal class SeamRoom(
                 SeatOutcome.Stale
             }
             is SeatDecision.RestoreUnderNewId -> settleRestoreUnderNewId(joinerPeerId, generation, current, decision.previous, asked, helloPrincipal, decidedAtMs)
-            is SeatDecision.Newcomer -> settleNewcomer(joinerPeerId, keyed, generation, current, decision, helloPrincipal, vetted, decidedAtMs)
+            is SeatDecision.Newcomer -> settleNewcomer(joinerPeerId, keyed, persona, generation, current, decision, helloPrincipal, vetted, decidedAtMs)
             SeatDecision.Returning ->
-                if (retire(joinerPeerId, generation)) admitReturning(joinerPeerId, keyed, checkNotNull(pass) { "only a pass decides Returning" }, helloPrincipal, decidedAtMs) else SeatOutcome.Stale
+                if (retire(joinerPeerId, generation)) admitReturning(joinerPeerId, keyed, persona, checkNotNull(pass) { "only a pass decides Returning" }, helloPrincipal, decidedAtMs) else SeatOutcome.Stale
         }
         claimOrRelease(exchange, outcome).also { settled ->
             if (released != null && (settled is SeatOutcome.Admitted || settled is SeatOutcome.Superseded)) {
@@ -2637,6 +2651,7 @@ internal class SeamRoom(
     private fun settleRelease(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         generation: Long,
         current: Boolean,
         released: PeerId,
@@ -2648,7 +2663,7 @@ internal class SeamRoom(
         if (!current) return SeatOutcome.Stale
         val afterRelease = decideUnderRevocation(joinerPeerId, keyed.key, pass, decidedAtMs, without = released)
         if (afterRelease is SeatDecision.Newcomer && vetted !is AdmissionDecision.Admit) {
-            return settleNewcomer(joinerPeerId, keyed, generation, current, afterRelease, helloPrincipal, vetted, decidedAtMs)
+            return settleNewcomer(joinerPeerId, keyed, persona, generation, current, afterRelease, helloPrincipal, vetted, decidedAtMs)
         }
         return SeatOutcome.Released(released, releaseHeldSeat(released), decidedAtMs)
     }
@@ -2673,6 +2688,7 @@ internal class SeamRoom(
     private fun settleNewcomer(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         generation: Long,
         current: Boolean,
         newcomer: SeatDecision.Newcomer,
@@ -2681,10 +2697,10 @@ internal class SeamRoom(
         decidedAtMs: Long,
     ): SeatOutcome {
         if (!current) return SeatOutcome.Stale
-        if (vetted == null) return SeatOutcome.Vet(newcomerRequest(newcomer, keyed, helloPrincipal))
+        if (vetted == null) return SeatOutcome.Vet(newcomerRequest(newcomer, keyed, helloPrincipal, persona))
         if (!retire(joinerPeerId, generation)) return SeatOutcome.Stale
         return when (vetted) {
-            is AdmissionDecision.Admit -> admitNewMember(joinerPeerId, keyed, vetted.grant, decidedAtMs, principal = helloPrincipal)
+            is AdmissionDecision.Admit -> admitNewMember(joinerPeerId, keyed, persona, vetted.grant, decidedAtMs, principal = helloPrincipal)
             is AdmissionDecision.Reject -> {
                 logger.info { "room.admit.policy-refused peer=${joinerPeerId.value} code=${vetted.code.id}" }
                 SeatOutcome.Refused(AdmitMessage.Reject("refused by the host's admission policy", vetted.code, keyed.joinerNonce))
@@ -3015,7 +3031,7 @@ internal class SeamRoom(
         // Before the joiner is added, which forgets its own id should it have been superseded once.
         supersededIds.record(previous, held.key, successor = joinerPeerId)
         logger.info { "room.seat.superseded peer=${previous.value} by=${joinerPeerId.value}" }
-        val admitted = admitMember(joinerPeerId, held.identity, held.key, inherited.admittedAtMs, inherited.terms, helloPrincipal)
+        val admitted = admitMember(joinerPeerId, held.identity, held.key, held.persona, inherited.admittedAtMs, inherited.terms, helloPrincipal)
         // The device holds the pass it had under its old id (#3711), and the host the last it signed (#3745).
         admitted.burst.membership.lastSentNotAfter = inherited.lastSentNotAfter
         admitted.burst.membership.lastPass = inherited.lastPass
@@ -3103,6 +3119,7 @@ internal class SeamRoom(
     private fun admitNewMember(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
+        persona: PersonaId?,
         terms: GrantTerms,
         admittedAtMs: Long,
         principal: Principal?,
@@ -3110,7 +3127,7 @@ internal class SeamRoom(
     ): SeatOutcome.Admitted {
         val hello = keyed.hello
         val identity = MemberIdentity(displayName = hello.displayName, sessionId = hello.sessionId, deviceId = hello.deviceId)
-        return admitMember(joinerPeerId, identity, keyed.key, admittedAtMs, terms, principal, returning)
+        return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, principal, returning)
     }
 
     /**
@@ -3122,10 +3139,10 @@ internal class SeamRoom(
      * the host remembers it ([departedMembers]). Its [Member.principal] is [helloPrincipal], as for
      * every admission.
      */
-    private fun admitReturning(joinerPeerId: PeerId, keyed: KeyedHello, pass: ReturnPass, helloPrincipal: Principal?, admittedAtMs: Long): SeatOutcome.Admitted {
+    private fun admitReturning(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, pass: ReturnPass, helloPrincipal: Principal?, admittedAtMs: Long): SeatOutcome.Admitted {
         val previousId = checkNotNull(departedMembers) { "only a host admits a return" }.take(keyed.key, admittedAtMs)
         logger.info { "room.admit.returning peer=${joinerPeerId.value} previous=${previousId?.value} recorded=${pass.grant != pass.presented}" }
-        return admitNewMember(joinerPeerId, keyed, GrantIssuer.termsOf(pass.grant), admittedAtMs, helloPrincipal, ReturningMark(previousId))
+        return admitNewMember(joinerPeerId, keyed, persona, GrantIssuer.termsOf(pass.grant), admittedAtMs, helloPrincipal, ReturningMark(previousId))
             .also {
                 // The device holds the good pass it presented, if any (#3711): not one only the host kept.
                 it.burst.membership.lastSentNotAfter = pass.presented?.notAfter
@@ -3173,11 +3190,16 @@ internal class SeamRoom(
      * [principal] becomes [Member.principal], and is required so each caller says where it comes from:
      * always the principal the exchange captured at its Hello ([PendingChallenges.Pending.principal]),
      * never a fresh read.
+     *
+     * [persona] becomes [Member.persona]: the persona the joiner's proof was judged valid for
+     * ([judgePersona]), or, for a seat taken over under a new id, the persona the seat was admitted
+     * as. It rides the roster `Welcome` this enqueues, so every member hears it.
      */
     private fun admitMember(
         joinerPeerId: PeerId,
         identity: MemberIdentity,
         key: DidKey,
+        persona: PersonaId?,
         admittedAtMs: Long,
         terms: GrantTerms,
         principal: Principal?,
@@ -3189,6 +3211,7 @@ internal class SeamRoom(
             key = key,
             liveness = Liveness.Connected,
             principal = principal,
+            persona = persona,
         )
         val existing = admittedById.values.toList()
         addToRoster(member, returning)
@@ -3217,6 +3240,7 @@ internal class SeamRoom(
         roomId = _roomId.value?.value,
         returnKind = returning?.let { ReturnKind.Returning },
         previousPeerId = returning?.previousId?.value,
+        persona = member.persona?.value,
     )
 
     /** **Under [lock].** [peerId]'s membership, which a held seat always has ([memberships]). */
@@ -3281,6 +3305,7 @@ internal class SeamRoom(
                     key = existing.key,
                     deviceId = existing.identity.deviceId,
                     answers = answers,
+                    persona = existing.persona?.value,
                 ),
             )
             runCatchingCancellable { seam.sendTo(member.id, existingWelcome) }
@@ -3526,7 +3551,9 @@ internal class SeamRoom(
      */
     private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long, helloPrincipal: Principal?) {
         val statement = try {
-            KeyAdmission.signChallenge(device.key, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
+            // The Hello gate refused a Hello whose target cannot be echoed, so this always has a form.
+            val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello)) { "the Hello gate lets through only a Hello it can challenge" }
+            KeyAdmission.signChallenge(device.key, device.persona, form, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.challenge.sign-failed peer=${sender.value}" }
@@ -3582,13 +3609,45 @@ internal class SeamRoom(
             logger.info { "room.proof.refused peer=${sender.value} fault=$fault" }
             return refuseOnHelloLink(sender, pending, "bad-proof: $fault", RejectCode.BadProof)
         }
+        val persona = when (val judged = judgePersona(sender, msg, pending)) {
+            KeyAdmission.PersonaJudgement.AsDevice -> null
+            is KeyAdmission.PersonaJudgement.Proven -> judged.persona
+            KeyAdmission.PersonaJudgement.TooLarge -> {
+                logger.info { "room.proof.too-large peer=${sender.value} statements=${msg.personaStatements.size}" }
+                return refuseOnHelloLink(sender, pending, "proof-too-large: over ${KeyAdmission.MAX_PERSONA_PROOF_BYTES} bytes of persona statements", RejectCode.ProofTooLarge)
+            }
+            KeyAdmission.PersonaJudgement.Unproven -> {
+                logger.info { "room.proof.persona-unproven peer=${sender.value} statements=${msg.personaStatements.size}" }
+                return refuseOnHelloLink(sender, pending, "persona-unproven: the statements shown do not hold the key valid for its persona", RejectCode.PersonaUnproven)
+            }
+            null -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check the persona", RejectCode.HostFailed)
+        }
         val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key)) {
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
             PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
-        seatProvenJoiner(sender, pending.keyed, pending.generation, pending.deadline, pass, pending.principal)
+        seatProvenJoiner(sender, pending.keyed, persona, pending.generation, pending.deadline, pass, pending.principal)
     }
+
+    /**
+     * **Host only.** [KeyAdmission.judgePersona] on [msg], whose proof has passed [KeyAdmission.checkProof]:
+     * the persona its key is proven valid for, or why not. `null` when the check could not run on this
+     * platform, logged, which the caller refuses retryably, as it does a proof it cannot check.
+     *
+     * Judged here, when the Proof arrives, from the statements beside it and nothing remembered from
+     * the Hello, so a judgement can never be older than the proof it admits (ProVerif finding F5).
+     * The host keeps no persona state of its own yet; a cache, read under the lock that decides the
+     * seat, is the persona cache's (personas Task 5.4).
+     */
+    private suspend fun judgePersona(sender: PeerId, msg: AdmitMessage.Proof, pending: PendingChallenges.Pending): KeyAdmission.PersonaJudgement? =
+        try {
+            KeyAdmission.judgePersona(msg.statement, pending.keyed.key, msg.personaStatements, device.scheme)
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.proof.persona-check-failed peer=${sender.value}" }
+            null
+        }
 
     /**
      * The pass a proven joiner may come back on when its key holds no seat (#3222, #3745). [grant]
@@ -3734,20 +3793,36 @@ internal class SeamRoom(
      */
     private suspend fun answerChallenge(sender: PeerId, msg: AdmitMessage.Challenge) {
         val nonce = lock.withLock { latestHelloNonce?.copyOf() }
-        val answer = try {
-            KeyAdmission.answerChallenge(msg.statement, nonce, selfId, sender, device.scheme, device.key, deviceId)
+        val answered = try {
+            KeyAdmission.answerChallenge(
+                statement = msg.statement,
+                latestNonce = nonce,
+                // What every Hello this room sends names ([newHello]): the echo a version-2 challenge must carry (F4).
+                helloTarget = roomKey,
+                selfId = selfId,
+                sender = sender,
+                scheme = device.scheme,
+                joiner = device.key,
+                persona = device.persona,
+                deviceId = deviceId,
+            )
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.challenge.answer-failed from=${sender.value}" }
             return
         }
-        if (answer == null) {
-            logger.debug { "room.challenge.ignored from=${sender.value}: not an answerable challenge" }
-            return
+        val answer = when (answered) {
+            is KeyAdmission.ChallengeAnswer.Answer -> answered
+            is KeyAdmission.ChallengeAnswer.Ignored -> {
+                logger.info { "room.challenge.ignored from=${sender.value}: ${answered.reason}" }
+                return
+            }
         }
         lock.withLock { verifiedHostKeys[sender] = answer.hostKey }
         val passes = passesFrom(answer.hostKey, answer.proof.roomId, signer = device.key.id)
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes))) }
+        // Only a version-2 proof names a persona; a device answering a version-1 host shows none.
+        val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
+        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
     }
 
@@ -4071,7 +4146,9 @@ internal class SeamRoom(
                 sessionId = welcome.sessionId,
                 deviceId = welcome.deviceId,
             )
-            val member = Member(id = assignedId, identity = identity, key = welcome.key, liveness = Liveness.Connected)
+            // The host's assertion, like the key (personas Task 5.2): a malformed id names no persona.
+            val persona = welcome.persona?.let(PersonaId::parse)
+            val member = Member(id = assignedId, identity = identity, key = welcome.key, liveness = Liveness.Connected, persona = persona)
             // The host marks a device let back in on its pass on the roster copy it fans out (#3222);
             // a burst's member Welcomes name members already seated, and carry no mark.
             val returning = if (welcome.returnKind == ReturnKind.Returning && welcome.answers == null) {

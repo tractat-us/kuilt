@@ -113,6 +113,28 @@ package us.tractat.kuilt.session.admit
  * is not, the lobby elects nobody until the v9 peer leaves, and this gate, which runs only after the
  * election, cannot help. v9 stays admitted: the personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30).
  *
+ * ## Version 11 — a joiner admitted as a persona (personas Task 5.2)
+ *
+ * Version 11 lets a joiner be admitted as one of its personas. The host's challenge is the signed
+ * version-2 `Challenge`, which echoes the target room the joiner's Hello named, inside the signed
+ * bytes; the joiner answers with a version-2 `AdmissionProof`, which signs the persona it asks to be
+ * admitted as, and shows beside it, in [AdmitMessage.Proof.personaStatements], the statements that
+ * make its key one of that persona's keys now. The host admits it as that persona only when they
+ * do ([RejectCode.PersonaUnproven]), refuses a list over 256 KiB unread
+ * ([RejectCode.ProofTooLarge]), and names the persona on the member's every Welcome
+ * ([AdmitMessage.Welcome.persona]), so every member's roster carries it.
+ *
+ * A joiner refuses a version-2 challenge whose signed target is not the one its own Hello named,
+ * since the Hello's target travels unsigned (ProVerif finding F4). It answers a version-1 challenge
+ * as before when it joins as its device, and never when it joins as a persona, which a version-1
+ * exchange cannot carry.
+ *
+ * A v9 or v10 joiner still gets the version-1 challenge it reads, and is admitted as before: the
+ * personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30), and its last wire change drops version 1.
+ * A host refuses a v11 Hello whose target is too long to echo (more than 65 534 bytes of UTF-8)
+ * with [RejectCode.RoomMismatch]. A v11 joiner must answer a version-2 challenge with a version-2
+ * proof, or the host refuses it with [RejectCode.BadProof].
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -124,13 +146,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 10
+    public const val CURRENT: Int = 11
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 10
+    public const val MAX_SUPPORTED: Int = 11
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
@@ -140,4 +162,14 @@ public object ProtocolVersion {
      */
     public fun isSupported(version: Int?): Boolean =
         version != null && version in MIN_SUPPORTED..MAX_SUPPORTED
+
+    /**
+     * The first version whose joiner is challenged with the version-2 `Challenge` and answers with the
+     * version-2 `AdmissionProof` (see Version 11 above). An older joiner is challenged with version 1,
+     * the only one it reads.
+     */
+    internal const val SIGNED_PERSONAS: Int = 11
+
+    /** Whether a joiner that declared [version] is challenged with the version-2 `Challenge`. */
+    internal fun challengesV2(version: Int?): Boolean = version != null && version >= SIGNED_PERSONAS
 }

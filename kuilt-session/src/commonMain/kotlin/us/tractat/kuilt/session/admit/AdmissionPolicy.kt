@@ -2,6 +2,7 @@ package us.tractat.kuilt.session.admit
 
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.SessionInternalApi
@@ -82,7 +83,7 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *
  * Only the room builds one in production, after the joiner has proved it holds [key]; that is why
  * the constructor is gated by [SessionInternalApi]. To test your own policy without a room, build one
- * with `admissionRequest` from `:kuilt-session-test`. The four fields are not equally trustworthy:
+ * with `admissionRequest` from `:kuilt-session-test`. The fields are not equally trustworthy:
  *
  * - [key] is **proved**: the joiner signed the host's fresh challenge with it. Key a decision on this.
  * - [principal] is **attested by the transport**: who the link the joiner came in on was
@@ -106,6 +107,10 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   the device chose to say. It tells you which id this key goes with, not that the id is unique.
  * - [displayName] is the joiner's **say-so** and nothing more. Show it; never decide on it. A joiner
  *   that gave no name is shown, and asked about, under its peer id.
+ * - [persona] is **proved**, like [key]: the joiner signed it into its proof, and the room asks the
+ *   policy only once the statements the joiner showed hold [key] valid for that persona now
+ *   (personas Task 5.2). Decide about a *person* on it, and about a device on [key]. `null` for a
+ *   joiner admitted as its device.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be
@@ -120,6 +125,8 @@ public class AdmissionRequest @SessionInternalApi constructor(
     deviceId: String?,
     /** Who the joiner's link was authenticated as, or `null` when nothing authenticated it. See above. */
     public val principal: Principal? = null,
+    /** The persona the joiner asked to be admitted as and proved its key valid for, or `null` for a joiner admitted as its device. See above. */
+    public val persona: PersonaId? = null,
 ) {
     /** The app's own device id, if the joiner sent one; signed by [key]. Never empty: see above. */
     public val deviceId: String? = deviceId?.takeUnless { it.isEmpty() }
@@ -131,7 +138,7 @@ public class AdmissionRequest @SessionInternalApi constructor(
      */
     override fun toString(): String =
         "AdmissionRequest(key=${key.value}, displayName=$displayName, deviceId=$deviceId, " +
-            "principal=${if (principal == null) "none" else "attested"})"
+            "principal=${if (principal == null) "none" else "attested"}${persona?.let { ", persona=${it.value}" }.orEmpty()})"
 }
 
 /**
@@ -146,10 +153,11 @@ public class AdmissionRequest @SessionInternalApi constructor(
  * The display name is the one the joiner's Hello carried: an unnamed kuilt joiner says its own peer
  * id there. The device id is the Hello's too, and the request reads an empty one as none, as the
  * proof does. [principal] is what the joiner's link was attested as: the value its member will carry.
+ * [persona] is the persona the joiner's proof showed its key valid for, judged when the proof was.
  */
 @Suppress("UNUSED_PARAMETER") // [newcomer]'s job is its type; see the KDoc.
-internal fun newcomerRequest(newcomer: SeatDecision.Newcomer, keyed: KeyedHello, principal: Principal?): AdmissionRequest =
-    AdmissionRequest(key = keyed.key, displayName = keyed.hello.displayName, deviceId = keyed.hello.deviceId, principal = principal)
+internal fun newcomerRequest(newcomer: SeatDecision.Newcomer, keyed: KeyedHello, principal: Principal?, persona: PersonaId?): AdmissionRequest =
+    AdmissionRequest(key = keyed.key, displayName = keyed.hello.displayName, deviceId = keyed.hello.deviceId, principal = principal, persona = persona)
 
 /** An [AdmissionPolicy]'s answer for one newcomer. */
 public sealed interface AdmissionDecision {

@@ -53,8 +53,8 @@ class PersonaPassesTest {
         val heldNow = store.grants().toSet()
 
         val asDevice = presentedJoining(store, ActAs.Device)
-        val asWork = presentedJoining(store, ActAs.Persona(work))
-        val asHome = presentedJoining(store, ActAs.Persona(home))
+        val asWork = presentedJoining(store, ActAs.Persona(work, personas))
+        val asHome = presentedJoining(store, ActAs.Persona(home, personas))
         val thisHost = GrantAuthority.Key(fakeDeviceKey(HOST_DEVICE).id)
 
         assertAll(
@@ -79,12 +79,13 @@ class PersonaPassesTest {
     @Test
     fun personaRoomKeepsItsPassBesideTheDevicesOwn() = runTest {
         val store = fakeKeyStore(41)
-        val work = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).mint(Random(1))
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val work = personas.mint(Random(1))
         val device = store.deviceKey().id
 
         joinAndLeave(store, ActAs.Device)
         val afterDevice = store.grants().map { it.subject }.toSet()
-        joinAndLeave(store, ActAs.Persona(work))
+        joinAndLeave(store, ActAs.Persona(work, personas))
         val afterPersona = store.grants().map { it.subject }.toSet()
 
         assertAll(

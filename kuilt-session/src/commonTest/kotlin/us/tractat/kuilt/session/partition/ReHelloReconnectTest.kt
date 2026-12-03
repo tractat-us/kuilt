@@ -293,13 +293,14 @@ class ReHelloReconnectTest {
     fun switchingPersonaMidRoomNeverReadmitsTheSeatAsSomeoneElse() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         // The persona is this device's own: minted on the store the room proves its key from.
         val store = fakeKeyStore(1)
-        val persona = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).mint(Random(7))
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val persona = personas.mint(Random(7))
         var reads = 0
         var current: ActAs = ActAs.Device
         val s = scripted(actAs = { reads++; current }, store = store)
         val deviceKey = fakeDidKey(1)
         val firstHello = s.broadcastHellos().single()
-        current = ActAs.Persona(persona)
+        current = ActAs.Persona(persona, personas)
 
         val mark = s.log.mark()
         val restoreHello = assertNotNull(s.dropAndHeal(), "rig: the first reconnect says Hello again")

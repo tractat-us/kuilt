@@ -50,9 +50,11 @@ class ActAsTest {
         val provider: () -> ActAs = { reads++; current }
     }
 
-    /** A persona minted on [device], its key kept in that device's store beside the device key. */
-    private suspend fun persona(device: DeviceKeyStore, seed: Int = 1): StoredPersona =
-        PersonaStore.open(InMemoryDurableStore(), device, device.keyScheme).mint(Random(seed))
+    /** A persona minted on [device], its key kept in that device's store beside the device key, as a room acts as it. */
+    private suspend fun persona(device: DeviceKeyStore, seed: Int = 1): ActAs.Persona {
+        val personas = PersonaStore.open(InMemoryDurableStore(), device, device.keyScheme)
+        return ActAs.Persona(personas.mint(Random(seed)), personas)
+    }
 
     private fun TestScope.joining(loom: Loom, store: DeviceKeyStore, actAs: CountingActAs) =
         SeamRoomFactory(loom, backgroundScope, clock, store, actAs = actAs.provider, deviceId = { "phone" })
@@ -114,8 +116,8 @@ class ActAsTest {
         val hostPersona = persona(hostStore)
         val joinerPersona = persona(joinerStore)
         val loom = InMemoryLoom()
-        val hosting = SeamHostRoomFactory(loom, backgroundScope, clock, hostStore, actAs = { ActAs.Persona(hostPersona) })
-        val joiner = joining(loom, joinerStore, CountingActAs(ActAs.Persona(joinerPersona)))
+        val hosting = SeamHostRoomFactory(loom, backgroundScope, clock, hostStore, actAs = { hostPersona })
+        val joiner = joining(loom, joinerStore, CountingActAs(joinerPersona))
 
         val host = hosting.host(Pattern("persona"), admission = open)
         val joined = joiner.join(InMemoryTag("persona"), memberName = "Bob")
@@ -125,10 +127,10 @@ class ActAsTest {
         val hostDeviceKey = hostStore.deviceKey().id
 
         assertAll(
-            { assertNotEquals(joinerDeviceKey, joinerPersona.key.id, "rig: the persona's key is not the device's") },
-            { assertNotEquals(hostDeviceKey, hostPersona.key.id, "rig: nor the host's") },
-            { assertEquals(joinerPersona.key.id, admitted.key, "the host admitted the joiner's persona key") },
-            { assertEquals(hostPersona.key.id, hostSeen.key, "the joiner sees the host's persona key") },
+            { assertNotEquals(joinerDeviceKey, joinerPersona.persona.key.id, "rig: the persona's key is not the device's") },
+            { assertNotEquals(hostDeviceKey, hostPersona.persona.key.id, "rig: nor the host's") },
+            { assertEquals(joinerPersona.persona.key.id, admitted.key, "the host admitted the joiner's persona key") },
+            { assertEquals(hostPersona.persona.key.id, hostSeen.key, "the joiner sees the host's persona key") },
         )
         joined.leave()
         host.leave()
@@ -146,19 +148,19 @@ class ActAsTest {
         val personaLoom = InMemoryLoom()
         val deviceLoom = InMemoryLoom()
         fun hosting(loom: Loom) = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(60), actAs = { ActAs.Device })
-        var playingAs: StoredPersona? = chosen
+        var playingAs: StoredPersona? = chosen.persona
 
         val asPersonaHost = hosting(personaLoom).host(Pattern("as-persona"), admission = open)
-        val asPersona = sampleActAs(personaLoom, backgroundScope, clock, store, { "phone" }, { playingAs }, InMemoryTag("as-persona"))
+        val asPersona = sampleActAs(personaLoom, backgroundScope, clock, store, { "phone" }, chosen.personas, { playingAs }, InMemoryTag("as-persona"))
         val personaSeen = asPersonaHost.roster.first { it.size == 1 }.single().key
         playingAs = null
         val asDeviceHost = hosting(deviceLoom).host(Pattern("as-device"), admission = open)
-        val asDevice = sampleActAs(deviceLoom, backgroundScope, clock, store, { "phone" }, { playingAs }, InMemoryTag("as-device"))
+        val asDevice = sampleActAs(deviceLoom, backgroundScope, clock, store, { "phone" }, chosen.personas, { playingAs }, InMemoryTag("as-device"))
         val deviceSeen = asDeviceHost.roster.first { it.size == 1 }.single().key
         val deviceKey = store.deviceKey().id
 
         assertAll(
-            { assertEquals(chosen.key.id, personaSeen, "the chosen persona's key") },
+            { assertEquals(chosen.persona.key.id, personaSeen, "the chosen persona's key") },
             { assertEquals(deviceKey, deviceSeen, "the device's own key once none is chosen") },
         )
         asDevice.leave()
@@ -221,7 +223,7 @@ class ActAsTest {
     fun electionFixesTheChoiceBeforeDecidingRole() = runTest {
         val stores = listOf(fakeKeyStore(50), fakeKeyStore(51))
         val deviceKeys = stores.map { it.deviceKey().id }
-        val switched = stores.map { ActAs.Persona(persona(it)) }
+        val switched = stores.map { persona(it) }
         val e = elect(stores, made = listOf(ActAs.Device, ActAs.Device), switched = switched)
 
         assertAll(
@@ -242,13 +244,13 @@ class ActAsTest {
         val stores = listOf(fakeKeyStore(50), fakeKeyStore(51))
         val personas = stores.map { persona(it) }
         val deviceKeys = stores.map { it.deviceKey().id }
-        val e = elect(stores, made = personas.map { ActAs.Persona(it) }, switched = listOf(ActAs.Device, ActAs.Device))
+        val e = elect(stores, made = personas, switched = listOf(ActAs.Device, ActAs.Device))
 
         assertAll(
             { assertEquals(listOf(1, 1), e.readsBefore, "rig: each lobby read its provider when it was made") },
-            { assertTrue(personas.none { it.key.id in deviceKeys }, "rig: neither persona's key is a device's") },
-            { assertEquals(personas[e.memberIndex].key.id, e.admitted, "the member joined as its persona") },
-            { assertEquals(personas[e.hostIndex].key.id, e.hostSeen, "the host hosted as its persona") },
+            { assertTrue(personas.none { it.persona.key.id in deviceKeys }, "rig: neither persona's key is a device's") },
+            { assertEquals(personas[e.memberIndex].persona.key.id, e.admitted, "the member joined as its persona") },
+            { assertEquals(personas[e.hostIndex].persona.key.id, e.hostSeen, "the host hosted as its persona") },
         )
     }
 
@@ -261,7 +263,7 @@ class ActAsTest {
         val hostStore = fakeKeyStore(70)
         val hostPersona = persona(hostStore)
         val loom = InMemoryLoom()
-        val host = LoomRoomHost(loom, Pattern("loom-host"), hostStore, actAs = { ActAs.Persona(hostPersona) }, admission = open, clock = clock)
+        val host = LoomRoomHost(loom, Pattern("loom-host"), hostStore, actAs = { hostPersona }, admission = open, clock = clock)
         val hosting = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { hosting.complete(it) } }
         hosting.await()
@@ -271,8 +273,8 @@ class ActAsTest {
         val hostDeviceKey = hostStore.deviceKey().id
 
         assertAll(
-            { assertNotEquals(hostDeviceKey, hostPersona.key.id, "rig: the persona's key is not the host's device key") },
-            { assertEquals(hostPersona.key.id, hostSeen, "the joiner sees the host's persona key") },
+            { assertNotEquals(hostDeviceKey, hostPersona.persona.key.id, "rig: the persona's key is not the host's device key") },
+            { assertEquals(hostPersona.persona.key.id, hostSeen, "the joiner sees the host's persona key") },
         )
         joined.leave()
         hostJob.cancel()
@@ -289,15 +291,15 @@ class ActAsTest {
         val loom = InMemoryLoom()
         val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(80), actAs = { ActAs.Device })
             .host(Pattern("adopt-joiner"), admission = open)
-        val adopter = joining(loom, joinerStore, CountingActAs(ActAs.Persona(joinerPersona)))
+        val adopter = joining(loom, joinerStore, CountingActAs(joinerPersona))
 
         val adopted = adopter.adopt(loom.weave(Rendezvous.Existing(InMemoryTag("adopt-joiner"))), AdoptRole.Joiner)
         val admitted = host.roster.first { it.size == 1 }.single().key
         val joinerDeviceKey = joinerStore.deviceKey().id
 
         assertAll(
-            { assertNotEquals(joinerDeviceKey, joinerPersona.key.id, "rig: the persona's key is not the device's") },
-            { assertEquals(joinerPersona.key.id, admitted, "the host admitted the adopting joiner's persona key") },
+            { assertNotEquals(joinerDeviceKey, joinerPersona.persona.key.id, "rig: the persona's key is not the device's") },
+            { assertEquals(joinerPersona.persona.key.id, admitted, "the host admitted the adopting joiner's persona key") },
         )
         adopted.leave()
         host.leave()
