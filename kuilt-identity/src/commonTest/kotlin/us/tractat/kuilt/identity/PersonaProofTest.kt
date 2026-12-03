@@ -40,6 +40,8 @@ class PersonaProofTest {
         var smaller = 0
         var withRevocation = 0
         var forkCarried = 0
+        var seenInvalid = 0
+        var notOnThisProof = 0
         for (seed in SEEDS) {
             val world = generate(seed, sequential = seed % 2 == 0)
             val random = Random(seed * 7 + 11)
@@ -52,11 +54,26 @@ class PersonaProofTest {
                 null
             }
             val graph = graphOf(world.inception).merge(world.statements + listOfNotNull(twin), scheme).graph
+            val mentioned = graph.statements.flatMap { s ->
+                when (s) {
+                    is Endorsement -> listOf(s.proposer, s.key)
+                    is Revocation -> listOf(s.proposer, s.key) + s.keep
+                    else -> listOf(s.proposer)
+                }
+            }.sortedBy { it.value }.toSet()
             for (k in graph.validKeys.keys.sortedBy { it.value }) {
-                for (seen in listOf(emptySet(), graph.validKeys.keys)) {
+                for (seen in listOf(emptySet(), graph.validKeys.keys, mentioned)) {
                     val proof = graph.proofFor(k, seen, budgetBytes = 0)
                     val rebuilt = graphOf(world.inception).merge(proof.statements, scheme).graph
                     if (!rebuilt.isValid(k)) fail("seed $seed: ${k.value} is valid in the graph but not in its proof\n  proof: ${proof.statements.map { it.hash }}")
+                    for (m in seen) {
+                        if (rebuilt.isValid(m) != graph.isValid(m)) {
+                            if (!graph.isValid(m)) fail("seed $seed: the host has seen ${m.value}, which the graph does not hold valid, and the proof for ${k.value} rebuilds it valid")
+                            notOnThisProof++
+                        } else if (!graph.isValid(m)) {
+                            seenInvalid++
+                        }
+                    }
                     if (rebuilt.held.isNotEmpty()) fail("seed $seed: the proof is not closed under contexts: ${rebuilt.held.map { it.hash }} held")
                     val fork = graph.forks.firstOrNull { it.key in seen }
                     if (fork != null) {
@@ -74,6 +91,11 @@ class PersonaProofTest {
             { assertTrue(smaller > proved / 4, "the rig: the proof is often smaller than the graph, so it is not every statement ($smaller of $proved)") },
             { assertTrue(withRevocation > 0, "the rig: some proofs carry a revocation ($withRevocation)") },
             { assertTrue(forkCarried > 0, "the rig: some proofs carry a fork ($forkCarried)") },
+            { assertTrue(seenInvalid > 0, "the rig: hosts had seen keys the graph holds invalid, and each rebuilt invalid ($seenInvalid)") },
+            // Not an equality: the proof for k carries k's paths, not every seen key's, so a seen key
+            // the graph holds valid can rebuild invalid. A seen key the graph holds invalid never
+            // rebuilds valid; that is the direction a host relies on.
+            { assertTrue(notOnThisProof > 0, "the rig: the proof does not carry every seen key's path, so it is not every statement ($notOnThisProof)") },
         )
     }
 
@@ -178,6 +200,7 @@ class PersonaProofTest {
         val junkHashes = junkRevocations.map { it.hash }.toSet()
         // The control: a host that has seen one junk key gets that key's revocation.
         val seenJunk = graph.proofFor(b.id, setOf(o.id, junk.first()), budgetBytes = 0)
+        val hostSeenJunk = graphOf(inception).merge(seenJunk.statements, scheme).graph
         assertAll(
             { assertEquals(junkHashes, junkHashes.filterTo(HashSet()) { it in graph.counted }, "the rig: every junk revocation counts") },
             { assertFalse(graph.isValid(a.id)) },
@@ -188,18 +211,23 @@ class PersonaProofTest {
             { assertTrue(withNews.statements.size > minimal.statements.size, "the rig: some news fitted") },
             { assertTrue(withNews.statements.containsAll(minimal.statements)) },
             { assertTrue(junkRevocations.first().hash in seenJunk.statements.map { it.hash }) },
+            { assertFalse(hostSeenJunk.isValid(junk.first()), "the host holds the junk key it has seen invalid, as the graph does") },
+            { assertTrue(hostSeenJunk.isValid(b.id)) },
         )
     }
 
     @Test
     fun retirementIsAlwaysFirstNews() = runTest {
-        // A retirement that counts touches every key, so it is in the proof at a budget of nothing.
+        // A retirement that counts touches every key, so it rides at a budget of nothing.
         val plain = incept(1)
         val oa = endorse(plain.persona, o, device(o, plain), a.id)
-        val retired = graphOf(plain).with(oa, retire(plain.persona, a, device(a, null, listOf(oa))))
+        val retirement = retire(plain.persona, a, device(a, null, listOf(oa)))
+        val retired = graphOf(plain).with(oa, retirement)
         val tombstone = retired.proofFor(a.id, emptySet(), budgetBytes = 0)
+        val host = graphOf(plain).merge(tombstone.statements, scheme).graph
 
-        // With a recovery method committed, a device's retirement does not count: it is news, and first.
+        // With a recovery method committed, a device's retirement does not count (P8): it changes
+        // no verdict, so it is the last news, after a revocation of a trusted key and the rest.
         val withRecovery = incept(1, listOf(CommittedKey(c.id, SignatureKind.P256, "")))
         val p = withRecovery.persona
         val ra = endorse(p, o, device(o, withRecovery), a.id)
@@ -209,19 +237,54 @@ class PersonaProofTest {
         val deviceRetirement = retire(p, a, device(a, null, listOf(ra)))
         val graph = graphOf(withRecovery).with(ra, rb, revokeB, ordinary, deviceRetirement)
         val minimal = graph.proofFor(a.id, emptySet(), budgetBytes = 0)
-        val tight = graph.proofFor(a.id, emptySet(), budgetBytes = minimal.wireSize + deviceRetirement.wire.size)
+        val tight = graph.proofFor(a.id, emptySet(), budgetBytes = minimal.wireSize + rb.wire.size + revokeB.wire.size)
         val ample = graph.proofFor(a.id, emptySet(), budgetBytes = Int.MAX_VALUE)
         val order = ample.statements.map { it.hash }
         assertAll(
             { assertTrue(retired.isRetired, "the rig: the plain persona is retired") },
-            { assertTrue(tombstone.statements.any { it is Retirement }) },
+            { assertEquals(listOf(plain.hash, oa.hash, retirement.hash).toSet(), tombstone.statements.map { it.hash }.toSet()) },
+            { assertTrue(host.isRetired, "the host rebuilds the persona retired") },
+            { assertFalse(host.isValid(a.id)) },
             { assertFalse(graph.isRetired, "the rig: a device cannot retire a persona that commits a recovery method") },
+            { assertFalse(deviceRetirement.hash in graph.counted) },
             { assertTrue(revokeB.hash in graph.counted, "the rig: the revocation of a trusted key counts") },
             { assertEquals(setOf(withRecovery.hash, ra.hash), minimal.statements.map { it.hash }.toSet()) },
-            { assertEquals(minimal.statements + deviceRetirement, tight.statements, "the one news that fits is the retirement") },
-            { assertTrue(order.indexOf(deviceRetirement.hash) < order.indexOf(revokeB.hash), "retirement before a revocation of a trusted key: $order") },
+            { assertEquals(minimal.statements + listOf(rb, revokeB), tight.statements, "the news that fits is the revocation, with what it names") },
             { assertTrue(order.indexOf(revokeB.hash) < order.indexOf(ordinary.hash), "a revocation of a trusted key before the rest: $order") },
+            { assertEquals(deviceRetirement.hash, order.last(), "a retirement that does not count goes last: $order") },
             { assertEquals(graph.statements.size, ample.statements.size, "an ample budget carries every statement") },
+        )
+    }
+
+    @Test
+    fun uncountedRetirementsNeverCrowdOutARevocation() = runTest {
+        // A thief holding a trusted device signs retirements that cannot stand, since the persona
+        // commits a recovery method (P8). The owner revokes it. A proof for the owner's other device,
+        // to a host that never saw the thief, has room for one piece of news: the revocation.
+        val withRecovery = incept(1, listOf(CommittedKey(c.id, SignatureKind.P256, "")))
+        val p = withRecovery.persona
+        val ra = endorse(p, o, device(o, withRecovery), a.id)
+        val rb = endorse(p, o, device(o, ra), b.id)
+        val retirements = ArrayList<PersonaScopedStatement>()
+        var lastOfA: PersonaScopedStatement? = null
+        repeat(THIEF_RETIREMENTS) {
+            val r = retire(p, a, device(a, lastOfA, listOf(ra)))
+            retirements += r
+            lastOfA = r
+        }
+        val revokeA = revoke(p, o, device(o, rb), a.id)
+        val graph = graphOf(withRecovery).merge(listOf(ra, rb) + retirements + revokeA, scheme).graph
+        val minimal = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val proof = graph.proofFor(b.id, emptySet(), budgetBytes = minimal.wireSize + revokeA.wire.size)
+        val host = graphOf(withRecovery).merge(proof.statements, scheme).graph
+        assertAll(
+            { assertTrue(retirements.none { it.hash in graph.counted } && !graph.isRetired, "the rig: no retirement of the thief's counts") },
+            { assertTrue(revokeA.hash in graph.counted && !graph.isValid(a.id), "the rig: the owner's revocation does") },
+            { assertTrue(retirements.first().wire.size < revokeA.wire.size, "the rig: a retirement would fit where the revocation does") },
+            { assertEquals(setOf(withRecovery.hash, ra.hash, rb.hash), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(minimal.statements + revokeA, proof.statements, "the revocation is the news, and no retirement") },
+            { assertFalse(host.isValid(a.id), "the host learns the thief is revoked") },
+            { assertTrue(host.isValid(b.id)) },
         )
     }
 
@@ -261,10 +324,13 @@ class PersonaProofTest {
     private companion object {
         val SEEDS = 1..60
         /**
-         * The plan names 1,000. Judging a graph is the cost, and at 2,000 statements it takes ~3 s
-         * on the JVM and over a minute on `macosArm64`, past `runTest`'s limit; what this test
-         * checks does not depend on the count, and Task 5.0 measures the 1,000 on the JVM.
+         * The plan names 1,000. Judging the graph once is the cost: at 1,000 (2,000 statements) the
+         * merge took 3.7 s on the JVM and 64 s on `macosArm64` (load 22 to 38), past `runTest`'s
+         * minute. What this test checks does not depend on the count; Task 5.0 measures the 1,000.
          */
         const val JUNK = 200
+
+        /** How many retirements the thief signs: enough to fill any budget a revocation would. */
+        const val THIEF_RETIREMENTS = 20
     }
 }
