@@ -118,6 +118,19 @@ class SignedWelcomeReplayTest {
             }
         }
 
+        /** Let the attempt go unanswered until the reconnect says Hello again after [hello], and return that Hello. */
+        suspend fun awaitNextHello(hello: AdmitMessage.Hello): AdmitMessage.Hello {
+            val before = hellos().size
+            var left = joinerConfig.reconnectWindow
+            while (hellos().size == before && left > Duration.ZERO) {
+                advance(TICK)
+                left -= TICK
+            }
+            val next = assertNotNull(hellos().drop(before).firstOrNull(), "rig: the unanswered attempt said Hello again")
+            assertTrue(!next.joinerNonce.contentEquals(hello.joinerNonce), "rig: the new Hello has a nonce of its own")
+            return next
+        }
+
         /** The link drops and re-forms; returns the Hello the reconnect sent. */
         suspend fun dropAndHeal(): AdmitMessage.Hello {
             val before = hellos().size
@@ -173,6 +186,35 @@ class SignedWelcomeReplayTest {
         val afterHonest = s.log.since(mark)
         assertAll(
             { assertTrue(!c1.joinerNonce.contentEquals(n2), "rig: the reconnect's Hello has a nonce of its own") },
+            { assertEquals(0, afterReplay.count { it is MembershipEvent.Resumed || it is MembershipEvent.Readmitted }, "the replay closed nothing: ${afterReplay.joinToString { it.describe() }}") },
+            { assertTrue(pending, "and the reconnect still waits") },
+            { assertEquals(1, afterHonest.count { it is MembershipEvent.Resumed && it.peerId == bob }, "control: the host's own answer restores the seat: ${afterHonest.joinToString { it.describe() }}") },
+        )
+        s.room.leave()
+    }
+
+    /**
+     * The same replay, of a signed `Welcome` the joiner never took: the host answered the reconnect's
+     * Hello with a challenge and a signed `Welcome`, the `Welcome` was held back, and the attempt said
+     * Hello again. That `Welcome`, replayed under the new Hello, closes nothing. The exchange it signs
+     * admitted nobody, so only the Hello it names can refuse it. The control is the host's answer to
+     * the new Hello.
+     */
+    @Test
+    fun aSignedWelcomeTheJoinerNeverTookIsNotReplayedUnderALaterHello() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (s, _) = admitted()
+        val reHello = s.dropAndHeal()
+        val withheld = s.signed(s.challenge(reHello, hostNonce = 4))
+        val next = s.awaitNextHello(reHello)
+        val n3 = assertNotNull(next.joinerNonce)
+        val mark = s.log.mark()
+        s.welcome(answers = n3, hostWelcome = withheld)
+        val afterReplay = s.log.since(mark)
+        val pending = (s.room as SeamRoom).hasPendingResume()
+
+        s.welcome(answers = n3, hostWelcome = s.signed(s.challenge(next, hostNonce = 5)))
+        val afterHonest = s.log.since(mark)
+        assertAll(
             { assertEquals(0, afterReplay.count { it is MembershipEvent.Resumed || it is MembershipEvent.Readmitted }, "the replay closed nothing: ${afterReplay.joinToString { it.describe() }}") },
             { assertTrue(pending, "and the reconnect still waits") },
             { assertEquals(1, afterHonest.count { it is MembershipEvent.Resumed && it.peerId == bob }, "control: the host's own answer restores the seat: ${afterHonest.joinToString { it.describe() }}") },

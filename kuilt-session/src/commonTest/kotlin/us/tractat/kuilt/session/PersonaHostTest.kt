@@ -305,6 +305,33 @@ class PersonaHostTest {
     }
 
     /**
+     * [KeyAdmission.checkWelcome] on its own ties the signed joiner nonce to both the challenge it
+     * answers and the nonce the `Welcome` answers, which travels unsigned beside it. A `Welcome` whose
+     * unsigned answer was swapped is refused, and so is one signed over another Hello though its answer
+     * matches the signature. The control is the exchange as it was.
+     */
+    @Test
+    fun checkWelcomeTiesTheSignedNonceToTheChallengeAndTheAnswer() = runTest {
+        val scheme = fakeKeyStore(HOST_DEVICE).keyScheme
+        val joiner = fakeKeyStore(41).deviceKey().id
+        val nonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
+        val other = ByteArray(Challenge.NONCE_SIZE) { 9 }
+        val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
+        val challenge = Challenge.signV2(TEST_DEVICE_B, null, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, nonce, hostNonce)
+        suspend fun signedOver(joinerNonce: ByteArray) = HostWelcome.sign(TEST_DEVICE_B, KEY_SEAT_ROOM.value, joiner, null, null, joinerNonce, hostNonce).wire
+        suspend fun verdict(answers: ByteArray, signed: ByteArray) =
+            KeyAdmission.checkWelcome(AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, answers = answers, hostWelcome = signed), challenge, joiner, null, scheme)
+        val swapped = verdict(answers = other, signed = signedOver(nonce))
+        val elsewhere = verdict(answers = other, signed = signedOver(other))
+        val honest = verdict(answers = nonce, signed = signedOver(nonce))
+        assertAll(
+            { assertEquals("it answers another Hello than it signs", (swapped as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "a swapped answer is refused") },
+            { assertEquals("it answers another Hello", (elsewhere as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "and one signed over another Hello") },
+            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(honest, "control: the exchange as it was") },
+        )
+    }
+
+    /**
      * F3's order: the joiner checks the signature before it reads one host statement. A `Welcome` whose
      * signature was tampered with, carrying statements past the ceiling, is refused for its signature,
      * not for its statements. The control carries the same statements under a sound signature, and is
