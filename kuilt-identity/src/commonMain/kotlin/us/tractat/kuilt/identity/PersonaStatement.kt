@@ -228,11 +228,27 @@ public class Inception private constructor(
             recoveryCommitments: List<Commitment>,
             salt: ByteArray,
         ): Inception {
-            require(salt.size == SALT_SIZE) { "an inception salt is $SALT_SIZE bytes, not ${salt.size}" }
-            val firstKey = first.key
             val recovery = recoveryCommitments.distinct().sorted()
+            val layout = layout(first.key, sealingKey, recovery, salt)
+            return Inception(first.key, sealingKey, recovery, salt.copyOf(), layout, listOf(first.sign(layout)))
+        }
+
+        /**
+         * The unsigned layout of [firstKey]'s inception with these commitments and [salt]: what
+         * [incept] signs, and what the persona writer composes at the first key's seq 1. The
+         * commitments are sorted and their repeats dropped.
+         *
+         * @throws IllegalArgumentException when [salt] is not [SALT_SIZE] bytes, or
+         *   [recoveryCommitments] holds [firstKey]'s own P-256 commitment under [salt].
+         */
+        internal fun layout(firstKey: DidKey, sealingKey: PersonaSealingKey, recoveryCommitments: List<Commitment>, salt: ByteArray): ByteArray {
+            require(salt.size == SALT_SIZE) { "an inception salt is $SALT_SIZE bytes, not ${salt.size}" }
+            val recovery = recoveryCommitments.distinct().sorted()
+            require(!commitsItsFirstKey(firstKey, recovery, salt)) {
+                "an inception does not commit its own first key ${firstKey.value} as a recovery method"
+            }
             val causal = CausalFields.Device(Dot(firstKey.replica, 1), prev = null, context = emptyList())
-            val layout = Layout.encode(
+            return Layout.encode(
                 TAG,
                 VERSION,
                 PersonaStatementCodec.causal(causal) + listOf(
@@ -243,7 +259,6 @@ public class Inception private constructor(
                     ByteArray(0),
                 ),
             )
-            return Inception(firstKey, sealingKey, recovery, salt.copyOf(), layout, listOf(first.sign(layout)))
         }
 
         /** The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy. */

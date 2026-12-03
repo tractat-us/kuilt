@@ -731,6 +731,34 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/PersonaStatement;
 }
 
+public abstract interface class us/tractat/kuilt/identity/PersonaWrite {
+}
+
+public final class us/tractat/kuilt/identity/PersonaWrite$Refused : us/tractat/kuilt/identity/PersonaWrite {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaWrite$Written : us/tractat/kuilt/identity/PersonaWrite {
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaStatement;)V
+	public final fun getStatement ()Lus/tractat/kuilt/identity/PersonaStatement;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaWritesKt {
+	public static final fun endorse-zIkc030 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun endorseAsRecovery-zIkc030 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun incept (Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/util/List;Lkotlin/random/Random;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun incept$default (Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/util/List;Lkotlin/random/Random;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun retire (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun retireAsRecovery (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun revoke-CjZOU3Y (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun revoke-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun revokeAsRecovery-CjZOU3Y (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun revokeAsRecovery-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/identity/ProofNonces {
 	public static final field Companion Lus/tractat/kuilt/identity/ProofNonces$Companion;
 	public static final field DEFAULT_CAPACITY I
@@ -748,6 +776,10 @@ public final class us/tractat/kuilt/identity/ProofNonces$Companion {
 	public static synthetic fun create-gRj5Bb8$default (Lus/tractat/kuilt/identity/ProofNonces$Companion;JILkotlin/time/TimeSource;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun getDEFAULT_TTL-UwyO8pc ()J
 	public final fun getMAX_TTL-UwyO8pc ()J
+}
+
+public abstract interface class us/tractat/kuilt/identity/RecoveryKeySource {
+	public abstract fun keyFor-etAtolQ ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/Retirement : us/tractat/kuilt/identity/PersonaScopedStatement {

@@ -1,0 +1,294 @@
+package us.tractat.kuilt.identity
+
+import us.tractat.kuilt.crdt.Dot
+import kotlin.random.Random
+
+/**
+ * Where a persona's recovery method comes from: given the inception's salt, the key that method
+ * signs with. A recovery key derived per persona (from a phrase the person wrote down, say) reads
+ * the salt; a fixed one ignores it.
+ *
+ * The persona commits to the key, blinded under the salt, as a P-256 recovery method.
+ */
+public fun interface RecoveryKeySource {
+    /** The recovery key for the persona whose inception has [salt], a copy the source may keep. */
+    public suspend fun keyFor(salt: ByteArray): DidKey
+}
+
+/**
+ * What a write to a persona did: [Written], a statement signed and ready to merge and send, or
+ * [Refused], a statement that was never signed because it would not count or would cut the writer
+ * off. A refusal spends nothing: the key's next statement takes the seq this one would have.
+ */
+public sealed interface PersonaWrite<out S : PersonaStatement> {
+    /**
+     * The signed [statement], already kept as its key's head. Merge it into the graph and send it to
+     * the persona's other devices.
+     */
+    public class Written<out S : PersonaStatement>(public val statement: S) : PersonaWrite<S> {
+        override fun toString(): String = "Written($statement)"
+    }
+
+    /** Nothing was signed, for [reason], which says what to do differently. */
+    public class Refused(public val reason: String) : PersonaWrite<Nothing> {
+        override fun toString(): String = "Refused($reason)"
+    }
+}
+
+/**
+ * A new persona whose first device is [first], committing to the recovery method each of [recovery]
+ * gives for the persona's salt: its graph, holding the inception alone.
+ *
+ * The salt is [Inception.SALT_SIZE] bytes from [random]; it blinds the recovery commitments, so pass
+ * a cryptographically secure source (cryptography-kotlin's `CryptographyRandom.Default`, or the
+ * platform's own) outside a test. The inception is signed through [PersonaDeviceKey.signNext], so it
+ * is [first]'s head before this returns, and it carries no time.
+ *
+ * @throws IllegalArgumentException when [first] has already signed a statement (a persona key incepts
+ *   one persona, at its first seq), or a recovery source returns [first]'s own key: the first key is
+ *   a device, never a recovery method. Nothing is signed or kept.
+ * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when the inception [first]
+ *   signed does not verify in [scheme]. In that case the head is kept: [PersonaDeviceKey.lastSigned]
+ *   holds it.
+ */
+public suspend fun incept(
+    first: PersonaDeviceKey,
+    recovery: List<RecoveryKeySource>,
+    random: Random,
+    scheme: KeyScheme = KeyScheme.P256,
+): PersonaGraph {
+    val salt = random.nextBytes(Inception.SALT_SIZE)
+    val commitments = recovery.map { source -> Commitment.of(source.keyFor(salt.copyOf()), salt) }
+    val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
+    val signed = first.signNext(
+        compose = { seq, prev ->
+            require(seq == 1L && prev == null) { "persona key ${first.handle.value} has signed before, at seq ${seq - 1}; a key incepts one persona" }
+            layout
+        },
+        wire = ::singleSignerWire,
+    )
+    val inception = PersonaStatement.decode(singleSignerWire(signed.layout, signed.signature)) as? Inception
+        ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not decode")
+    return PersonaGraph.of(inception, scheme)
+        ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not verify in $scheme")
+}
+
+/**
+ * [by] endorses [key], whose sealing key is [sealingKey], at [rank]: [key] speaks for the persona
+ * once the endorsement is merged.
+ *
+ * Signed through [PersonaDeviceKey.signNext] from [by]'s [authority context][PersonaGraph.authorityContext].
+ * [Refused][PersonaWrite.Refused], with nothing signed, when the persona is retired, [by] has no
+ * authority there (an ordinary device, a stranger, a device that cut its own chain), [key] is one of
+ * the persona's recovery methods, or this graph does not hold [by]'s last statement (merge
+ * [PersonaDeviceKey.lastSigned] first).
+ *
+ * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
+ * @sample us.tractat.kuilt.identity.samplePersonaWrites
+ */
+public suspend fun PersonaGraph.endorse(
+    by: PersonaDeviceKey,
+    key: DidKey,
+    sealingKey: PersonaSealingKey,
+    rank: DeviceRank,
+): PersonaWrite<Endorsement> {
+    refusedForAuthority(by.id)?.let { return it }
+    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
+    val causal = nextCausal(by.id)
+    return signAsDevice(by, causal, Endorsement.layout(persona, causal, key, sealingKey, rank)) { it as? Endorsement }
+}
+
+/**
+ * [by] revokes [key]: [key] no longer speaks for the persona, and its endorsements of other keys
+ * fall with it, except of the keys in [keep] when [key] is the first key.
+ *
+ * **A revocation always keeps the writer's own chain (#4010 ruling D).** Before signing, the
+ * revocation is judged in the context it is signed from. When that would leave [by] without a
+ * trusted chain, it is refused; when [key] is the first key, [keep] is first extended by the key
+ * [by]'s own chain passes through, the first key's endorsee on it. [Written][PersonaWrite.Written]'s
+ * statement shows the `keep` it was signed with.
+ *
+ * Also [Refused][PersonaWrite.Refused], with nothing signed, as [endorse] is, and when [key] is a
+ * recovery method or [keep] names a key [by]'s context never mentions (rule 2).
+ *
+ * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
+ */
+public suspend fun PersonaGraph.revoke(
+    by: PersonaDeviceKey,
+    key: DidKey,
+    keep: Set<DidKey> = emptySet(),
+): PersonaWrite<Revocation> {
+    refusedForAuthority(by.id)?.let { return it }
+    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing revokes")
+    val causal = nextCausal(by.id)
+    refusedKeep(causal.context, keep)?.let { return it }
+    fun keepsChain(kept: Set<DidKey>): Boolean =
+        trustedAfterRevoking(by.id, StatementHash.of(Revocation.layout(persona, causal, key, kept)), causal, key, kept)
+    val kept = when {
+        keepsChain(keep) -> keep
+        key == inceptionStatement.firstKey -> firstKeyEndorsees(causal.context).map { keep + it }.firstOrNull(::keepsChain)
+        else -> null
+    } ?: return PersonaWrite.Refused("revoking ${key.value} would cut ${by.id.value}'s own chain, whatever it keeps")
+    return signAsDevice(by, causal, Revocation.layout(persona, causal, key, kept)) { it as? Revocation }
+}
+
+/**
+ * [by] retires the persona: once merged, no key speaks for it again.
+ *
+ * [Refused][PersonaWrite.Refused], with nothing signed, as [endorse] is, and whenever the inception
+ * commits a recovery method: then only a recovery method retires the persona ([retireAsRecovery]),
+ * so a stolen device cannot.
+ *
+ * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
+ */
+public suspend fun PersonaGraph.retire(by: PersonaDeviceKey): PersonaWrite<Retirement> {
+    refusedForAuthority(by.id)?.let { return it }
+    if (inceptionStatement.recoveryCommitments.isNotEmpty()) {
+        return PersonaWrite.Refused("the persona commits a recovery method, so only a recovery method retires it")
+    }
+    val causal = nextCausal(by.id)
+    return signAsDevice(by, causal, Retirement.layout(persona, causal)) { it as? Retirement }
+}
+
+/**
+ * The recovery method [by] endorses [key] at [rank]: how a person who lost every device adds a new
+ * one. Recovery-signed: the layout names [by] and carries no dot, so no counter is kept.
+ *
+ * [Refused][PersonaWrite.Refused] when the persona is retired, [by] is not a recovery method the
+ * inception commits, or [key] is one.
+ *
+ * @throws IllegalStateException when [by] cannot sign here.
+ */
+public suspend fun PersonaGraph.endorseAsRecovery(
+    by: StatementSigner,
+    key: DidKey,
+    sealingKey: PersonaSealingKey,
+    rank: DeviceRank,
+): PersonaWrite<Endorsement> {
+    if (isRetired) return PersonaWrite.Refused(RETIRED)
+    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
+    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    return signAsRecovery(by, Endorsement.layout(persona, causal, key, sealingKey, rank)) { it as? Endorsement }
+}
+
+/**
+ * The recovery method [by] revokes [key], sparing [keep]'s endorsements by it when [key] is the
+ * first key. A recovery method has no chain to cut, so [keep] is signed as given.
+ *
+ * [Refused][PersonaWrite.Refused] as [endorseAsRecovery] is, and when [keep] names a key [by]'s
+ * context never mentions.
+ *
+ * @throws IllegalStateException when [by] cannot sign here.
+ */
+public suspend fun PersonaGraph.revokeAsRecovery(
+    by: StatementSigner,
+    key: DidKey,
+    keep: Set<DidKey> = emptySet(),
+): PersonaWrite<Revocation> {
+    if (isRetired) return PersonaWrite.Refused(RETIRED)
+    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing revokes")
+    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    refusedKeep(causal.context, keep)?.let { return it }
+    return signAsRecovery(by, Revocation.layout(persona, causal, key, keep)) { it as? Revocation }
+}
+
+/**
+ * The recovery method [by] retires the persona.
+ *
+ * [Refused][PersonaWrite.Refused] when the persona is already retired or [by] is not a recovery
+ * method the inception commits.
+ *
+ * @throws IllegalStateException when [by] cannot sign here.
+ */
+public suspend fun PersonaGraph.retireAsRecovery(by: StatementSigner): PersonaWrite<Retirement> {
+    if (isRetired) return PersonaWrite.Refused(RETIRED)
+    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    return signAsRecovery(by, Retirement.layout(persona, causal)) { it as? Retirement }
+}
+
+private const val RETIRED = "the persona is retired; nothing is written to it again"
+
+/**
+ * Why [by] may not sign a device statement here, or `null` when it may: it needs authority in its
+ * own context ([PersonaGraph.hasAuthority]), and the persona must not be retired. Both, since a
+ * device that never saw a retirement keeps authority in its own context.
+ */
+private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? = when {
+    isRetired -> PersonaWrite.Refused(RETIRED)
+    !hasAuthority(by) -> PersonaWrite.Refused("${by.value} has no authority to sign for this persona: it is not a trusted key in its own context")
+    else -> null
+}
+
+/** Why [keep] may not be signed from [context], or `null`: every kept key must be one the context mentions (rule 2). */
+private fun PersonaGraph.refusedKeep(context: List<ContextEntry>, keep: Set<DidKey>): PersonaWrite.Refused? {
+    val unknown = keep - keepable(context)
+    return if (unknown.isEmpty()) null else PersonaWrite.Refused("keep names keys the writer's context never mentions: ${unknown.map { it.value }}")
+}
+
+/**
+ * [by]'s next device-signed causal fields: the dot after its last statement here, that statement as
+ * `prev`, and its authority context, which names its own previous statement and no other of its own.
+ */
+private fun PersonaGraph.nextCausal(by: DidKey): CausalFields.Device {
+    val last = lastOf(by)
+    val lastSeq = (last?.causal as? CausalFields.Device)?.dot?.seq ?: 0L
+    val others = authorityContext(by).filter { it.replica != by.replica || it.seq == 0L }
+    val own = listOfNotNull(last?.let { ContextEntry(by.replica, lastSeq, it.hash) })
+    return CausalFields.Device(Dot(by.replica, lastSeq + 1), last?.hash, others + own)
+}
+
+/**
+ * Signs [layout], composed for [causal], through [by]'s [PersonaDeviceKey.signNext], and reads the
+ * statement back. Refused, with nothing kept, when the key's head is not [causal]'s `prev`: this graph
+ * is behind the key (merge its last statement first), or the key is behind this graph (a restore, or
+ * a second process on the key), and signing at the key's seq would fork it knowingly.
+ */
+private suspend fun <S : PersonaStatement> signAsDevice(
+    by: PersonaDeviceKey,
+    causal: CausalFields.Device,
+    layout: ByteArray,
+    cast: (PersonaStatement?) -> S?,
+): PersonaWrite<S> {
+    val signed = try {
+        by.signNext(
+            compose = { seq, prev ->
+                if (seq != causal.dot.seq || prev != causal.prev) throw HeadMismatch(seq, prev)
+                layout
+            },
+            wire = ::singleSignerWire,
+        )
+    } catch (mismatch: HeadMismatch) {
+        return PersonaWrite.Refused(
+            "persona key ${by.handle.value} would sign at seq ${mismatch.seq} after ${mismatch.prev}, but this graph's last " +
+                "statement by it is seq ${causal.dot.seq - 1} (${causal.prev}): merge its lastSigned() into the graph first",
+        )
+    }
+    val statement = cast(PersonaStatement.decode(singleSignerWire(signed.layout, signed.signature)))
+        ?: throw IllegalStateException("kuilt-identity: the statement persona key ${by.handle.value} signed does not decode")
+    return PersonaWrite.Written(statement)
+}
+
+/**
+ * Signs [layout] with recovery method [by] and reads the statement back. Refused when [by]'s
+ * signature does not reveal a recovery method the inception commits: the statement would not count.
+ */
+private suspend fun <S : PersonaStatement> PersonaGraph.signAsRecovery(
+    by: StatementSigner,
+    layout: ByteArray,
+    cast: (PersonaStatement?) -> S?,
+): PersonaWrite<S> {
+    val signature = by.sign(layout)
+    check(signature.signer == by.key) { "kuilt-identity: ${by.key.value} returned a signature naming ${signature.signer.value}" }
+    val inception = inceptionStatement
+    if (Commitment.of(signature.committedKey(), inception.salt) !in inception.recoveryCommitments) {
+        return PersonaWrite.Refused("${by.key.value} is not a recovery method this persona commits to")
+    }
+    val statement = cast(PersonaStatement.decode(singleSignerWire(layout, signature)))
+        ?: throw IllegalStateException("kuilt-identity: the statement recovery method ${by.key.value} signed does not decode")
+    return PersonaWrite.Written(statement)
+}
+
+private fun singleSignerWire(layout: ByteArray, signature: StatementSignature): ByteArray = PersonaStatementCodec.wire(layout, listOf(signature))
+
+/** A key whose head is not the one the writer composed for; caught in [signAsDevice], never escapes. */
+private class HeadMismatch(val seq: Long, val prev: StatementHash?) : Exception("head mismatch at seq $seq")
