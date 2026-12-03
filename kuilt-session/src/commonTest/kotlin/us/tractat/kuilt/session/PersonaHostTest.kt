@@ -280,28 +280,40 @@ class PersonaHostTest {
     /**
      * An exchange admits once. After the host's `Welcome` admitted a Hello, a second direct `Welcome`
      * for that Hello, the same signed one with a heavy statement list beside it, is refused before any
-     * of it is read: it costs not one signature check. The control is the first `Welcome`, which did.
+     * of it is read: it costs not one signature check. So it does when the host's own challenge is
+     * replayed first: the joiner does not answer it again, so the replay cannot make the exchange new.
+     * The control is the first `Welcome`, which did cost checks.
      */
     @Test
     fun aSecondWelcomeForOneHelloIsRefusedUnread() = runTest {
         val (personas, stored, _) = personaHost(fakeKeyStore(HOST_DEVICE))
-        var verifies = 0
-        val hand = handHost(fakeKeyStore(41, FakeKeyScheme(Random(41)) { if (it is FakeKeyOperation.Verify) verifies++ }))
-        val c = hand.challenge(stored.key, hostPersona = stored.id)
-        val signed = hand.sign(stored.key, c, hostPersona = stored.id)
-        val before = verifies
-        hand.welcome(c, signed = signed, statements = proofOf(personas, stored))
-        val first = verifies - before
-        val admitted = hand.admitted()
-        val heavy = List(64) { ByteArray(4 * 1024) { 1 } }
-        val beforeSecond = verifies
-        hand.welcome(c, signed = signed, statements = heavy, intro = false)
+        class Cost(val admitted: Boolean, val first: Int, val replayedChallenge: Int, val second: Int, val proofs: Int)
+        suspend fun secondWelcome(replayChallenge: Boolean): Cost {
+            var verifies = 0
+            val hand = handHost(fakeKeyStore(41, FakeKeyScheme(Random(41)) { if (it is FakeKeyOperation.Verify) verifies++ }))
+            val c = hand.challenge(stored.key, hostPersona = stored.id)
+            val signed = hand.sign(stored.key, c, hostPersona = stored.id)
+            val before = verifies
+            hand.welcome(c, signed = signed, statements = proofOf(personas, stored))
+            val first = verifies - before
+            val admitted = hand.admitted()
+            val beforeReplay = verifies
+            if (replayChallenge) hand.replay(c)
+            val replayed = verifies - beforeReplay
+            val beforeSecond = verifies
+            hand.welcome(c, signed = signed, statements = List(64) { ByteArray(4 * 1024) { 1 } }, intro = false)
+            return Cost(admitted, first, replayed, verifies - beforeSecond, hand.proofs()).also { hand.room.leave() }
+        }
+        val plain = secondWelcome(replayChallenge = false)
+        val afterReplay = secondWelcome(replayChallenge = true)
         assertAll(
-            { assertTrue(admitted, "rig: the first Welcome admitted the Hello") },
-            { assertTrue(first > 0, "control: the first Welcome cost signature checks ($first)") },
-            { assertEquals(0, verifies - beforeSecond, "the second Welcome for that Hello cost none") },
+            { assertTrue(plain.admitted && afterReplay.admitted, "rig: the first Welcome admitted the Hello") },
+            { assertTrue(plain.first > 0, "control: the first Welcome cost signature checks (${plain.first})") },
+            { assertEquals(0, plain.second, "the second Welcome for that Hello cost none") },
+            { assertTrue(afterReplay.replayedChallenge > 0, "rig: the replayed challenge reached the joiner's check (${afterReplay.replayedChallenge})") },
+            { assertEquals(1, afterReplay.proofs, "the joiner did not answer the replayed challenge") },
+            { assertEquals(0, afterReplay.second, "and the second Welcome after it cost none") },
         )
-        hand.room.leave()
     }
 
     /**
@@ -594,6 +606,15 @@ class PersonaHostTest {
         }
 
         fun admitted(): Boolean = (room as SeamRoom).admittedForTest()
+
+        /** Inject [challenge] again, as an attacker replaying the host's own would. */
+        suspend fun replay(challenge: Challenge) {
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(challenge.wire))
+            test.testScheduler.runCurrent()
+        }
+
+        /** How many proofs the joiner sent the host. */
+        fun proofs(): Int = board.sent(from = bob, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().size
     }
 
     private suspend fun TestScope.handHost(store: DeviceKeyStore = fakeKeyStore(41)): HandHost {
