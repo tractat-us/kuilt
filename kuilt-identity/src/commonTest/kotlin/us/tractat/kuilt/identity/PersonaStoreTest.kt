@@ -1,0 +1,527 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.test.FakeKeyScheme
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.store.DurableStore
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * [PersonaStore]: a device's personas, the handles they are bound to, their graphs and their local
+ * device ids, over a durable store and a persona key store that both outlive the [PersonaStore] that
+ * opened them, as a file and a Keychain outlive a process.
+ */
+class PersonaStoreTest {
+    private val scheme = FakeKeyScheme(Random(3931))
+    private val medium = InMemoryPersonaKeyStore.Medium()
+    private val keys: PersonaKeyStore = keysOver(medium)
+    private val durable = FlakyDurableStore()
+
+    private fun keysOver(medium: InMemoryPersonaKeyStore.Medium): PersonaKeyStore =
+        InMemoryPersonaKeyStore.over(medium, scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
+
+    private suspend fun open(keys: PersonaKeyStore = this.keys, durable: DurableStore = this.durable): PersonaStore =
+        PersonaStore.open(durable, keys, scheme)
+
+    private suspend fun PersonaStore.mintOne(seed: Int = 1): StoredPersona = mint(Random(seed))
+
+    private fun <S : PersonaStatement> written(write: PersonaWrite<S>): S =
+        (write as? PersonaWrite.Written)?.statement ?: fail("expected a written statement, got $write")
+
+    private fun stored(): ByteArray = durable.peek() ?: fail("nothing stored")
+
+    private fun PersonaGraph.inception(): Inception = statements.filterIsInstance<Inception>().single()
+
+    @Test
+    fun mintedPersonaSurvivesReopen() = runTest {
+        val minted = open().mintOne()
+        val reopened = open()
+        val read = reopened.personas().single()
+        val head = read.key.lastSigned()
+        assertAll(
+            { assertEquals(minted.id, read.id) },
+            { assertEquals(minted.key.handle, read.key.handle) },
+            { assertEquals(1, read.generation) },
+            { assertEquals(minted.localDeviceId, read.localDeviceId) },
+            { assertEquals(setOf(minted.key.id), reopened.graph(minted.id)?.validKeys?.keys) },
+            { assertContentEquals(reopened.graph(minted.id)?.inception()?.wire, head, "the inception is the key's head") },
+        )
+    }
+
+    @Test
+    fun twoMintsAreTwoPersonasWithDistinctHandles() = runTest {
+        val store = open()
+        val a = store.mintOne(1)
+        val b = store.mintOne(2)
+        val reopened = open().personas()
+        assertAll(
+            { assertNotEquals(a.id, b.id) },
+            { assertNotEquals(a.key.handle, b.key.handle) },
+            { assertNotEquals(a.key.id, b.key.id) },
+            { assertEquals(listOf(a.id, b.id).sortedBy { it.value }, reopened.map { it.id }) },
+            { assertEquals(setOf(a.key.handle, b.key.handle), reopened.map { it.key.handle }.toSet()) },
+        )
+    }
+
+    @Test
+    fun handleIsNotDerivedFromThePersonaId() = runTest {
+        val minted = open().mintOne()
+        val hashHex = minted.key.lastSigned()?.let { PersonaStatement.decode(it) }?.hash?.bytes?.toHexString() ?: fail("no inception")
+        val handle = minted.key.handle.value
+        assertAll(
+            { assertFalse(handle in minted.id.value, "the handle is not part of the id") },
+            { assertFalse(handle in hashHex, "nor of the inception's hash") },
+            { assertFalse(hashHex.startsWith(handle.take(8)), "nor shares its start") },
+        )
+    }
+
+    @Test
+    fun localDeviceIdIsRandomPerPersonaAndSurvivesReopen() = runTest {
+        val store = open()
+        val a = store.mintOne(1)
+        val b = store.mintOne(2)
+        val reopened = open().personas().associateBy { it.id }
+        val wires = listOf(a, b).flatMap { p -> store.graph(p.id)?.statements.orEmpty().map { it.wire } }
+        val hashes = listOf(a, b).flatMap { p -> store.graph(p.id)?.statements.orEmpty().map { it.hash.bytes.toHexString() } }
+        val hex = Regex("[0-9a-f]{32}")
+        assertAll(
+            { assertNotEquals(a.localDeviceId, b.localDeviceId, "two personas, two ids") },
+            { assertTrue(hex.matches(a.localDeviceId) && hex.matches(b.localDeviceId), "32 lowercase hex") },
+            { assertEquals(a.localDeviceId, reopened[a.id]?.localDeviceId) },
+            { assertEquals(b.localDeviceId, reopened[b.id]?.localDeviceId) },
+            { assertTrue(listOf(a, b).none { it.localDeviceId == it.key.handle.value }, "not the handle") },
+            {
+                for (id in listOf(a.localDeviceId, b.localDeviceId)) {
+                    assertTrue(hashes.none { id in it } && listOf(a.id, b.id).none { id in it.value }, "not derived from a persona's id")
+                    assertTrue(wires.none { containsBytes(it, id.encodeToByteArray()) || containsBytes(it, id.hexToByteArray()) }, "in no statement")
+                }
+            },
+        )
+    }
+
+    @Test
+    fun adoptKeepsThePersonasLocalDeviceIdAcrossGenerations() = runTest {
+        val two = TwoDevices()
+        val first = two.adoptFirst()
+        val second = two.revokeAndAdoptAgain()
+        val reopened = PersonaStore.open(two.yDurable, two.yKeys, scheme).personas().single()
+        assertAll(
+            { assertEquals(1, first.generation) },
+            { assertEquals(2, second.generation) },
+            { assertEquals(first.localDeviceId, second.localDeviceId, "one id across generations") },
+            { assertEquals(first.localDeviceId, reopened.localDeviceId) },
+            { assertEquals(2, reopened.generation) },
+            { assertNotEquals(two.x.localDeviceId, first.localDeviceId, "and not the other device's id for the persona") },
+        )
+    }
+
+    @Test
+    fun mergeIsKeptAndReadBack() = runTest {
+        val store = open()
+        val p = store.mintOne()
+        val second = keys.newPersonaKey()
+        val graph = store.graph(p.id) ?: fail("no graph")
+        val endorsement = written(graph.endorse(p.key, second.id, second.sealingKey, DeviceRank.Ordinary))
+        val merge = store.merge(p.id, listOf(endorsement))
+        val reopened = open().graph(p.id)
+        assertAll(
+            { assertEquals(listOf(endorsement.hash), merge.added.map { it.hash }) },
+            { assertEquals(DeviceRank.Ordinary, store.graph(p.id)?.validKeys?.get(second.id)) },
+            { assertEquals(DeviceRank.Ordinary, reopened?.validKeys?.get(second.id), "kept") },
+            { assertEquals(store.graph(p.id)?.statements?.map { it.wire.toList() }, reopened?.statements?.map { it.wire.toList() }) },
+        )
+    }
+
+    @Test
+    fun mergeIntoAPersonaNotHeldThrows() = runTest {
+        val elsewhere = PersonaStore.open(InMemoryDurableStore(), keysOver(InMemoryPersonaKeyStore.Medium()), scheme).mintOne()
+        val store = open()
+        assertFailsWith<IllegalArgumentException> { store.merge(elsewhere.id, emptyList()) }
+    }
+
+    @Test
+    fun adoptAfterRevocationIsTheNextGeneration() = runTest {
+        val two = TwoDevices()
+        val first = two.adoptFirst()
+        val second = two.revokeAndAdoptAgain()
+        val graph = two.y.graph(first.id) ?: fail("no graph")
+        val staleBytes = two.yDurable.peek()
+        val readoptRevoked = two.y.adopt(first.key, graph)
+        val pending = two.y.pending()
+        assertAll(
+            { assertEquals(2, second.generation) },
+            { assertEquals(second.key.handle, two.y.personas().single().key.handle, "the new key is current") },
+            { assertFalse(graph.isValid(first.key.id), "the rig: the first key was revoked") },
+            { assertNull(readoptRevoked, "a revoked key is not adopted") },
+            { assertContentEquals(staleBytes, two.yDurable.peek(), "and nothing was written") },
+            { assertEquals(listOf<PersonaKeyHandle>(), pending, "the revoked key is a former generation, not pending") },
+        )
+    }
+
+    @Test
+    fun adoptOfAKeyNotYetEndorsedKeepsNothing() = runTest {
+        val two = TwoDevices()
+        val graph = two.xGraph()
+        val unendorsed = two.yKeys.newPersonaKey()
+        val result = two.y.adopt(unendorsed, graph)
+        val pending = two.y.pending()
+        assertAll(
+            { assertNull(result) },
+            { assertEquals(emptyList(), two.y.personas()) },
+            { assertNull(two.yDurable.peek(), "nothing written") },
+            { assertEquals(listOf(unendorsed.handle), pending) },
+        )
+    }
+
+    @Test
+    fun unmappedHandleWithAHeadIsReBoundFromIt() = runTest {
+        // An inception no store recorded: a mint whose last write was lost.
+        val orphanFirst = keys.newPersonaKey()
+        val orphanGraph = incept(orphanFirst, emptyList(), Random(2), scheme)
+        // A key that signed for a persona the store holds, which the store never bound.
+        val store = open()
+        val p = store.mintOne()
+        val k2 = keys.newPersonaKey()
+        val k3 = keys.newPersonaKey()
+        var graph = store.graph(p.id) ?: fail("no graph")
+        graph = graph.merge(listOf(written(graph.endorse(p.key, k2.id, k2.sealingKey, DeviceRank.Trusted))), scheme).graph
+        written(graph.endorse(k2, k3.id, k3.sealingKey, DeviceRank.Trusted))
+        val reopened = open()
+        val byId = reopened.personas().associateBy { it.id }
+        val pending = reopened.pending()
+        assertAll(
+            { assertEquals(setOf(p.id, orphanGraph.persona), byId.keys) },
+            { assertEquals(orphanFirst.handle, byId[orphanGraph.persona]?.key?.handle, "bound from its inception") },
+            { assertEquals(1, byId[orphanGraph.persona]?.generation) },
+            { assertEquals(p.key.handle, byId[p.id]?.key?.handle, "the current key stays current: it is still valid") },
+            { assertTrue(reopened.graph(p.id)?.isValid(k3.id) == true, "k2's head and the endorsement before it were merged") },
+            { assertEquals(listOf(k3.handle), pending, "k2 is bound; k3 has signed nothing, so it is pending") },
+        )
+    }
+
+    @Test
+    fun openMergesAWriteTheStoreNeverRecorded() = runTest {
+        val store = open()
+        val p = store.mintOne()
+        val second = keys.newPersonaKey()
+        // Written through the key, so it is the key's head, but never merged into the store.
+        written((store.graph(p.id) ?: fail("no graph")).endorse(p.key, second.id, second.sealingKey, DeviceRank.Trusted))
+        val before = store.graph(p.id)
+        val reopened = open()
+        val third = open()
+        assertAll(
+            { assertFalse(before?.isValid(second.id) == true, "the rig: the store had not seen it") },
+            { assertTrue(reopened.graph(p.id)?.isValid(second.id) == true, "open merged the key's head") },
+            { assertTrue(third.graph(p.id)?.isValid(second.id) == true, "and kept it") },
+        )
+    }
+
+    @Test
+    fun unmappedHandleWithoutAHeadIsPendingNotDeleted() = runTest {
+        val bare = keys.newPersonaKey()
+        val store = open()
+        val again = open()
+        val pendingFirst = store.pending()
+        val pendingAgain = again.pending()
+        val listed = keys.personaKeyHandles()
+        assertAll(
+            { assertEquals(listOf(bare.handle), pendingFirst) },
+            { assertEquals(listOf(bare.handle), pendingAgain, "still there after another open") },
+            { assertEquals(listOf(bare.handle), listed) },
+            { assertEquals(emptyList(), store.personas()) },
+        )
+    }
+
+    @Test
+    fun degradedListingNeverDeletesAKey() = runTest {
+        val store = open()
+        val a = store.mintOne(1)
+        val b = store.mintOne(2)
+        val bare = keys.newPersonaKey()
+        val storedBefore = stored()
+        val degraded = open(keys = ListingNothing(keys))
+        val after = open()
+        val degradedPending = degraded.pending()
+        val listed = keys.personaKeyHandles().toSet()
+        val afterPending = after.pending()
+        assertAll(
+            { assertEquals(setOf(a.id, b.id), degraded.personas().map { it.id }.toSet(), "the map still names both") },
+            { assertEquals(emptyList(), degradedPending) },
+            { assertContentEquals(storedBefore, stored(), "nothing rewritten") },
+            { assertEquals(setOf(a.key.handle, b.key.handle, bare.handle), listed, "no key deleted") },
+            { assertEquals(setOf(a.id, b.id), after.personas().map { it.id }.toSet()) },
+            { assertEquals(listOf(bare.handle), afterPending) },
+        )
+    }
+
+    @Test
+    fun reclaimPendingIsTheOnlyDelete() = runTest {
+        val store = open()
+        val p = store.mintOne()
+        val bare = keys.newPersonaKey()
+        val endorsed = keys.newPersonaKey()
+        store.merge(p.id, listOf(written((store.graph(p.id) ?: fail("no graph")).endorse(p.key, endorsed.id, endorsed.sealingKey, DeviceRank.Trusted))))
+        open()
+        val handlesBeforeReclaim = keys.personaKeyHandles().toSet()
+        val boundRefused = assertFailsWith<IllegalArgumentException> { store.reclaimPending(p.key.handle) }
+        store.reclaimPending(bare.handle)
+        val listedAfter = keys.personaKeyHandles().toSet()
+        val pendingAfter = store.pending()
+        assertAll(
+            { assertEquals(setOf(p.key.handle, bare.handle, endorsed.handle), handlesBeforeReclaim, "mint, merge and open deleted nothing") },
+            { assertTrue(boundRefused.message.orEmpty().contains("bound"), boundRefused.message) },
+            { assertEquals(setOf(p.key.handle, endorsed.handle), listedAfter, "only the reclaimed key went") },
+            { assertEquals(listOf(endorsed.handle), pendingAfter) },
+        )
+    }
+
+    @Test
+    fun oneDamagedRecordDoesNotHideTheOtherPersonas() = runTest {
+        val store = open()
+        val a = store.mintOne(1)
+        val b = store.mintOne(2)
+        val storedBefore = stored()
+        medium.damage(a.key.handle)
+        val reopened = open()
+        val rig = assertFailsWith<IllegalStateException>("the rig: a's record refuses") { keys.personaKey(a.key.handle) }
+        val pending = reopened.pending()
+        assertAll(
+            { assertTrue("read-back" in rig.message.orEmpty(), rig.message) },
+            { assertEquals(listOf(b.id), reopened.personas().map { it.id }, "b is listed") },
+            { assertNotNull(reopened.graph(a.id), "a's graph is still held") },
+            { assertContentEquals(storedBefore, stored(), "and a's mapping is kept") },
+            { assertEquals(emptyList(), pending, "a bound handle is never pending") },
+        )
+    }
+
+    @Test
+    fun damagedRecordThrowsIllegalStateStaysListedAndCanBeForgotten() = runTest {
+        val bare = keys.newPersonaKey()
+        val healthy = open().mintOne()
+        medium.damage(bare.handle)
+        val store = open()
+        val refusal = assertFailsWith<IllegalStateException> { keys.personaKey(bare.handle) }
+        val listedBefore = keys.personaKeyHandles().toSet()
+        val pendingBefore = store.pending()
+        store.reclaimPending(bare.handle)
+        val listedAfter = keys.personaKeyHandles()
+        assertAll(
+            { assertTrue(refusal.message.orEmpty().contains("read-back"), refusal.message) },
+            { assertEquals(setOf(bare.handle, healthy.key.handle), listedBefore, "still listed") },
+            { assertEquals(listOf(bare.handle), pendingBefore) },
+            { assertEquals(listOf(healthy.key.handle), listedAfter, "forgotten") },
+            { assertEquals(listOf(healthy.id), store.personas().map { it.id }) },
+        )
+    }
+
+    @Test
+    fun afterAThrowFromOutsideTheStoreLastSignedIsTheSourceOfTruth() = runTest {
+        val throwing = ThrowingAfterCommit(keys)
+        val store = open(keys = throwing)
+        val failure = assertFailsWith<IllegalStateException> { store.mintOne() }
+        val key = throwing.made.single()
+        val head = key.lastSigned()?.let { PersonaStatement.decode(it) }
+        val pendingAfterThrow = store.pending()
+        val reopened = open()
+        val pendingAfterReopen = reopened.pending()
+        assertAll(
+            { assertEquals(ThrowingAfterCommit.MESSAGE, failure.message, "the rig: the throw came after the commit") },
+            { assertIs<Inception>(head, "the key kept the inception") },
+            { assertEquals(emptyList(), store.personas(), "this store did not record it") },
+            { assertEquals(listOf(key.handle), pendingAfterThrow) },
+            { assertEquals(listOf(head?.let { (it as Inception).persona }), reopened.personas().map { it.id }, "open binds it from lastSigned") },
+            { assertEquals(emptyList(), pendingAfterReopen) },
+        )
+    }
+
+    @Test
+    fun aFailedWriteChangesNothingAndARetryRedoesIt() = runTest {
+        val store = open()
+        val p = store.mintOne()
+        val second = keys.newPersonaKey()
+        val endorsement = written((store.graph(p.id) ?: fail("no graph")).endorse(p.key, second.id, second.sealingKey, DeviceRank.Trusted))
+        val storedBefore = stored()
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.merge(p.id, listOf(endorsement)) }
+        val afterFailure = store.graph(p.id)
+        val storedAfterFailure = stored()
+        val retry = store.merge(p.id, listOf(endorsement))
+        val reopened = open()
+        assertAll(
+            { assertEquals(1, durable.failures, "the rig: one write failed") },
+            { assertFalse(afterFailure?.isValid(second.id) == true, "the failed merge is not visible") },
+            { assertContentEquals(storedBefore, storedAfterFailure, "nor stored") },
+            { assertEquals(listOf(endorsement.hash), retry.added.map { it.hash }, "the retry redoes the whole merge") },
+            { assertTrue(reopened.graph(p.id)?.isValid(second.id) == true, "and keeps it") },
+        )
+    }
+
+    @Test
+    fun aFailedMintWriteLeavesNoPersonaAndTheKeyPending() = runTest {
+        val store = open()
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mintOne() }
+        val pending = store.pending()
+        val retried = store.mintOne(2)
+        val reopened = open().personas()
+        assertAll(
+            { assertEquals(1, durable.failures, "the rig: the mapping write failed") },
+            { assertEquals(1, pending.size, "the key is pending, not lost") },
+            { assertEquals(listOf(retried.id), store.personas().map { it.id }, "the retry mints whole") },
+            { assertEquals(2, reopened.size, "and the failed mint's key binds from its inception at the next open") },
+        )
+    }
+
+    @Test
+    fun damagedStoreBytesThrowOnOpen() = runTest {
+        open().mintOne()
+        val good = stored()
+        val cases = mapOf(
+            "truncated" to good.copyOf(good.size - 1),
+            "trailing byte" to good + byteArrayOf(0),
+            "wrong magic" to good.copyOf().also { it[0] = 'X'.code.toByte() },
+            "next version" to good.copyOf().also { it[3] = 2 },
+            "empty" to ByteArray(0),
+        )
+        val results = cases.map { (name, bytes) ->
+            val store = InMemoryDurableStore().also { it.write(PersonaStore.DEFAULT_STORE_KEY, bytes) }
+            val failure = assertFailsWith<IllegalStateException>(name) { PersonaStore.open(store, keys, scheme) }
+            Triple(name, failure.message.orEmpty(), store.read(PersonaStore.DEFAULT_STORE_KEY))
+        }
+        assertAll(
+            *results.map { (name, message, after) ->
+                {
+                    assertTrue("not a persona store" in message, "$name: $message")
+                    assertContentEquals(cases.getValue(name), after, "$name: left as it was")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun aStoreWhoseStatementsDoNotVerifyThrowsOnOpen() = runTest {
+        open().mintOne()
+        val storedBefore = stored()
+        // Fake signatures, which P-256 refuses: what a store tampered with, or opened under the wrong scheme, reads as.
+        val failure = assertFailsWith<IllegalStateException> { PersonaStore.open(durable, keys, KeyScheme.P256) }
+        assertAll(
+            { assertTrue("do not check out" in failure.message.orEmpty(), failure.message) },
+            { assertContentEquals(storedBefore, stored(), "left as it was") },
+        )
+    }
+
+    /**
+     * Two devices of one persona: X mints it, Y holds keys X endorses. Y's store and key store are
+     * its own.
+     */
+    private inner class TwoDevices {
+        val yKeys = keysOver(InMemoryPersonaKeyStore.Medium())
+        val yDurable = FlakyDurableStore()
+        lateinit var x: StoredPersona
+        lateinit var xStore: PersonaStore
+        lateinit var y: PersonaStore
+
+        suspend fun xGraph(): PersonaGraph {
+            if (!::x.isInitialized) {
+                xStore = open()
+                x = xStore.mintOne()
+                y = PersonaStore.open(yDurable, yKeys, scheme)
+            }
+            return xStore.graph(x.id) ?: fail("no graph")
+        }
+
+        suspend fun adoptFirst(): StoredPersona {
+            val graph = xGraph()
+            val y1 = yKeys.newPersonaKey()
+            xStore.merge(x.id, listOf(written(graph.endorse(x.key, y1.id, y1.sealingKey, DeviceRank.Trusted))))
+            return y.adopt(y1, xGraph()) ?: fail("y1 not adopted")
+        }
+
+        suspend fun revokeAndAdoptAgain(): StoredPersona {
+            val y1 = y.personas().single().key
+            xStore.merge(x.id, listOf(written(xGraph().revoke(x.key, y1.id))))
+            val y2 = yKeys.newPersonaKey()
+            xStore.merge(x.id, listOf(written(xGraph().endorse(x.key, y2.id, y2.sealingKey, DeviceRank.Trusted))))
+            return y.adopt(y2, xGraph()) ?: fail("y2 not adopted")
+        }
+    }
+
+    /** A durable store whose next write can be made to fail, changing nothing. */
+    private class FlakyDurableStore : DurableStore {
+        private val inner = InMemoryDurableStore()
+        private var failNext = false
+        private var latest: ByteArray? = null
+        var failures = 0
+            private set
+
+        fun failNextWrite() {
+            failNext = true
+        }
+
+        fun peek(): ByteArray? = latest?.copyOf()
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            if (failNext) {
+                failNext = false
+                failures++
+                throw IllegalStateException("the test store refused a write")
+            }
+            inner.write(key, bytes)
+            latest = bytes.copyOf()
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    /** A key store that lists nothing, as a degraded one can, and reads every key it holds. */
+    private class ListingNothing(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+        override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = emptyList()
+    }
+
+    /**
+     * A key store whose keys' [PersonaDeviceKey.signNext] commits and then throws, as a caller's
+     * `withTimeout` landing after the write would.
+     */
+    private class ThrowingAfterCommit(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+        val made = ArrayList<PersonaDeviceKey>()
+
+        override suspend fun newPersonaKey(): PersonaDeviceKey {
+            val key = inner.newPersonaKey()
+            made += key
+            return object : PersonaDeviceKey by key {
+                override suspend fun signNext(
+                    compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
+                    wire: (layout: ByteArray, signature: StatementSignature) -> ByteArray,
+                ): SignedNext {
+                    key.signNext(compose, wire)
+                    throw IllegalStateException(MESSAGE)
+                }
+            }
+        }
+
+        companion object {
+            const val MESSAGE = "thrown from outside the store, after the commit"
+        }
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean =
+        (0..haystack.size - needle.size).any { at -> needle.indices.all { haystack[at + it] == needle[it] } }
+}
