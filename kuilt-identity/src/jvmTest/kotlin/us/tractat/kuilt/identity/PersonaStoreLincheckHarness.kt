@@ -514,6 +514,10 @@ abstract class PersonaStoreLincheckHarness {
             }
             modelChecking {
                 analyzeStdLib = false
+                // Lincheck takes a loop past 50 iterations for a hang. A thread waiting on the key
+                // store's lock spins once per switch while the holder walks a 32-character handle,
+                // and the deep run reported that wait as a livelock. Nothing here loops unboundedly.
+                loopDetection { loopBound = 1_000 }
                 // Pure computation over immutable values: a thread switch inside one cannot change
                 // what it returns, and tracing every array write of a SHA-512 trips Lincheck's
                 // livelock bound.
