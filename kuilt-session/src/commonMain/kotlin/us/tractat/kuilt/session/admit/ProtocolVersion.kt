@@ -140,6 +140,45 @@ package us.tractat.kuilt.session.admit
  * with [RejectCode.RoomMismatch]. A v11 joiner must answer a version-2 challenge with a version-2
  * proof, or the host refuses it with [RejectCode.BadProof].
  *
+ * ## Version 12 — a host proves its persona in the Welcome (personas Task 5.3)
+ *
+ * Version 12 has the host sign the direct [AdmitMessage.Welcome] to a joiner that declared 12 or
+ * later ([AdmitMessage.Welcome.hostWelcome]), with the key that signed its challenge, over the room,
+ * both keys, both personas and both nonces (ProVerif finding F3). Before it, the `Welcome` was
+ * unsigned and answered a nonce the `Hello` sends in the clear, so anyone who could forge a frame on
+ * the joiner's link could tell it it was admitted. A host acting as a persona shows its own persona
+ * statements beside it ([AdmitMessage.Welcome.hostPersonaStatements]), under the joiner's 16 KiB
+ * budget and 256 KiB ceiling (spec Decided 32), and only once the joiner's proof has verified, so a
+ * `Hello` never gets a graph back. The host intro names the host's persona, so every member's roster
+ * shows it.
+ *
+ * A joiner that answered a version-2 challenge refuses a direct `Welcome` the challenge key did not
+ * sign, and, from a host acting as a persona, one whose statements do not hold that key valid for the
+ * persona now. A refused `Welcome` is dropped, never answered: the joiner keeps waiting, so a forged
+ * one cannot end a join. A version-1 exchange keeps the unsigned `Welcome` (Decided 30).
+ *
+ * The host also refuses a version-2 proof naming another host persona than its own, with
+ * [RejectCode.BadProof] (F1).
+ *
+ * A v11 joiner is challenged with version 2, as before, and admitted on the unsigned `Welcome`, which
+ * is all it reads. A v12 joiner never meets a v11 host: that host refuses a Hello declaring 12 with
+ * [RejectCode.ProtocolMismatch]. A joiner's Hello is unsigned, so an attacker on the path can rewrite
+ * a v12 Hello to say 11 and draw an unsigned `Welcome`; the v12 joiner refuses it after its version-2
+ * challenge, so that rewrite costs the join, not the check.
+ *
+ * A rewrite to 9 or 10 is another matter. It draws a version-1 challenge, which a device joiner
+ * answers, and a version-1 exchange keeps the unsigned `Welcome` (Decided 30), which that joiner
+ * accepts. So **F3 is not enforced for `ActAs.Device` against an active attacker until version 1 is
+ * dropped**, as F4 is not (see Version 11 above). A persona joiner is safe, since it never answers
+ * version 1.
+ *
+ * A signed `Welcome` admits once: the joiner takes it only against the challenge that answered its
+ * latest Hello, only when it signs the nonce it answers, and only the first time for that Hello from
+ * that sender. A challenge for a Hello that sender's `Welcome` already admitted, such as the host's own
+ * replayed, goes unanswered, so it cannot make the exchange new. One recorded from an earlier exchange
+ * cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
+ * refuses the joiner with [RejectCode.HostFailed] before it seats it.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -151,13 +190,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 11
+    public const val CURRENT: Int = 12
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 11
+    public const val MAX_SUPPORTED: Int = 12
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
@@ -177,4 +216,13 @@ public object ProtocolVersion {
 
     /** Whether a joiner that declared [version] is challenged with the version-2 `Challenge`. */
     internal fun challengesV2(version: Int?): Boolean = version != null && version >= SIGNED_PERSONAS
+
+    /**
+     * The first version whose joiner the host sends a signed direct `Welcome`, with its persona
+     * statements beside it (see Version 12 above). An older joiner reads neither.
+     */
+    internal const val SIGNED_WELCOME: Int = 12
+
+    /** Whether a joiner that declared [version] is sent a signed direct `Welcome`. */
+    internal fun signsWelcome(version: Int?): Boolean = version != null && version >= SIGNED_WELCOME
 }

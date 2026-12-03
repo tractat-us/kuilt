@@ -844,6 +844,37 @@ final class us.tractat.kuilt.identity/GrantTrust { // us.tractat.kuilt.identity/
     }
 }
 
+final class us.tractat.kuilt.identity/HostWelcome { // us.tractat.kuilt.identity/HostWelcome|null[0]
+    final val hostKey // us.tractat.kuilt.identity/HostWelcome.hostKey|{}hostKey[0]
+        final fun <get-hostKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/HostWelcome.hostKey.<get-hostKey>|<get-hostKey>(){}[0]
+    final val hostNonce // us.tractat.kuilt.identity/HostWelcome.hostNonce|{}hostNonce[0]
+        final fun <get-hostNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/HostWelcome.hostNonce.<get-hostNonce>|<get-hostNonce>(){}[0]
+    final val hostPersona // us.tractat.kuilt.identity/HostWelcome.hostPersona|{}hostPersona[0]
+        final fun <get-hostPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/HostWelcome.hostPersona.<get-hostPersona>|<get-hostPersona>(){}[0]
+    final val joinerKey // us.tractat.kuilt.identity/HostWelcome.joinerKey|{}joinerKey[0]
+        final fun <get-joinerKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/HostWelcome.joinerKey.<get-joinerKey>|<get-joinerKey>(){}[0]
+    final val joinerNonce // us.tractat.kuilt.identity/HostWelcome.joinerNonce|{}joinerNonce[0]
+        final fun <get-joinerNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/HostWelcome.joinerNonce.<get-joinerNonce>|<get-joinerNonce>(){}[0]
+    final val joinerPersona // us.tractat.kuilt.identity/HostWelcome.joinerPersona|{}joinerPersona[0]
+        final fun <get-joinerPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/HostWelcome.joinerPersona.<get-joinerPersona>|<get-joinerPersona>(){}[0]
+    final val roomId // us.tractat.kuilt.identity/HostWelcome.roomId|{}roomId[0]
+        final fun <get-roomId>(): kotlin/String // us.tractat.kuilt.identity/HostWelcome.roomId.<get-roomId>|<get-roomId>(){}[0]
+    final val signature // us.tractat.kuilt.identity/HostWelcome.signature|{}signature[0]
+        final fun <get-signature>(): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/HostWelcome.signature.<get-signature>|<get-signature>(){}[0]
+    final val wire // us.tractat.kuilt.identity/HostWelcome.wire|{}wire[0]
+        final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/HostWelcome.wire.<get-wire>|<get-wire>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HostWelcome.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HostWelcome.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/HostWelcome.toString|toString(){}[0]
+    final suspend fun isSignedByHost(us.tractat.kuilt.identity/KeyScheme): kotlin/Boolean // us.tractat.kuilt.identity/HostWelcome.isSignedByHost|isSignedByHost(us.tractat.kuilt.identity.KeyScheme){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/HostWelcome.Companion|null[0]
+        final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/HostWelcome? // us.tractat.kuilt.identity/HostWelcome.Companion.decode|decode(kotlin.ByteArray){}[0]
+        final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaId?, us.tractat.kuilt.identity/PersonaId?, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/HostWelcome // us.tractat.kuilt.identity/HostWelcome.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.PersonaId?;kotlin.ByteArray;kotlin.ByteArray){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.identity/DeviceKeyStore { // us.tractat.kuilt.identity/InMemoryDeviceKeyStore|null[0]
     constructor <init>() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(){}[0]
     constructor <init>(us.tractat.kuilt.identity/KeyScheme) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme){}[0]

@@ -519,7 +519,7 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
     }
 
     final class Welcome : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Welcome|null[0]
-        constructor <init>(kotlin/String, kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?){}[0]
+        constructor <init>(kotlin/String, kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>){}[0]
 
         final val answers // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.answers|{}answers[0]
             final fun <get-answers>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.answers.<get-answers>|<get-answers>(){}[0]
@@ -531,6 +531,10 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
             final fun <get-displayName>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.displayName.<get-displayName>|<get-displayName>(){}[0]
         final val grant // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.grant|{}grant[0]
             final fun <get-grant>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.grant.<get-grant>|<get-grant>(){}[0]
+        final val hostPersonaStatements // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hostPersonaStatements|{}hostPersonaStatements[0]
+            final fun <get-hostPersonaStatements>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hostPersonaStatements.<get-hostPersonaStatements>|<get-hostPersonaStatements>(){}[0]
+        final val hostWelcome // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hostWelcome|{}hostWelcome[0]
+            final fun <get-hostWelcome>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hostWelcome.<get-hostWelcome>|<get-hostWelcome>(){}[0]
         final val key // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.key|{}key[0]
             final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.key.<get-key>|<get-key>(){}[0]
         final val membership // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.membership|{}membership[0]
@@ -550,6 +554,8 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         final fun component10(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component10|component10(){}[0]
         final fun component11(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component11|component11(){}[0]
         final fun component12(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component12|component12(){}[0]
+        final fun component13(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component13|component13(){}[0]
+        final fun component14(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component14|component14(){}[0]
         final fun component2(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component2|component2(){}[0]
         final fun component3(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component3|component3(){}[0]
         final fun component4(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component4|component4(){}[0]
@@ -558,7 +564,7 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         final fun component7(): us.tractat.kuilt.session.admit/ReturnKind? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component7|component7(){}[0]
         final fun component8(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component8|component8(){}[0]
         final fun component9(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component9|component9(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., us.tractat.kuilt.identity/DidKey = ..., kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Welcome // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.copy|copy(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?){}[0]
+        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., us.tractat.kuilt.identity/DidKey = ..., kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ...): us.tractat.kuilt.session.admit/AdmitMessage.Welcome // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.copy|copy(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.toString|toString(){}[0]

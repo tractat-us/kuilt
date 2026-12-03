@@ -857,12 +857,14 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Unpaused$Companio
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Welcome : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()[B
 	public final fun component11 ()Ljava/lang/String;
 	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()[B
+	public final fun component14 ()Ljava/util/List;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4-UjzFoJQ ()Ljava/lang/String;
@@ -871,14 +873,16 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Welcome : us/trac
 	public final fun component7 ()Lus/tractat/kuilt/session/admit/ReturnKind;
 	public final fun component8 ()[B
 	public final fun component9 ()Ljava/lang/String;
-	public final fun copy-6nJftE4 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
-	public static synthetic fun copy-6nJftE4$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
+	public final fun copy-ynM3DhY (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
+	public static synthetic fun copy-ynM3DhY$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAnswers ()[B
 	public final fun getAssignedPeerId ()Ljava/lang/String;
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
 	public final fun getGrant ()[B
+	public final fun getHostPersonaStatements ()Ljava/util/List;
+	public final fun getHostWelcome ()[B
 	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getMembership ()Ljava/lang/String;
 	public final fun getPersona ()Ljava/lang/String;
