@@ -900,6 +900,24 @@ final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.id
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaSealingKey.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identity/PersonaStore|null[0]
+    final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
+    final fun personas(): kotlin.collections/List<us.tractat.kuilt.identity/StoredPersona> // us.tractat.kuilt.identity/PersonaStore.personas|personas(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaStore.toString|toString(){}[0]
+    final suspend fun adopt(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/PersonaGraph): us.tractat.kuilt.identity/StoredPersona? // us.tractat.kuilt.identity/PersonaStore.adopt|adopt(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.PersonaGraph){}[0]
+    final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/PersonaStore.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
+    final suspend fun mint(kotlin.random/Random, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource> = ...): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.identity/PersonaStore.mint|mint(kotlin.random.Random;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>){}[0]
+    final suspend fun pending(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaStore.pending|pending(){}[0]
+    final suspend fun reclaimPending(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/PersonaStore.reclaimPending|reclaimPending(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PersonaStore.Companion|null[0]
+        final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
+            final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
+
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.identity/PersonaKeyStore, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaStore // us.tractat.kuilt.identity/PersonaStore.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.identity.PersonaKeyStore;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/ProofNonces { // us.tractat.kuilt.identity/ProofNonces|null[0]
     final val capacity // us.tractat.kuilt.identity/ProofNonces.capacity|{}capacity[0]
         final fun <get-capacity>(): kotlin/Int // us.tractat.kuilt.identity/ProofNonces.capacity.<get-capacity>|<get-capacity>(){}[0]
@@ -1028,6 +1046,19 @@ final class us.tractat.kuilt.identity/StatementSignature { // us.tractat.kuilt.i
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/StatementSignature.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/StatementSignature.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/StatementSignature.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.identity/StoredPersona { // us.tractat.kuilt.identity/StoredPersona|null[0]
+    final val generation // us.tractat.kuilt.identity/StoredPersona.generation|{}generation[0]
+        final fun <get-generation>(): kotlin/Int // us.tractat.kuilt.identity/StoredPersona.generation.<get-generation>|<get-generation>(){}[0]
+    final val id // us.tractat.kuilt.identity/StoredPersona.id|{}id[0]
+        final fun <get-id>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/StoredPersona.id.<get-id>|<get-id>(){}[0]
+    final val key // us.tractat.kuilt.identity/StoredPersona.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/StoredPersona.key.<get-key>|<get-key>(){}[0]
+    final val localDeviceId // us.tractat.kuilt.identity/StoredPersona.localDeviceId|{}localDeviceId[0]
+        final fun <get-localDeviceId>(): kotlin/String // us.tractat.kuilt.identity/StoredPersona.localDeviceId.<get-localDeviceId>|<get-localDeviceId>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/StoredPersona.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/WebAuthnSignature { // us.tractat.kuilt.identity/WebAuthnSignature|null[0]

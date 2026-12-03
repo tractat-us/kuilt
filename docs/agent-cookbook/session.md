@@ -1092,4 +1092,31 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
 }
 ```
 
+**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Merge every write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
+```kotlin
+internal suspend fun samplePersonaStore(durable: DurableStore, keys: PersonaKeyStore, secureRandom: Random): StoredPersona {
+    // One store per device: which persona each key is for, and each persona's graph.
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+
+    // An identity with no sign-up: a new persona, its first key made on this device.
+    val me = personas.mint(secureRandom)
+
+    // The device id to send as this persona: random, and never shared with another persona.
+    val other = personas.mint(secureRandom)
+    check(me.localDeviceId != other.localDeviceId)
+
+    // Merge every write into the store, so the next launch reads it back.
+    val laptop = keys.newPersonaKey()
+    val graph = checkNotNull(personas.graph(me.id))
+    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)
+    personas.merge(me.id, listOf((write as PersonaWrite.Written).statement))
+
+    val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
+    check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
+    return nextLaunch.personas().single { it.id == me.id }
+}
+```
+
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.

@@ -25,6 +25,8 @@ import kotlin.random.Random
  * held the persona and kept for every generation after. It never derives from the persona's id, its
  * keys or any other persona's id, so two personas on one device send two unrelated ids (spec Decided
  * 16). A device that forgets the persona forgets it.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaStore
  */
 public class StoredPersona internal constructor(
     /** The persona. */
