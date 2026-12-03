@@ -3907,19 +3907,17 @@ internal class SeamRoom(
      * A throw from the check or the store is logged here: on Kotlin/Native an escape from this
      * launched coroutine aborts the process.
      *
-     * A room acting as a persona ([ActAs.Persona]) keeps the pass naming the persona's key, or the
-     * persona itself, beside the device's own: the store keeps one per issuer, scope and subject, so
-     * neither displaces the other (personas Task 3.9). Each room presents only the passes naming who
-     * it acts as ([passesFrom]).
+     * A room acting as a persona ([ActAs.Persona]) keeps the pass naming the persona's key beside the
+     * device's own: the store keeps one per issuer, scope and subject, so neither displaces the other
+     * (personas Task 3.9), and each room presents only the passes naming who it acts as ([passesFrom]).
+     * A host issues a pass to the key it proved today; one naming the persona itself is Task 5.4's.
      */
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)
-        val persona = actingPersona()
         val fault = when {
             grant == null -> "it does not decode"
             grant.issuer != GrantAuthority.Key(pass.hostKey) -> "another key issued it"
-            grant.subject != GrantSubject.Key(device.key.id) && (persona == null || grant.subject != GrantSubject.Persona(persona)) ->
-                "it names another device"
+            grant.subject != GrantSubject.Key(device.key.id) -> "it names another device"
             else -> null
         }
         if (grant == null || fault != null) {
