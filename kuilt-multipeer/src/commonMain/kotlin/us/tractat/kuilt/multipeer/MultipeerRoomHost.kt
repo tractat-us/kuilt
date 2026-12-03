@@ -3,6 +3,7 @@ package us.tractat.kuilt.multipeer
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.LoomRoomHost
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
@@ -24,11 +25,13 @@ import us.tractat.kuilt.session.admit.HostAdmission
  * It has no native-code path. The [MultipeerPeerLinkFactory] dylib basenames and
  * JNA constants are unchanged and outside the scope of this class.
  *
- * [deviceKeyStore] holds this device's key, and [admission] decides who the room lets in; see [LoomRoomHost].
+ * [deviceKeyStore] holds this device's key, [actAs] says who the room speaks as, and [admission] decides
+ * who the room lets in; see [LoomRoomHost].
  */
 public class MultipeerRoomHost(
     loom: Loom,
     sessionConfig: Pattern,
     deviceKeyStore: DeviceKeyStore,
+    actAs: () -> ActAs,
     admission: HostAdmission,
-) : RoomHost by LoomRoomHost(loom, sessionConfig, deviceKeyStore, admission)
+) : RoomHost by LoomRoomHost(loom, sessionConfig, deviceKeyStore, actAs, admission)

@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
@@ -47,11 +48,12 @@ class SeamElectionLobbyTest {
     private var nextDevice = 0
 
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" })
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope) =
         SeamElectionLobby(seam = seam, factory = factory(loom, scope), scope = scope,
-            clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null)
+            clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null,
+            actAs = ActAs.Device,)
 
     @Test
     fun `all peers elect the same lowest-id host`() =
@@ -299,10 +301,11 @@ class SeamElectionLobbyTest {
             val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             val l = SeamElectionLobby(
                 seam = seam,
-                factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" }),
+                factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" }),
                 scope = backgroundScope,
                 clock = clock,
                 roomKey = null,
+                actAs = ActAs.Device,
             )
             assertEquals(hostId, l.host.first()) // self is a member → awaitRoom is the right call
 
@@ -338,7 +341,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-b")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost, newHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)
@@ -378,7 +381,7 @@ class SeamElectionLobbyTest {
         val laterHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self)
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(7.seconds)
@@ -407,7 +410,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)

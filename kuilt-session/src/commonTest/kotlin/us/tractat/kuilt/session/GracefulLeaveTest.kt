@@ -59,7 +59,7 @@ class GracefulLeaveTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
-                device = RoomDevice.of(fakeKeyStore(0)),
+                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
@@ -75,7 +75,7 @@ class GracefulLeaveTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
-                device = RoomDevice.of(fakeKeyStore(1)),
+                device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }

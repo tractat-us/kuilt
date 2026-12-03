@@ -32,6 +32,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
@@ -111,6 +112,7 @@ class ClusterClientDurableRestartE2ETest {
             serverPeerId = serverPeerId,
             pattern = Pattern("durable-restart-room"),
             deviceKeyStore = InMemoryDeviceKeyStore(),
+            actAs = { ActAs.Device },
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
         )
         coroutineScope {
@@ -166,6 +168,7 @@ class ClusterClientDurableRestartE2ETest {
         clusterConfig = clusterConfig,
         raftConfig = raftCfg,
         deviceKeyStore = InMemoryDeviceKeyStore(),
+        actAs = ActAs.Device,
         deviceId = { "test-device" },
         identity = ClientIdentity.Durable(clientId, issuedThrough = floor),
         clock = { Clock.System.now() },

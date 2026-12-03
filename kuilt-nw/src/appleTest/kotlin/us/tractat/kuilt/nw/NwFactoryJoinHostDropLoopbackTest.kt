@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -68,10 +69,12 @@ class NwFactoryJoinHostDropLoopbackTest {
             val ceiling = 60.seconds
             try {
                 val hostFactory = SeamRoomFactory(
-                    NwLoom(hostApi, serviceType = serviceType, random = Random(0)), scope, clock, InMemoryDeviceKeyStore(), deviceId = { "test-device" }, heartbeat,
+                    NwLoom(hostApi, serviceType = serviceType, random = Random(0)), scope, clock, InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeat,
                 )
                 val joinerFactory = SeamRoomFactory(
-                    NwLoom(joinerApi, serviceType = serviceType, random = Random(1)), scope, clock, InMemoryDeviceKeyStore(), deviceId = { "test-device" }, heartbeat,
+                    NwLoom(joinerApi, serviceType = serviceType, random = Random(1)), scope, clock, InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeat,
                 )
                 val (host, joiner) = coroutineScope {
                     val h = async { hostFactory.host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }

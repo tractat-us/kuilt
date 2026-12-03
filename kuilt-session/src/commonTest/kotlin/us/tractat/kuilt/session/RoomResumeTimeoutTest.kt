@@ -136,7 +136,7 @@ class RoomResumeTimeoutTest {
             memberName = displayName,
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(nextDevice++)),
+            device = RoomDevice.of(fakeKeyStore(nextDevice++), actAs = ActAs.Device),
             heartbeatConfig = config,
             roomId = roomId,
         ).also { it.start() }

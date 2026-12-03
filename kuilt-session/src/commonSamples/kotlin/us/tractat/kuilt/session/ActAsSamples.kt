@@ -1,0 +1,34 @@
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.CoroutineScope
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.StoredPersona
+import kotlin.time.Instant
+
+/**
+ * Join a room as one of this device's personas, or as the device itself when the person has chosen
+ * none. [playingAs] is the app's own setting, read once at each join, so changing it changes the next
+ * room and never one already running.
+ */
+public suspend fun sampleActAs(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    playingAs: () -> StoredPersona?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+        actAs = { playingAs()?.let { ActAs.Persona(it) } ?: ActAs.Device },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Ada")
+}

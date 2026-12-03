@@ -18,6 +18,7 @@ import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.MembershipEvent
@@ -132,6 +133,7 @@ class ResumeRefusalReportingTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(1),
+            actAs = { ActAs.Device },
             deviceId = { "device-1" },
             heartbeatConfig = config,
             admitTimeout = 1.seconds,

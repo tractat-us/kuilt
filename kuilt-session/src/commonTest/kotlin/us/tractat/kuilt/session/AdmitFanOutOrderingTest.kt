@@ -597,9 +597,9 @@ class AdmitFanOutOrderingTest {
     private suspend fun TestScope.starWithDoomedBystander(mintLimit: Int = Int.MAX_VALUE): DoomedStar {
         val loom = InMemoryLoom()
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, hostConfig)
+        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, hostConfig)
         // Each joiner is its own device: one factory, and one key, each.
-        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, joinerConfig)
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         var doomedId: PeerId? = null
         val hostSeam = TimeoutMintingSeam(loom.host(Pattern("Host")), mintLimit) { doomedId }
@@ -659,12 +659,13 @@ class AdmitFanOutOrderingTest {
             backgroundScope,
             clock,
             fakeKeyStore(2),
+            actAs = { ActAs.Device },
             deviceId = { "device-2" },
             reconnectWindow?.let { hostConfig.copy(reconnectWindow = it) } ?: hostConfig,
             reconnectControllerFactory = hostReconnectController?.let { build -> { _, _, _ -> build() } },
         )
         // Each joiner is its own device: one factory, and one key, each.
-        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, joinerConfig)
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         val hostSeam = StallingSeam(loom.host(Pattern("Host")), stall)
         val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))

@@ -173,6 +173,13 @@ public typealias JoinerReconnectControllerFactory =
  * their caller when the store cannot produce one; a room never reads the store for its key (see
  * [RoomDevice]).
  *
+ * [actAs] says who every room this factory makes speaks as: this device itself, or one of its
+ * personas (see [ActAs]). It is required, never defaulted, so the app makes that choice; a device
+ * with no personas passes `{ ActAs.Device }`. [host], [join], [adopt] and [electLobby] each call it
+ * **once**, and the room keeps the answer for its lifetime, resumes and readmits included, so a
+ * persona switch while a room runs never readmits its seat as someone else. [electLobby] reads it
+ * before the election decides this device's role, so hosting and joining speak as the same one.
+ *
  * [deviceId] is the app's own id for this device, and it is required beside the key store for the
  * same reason the key store is: every join from this factory speaks for this one device, so a join
  * cannot leave it out (#3868). It is a provider rather than a value so that an app whose device id
@@ -208,6 +215,7 @@ public class SeamRoomFactory(
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
     deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
     private val deviceId: () -> String,
     heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
     admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
@@ -243,6 +251,7 @@ public class SeamRoomFactory(
         scope = scope,
         clock = clock,
         deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
         heartbeatConfig = heartbeatConfig,
         admitTimeout = admitTimeout,
         memberInboxCapacity = memberInboxCapacity,
@@ -260,7 +269,7 @@ public class SeamRoomFactory(
      *   [SeamRoomFactory]), before the loom is touched.
      */
     override suspend fun join(tag: Tag, memberName: String?): Room =
-        rooms.join(tag, memberName, joiningDevice())
+        rooms.join(tag, memberName, joiningDevice(actAs()))
 
     /**
      * Adopt an **already-woven** [seam] into a [Room] with an explicit [role] — no re-weave.
@@ -304,8 +313,8 @@ public class SeamRoomFactory(
         reweave: (suspend () -> Seam)? = null,
     ): Room {
         return when (role) {
-            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave)
-            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice())
+            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave, actAs())
+            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice(actAs()))
         }
     }
 
@@ -326,6 +335,7 @@ public class SeamRoomFactory(
      * live membership always reads from [ElectionLobby.peers] (the woven seam), never a discovery roster.
      */
     public suspend fun electLobby(pattern: Pattern): ElectionLobby {
+        val acting = actAs()
         val seam = loom.weave(Rendezvous.New(pattern))
         return SeamElectionLobby(
             seam = seam,
@@ -333,6 +343,7 @@ public class SeamRoomFactory(
             scope = scope,
             clock = clock,
             roomKey = pattern.roomKey,
+            actAs = acting,
         )
     }
 
@@ -345,15 +356,28 @@ public class SeamRoomFactory(
      * landing while a lobby member waits cannot pair the old id with the new key: the room it adopts
      * holds the pair read here.
      */
-    internal suspend fun joiningDevice(): JoiningDevice {
+    internal suspend fun joiningDevice(actAs: ActAs): JoiningDevice {
         val id = deviceId()
         require(id.isNotEmpty()) {
             "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
                 "a factory that joins must name its device"
         }
         KeyAdmission.requireSignable(deviceId = id)
-        return JoiningDevice(id, rooms.device())
+        return JoiningDevice(id, rooms.device(actAs))
     }
+
+    /**
+     * Adopts [seam] as the host, speaking as [actAs], which the caller already read: the election lobby
+     * reads it once, when the lobby is made, so its host and its joiners speak as the one it read.
+     */
+    internal suspend fun adoptHost(
+        seam: Seam,
+        role: AdoptRole.Host,
+        memberName: String?,
+        roomKey: String?,
+        reweave: (suspend () -> Seam)?,
+        actAs: ActAs,
+    ): Room = rooms.adoptHost(seam, role, memberName, roomKey, reweave, actAs)
 
     /**
      * Adopts [seam] as a joiner that [joining] names, which the caller already read through
@@ -380,6 +404,7 @@ public class SeamRoomFactory(
             loom: Loom,
             scope: CoroutineScope,
             deviceKeyStore: DeviceKeyStore,
+            actAs: () -> ActAs,
             deviceId: () -> String,
             heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
             admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
@@ -390,6 +415,7 @@ public class SeamRoomFactory(
             scope = scope,
             clock = { Clock.System.now() },
             deviceKeyStore = deviceKeyStore,
+            actAs = actAs,
             deviceId = deviceId,
             heartbeatConfig = heartbeatConfig,
             admitTimeout = admitTimeout,
@@ -421,7 +447,8 @@ public class SeamRoomFactory(
  * [Loom]-backed [HostRoomFactory]: the factory for a device that only ever **hosts** — a server, a
  * relay, the accept loop of a [RoomHost]. It takes no device id, because a host sends no `Hello`, and
  * it has no way to join: a device that joins builds a [SeamRoomFactory], whose device-id provider is
- * required (#3868). Its parameters mean what [SeamRoomFactory]'s do, and its [host] behaves the same.
+ * required (#3868). Its parameters mean what [SeamRoomFactory]'s do, and its [host] behaves the same:
+ * it reads [actAs] once per room, and the room speaks as that one for its lifetime.
  *
  * @see SeamHostRoomFactory.systemClock for the production convenience constructor.
  */
@@ -430,6 +457,7 @@ public class SeamHostRoomFactory(
     scope: CoroutineScope,
     clock: () -> Instant,
     deviceKeyStore: DeviceKeyStore,
+    actAs: () -> ActAs,
     heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
     admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
     /** As [SeamRoomFactory]'s `memberInboxCapacity`. */
@@ -442,6 +470,7 @@ public class SeamHostRoomFactory(
         scope = scope,
         clock = clock,
         deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
         heartbeatConfig = heartbeatConfig,
         admitTimeout = admitTimeout,
         memberInboxCapacity = memberInboxCapacity,
@@ -460,6 +489,7 @@ public class SeamHostRoomFactory(
             loom: Loom,
             scope: CoroutineScope,
             deviceKeyStore: DeviceKeyStore,
+            actAs: () -> ActAs,
             heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
             admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
             memberInboxCapacity: Int = SeamRoomFactory.DEFAULT_MEMBER_INBOX_CAPACITY,
@@ -469,6 +499,7 @@ public class SeamHostRoomFactory(
             scope = scope,
             clock = { Clock.System.now() },
             deviceKeyStore = deviceKeyStore,
+            actAs = actAs,
             heartbeatConfig = heartbeatConfig,
             admitTimeout = admitTimeout,
             memberInboxCapacity = memberInboxCapacity,
@@ -493,6 +524,7 @@ private class SeamRooms(
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
     private val deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
     private val heartbeatConfig: HeartbeatConfig,
     private val admitTimeout: Duration,
     private val memberInboxCapacity: Int,
@@ -510,7 +542,7 @@ private class SeamRooms(
 
     suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room {
         KeyAdmission.requireSignable(roomId = roomId)
-        val device = RoomDevice.of(deviceKeyStore)
+        val device = RoomDevice.of(deviceKeyStore, actAs())
         val seam = loom.host(pattern)
         val resolvedRoomId = roomId ?: mintRoomId(seam)
         return SeamRoom(
@@ -537,8 +569,8 @@ private class SeamRooms(
         ).also { room -> room.start() }
     }
 
-    /** Reads this device's key; a store that cannot produce one throws here, to the caller. */
-    suspend fun device(): RoomDevice = RoomDevice.of(deviceKeyStore)
+    /** Reads the key [actAs] names; a store that cannot produce one throws here, to the caller. */
+    suspend fun device(actAs: ActAs): RoomDevice = RoomDevice.of(deviceKeyStore, actAs)
 
     /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
     suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice): Room {
@@ -575,9 +607,10 @@ private class SeamRooms(
         memberName: String?,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
+        actAs: ActAs,
     ): Room {
         KeyAdmission.requireSignable(roomId = role.roomId)
-        val device = device()
+        val device = device(actAs)
         return adopted(seam, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
     }
 
@@ -3863,8 +3896,16 @@ internal class SeamRoom(
      *
      * A throw from the check or the store is logged here: on Kotlin/Native an escape from this
      * launched coroutine aborts the process.
+     *
+     * A room acting as a persona ([ActAs.Persona]) keeps none: the store keeps one pass per issuer and
+     * scope, whoever it names, so a pass naming the persona's key would replace the one naming the
+     * device's own, and the device would come back to that host as a stranger.
      */
     private suspend fun keepPass(pass: IssuedPass) {
+        if (device.actAs is ActAs.Persona) {
+            logger.debug { "room.grant.not-kept from=${pass.sender.value}: this room acts as a persona" }
+            return
+        }
         val grant = Grant.decode(pass.wire)
         val fault = when {
             grant == null -> "it does not decode"

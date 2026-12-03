@@ -33,6 +33,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.RoomFactory
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -140,6 +141,7 @@ internal fun TestScope.referenceReturnHarness(
             scope = scope,
             clock = clock,
             deviceKeyStore = store,
+            actAs = { ActAs.Device },
             deviceId = { "test-device" },
             heartbeatConfig = REFERENCE_JOINER_HEARTBEAT,
         )
@@ -265,6 +267,7 @@ internal fun TestScope.referenceReturnHarness(
             scope = backgroundScope,
             clock = clock,
             deviceKeyStore = hostStore,
+            actAs = { ActAs.Device },
             deviceId = { "test-device" },
             heartbeatConfig = REFERENCE_HOST_HEARTBEAT,
         ),

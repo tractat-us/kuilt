@@ -21,6 +21,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.SeamRaftTransport
 import us.tractat.kuilt.raft.raftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -100,6 +101,7 @@ class RelayRoomTest {
                 serverPeerId = serverPeerId,
                 pattern = roomPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )
 
@@ -174,6 +176,7 @@ class RelayRoomTest {
                     loom = clientLoom,
                     scope = clientScope,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
                     deviceId = { "test-device" },
                 )
                     .join(

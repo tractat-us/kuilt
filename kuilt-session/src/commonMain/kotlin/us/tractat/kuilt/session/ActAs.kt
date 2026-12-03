@@ -1,0 +1,43 @@
+package us.tractat.kuilt.session
+
+import us.tractat.kuilt.identity.StoredPersona
+
+/**
+ * Who this device is in a room: itself, or one of its personas.
+ *
+ * One phone can be several people to the world. A person who plays as "work me" and "home me" keeps
+ * a persona for each, and each persona has its own key on the phone. A room is entered as exactly
+ * one of them, and stays that one for as long as it lasts.
+ *
+ * Every room factory and room host takes the choice as a required provider, `actAs: () -> ActAs`.
+ * There is no default: whether a room speaks as the device or as a persona is the app's decision,
+ * never one kuilt makes quietly. A device that has no personas passes `{ ActAs.Device }`.
+ *
+ * **Read once per room.** A factory calls the provider once at each `host`, `join`, `adopt` and
+ * `electLobby`, the way it reads its device-id provider, and the room keeps the answer for its whole
+ * life: every resume and every readmit of its seat speaks as the same one. So an app that switches
+ * persona while a game runs changes the rooms it makes next, and never readmits a seat in a running
+ * room as someone else. An election lobby reads it when the lobby is made, before the election
+ * decides whether this device hosts or joins, so both outcomes speak as the same one.
+ *
+ * @sample us.tractat.kuilt.session.sampleActAs
+ */
+public sealed interface ActAs {
+    /**
+     * This device as itself, with the key its `DeviceKeyStore` holds: the behaviour every room had
+     * before personas existed.
+     */
+    public data object Device : ActAs
+
+    /**
+     * One of this device's personas: the room signs with [persona]'s key on this device,
+     * [StoredPersona.key], instead of the device's own.
+     *
+     * A host today sees that key as it sees any device key, and nothing on the wire names the
+     * persona. A room acting as a persona keeps no pass a host hands it, because the device store
+     * keeps one pass per issuer and scope, and a persona's pass there would replace the device's own.
+     */
+    public class Persona(public val persona: StoredPersona) : ActAs {
+        override fun toString(): String = "ActAs.Persona(${persona.id.value})"
+    }
+}

@@ -37,6 +37,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultProfile
 import us.tractat.kuilt.test.FaultyLoom
@@ -3876,6 +3877,7 @@ public abstract class RoomConformanceSuite {
             scope = scope,
             clock = clock,
             deviceKeyStore = fakeKeyStore(device),
+            actAs = { ActAs.Device },
             deviceId = { "device-$device" },
             heartbeatConfig = fastHeartbeatConfig,
         )

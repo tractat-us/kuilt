@@ -34,12 +34,12 @@ class RoomEventsReplayTest {
     @Test
     fun `a late events subscriber still receives a join emitted before it subscribed`() = runTest {
         val loom = InMemoryLoom()
-        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val hostRoomReady = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { room -> hostRoomReady.complete(room) } }
         val hostRoom = hostRoomReady.await()
 
-        val joiner = SeamRoomFactory(loom, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
+        val joiner = SeamRoomFactory(loom, backgroundScope, zeroClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         // Admit completes: the host emits Joined while NOTHING is collecting events yet.
         hostRoom.roster.first { it.size == 1 }

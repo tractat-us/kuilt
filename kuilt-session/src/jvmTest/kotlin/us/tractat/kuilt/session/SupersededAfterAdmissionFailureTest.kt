@@ -73,7 +73,7 @@ class SupersededAfterAdmissionFailureTest {
             val events = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
             val seam = HandSeam(self, host)
             try {
-                val room = SeamRoomFactory(InMemoryLoom(), scope, { Clock.System.now() }, fakeKeyStore(1), deviceId = { "device-1" })
+                val room = SeamRoomFactory(InMemoryLoom(), scope, { Clock.System.now() }, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
                     .adopt(seam, AdoptRole.Joiner, memberName = "A") as SeamRoom
                 val hello = withTimeout(STEP.seconds) { seam.hellos.first { it.isNotEmpty() } }.single()
                 val nonce = checkNotNull(hello.joinerNonce) { "a current Hello carries a nonce" }

@@ -69,6 +69,7 @@ class MeshRoomPartitionTest {
                 scope = backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(nextDevice++),
+                actAs = { ActAs.Device },
                 deviceId = { "test-device" },
                 heartbeatConfig = fastHeartbeat,
             )
@@ -78,6 +79,7 @@ class MeshRoomPartitionTest {
                 scope = backgroundScope,
                 clock = clock,
                 roomKey = null,
+                actAs = ActAs.Device,
             )
 
             // Weave a 3-peer mesh (links[0..2] in weave order = peer-1..peer-3 on InMemoryLoom).

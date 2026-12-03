@@ -52,6 +52,7 @@ class ReturnIsAutomaticSampleTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
+            actAs = { ActAs.Device },
             deviceId = { "device-$HOST_DEVICE" },
         ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val hostLog = EventLog(host, backgroundScope)

@@ -347,7 +347,7 @@ class RoomResumeTest {
             memberName = displayName,
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(nextDevice++)),
+            device = RoomDevice.of(fakeKeyStore(nextDevice++), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = roomId,
         ).also { it.start() }

@@ -82,6 +82,7 @@ val clientRoom = SeamRoomFactory.systemClock(
     loom = clientLoom,
     scope = clientScope,
     deviceKeyStore = InMemoryDeviceKeyStore(),
+    actAs = { ActAs.Device },
     deviceId = { "cluster-client" },
 )
     .join(

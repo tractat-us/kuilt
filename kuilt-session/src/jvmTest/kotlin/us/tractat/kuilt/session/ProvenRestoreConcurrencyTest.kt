@@ -102,7 +102,7 @@ class ProvenRestoreConcurrencyTest {
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
                 // A long interval: the old detector never polls inside a round, so nothing heals bob.
-                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var expiryFirst = 0
                 var proofFirst = 0
@@ -203,7 +203,7 @@ class ProvenRestoreConcurrencyTest {
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
                 // A short interval: the old detector polls often, so its recovery lands among the
                 // Proof's sections.
-                val rig = Rig(dispatcher, interval = 2.milliseconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 2.milliseconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var healFirst = 0
                 var releaseFirst = 0
@@ -298,7 +298,7 @@ class ProvenRestoreConcurrencyTest {
     fun aStaleDetectorsLossRacingAReleaseLeavesTheReadmittedMemberSeated() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = Rig(dispatcher, interval = LOSS_INTERVAL, RoomDevice.of(fakeKeyStore(0)), detectorWindow = LOSS_INTERVAL)
+                val rig = Rig(dispatcher, interval = LOSS_INTERVAL, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device), detectorWindow = LOSS_INTERVAL)
                 var completed = 0
                 var healFirst = 0
                 var releaseFirst = 0
@@ -397,7 +397,7 @@ class ProvenRestoreConcurrencyTest {
     fun anExpiryRacingANewIdsProofLeavesTheNewMemberSeated() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var expiryFirst = 0
                 var proofFirst = 0
@@ -491,7 +491,7 @@ class ProvenRestoreConcurrencyTest {
     fun aHealRacingASupersessionKeepsBothSeatsOrMovesOne() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = Rig(dispatcher, interval = 2.milliseconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 2.milliseconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var healFirst = 0
                 var supersedeFirst = 0
@@ -606,7 +606,7 @@ class ProvenRestoreConcurrencyTest {
     fun twoNewIdsRacingForOneSeatTakeItOverOnce() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var lowerIdWon = 0
                 var higherIdWon = 0
@@ -735,7 +735,7 @@ class ProvenRestoreConcurrencyTest {
     fun aSupersededProcessReHelloingAgainstItsTakeoverIsToldNotSeated() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0)))
+                val rig = Rig(dispatcher, interval = 1.seconds, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var oldWon = 0
                 var newWon = 0
@@ -879,7 +879,7 @@ class ProvenRestoreConcurrencyTest {
     fun aStaleWelcomeRacingACallersResumeSettlesNothing() =
         runConcurrencyStress(cap = ARM_CAP) { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = JoinerRig(dispatcher, RoomDevice.of(fakeKeyStore(0)))
+                val rig = JoinerRig(dispatcher, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 var completed = 0
                 var settledByStale = 0
                 var honest = 0
@@ -981,7 +981,7 @@ class ProvenRestoreConcurrencyTest {
             // caller with no thread to start on would pass for one the lock held off.
             Executors.newCachedThreadPool().asCoroutineDispatcher().use { callers ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val rig = JoinerRig(dispatcher, RoomDevice.of(fakeKeyStore(0)))
+                val rig = JoinerRig(dispatcher, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
                 val callerScope = CoroutineScope(SupervisorJob() + callers)
                 var checkFirst = 0
                 var installFirst = 0

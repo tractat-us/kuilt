@@ -68,7 +68,7 @@ class PartitionRoleTest {
      */
     @Test
     fun `host factory method assigns Host role`() = runTest {
-        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, fastConfig)
+        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig)
         val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()
@@ -80,8 +80,8 @@ class PartitionRoleTest {
     @Test
     fun `join factory method assigns Joiner role`() = runTest {
         val loom = InMemoryLoom()
-        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-        val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, fastConfig).join(InMemoryTag("Bob"))
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig).join(InMemoryTag("Bob"))
         assertEquals(SessionRole.Joiner, joinerRoom.role.value)
         joinerRoom.leave()
     }
@@ -110,7 +110,7 @@ class PartitionRoleTest {
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(0)),
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
         ).also { it.start() }
@@ -124,7 +124,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(1)),
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -176,7 +176,7 @@ class PartitionRoleTest {
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(2)),
+            device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
         ).also { it.start() }
@@ -187,7 +187,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(3)),
+            device = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -243,7 +243,7 @@ class PartitionRoleTest {
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(4)),
+            device = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
         ).also { it.start() }
@@ -254,7 +254,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(5)),
+            device = RoomDevice.of(fakeKeyStore(5), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -322,7 +322,7 @@ class PartitionRoleTest {
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(6)),
+            device = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
         ).also { it.start() }
@@ -333,7 +333,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
-            device = RoomDevice.of(fakeKeyStore(7)),
+            device = RoomDevice.of(fakeKeyStore(7), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 

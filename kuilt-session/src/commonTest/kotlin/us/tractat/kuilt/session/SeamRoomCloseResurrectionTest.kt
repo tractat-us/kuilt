@@ -94,7 +94,7 @@ class SeamRoomCloseResurrectionTest {
                     memberName = "host",
                     scope = backgroundScope,
                     clock = { Instant.fromEpochMilliseconds(0L) },
-                    device = RoomDevice.of(fakeKeyStore(0)),
+                    device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                     heartbeatConfig = HeartbeatConfig(),
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
                 )

@@ -52,7 +52,7 @@ class RoomIdentityTest {
     private var nextDevice = 0
 
     private fun factory(loom: Loom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { FROZEN }, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" })
+        SeamRoomFactory(loom, scope, clock = { FROZEN }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // ── The bug: one device, two rooms, one id ────────────────────────────────
 
@@ -178,7 +178,7 @@ class RoomIdentityTest {
     fun `rooms minted at different instants carry different timestamps`() =
         runTest {
             var now = FROZEN
-            val f = SeamRoomFactory(FakeLoom(), backgroundScope, clock = { now }, deviceKeyStore = fakeKeyStore(nextDevice++), deviceId = { "test-device" })
+            val f = SeamRoomFactory(FakeLoom(), backgroundScope, clock = { now }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
             val first = assertNotNull(f.host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())).roomId.value).value
             now = FROZEN + 5.seconds

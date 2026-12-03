@@ -165,6 +165,39 @@ class ActAsTest {
     }
 
     /**
+     * [sampleActAs] joins as the persona the app's setting names, and as the device when it names none:
+     * two joins from the sample, one each way, to two rooms of one host.
+     */
+    @Test
+    fun sampleJoinsAsTheChosenPersonaOrTheDevice() = runTest {
+        val chosen = persona(61)
+        val store = fakeKeyStore(62)
+        // A flat InMemoryLoom holds one room, so each room gets a loom of its own.
+        val personaLoom = InMemoryLoom()
+        val deviceLoom = InMemoryLoom()
+        fun hosting(loom: Loom) = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(60), actAs = { ActAs.Device })
+        var playingAs: StoredPersona? = chosen
+
+        val asPersonaHost = hosting(personaLoom).host(Pattern("as-persona"), admission = open)
+        val asPersona = sampleActAs(personaLoom, backgroundScope, clock, store, { "phone" }, { playingAs }, InMemoryTag("as-persona"))
+        val personaSeen = asPersonaHost.roster.first { it.size == 1 }.single().key
+        playingAs = null
+        val asDeviceHost = hosting(deviceLoom).host(Pattern("as-device"), admission = open)
+        val asDevice = sampleActAs(deviceLoom, backgroundScope, clock, store, { "phone" }, { playingAs }, InMemoryTag("as-device"))
+        val deviceSeen = asDeviceHost.roster.first { it.size == 1 }.single().key
+        val deviceKey = store.deviceKey().id
+
+        assertAll(
+            { assertEquals(chosen.key.id, personaSeen, "the chosen persona's key") },
+            { assertEquals(deviceKey, deviceSeen, "the device's own key once none is chosen") },
+        )
+        asDevice.leave()
+        asPersona.leave()
+        asDeviceHost.leave()
+        asPersonaHost.leave()
+    }
+
+    /**
      * The lobby reads the provider when it is made, before the election decides who hosts. Both
      * providers switch to a persona after that and before the election runs, and both rooms still speak
      * as the devices they were when their lobbies were made.

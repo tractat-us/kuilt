@@ -112,6 +112,7 @@ class AdoptTearTerminalTest {
                 scope = backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
                 deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )
@@ -193,6 +194,7 @@ class AdoptTearTerminalTest {
                 scope = backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
                 deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )
@@ -264,6 +266,7 @@ class AdoptTearTerminalTest {
                 scope = backgroundScope,
                 clock = clock,
                 deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
                 deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )

@@ -43,6 +43,7 @@ import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.session.PerPeerSeam
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.admit.HostAdmission
 import kotlin.time.Duration
@@ -70,6 +71,9 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  *
  * That collector also answers every heartbeat ping (see [answerPing]), so a peer's detector reads this
  * lobby as alive for as long as it is, whichever role it is in and however long its user takes to act.
+ *
+ * [actAs] is who this device speaks as, read once from the factory's provider when the lobby is made,
+ * before the election decides its role: [start] hosts as it, and [awaitRoom] joins as it.
  */
 internal class SeamElectionLobby(
     private val seam: Seam,
@@ -77,6 +81,7 @@ internal class SeamElectionLobby(
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
     private val roomKey: String?,
+    private val actAs: ActAs,
     private val freezeTimeout: Duration = 10.seconds,
     private val commitTimeout: Duration = 10.seconds,
 ) : ElectionLobby {
@@ -186,7 +191,7 @@ internal class SeamElectionLobby(
                 runHostElection()
             }
             adoptAfterCommit { reweave ->
-                factory.adopt(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave)
+                factory.adoptHost(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave, actAs = actAs)
             }
         } catch (e: LobbyTornException) {
             stopAnsweringPings()
@@ -299,7 +304,7 @@ internal class SeamElectionLobby(
         // Read once, before the election, so an id no proof could sign is refused here rather than
         // after the freeze round (#3211), and the room adopts with the id and the key read together
         // now (#3868): a wipe while this waits cannot pair the old id with the new key.
-        val joining = factory.joiningDevice()
+        val joining = factory.joiningDevice(actAs)
         answersPings.value = true
         return try {
             guardElection(

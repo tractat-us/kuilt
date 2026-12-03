@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.Liveness
@@ -364,6 +365,7 @@ private suspend fun TestScope.blipHarness(
         scope = backgroundScope,
         clock = clock,
         deviceKeyStore = fakeKeyStore(index),
+        actAs = { ActAs.Device },
         deviceId = { "device-$index" },
         heartbeatConfig = config,
     )

@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.PrincipalAttested
 import us.tractat.kuilt.session.Room
@@ -54,6 +55,7 @@ class KtorRoomHostTest {
                     serverPeerId = serverPeerId,
                     pattern = serverPattern,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
                 )
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
@@ -149,7 +151,7 @@ class KtorRoomHostTest {
     @Test
     fun `start a second time on same host throws IllegalStateException`() =
         testApplication {
-            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             coroutineScope {
                 val job = launch { host.start { awaitCancellation() } }
                 // Yield twice so the launched coroutine reaches `withLock`.
@@ -168,7 +170,7 @@ class KtorRoomHostTest {
     @Test
     fun `accept loop tears down cleanly when scope is cancelled`() =
         testApplication {
-            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             coroutineScope {
                 val job = launch { host.start { awaitCancellation() } }
                 yield()
@@ -199,6 +201,7 @@ class KtorRoomHostTest {
                 path = serverPath,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
                 loom = FailingLoom(error),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )
@@ -246,6 +249,7 @@ class KtorRoomHostTest {
                 path = serverPath,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
                 loom = SoleSeamLoom(seam),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )

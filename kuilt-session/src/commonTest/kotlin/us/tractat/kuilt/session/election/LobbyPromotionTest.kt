@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -61,11 +62,13 @@ class LobbyPromotionTest {
                 scope,
                 clock = { Instant.fromEpochMilliseconds(0L) },
                 deviceKeyStore = fakeKeyStore(nextDevice++),
+                actAs = { ActAs.Device },
                 deviceId = { "test-device" },
             ),
             scope = scope,
             clock = { Instant.fromEpochMilliseconds(0L) },
             roomKey = null,
+            actAs = ActAs.Device,
         )
 
     // ── 1. Promotion ──────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamHostRoomFactory
 import us.tractat.kuilt.session.admit.HostAdmission
 
@@ -67,6 +68,7 @@ public class KtorRoomHost internal constructor(
     private val pattern: Pattern,
     private val loom: Loom,
     private val deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
     private val admission: HostAdmission,
 ) : RoomHost {
     /**
@@ -76,8 +78,9 @@ public class KtorRoomHost internal constructor(
      * race-condition route registration against early connecting clients.
      *
      * [deviceKeyStore] holds this server's key. It is required: see
-     * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [admission] decides who
-     * each accepted room lets in.
+     * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [actAs] says who each
+     * accepted room speaks as, read once per room; it is required, and a server with no personas
+     * passes `{ ActAs.Device }`. [admission] decides who each accepted room lets in.
      */
     public constructor(
         application: Application,
@@ -85,6 +88,7 @@ public class KtorRoomHost internal constructor(
         serverPeerId: PeerId,
         pattern: Pattern,
         deviceKeyStore: DeviceKeyStore,
+        actAs: () -> ActAs,
         admission: HostAdmission,
         principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
@@ -92,6 +96,7 @@ public class KtorRoomHost internal constructor(
         pattern = pattern,
         loom = KtorServerLoom(application, path, serverPeerId, principalExtractor = principalExtractor),
         deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
         admission = admission,
     )
 
@@ -123,7 +128,7 @@ public class KtorRoomHost internal constructor(
         }
         log.info { "ws.room.start path=$path sessionName=${pattern.sessionName}" }
         coroutineScope {
-            val factory = SeamHostRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore)
+            val factory = SeamHostRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore, actAs = actAs)
             while (true) {
                 val room: Room =
                     try {

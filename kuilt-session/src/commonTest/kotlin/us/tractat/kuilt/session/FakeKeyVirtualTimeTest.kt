@@ -59,7 +59,7 @@ class FakeKeyVirtualTimeTest {
 
         val loom = InMemoryLoom()
         val factory = { device: Int ->
-            SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), deviceId = { "device-$device" })
+            SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), actAs = { ActAs.Device }, deviceId = { "device-$device" })
         }
         val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joiner = factory(2).join(InMemoryTag("Bob"))
@@ -85,7 +85,7 @@ class FakeKeyVirtualTimeTest {
     fun keyWorkDoesNotAdvanceTheClock() = runTest {
         val loom = InMemoryLoom()
         val factory = { device: Int ->
-            SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), deviceId = { "device-$device" })
+            SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), actAs = { ActAs.Device }, deviceId = { "device-$device" })
         }
         val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val joiner = factory(2).join(InMemoryTag("Bob"))

@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
@@ -62,6 +63,7 @@ internal suspend fun adopt3PeerMeshRoom(
         scope = scope,
         clock = clock,
         deviceKeyStore = fakeKeyStore(device),
+        actAs = { ActAs.Device },
         deviceId = { "device-$device" },
         heartbeatConfig = heartbeat,
     )

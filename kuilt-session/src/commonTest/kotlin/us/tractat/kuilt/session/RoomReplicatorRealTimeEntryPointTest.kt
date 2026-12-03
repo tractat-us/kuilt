@@ -31,6 +31,7 @@ class RoomReplicatorRealTimeEntryPointTest {
                 backgroundScope,
                 { Instant.fromEpochMilliseconds(0L) },
                 fakeKeyStore(0),
+                actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             assertRealTimeCheckNames("RoomReplicator", "clock", "random") {

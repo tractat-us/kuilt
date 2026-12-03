@@ -40,12 +40,12 @@ class MemberPrincipalTest {
             }
         }
 
-        val host = LoomRoomHost(attestingLoom, Pattern("server"), fakeKeyStore(0), clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = LoomRoomHost(attestingLoom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val hostRoomReady = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { room -> hostRoomReady.complete(room) } }
         val hostRoom = hostRoomReady.await()
 
-        val joiner = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("server"))
+        val joiner = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("server"))
 
         hostRoom.roster.first { it.size == 1 }
         assertEquals(

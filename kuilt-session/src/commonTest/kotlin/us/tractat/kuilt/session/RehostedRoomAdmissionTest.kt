@@ -57,6 +57,7 @@ class RehostedRoomAdmissionTest {
                 backgroundScope,
                 clock = zeroClock,
                 deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             )
 
@@ -69,6 +70,7 @@ class RehostedRoomAdmissionTest {
                     backgroundScope,
                     clock = zeroClock,
                     deviceKeyStore = fakeKeyStore(1),
+                    actAs = { ActAs.Device },
                     deviceId = { "device-1" },
                 )
             val joiner = joinerFactory.join(InMemoryTag("t"))

@@ -156,7 +156,7 @@ class PausedFanOutOrderConcurrencyTest {
     }
 
     private suspend fun withRig(heartbeat: HeartbeatConfig = FAST_POLL, body: suspend (Rig) -> Unit) {
-        val rig = Rig(RoomDevice.of(fakeKeyStore(0)), heartbeat)
+        val rig = Rig(RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device), heartbeat)
         try {
             body(rig)
         } finally {
