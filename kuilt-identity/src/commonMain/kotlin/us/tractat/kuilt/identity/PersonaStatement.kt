@@ -83,9 +83,12 @@ public sealed interface PersonaScopedStatement : PersonaStatement {
  * It names the persona's first key ([firstKey], always trusted) and its [firstSealingKey], the
  * recovery methods the persona commits to, blinded as [Commitment]s (the list may be empty), and
  * [salt], the [SALT_SIZE] random bytes that blind those commitments and make two personas with the
- * same first key different. The first key is a device, so it is never among the recovery methods:
- * a commitment to it as a P-256 key under [salt] is refused, when one is made and at decode. It is signed by the first key, at that key's first
- * dot: `(firstKey.replica, 1)`, with no `prev` and an empty context.
+ * same first key different. It is signed by the first key, at that key's first dot:
+ * `(firstKey.replica, 1)`, with no `prev` and an empty context.
+ *
+ * The first key is a device, so it is never one of the persona's recovery methods: an inception
+ * committing it as a P-256 key under [salt] is refused when it is made and does not decode, and
+ * the device and recovery roles stay disjoint.
  *
  * A persona cannot change its inception, so a setting a later version gives new personas goes in
  * the inception's reserved field, which is empty in this version: a statement with anything in it
