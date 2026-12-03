@@ -85,7 +85,12 @@ abstract class PersonaStoreLincheckHarness {
         graphB = runNow { endorsed(b, spare) }
         graphA = runNow {
             endorsed(a, spare)
-            val withSigner = endorsed(a, signer)
+            // The signer's endorsement goes into a copy of A's graph, not into the store, so until a
+            // merge or an adopt carries it there a forget of A finds the signer by its last statement
+            // alone, and must take its pass with it (#4061).
+            val held = checkNotNull(store.graph(a.id))
+            val endorsement = held.endorse(a.key, signer.id, signer.sealingKey, DeviceRank.Trusted)
+            val withSigner = held.mergeWith(listOf(checkNotNull((endorsement as? PersonaWrite.Written)?.statement)), scheme).graph
             // The signer endorses a key of its own, so its last statement names A while no persona
             // here holds it: the shape of a key a forget must erase and an adopt may be working on.
             val fresh = scheme.generate().id
