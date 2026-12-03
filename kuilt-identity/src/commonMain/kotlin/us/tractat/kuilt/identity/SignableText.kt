@@ -5,9 +5,11 @@ package us.tractat.kuilt.identity
  * [AdmissionProof]: well-formed UTF-16, with no unpaired surrogate, whose UTF-8 fits one layout field
  * (65 535 bytes). [name] says which value, in the message.
  *
- * It is the rule those statements' `sign` apply, not a copy of it. It is here for a caller that takes
- * a string now and signs it later, so the caller hears about a value that can never be signed when
- * it passes it in, rather than as a failure later.
+ * It is the rule those statements' `sign` apply to a plain string field, not a copy of it. It is here
+ * for a caller that takes a string now and signs it later, so the caller hears about a value that can
+ * never be signed when it passes it in, rather than as a failure later. A target room a
+ * [Challenge.signV2] echoes is not a plain field: it is written behind a marker byte, so it holds one
+ * byte fewer, and it has its own checked form, [EchoedTarget].
  *
  * @throws IllegalArgumentException when [value] cannot be signed.
  */

@@ -146,27 +146,28 @@ public class Challenge internal constructor(
          * The version-2 challenge [host] signs for the joiner [joinerPeerId], answering the
          * [joinerNonce] it sent with a fresh [hostNonce]: [sign]'s fields, plus the [hostPersona] the
          * host acts as (`null` when it acts as its device) and the [targetRoom] the joiner's Hello
-         * named (`null` when it named none), both inside the signed bytes.
+         * named (`null` when it named none), both inside the signed bytes. The target comes from the
+         * joiner's unsigned Hello, so it is taken as an [EchoedTarget], already checked: a host
+         * refuses a Hello whose target [EchoedTarget.ofOrNull] refuses, and nothing about the target
+         * can make this throw.
          *
          * @throws IllegalArgumentException when a nonce is not [NONCE_SIZE] bytes, or a string's
-         *   UTF-8 is longer than a layout field can carry (65 535 bytes; 65 534 for [targetRoom], which
-         *   is written behind a marker byte), or a string holds an unpaired surrogate, which has no
-         *   UTF-8 and would otherwise be signed as a replacement. [targetRoom] comes from the joiner's
-         *   unsigned Hello, so a host refuses a Hello whose target this would throw on.
+         *   UTF-8 is longer than a layout field can carry (65 535 bytes), or a string holds an
+         *   unpaired surrogate, which has no UTF-8 and would otherwise be signed as a replacement.
          * @throws IllegalStateException when [host] cannot sign here.
          */
         public suspend fun signV2(
             host: DeviceKey,
             hostPersona: PersonaId?,
             roomId: String,
-            targetRoom: String?,
+            targetRoom: EchoedTarget?,
             hostPeerId: String,
             joinerPeerId: String,
             joinerNonce: ByteArray,
             hostNonce: ByteArray,
         ): Challenge {
             val fields = v1Fields(host, roomId, hostPeerId, joinerPeerId, joinerNonce, hostNonce) +
-                listOf(StatementCodec.optionalPersona(hostPersona), StatementCodec.optionalText(targetRoom))
+                listOf(StatementCodec.optionalPersona(hostPersona), StatementCodec.optionalText(targetRoom?.value))
             return signed(host, Layout.encode(TAG, VERSION_2, fields))
         }
 
