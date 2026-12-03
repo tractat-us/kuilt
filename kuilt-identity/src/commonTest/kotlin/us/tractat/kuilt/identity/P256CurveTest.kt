@@ -1,11 +1,13 @@
 package us.tractat.kuilt.identity
 
 import com.ionspin.kotlin.bignum.integer.BigInteger
+import com.ionspin.kotlin.bignum.integer.Sign
 import dev.whyoleg.cryptography.algorithms.EC
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -68,6 +70,37 @@ class P256CurveTest {
     }
 
     /**
+     * [decompress] decides whether `x` has a point by squaring its candidate root back (#4013); this
+     * holds that decision to Euler's criterion, computed apart by [P256.hasPointAt], over a run of
+     * small `x` with points and without. Every `y` it does return is checked on the curve here, in
+     * the test's own arithmetic.
+     */
+    @Test
+    fun decompressRefusesExactlyTheXsEulerSaysHaveNoPoint() {
+        val rows = (0L until SMALL_XS).map { small ->
+            val x = BigInteger(small)
+            val compressed = byteArrayOf(0x02) + x.toFixedBytes()
+            Triple(x, P256.hasPointAt(x), decompress(compressed))
+        }
+        assertAll(
+            // Preconditions: the run has x's with a point and x's without, so neither arm is vacuous.
+            { assertTrue(rows.count { it.second } >= 3, "precondition: some x have a point") },
+            { assertTrue(rows.count { !it.second } >= 3, "precondition: some x have no point") },
+            *rows.map { (x, hasPoint, uncompressed) ->
+                {
+                    if (!hasPoint) {
+                        assertEquals(null, uncompressed?.toHexString(), "x = $x has no point, so it is refused")
+                    } else {
+                        val y = BigInteger.fromByteArray(assertNotNull(uncompressed, "x = $x has a point").copyOfRange(33, 65), Sign.POSITIVE)
+                        val rhs = (x.pow(3) - BigInteger(3) * x + P256.B) mod P256.P
+                        assertEquals(rhs, y.pow(2) mod P256.P, "x = $x decodes to a point on the curve")
+                    }
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
      * The real path: [decodeOnCurve] hands the provider [decompress]'s output. A short `y` or `x` is a
      * 64-byte input every provider refuses, so the leading-zero rows fail here as well as above.
      */
@@ -88,6 +121,9 @@ class P256CurveTest {
     private companion object {
         const val UNCOMPRESSED_SIZE = 65
         const val GENERATED_KEYS = 32
+
+        // Small enough to cost a second on a debug Kotlin/Native binary; x = 0..15 holds both kinds.
+        const val SMALL_XS = 16L
 
         // SEC 2 v2.0 § 2.4.2, secp256r1's base point G. Gy is odd, so the lead byte is 0x03.
         const val GENERATOR_COMPRESSED = "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"

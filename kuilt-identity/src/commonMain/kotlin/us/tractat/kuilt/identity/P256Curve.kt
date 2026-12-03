@@ -24,7 +24,8 @@ internal object P256 {
 
     /**
      * Whether some point on P-256 has this [x], for `0 ≤ x < p`: Euler's criterion on
-     * `rhs = x³ − 3x + b`. A nonzero `rhs` is a square mod `p` exactly when `rhs^((p−1)/2) ≡ 1`; a
+     * `rhs = x³ − 3x + b`, computed apart from [yAt]'s square-back so a test can hold one to the
+     * other. A nonzero `rhs` is a square mod `p` exactly when `rhs^((p−1)/2) ≡ 1`; a
      * zero one is `y = 0`, which P-256 never reaches (its order is prime, so it has no point of order
      * two), and is allowed only because it is a square.
      */
@@ -33,11 +34,18 @@ internal object P256 {
     /**
      * The `y` of parity [odd] of the point at [x], for `0 ≤ x < p`, or `null` when the curve has no
      * point there. The two roots of `rhs` are `r` and `p − r`, and exactly one is odd because `p` is.
+     *
+     * One exponentiation decides both questions. `r = rhs^((p+1)/4)` squares to `rhs^((p+1)/2)`, which
+     * is `rhs · rhs^((p−1)/2)`: `rhs` itself when `rhs` is a square, and `−rhs` when it is not. So
+     * `r² ≡ rhs` is Euler's criterion read off the root, with no second 256-bit exponentiation, which
+     * on Kotlin/Native was most of the cost of a `DidKey.verify` (#4013). That comparison is the whole
+     * refusal of an `x` with no point: without it every such `x` decodes to a point off the curve.
      */
     fun yAt(x: BigInteger, odd: Boolean): BigInteger? {
         val rhs = rhs(x)
-        if (!isSquare(rhs)) return null
-        val root = rhs.toModularBigInteger(P).pow(ROOT_EXPONENT).toBigInteger()
+        val modularRoot = rhs.toModularBigInteger(P).pow(ROOT_EXPONENT)
+        if ((modularRoot * modularRoot).toBigInteger() != rhs) return null
+        val root = modularRoot.toBigInteger()
         if (root.isZero()) return if (odd) null else root
         return if (root.isOdd() == odd) root else P - root
     }
@@ -51,7 +59,7 @@ internal object P256 {
 /**
  * The 65-byte SEC 1 uncompressed form `0x04 ‖ x ‖ y` of a 33-byte compressed point, or `null` when
  * it does not name a point on P-256: a lead byte other than `0x02`/`0x03`, an `x` not below `p`, or
- * an `x` at which the curve has no point (Euler's criterion). `0x02` picks the even `y`, `0x03` the
+ * an `x` at which the curve has no point (`rhs`'s candidate root does not square back to it). `0x02` picks the even `y`, `0x03` the
  * odd one.
  *
  * kuilt decompresses the point itself rather than hand the provider 33 bytes, for two reasons.
