@@ -57,10 +57,12 @@ public class PersonaGraph private constructor(
 
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.map { fork ->
-        // A fork's first side is always judged here: a statement at seq 2 or later names a prev (its
-        // causal fields refuse otherwise), and it is judged only once that prev is. Its second side
-        // comes from the judged set, and only device statements have a seq to fork at. A fork is
-        // the evidence a thief leaves, so a broken invariant here throws rather than hiding one.
+        // Every fork here is two layouts at one dot, both judged. The rules' other kind, a broken
+        // prev, never arises: a device statement's context names its own prev at seq - 1 (it does
+        // not decode otherwise), and it is judged only once that statement is here at that dot. So
+        // neither side is null and both come from the judged set, and only device statements have a
+        // dot to fork at. A fork is the evidence a thief leaves, so a broken invariant here throws
+        // rather than hiding one.
         val first = readyByHash.getValue(requireNotNull(fork.first) { "a fork with no first side: $fork" })
         val second = readyByHash.getValue(fork.second)
         val key = fork.key as GraphKey.Device

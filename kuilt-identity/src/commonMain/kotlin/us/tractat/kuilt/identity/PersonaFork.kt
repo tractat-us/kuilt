@@ -2,8 +2,12 @@ package us.tractat.kuilt.identity
 
 /**
  * Evidence that one of a persona's keys signed two different statements at one place in its count:
- * [first] and [second] carry [key]'s dot with two different layouts, or [second]'s `prev` does not
- * name [key]'s statement one place earlier, which [first] then is.
+ * [first] and [second] carry [key]'s same dot with two different layouts.
+ *
+ * That is the only fork a graph reports. A broken chain, a statement whose `prev` does not name its
+ * key's statement one place earlier, never reaches one: a device-signed statement's context must
+ * name its own `prev` at `seq - 1` or it does not decode, and a graph judges it only once the
+ * statement its context names is here at that dot. So its `prev` is always intact.
  *
  * An honest device never forks, but an accident can: two processes on one key, a restore from
  * backup, a crash between signing and storing. So can a thief who copied the key. A fork is
@@ -16,9 +20,9 @@ package us.tractat.kuilt.identity
 public class PersonaFork internal constructor(
     /** The key that signed both. */
     public val key: DidKey,
-    /** The statement the key signed first in its count, or the one [second]'s chain should have named. */
+    /** One of the two statements at the dot: the one with the smaller hash. */
     public val first: PersonaScopedStatement,
-    /** The statement that broke the count. */
+    /** The other statement at the same dot, with the larger hash. */
     public val second: PersonaScopedStatement,
 ) {
     override fun equals(other: Any?): Boolean =
