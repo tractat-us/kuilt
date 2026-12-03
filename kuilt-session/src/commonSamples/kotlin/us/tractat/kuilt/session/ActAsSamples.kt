@@ -35,3 +35,11 @@ public suspend fun sampleActAs(
     )
     return factory.join(tag, memberName = "Ada")
 }
+
+/**
+ * The people in [room], one list of members each: the members admitted as one persona are one person
+ * however many of their devices are in the room, and a member admitted as its device is a person of
+ * its own. A key a persona replaces stays the same person, which grouping by key would split.
+ */
+public fun samplePeopleInRoom(room: Room): Collection<List<Member>> =
+    room.roster.value.groupBy { member -> member.persona ?: member.key }.values

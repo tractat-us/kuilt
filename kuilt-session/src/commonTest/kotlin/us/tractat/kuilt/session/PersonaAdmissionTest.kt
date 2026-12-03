@@ -20,6 +20,7 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.EchoedTarget
+import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.PersonaStore
@@ -204,6 +205,32 @@ class PersonaAdmissionTest {
         )
         joined.leave()
         host.leave()
+    }
+
+    /**
+     * [samplePeopleInRoom] on the host: a persona's phone and laptop, two keys, are one person, and a
+     * member admitted as its device is another. The control groups the same roster by key, which
+     * counts the phone and laptop as two.
+     */
+    @Test
+    fun twoDevicesOfOnePersonaAreOnePerson() = runTest {
+        val fixture = laptopEndorsed()
+        val laptopPersonas = PersonaStore.open(InMemoryDurableStore(), fixture.laptopStore, fixture.laptopStore.keyScheme)
+        val onLaptop = assertNotNull(laptopPersonas.adopt(fixture.laptop, checkNotNull(fixture.personas.graph(fixture.persona.id))), "rig: the laptop holds the persona")
+        val loom = InMemoryLoom()
+        val host = hosting(loom, 30).host(Pattern("p"), admission = open)
+        val phone = joining(loom, fakeKeyStore(41), ActAs.Persona(fixture.persona, fixture.personas)).join(InMemoryTag("p"), memberName = "Phone")
+        val laptop = joining(loom, fixture.laptopStore, ActAs.Persona(onLaptop, laptopPersonas)).join(InMemoryTag("p"), memberName = "Laptop")
+        val other = joining(loom, fakeKeyStore(43), ActAs.Device).join(InMemoryTag("p"), memberName = "Other")
+        val roster = host.roster.first { it.size == 3 }
+        val people = samplePeopleInRoom(host)
+        assertAll(
+            { assertEquals(3, roster.map { it.key }.toSet().size, "rig: three keys, the phone's and the laptop's among them") },
+            { assertEquals(listOf(1, 2), people.map { it.size }.sorted(), "two people: the persona's two devices, and the other") },
+            { assertEquals(setOf(phone.selfId, laptop.selfId), people.single { it.size == 2 }.map { it.id }.toSet(), "the pair is the phone and the laptop") },
+            { assertEquals(3, roster.groupBy { it.key }.size, "control: by key, three") },
+        )
+        listOf(other, laptop, phone, host).forEach { it.leave() }
     }
 
     // ── The host's judgement of what a persona joiner shows ───────────────────
@@ -402,15 +429,16 @@ class PersonaAdmissionTest {
         checkNotNull(personas.graph(stored.id)).proofFor(key.id, hostHasSeen = emptySet(), budgetBytes = 16 * 1024).statements.map { it.wire }
 
     /** A persona minted on a phone, which endorsed a laptop key into it; the phone's store holds both statements. */
-    private class LaptopEndorsed(val personas: PersonaStore, val persona: StoredPersona, val laptop: DeviceKey)
+    private class LaptopEndorsed(val personas: PersonaStore, val persona: StoredPersona, val laptop: PersonaDeviceKey, val laptopStore: DeviceKeyStore)
 
     private suspend fun laptopEndorsed(): LaptopEndorsed {
         val (personas, phone) = mint(fakeKeyStore(41))
-        val laptop = fakeKeyStore(42).newPersonaKey()
+        val laptopStore = fakeKeyStore(42)
+        val laptop = laptopStore.newPersonaKey()
         val graph = checkNotNull(personas.graph(phone.id))
         val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
         personas.merge(phone.id, listOf(written.statement))
-        return LaptopEndorsed(personas, phone, laptop)
+        return LaptopEndorsed(personas, phone, laptop, laptopStore)
     }
 
     /**

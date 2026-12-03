@@ -47,6 +47,8 @@ import kotlin.time.Instant
  * rather than a device: one person's phone and laptop are two keys of one persona, and a key can be
  * replaced, so merge a player's rows across rooms on `persona ?: key`. The host's own persona is not
  * on a joiner's roster yet: a host proving its persona is the next step.
+ *
+ * @sample us.tractat.kuilt.session.samplePeopleInRoom
  */
 public data class Member(
     val id: PeerId,
