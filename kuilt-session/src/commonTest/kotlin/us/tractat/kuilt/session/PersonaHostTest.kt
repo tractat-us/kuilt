@@ -32,6 +32,8 @@ import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.proofFor
+import us.tractat.kuilt.identity.test.FakeKeyOperation
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -127,6 +129,39 @@ class PersonaHostTest {
             { assertEquals(stored.id.value, burst.single { it.assignedPeerId == KEY_SEAT_HOST.value }.persona, "the host's intro names its persona") },
         )
         host.room.leave()
+    }
+
+    /**
+     * A host that cannot sign the `Welcome` refuses the joiner retryably, with
+     * [RejectCode.HostFailed], before it seats it, as it does a challenge it cannot sign: nobody is
+     * seated, and the joiner is sent no `Welcome` it would have to refuse. The control's signer works.
+     */
+    @Test
+    fun aWelcomeTheHostCannotSignRefusesBeforeSeating() = runTest {
+        suspend fun answered(fails: Boolean): Triple<Int, List<AdmitMessage>, Member?> {
+            var fired = 0
+            val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { op ->
+                if (op is FakeKeyOperation.Sign && "kuilt/welcome" in op.message.decodeToString()) {
+                    fired++
+                    if (fails) error("the platform provider failed")
+                }
+            }
+            val host = rawHost(joiners = setOf(bob), store = fakeKeyStore(HOST_DEVICE, scheme))
+            host.admit(bob, TEST_DEVICE_A, nonce = 1)
+            return Triple(fired, host.sentTo(bob).filter { it !is AdmitMessage.Challenge }, host.member(bob)).also { host.room.leave() }
+        }
+        val (fired, heard, seated) = answered(fails = true)
+        val (controlFired, controlHeard, controlSeated) = answered(fails = false)
+        val reject = heard.singleOrNull() as? AdmitMessage.Reject
+        assertAll(
+            { assertEquals(1, fired, "rig: the host was asked to sign the Welcome once") },
+            { assertEquals(RejectCode.HostFailed, reject?.code, "the joiner hears one retryable refusal: $heard") },
+            { assertEquals("host-failed: the host could not sign its Welcome", reject?.reason, "from the Welcome's signing") },
+            { assertNull(seated, "and nobody is seated") },
+            { assertEquals(1, controlFired, "rig: the control signed its Welcome once") },
+            { assertNotNull(controlSeated, "control: a host that can sign seats the joiner") },
+            { assertNotNull(controlHeard.filterIsInstance<AdmitMessage.Welcome>().singleOrNull { it.assignedPeerId == bob.value }?.hostWelcome, "control: on a signed Welcome") },
+        )
     }
 
     /**
@@ -240,6 +275,33 @@ class PersonaHostTest {
             { assertEquals(true, control.admitted(), "control: the persona the challenge named admits") },
         )
         listOf(claimed, dropped, control).forEach { it.room.leave() }
+    }
+
+    /**
+     * An exchange admits once. After the host's `Welcome` admitted a Hello, a second direct `Welcome`
+     * for that Hello, the same signed one with a heavy statement list beside it, is refused before any
+     * of it is read: it costs not one signature check. The control is the first `Welcome`, which did.
+     */
+    @Test
+    fun aSecondWelcomeForOneHelloIsRefusedUnread() = runTest {
+        val (personas, stored, _) = personaHost(fakeKeyStore(HOST_DEVICE))
+        var verifies = 0
+        val hand = handHost(fakeKeyStore(41, FakeKeyScheme(Random(41)) { if (it is FakeKeyOperation.Verify) verifies++ }))
+        val c = hand.challenge(stored.key, hostPersona = stored.id)
+        val signed = hand.sign(stored.key, c, hostPersona = stored.id)
+        val before = verifies
+        hand.welcome(c, signed = signed, statements = proofOf(personas, stored))
+        val first = verifies - before
+        val admitted = hand.admitted()
+        val heavy = List(64) { ByteArray(4 * 1024) { 1 } }
+        val beforeSecond = verifies
+        hand.welcome(c, signed = signed, statements = heavy, intro = false)
+        assertAll(
+            { assertTrue(admitted, "rig: the first Welcome admitted the Hello") },
+            { assertTrue(first > 0, "control: the first Welcome cost signature checks ($first)") },
+            { assertEquals(0, verifies - beforeSecond, "the second Welcome for that Hello cost none") },
+        )
+        hand.room.leave()
     }
 
     /**
@@ -475,9 +537,15 @@ class PersonaHostTest {
 
         /**
          * Inject the direct Welcome answering [challenge]'s Hello, carrying [signed] and [statements],
-         * then the host's intro, naming [introPersona].
+         * then, when [intro], the host's intro, naming [introPersona].
          */
-        suspend fun welcome(challenge: Challenge, signed: ByteArray?, statements: List<ByteArray> = emptyList(), introPersona: PersonaId? = null) {
+        suspend fun welcome(
+            challenge: Challenge,
+            signed: ByteArray?,
+            statements: List<ByteArray> = emptyList(),
+            introPersona: PersonaId? = null,
+            intro: Boolean = true,
+        ) {
             val nonce = challenge.joinerNonce
             board.inject(
                 KEY_SEAT_HOST,
@@ -494,16 +562,15 @@ class PersonaHostTest {
                     hostPersonaStatements = statements,
                 ),
             )
-            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, challenge.hostKey, answers = nonce, persona = introPersona?.value))
+            if (intro) board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, challenge.hostKey, answers = nonce, persona = introPersona?.value))
             test.testScheduler.runCurrent()
         }
 
         fun admitted(): Boolean = (room as SeamRoom).admittedForTest()
     }
 
-    private suspend fun TestScope.handHost(): HandHost {
+    private suspend fun TestScope.handHost(store: DeviceKeyStore = fakeKeyStore(41)): HandHost {
         val board = Switchboard(setOf(KEY_SEAT_HOST, bob))
-        val store = fakeKeyStore(41)
         val room = SeamRoomFactory(
             loom = InMemoryLoom(),
             scope = backgroundScope,
