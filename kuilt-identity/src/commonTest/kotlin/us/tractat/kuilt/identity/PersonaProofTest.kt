@@ -78,6 +78,27 @@ class PersonaProofTest {
     }
 
     @Test
+    fun aRevokedDevicesProofNeverShowsItValid() = runTest {
+        // A device the owner revoked still has authority in its own context: that is how it would
+        // revoke back. So "has authority and not retired" admits it; only isValid refuses it.
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val revokeA = revoke(p, o, device(o, oa), a.id)
+        val ob = endorse(p, o, device(o, revokeA), b.id)
+        val graph = graphOf(inception).with(oa, revokeA, ob)
+        val proof = graph.proofFor(a.id, emptySet(), budgetBytes = 0)
+        val rebuilt = graphOf(inception).merge(proof.statements, scheme).graph
+        assertAll(
+            { assertTrue(graph.hasAuthority(a.id) && !graph.isRetired, "the rig: the authority check admits the revoked device") },
+            { assertFalse(graph.isValid(a.id)) },
+            { assertTrue(revokeA in proof.statements, "the revocation of the key it proves is in the minimal proof") },
+            { assertTrue(rebuilt.hasAuthority(a.id) && !rebuilt.isRetired, "on the proof alone the authority check still admits it") },
+            { assertFalse(rebuilt.isValid(a.id), "but a host reading isValid does not") },
+        )
+    }
+
+    @Test
     fun junkRevocationsDoNotEnterAMinimalProof() = runTest {
         val inception = incept(1)
         val p = inception.persona
