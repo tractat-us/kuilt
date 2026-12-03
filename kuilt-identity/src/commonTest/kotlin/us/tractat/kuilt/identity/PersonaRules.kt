@@ -56,16 +56,20 @@ internal sealed interface RuleStatement<K, H> {
     val proposer: K
     val coSigners: Set<K>
 
-    /** The persona's first statement: its first key's dot `(first, 1)`, with no `prev` and no context. */
+    /**
+     * The persona's first statement: its first key's dot `(first, 1)`, with no `prev` and no context.
+     * [coSigners] is what a copy carries beside the first key's signature; it never means anything
+     * (ruling B on #3971), and the checker sets it only to show that.
+     */
     data class Inception<K, H>(
         override val hash: H,
         val first: K,
         val committed: Set<Committed<K>>,
         val graceWindowMillis: Long?,
+        override val coSigners: Set<K> = emptySet(),
     ) : RuleStatement<K, H> {
         override val causal: RuleCausal<K, H> get() = RuleCausal.Device(1, null, emptyList())
         override val proposer: K get() = first
-        override val coSigners: Set<K> get() = emptySet()
     }
 
     data class Endorse<K, H>(
@@ -133,10 +137,12 @@ internal sealed interface RuleStatement<K, H> {
 
 /**
  * Evidence of equivocation (spec Decided 28): one key, one dot, two layouts; or a statement whose
- * `prev` does not name its signer's statement at `seq - 1`, where [first] is that statement (or,
- * when the signer has none, whatever `prev` named) and [second] the statement that broke the chain.
+ * `prev` does not name its signer's statement at `seq - 1`, where [first] is that statement and
+ * [second] the statement that broke the chain. When the signer has no statement at `seq - 1`,
+ * [first] is whatever `prev` named, and null when `prev` is empty: a statement at `seq` 2 or later
+ * with no `prev` is its own evidence (rule 9; the review of #4005).
  */
-internal data class Fork<K, H>(val key: K, val first: H, val second: H)
+internal data class Fork<K, H>(val key: K, val first: H?, val second: H)
 
 /**
  * The verdict on a set of statements. [keys] are the valid device keys with their ranks (recovery
@@ -152,98 +158,165 @@ internal data class Validity<K, H>(
 )
 
 /**
- * Rules 1–10 of the personas spec (§ Persona graph), as written, over any key type [K] and hash
- * type [H]. Test-only until the model checker has settled them; Task 2.1 moves this file to
- * `commonMain` unchanged.
+ * The persona rules: the six rules #3971 adopted (S1), over any key type [K] and hash type [H].
+ * Test-only until Task 2.1 moves the engine to `commonMain`; the checker's [SixMutant] switches,
+ * which only weaken a rule for a control, stay with the checker then.
+ *
+ * **What v1 admits** ([v1Admissible]). An inception with no witness and no grace window, and
+ * endorsements, revocations and retirements. The format also carries amendments, abandons, receipts,
+ * witnesses and a grace window, and v1 refuses all of them, so here they never enter the graph
+ * (#3971 S2–S4). A statement whose context names a refused one is held for ever. Each kind v1 judges
+ * has one signer, its proposer: copies collapse by hash and any other signature on them is
+ * discarded, never a reason to refuse ([Layouts], ruling B on #3971).
  *
  * **Holding.** A context entry `(r, n, h)` names the statement `h`, which must be `r`'s statement
- * at `n` (a recovery statement is named with `n = 0`), and everything below it: its own context and
- * its `prev` chain. A statement is held until every statement its context names, and its `prev`,
- * has arrived and is itself not held. A held statement is never judged and never recursed into. A
- * cycle of contexts, which a real hash makes impossible, simply never stops being held.
+ * at `n` (a recovery-signed statement is named with `n = 0`), and everything below it: its own
+ * context and its `prev` chain. A statement is held until every statement its context names, and
+ * its `prev`, has arrived and is itself not held. A held statement is never judged.
  *
- * **Judging.** Each statement is judged against `valid(context)`, its context's own verdict, which
- * is memoised per context; contexts are strict prefixes, so the recursion ends. Rules 6, 7 and 8
- * look at the whole set rather than the context, and are applied in strata so no verdict depends on
- * itself:
+ * **Judging.** A statement's *context* is what its signer had seen. A key *has authority* in a
+ * context that holds the inception and no standing retirement when it is one of the inception's
+ * recovery methods, or a device that context's verdict holds trusted. Every verdict is a recursion
+ * on contexts, which are strict prefixes, so it ends; it is memoised per set.
  *
- * 1. *Authorised*: each statement's row requirement (rule 2, the spec's table) in `valid(context)`,
- *    every revoked or kept key appearing in the context, and no device-signed revocation of a
- *    recovery method (rule 6).
- * 2. *Late* (rule 8): voided by a listed witness's receipts against authorised revocations of the
- *    proposer. A statement in the revocation's own causal past is never late.
- * 3. *Rule 6*: an authorised, unabandoned, not-late amendment falls when an authorised, not-late
- *    revocation outside its context removes one of its signers, and that revocation's signer
- *    appears in the amendment's context and did not sign it.
- * 4. *Commitments* from the surviving amendments; the recovery roots are the committed recovery
- *    methods that have signed something (rule 1).
- * 5. *Rule 7*: a revocation of a key reachable from a recovery root along counted endorsements is
- *    void unless a recovery method signed it or its signer is reachable the same way.
- * 6. *Removal, cuts and paths* (rules 3–5): every counted revocation removes its key for good, and
- *    cuts its key's endorsement edges except to keys in its `keep`. A key is valid when a path of
- *    uncut counted endorsements reaches it from a root, through no removed key, every endorser on
- *    the path trusted. A root starts a path even once removed, which is what lets `keep` replace
- *    the first device (rule 4) without ever making a root.
- * 7. *Retirement* (rule 10): a counted retirement leaves no key valid, and nothing counts after it.
+ * 1. *Standing.* A statement stands when its signer had authority for it in its own context.
+ *    Nothing that arrives later changes that.
+ * 2. *Who signs what.* Endorse and revoke: any key with authority. Retire: a recovery method when
+ *    the inception commits one, else any key with authority. Neither endorses nor revokes a
+ *    recovery method, and a revocation keeps only keys its context mentions. An ordinary key signs
+ *    nothing.
+ * 3. *Revocation.* A standing revocation of `K` kills an endorsement of `K` when it had seen it, when
+ *    a recovery method signed it, or when its signer is trusted in the two statements' contexts
+ *    joined. A killed endorsement stays killed.
+ * 4. *Validity.* Carriers are the roots (the first key and the recovery methods) and every key a
+ *    trusted, standing, unkilled endorsement from a carrier reaches. A key is valid when such an
+ *    endorsement from a carrier reaches it, and trusted when a trusted one does. A recovery method
+ *    is never itself a valid key.
+ * 5. *Replacing the first key.* A standing revocation of the first key makes it never valid again
+ *    and cuts its endorsements, except of the keys every such revocation keeps, which it still
+ *    carries. `keep` has no other effect (#3971 Q5, Reading 2).
+ * 6. *Retirement.* A standing retirement leaves no key valid, and nothing stands on top of it.
+ *
+ * **Beside the rules.** The honest write is [authorityContext]. Equivocation is reported as a
+ * [Fork] and never judged: each fork stands or falls in its own context like any other statement.
  *
  * Every set is walked in hash or key order.
  */
 internal object PersonaRules {
     fun <K : Comparable<K>, H : Comparable<H>> valid(statements: Collection<RuleStatement<K, H>>): Validity<K, H> =
-        Engine(statements).validity()
+        PersonaEngine(statements, null).validity()
 
     /**
-     * The largest context in which [key] still has authority (spec § *How an honest device
-     * writes*): every statement that is not held, minus each statement whose own causal past,
-     * itself included, shows [key] revoked, closed under contexts. One entry per replica, naming
-     * that replica's latest remaining statement, so [key]'s own entry is its last statement.
+     * The honest write: the context [key] signs its next statement from. It is a check on the union
+     * of what the device has seen and signed (#3971 S1). It starts from what made [key] a key (the
+     * inception, and the endorsements of [key] in [ownPath], or every endorsement of [key] when
+     * [ownPath] is null) and every statement [key] has signed. If [key] has no authority there, it
+     * keeps nothing more: a join cannot grant authority it lacked (ruling A on #3971). Otherwise it
+     * adds each other statement it holds, in causal order, with everything below it, only when
+     * [key] still has authority in the union of what it has kept so far and that statement. One
+     * entry per kept statement that nothing else kept lies above: usually one per replica, its
+     * head, but both sides of a fork, or two recovery-signed statements by one key, when the writer
+     * kept both.
+     *
+     * [ownPath] is the device's own pairings: it knows which endorsements made it a key, and a
+     * thief's endorsement of it looks like any other (the review of #4005, finding 3).
      */
     fun <K : Comparable<K>, H : Comparable<H>> authorityContext(
         statements: Collection<RuleStatement<K, H>>,
         key: K,
-    ): List<Entry<K, H>> = Engine(statements).authorityContext(key)
+        ownPath: Set<H>? = null,
+    ): List<Entry<K, H>> = PersonaEngine(statements, null).authorityContext(key, ownPath)
+
+    /** Rule 3's killed endorsements in the whole set. */
+    fun <K : Comparable<K>, H : Comparable<H>> killed(statements: Collection<RuleStatement<K, H>>): Set<H> =
+        PersonaEngine(statements, null).killed()
 }
 
-private class Judgement<K, H>(
+/** [this] as its layout fixes it: the statement with no signer but its proposer. */
+internal fun <K, H> RuleStatement<K, H>.layout(): RuleStatement<K, H> = when (this) {
+    is RuleStatement.Inception -> copy(coSigners = emptySet())
+    is RuleStatement.Endorse -> copy(coSigners = emptySet())
+    is RuleStatement.Revoke -> copy(coSigners = emptySet())
+    is RuleStatement.Amend -> copy(coSigners = emptySet())
+    is RuleStatement.Retire -> copy(coSigners = emptySet())
+    is RuleStatement.Abandon -> copy(coSigners = emptySet())
+    is RuleStatement.Receipt -> this
+}
+
+/**
+ * A persona graph as the v1 engine reads it: one layout per hash, in hash order, and no signer list.
+ * Signer arity is a property of the kind (ruling B on #3971): every kind v1 judges has one signer,
+ * its proposer, and a co-signature on it never means anything, in any version. So copies collapse
+ * by hash first and lose their co-signers as they do, and the only way to build one is [of]: the
+ * engine has no field a stranger's signature could reach.
+ *
+ * [arrival] is each hash's first position in the input, for [SixMutant.FirstEdgeRank] alone.
+ */
+internal class Layouts<K, H> private constructor(val byHash: Map<H, RuleStatement<K, H>>, val arrival: Map<H, Int>) {
+    companion object {
+        /** Collapses [copies] by hash. Two copies of one hash with different layouts are a hash collision, and throw. */
+        fun <K, H : Comparable<H>> of(copies: Collection<RuleStatement<K, H>>): Layouts<K, H> {
+            val arrival = LinkedHashMap<H, Int>()
+            copies.forEachIndexed { i, s -> arrival.getOrPut(s.hash) { i } }
+            val byHash = copies.groupBy { it.hash }.toList().sortedBy { it.first }.associate { (hash, same) ->
+                val layouts = same.map { it.layout() }
+                require(layouts.all { it == layouts.first() }) { "two layouts share hash $hash" }
+                hash to layouts.first()
+            }
+            return Layouts(byHash, arrival)
+        }
+    }
+}
+
+/**
+ * What v1 admits of [layouts]: no amendment, abandon or receipt, and no inception with a witness or
+ * a grace window (#3971 S2–S4). It reads the layout only, never a signer list: a co-signed copy of a
+ * statement is that statement (ruling B on #3971).
+ */
+internal fun <K, H> v1Admissible(layouts: Collection<RuleStatement<K, H>>): List<RuleStatement<K, H>> = layouts.filter { s ->
+    when (s) {
+        is RuleStatement.Inception -> s.graceWindowMillis == null && s.committed.all { it.role == Committed.Role.Recovery }
+        is RuleStatement.Endorse, is RuleStatement.Revoke, is RuleStatement.Retire -> true
+        is RuleStatement.Amend, is RuleStatement.Abandon, is RuleStatement.Receipt -> false
+    }
+}
+
+private class PersonaJudgement<K, H>(
+    val hasInception: Boolean,
     val keys: Map<K, Rank>,
     val retired: Boolean,
-    val counted: Set<H>,
-    val removed: Set<K>,
-    val recoveryCommitted: Set<K>,
+    val standing: Set<H>,
+    val killed: Set<H>,
 )
 
-private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<RuleStatement<K, H>>) {
-    private val receipts: List<RuleStatement.Receipt<K, H>> =
-        input.filterIsInstance<RuleStatement.Receipt<K, H>>().sortedBy { it.hash }
+/**
+ * The engine behind [PersonaRules], over [Layouts]: copies collapse by hash, and lose every signer
+ * but the proposer, before admissibility or any rule reads them. [mutant], for the checker's
+ * controls only, weakens one rule.
+ */
+internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layouts<K, H>, private val mutant: SixMutant?) {
+    constructor(copies: Collection<RuleStatement<K, H>>, mutant: SixMutant?) : this(Layouts.of(copies), mutant)
 
-    /** Every non-receipt statement, one per hash, signer lists unioned, in hash order. */
-    /** Every key any statement in the input commits as a recovery method, counted or not. */
-    private val namedRecovery: Set<K> = input.flatMap { s ->
-        when (s) {
-            is RuleStatement.Inception -> s.committed
-            is RuleStatement.Amend -> s.added
-            else -> emptySet()
-        }.filter { it.role == Committed.Role.Recovery }.map { it.key }
-    }.toSet()
-
-    private val byHash: Map<H, RuleStatement<K, H>> = input
-        .filter { it !is RuleStatement.Receipt<K, H> }
-        .groupBy { it.hash }
-        .toList()
-        .sortedBy { it.first }
-        .associate { (hash, copies) -> hash to unionSigners(copies, namedRecovery) }
+    private val v1: List<RuleStatement<K, H>> = v1Admissible(layouts.byHash.values)
 
     private val inception: RuleStatement.Inception<K, H>? =
-        byHash.values.filterIsInstance<RuleStatement.Inception<K, H>>().minByOrNull { it.hash }
+        v1.filterIsInstance<RuleStatement.Inception<K, H>>().minByOrNull { it.hash }
 
-    /** Statements whose context has fully arrived, in an order where each follows what it names. */
+    private val recovery: Set<K> = inception?.committed?.map { it.key }?.toSet() ?: emptySet()
+
+    /** One layout per hash, in hash order. A second inception is another persona. */
+    private val byHash: Map<H, RuleStatement<K, H>> = v1
+        .filter { it !is RuleStatement.Inception || it.hash == inception?.hash }
+        .associateBy { it.hash }
+
+    private val arrival: Map<H, Int> = layouts.arrival
+
     private val ready: List<H> = computeReady()
     private val readySet: Set<H> = ready.toSet()
-
     private val ctxOf = HashMap<H, Set<H>>()
     private val downOf = HashMap<H, Set<H>>()
-
-    private val memo = HashMap<Set<H>, Judgement<K, H>>()
+    private val memo = HashMap<Set<H>, PersonaJudgement<K, H>>()
+    private val standsMemo = HashMap<H, Boolean>()
 
     init {
         for (hash in ready) {
@@ -259,31 +332,165 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
     }
 
     fun validity(): Validity<K, H> {
-        val verdict = judge(readySet)
-        return Validity(
-            keys = verdict.keys,
-            retired = verdict.retired,
-            counted = verdict.counted,
-            held = byHash.keys - readySet,
-            forks = forks(),
-        )
+        val j = judge(readySet)
+        val forks = if (mutant == SixMutant.ForksUnreported) emptySet() else forks()
+        return Validity(j.keys, j.retired, j.standing, byHash.keys - readySet, forks)
     }
 
-    fun authorityContext(key: K): List<Entry<K, H>> {
-        val remaining = ready.filter { key !in judge(down(it)).removed }.toSet()
-        val closed = remaining.filter { remaining.containsAll(down(it)) }.map(::statement)
-        // Each entry names its replica's own statement at its own seq (0 if recovery-signed), which
-        // is exactly what `names` accepts, so a statement signed from this context is never held on it.
-        return closed.groupBy { it.proposer }.toList().sortedBy { it.first }.map { (replica, own) ->
-            val device = own.filter { it.causal is RuleCausal.Device<K, H> }
-            val head = if (device.isNotEmpty()) {
-                device.sortedWith(compareByDescending<RuleStatement<K, H>> { seqOf(it) }.thenBy { it.hash }).first()
-            } else {
-                own.sortedWith(compareByDescending<RuleStatement<K, H>> { down(it.hash).size }.thenBy { it.hash }).first()
+    fun killed(): Set<H> = judge(readySet).killed
+
+    fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> {
+        val kept = when (mutant) {
+            SixMutant.HonestWriteFromEverything -> readySet
+            SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
+            else -> union(key, ownPath)
+        }
+        val closed = ready.filter { it in kept && kept.containsAll(down(it)) }
+        // One entry per kept statement nothing else kept lies above: usually one per replica, its
+        // head, but both sides of a fork or a broken chain when the writer kept both, since the
+        // newest seq need not cover the other. Each names its replica's statement at its own seq
+        // (0 if recovery-signed), which is what `names` accepts, so nothing signed from it is held.
+        val covered = closed.flatMapTo(HashSet()) { h -> down(h) - h }
+        return closed.filter { it !in covered }.map(::statement)
+            .sortedWith(compareBy<RuleStatement<K, H>> { it.proposer }.thenBy { it.hash })
+            .map { Entry(it.proposer, seqOf(it), it.hash) }
+    }
+
+    private fun madeBy(key: K, ownPath: Set<H>?, h: H, s: RuleStatement<K, H>): Boolean =
+        s is RuleStatement.Endorse && s.key == key && (ownPath == null || mutant == SixMutant.OwnPathFromEveryEndorsement || h in ownPath)
+
+    /** The honest write on the union, as [PersonaRules.authorityContext] states it. */
+    private fun union(key: K, ownPath: Set<H>?): Set<H> {
+        val inc = inception ?: return emptySet()
+        var kept: Set<H> = LinkedHashSet<H>().apply {
+            add(inc.hash)
+            for (h in ready) {
+                val s = statement(h)
+                if (madeBy(key, ownPath, h, s) || (s !is RuleStatement.Inception && s.proposer == key)) addAll(down(h))
             }
-            Entry(replica, seqOf(head), head.hash)
+        }
+        // Ruling A on #3971: authority before the join. A device with no authority in what made it
+        // a key keeps nothing more, since a join cannot grant authority the device lacked; once it
+        // has authority, each join is kept only while the device still has it.
+        if (!hasAuthority(key, judge(kept))) return kept
+        for (h in ready) {
+            if (h in kept) continue
+            val joined = kept + down(h)
+            if (hasAuthority(key, judge(joined))) kept = joined
+        }
+        return kept
+    }
+
+    /** The honest write #4006 checked: each statement on its own, with what made [key] a key. */
+    private fun perStatement(key: K, ownPath: Set<H>?): Set<H> {
+        val made: Set<H> = ready.filter { h ->
+            val s = statement(h)
+            (s is RuleStatement.Inception && s.first == key) || madeBy(key, ownPath, h, s)
+        }.flatMapTo(HashSet()) { down(it) }
+        return ready.filter { h -> hasAuthority(key, judge(down(h) + made)) }.toSet()
+    }
+
+    private fun hasAuthority(key: K, j: PersonaJudgement<K, H>): Boolean =
+        j.hasInception && !j.retired && (key in recovery || j.keys[key] == Rank.Trusted)
+
+    // ---- judging: a recursion on contexts ----
+
+    private fun judge(set: Set<H>): PersonaJudgement<K, H> = memo[set] ?: judgeUncached(set).also { memo[set] = it }
+
+    private fun judgeUncached(set: Set<H>): PersonaJudgement<K, H> {
+        val inc = inception
+        if (inc == null || inc.hash !in set) return PersonaJudgement(false, emptyMap(), false, emptySet(), emptySet())
+        val statements = set.sorted().map(::statement).filter { it.hash != inc.hash }
+        var standing = statements.filter(::stands)
+        if (mutant == SixMutant.LaterRevocationVoids) {
+            val revs = standing.filterIsInstance<RuleStatement.Revoke<K, H>>()
+            standing = standing.filter { s -> revs.none { r -> r !== s && r.key == s.proposer && s.hash !in down(r.hash) } }
+        }
+        val retired = standing.any { it is RuleStatement.Retire }
+        val endorsements = standing.filterIsInstance<RuleStatement.Endorse<K, H>>()
+        val revocations = standing.filterIsInstance<RuleStatement.Revoke<K, H>>()
+        val revokedSigners = revocations.map { it.key }.toSet()
+        val killed = endorsements.filter { e ->
+            revocations.any { r ->
+                r.key == e.key && kills(r, e) && !(mutant == SixMutant.KillJudgedInFullGraph && r.proposer in revokedSigners)
+            }
+        }.map { it.hash }.toSet()
+        val keys = if (retired) emptyMap() else paths(inc.first, endorsements, killed, revocations)
+        return PersonaJudgement(true, keys, retired, setOf(inc.hash) + standing.map { it.hash }, killed)
+    }
+
+    /** Rules 1 and 2, in [s]'s own context: settled once, so memoised per statement. */
+    private fun stands(s: RuleStatement<K, H>): Boolean = standsMemo.getOrPut(s.hash) {
+        val ctx = ctx(s.hash)
+        val here = judge(ctx)
+        if (!here.hasInception || here.retired) return@getOrPut false
+        val byRecovery = s.causal is RuleCausal.Recovery && s.proposer in recovery
+        val rank = if (s.causal is RuleCausal.Device) here.keys[s.proposer] else null
+        val byDevice = rank == Rank.Trusted || (mutant == SixMutant.OrdinarySigns && rank != null)
+        when (s) {
+            is RuleStatement.Endorse -> (byRecovery || byDevice) && s.key !in recovery
+            is RuleStatement.Revoke -> (byRecovery || byDevice) && s.key !in recovery && appears(ctx).containsAll(s.keep)
+            is RuleStatement.Retire -> if (recovery.isNotEmpty() && mutant != SixMutant.DeviceRetiresWithRecovery) byRecovery else byRecovery || byDevice
+            is RuleStatement.Inception, is RuleStatement.Amend, is RuleStatement.Abandon, is RuleStatement.Receipt -> false
         }
     }
+
+    /** Rule 3: whether standing revocation [r] kills endorsement [e] of the same key. */
+    private fun kills(r: RuleStatement.Revoke<K, H>, e: RuleStatement.Endorse<K, H>): Boolean = when {
+        r.causal is RuleCausal.Recovery -> mutant != SixMutant.RecoveryRevocationKillsNothing
+        e.hash in ctx(r.hash) -> true
+        mutant == SixMutant.NoJoinedContext -> true
+        else -> judge(ctx(r.hash) + ctx(e.hash)).keys[r.proposer] == Rank.Trusted
+    }
+
+    /** Rules 4 and 5 over the standing endorsements, [killed] excluded. */
+    private fun paths(
+        first: K,
+        endorsements: List<RuleStatement.Endorse<K, H>>,
+        killed: Set<H>,
+        revocations: List<RuleStatement.Revoke<K, H>>,
+    ): Map<K, Rank> {
+        val ofFirst = revocations.filter { it.key == first }
+        val dead = ofFirst.isNotEmpty()
+        // Reading 1's misreading, for P11's independence control: any revoked key with a keep carries its kept keys.
+        val keepers = if (mutant == SixMutant.KeepOnAnyKey) revocations.filter { it.key != first && it.keep.isNotEmpty() }.map { it.key }.toSet() else emptySet()
+        fun cut(e: RuleStatement.Endorse<K, H>) =
+            (e.proposer == first && ofFirst.any { mutant == SixMutant.NoFirstKeyKeep || e.key !in it.keep }) ||
+                (e.proposer in keepers && revocations.any { it.key == e.proposer && e.key !in it.keep })
+        val live = endorsements.filter { it.hash !in killed && !cut(it) }
+        val carrying = if (mutant == SixMutant.KilledKeysCarry) endorsements.filter { !cut(it) } else live
+        val carriers = (listOf(first) + recovery.sorted() + keepers.sorted()).toMutableSet()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (e in carrying) if (e.rank == Rank.Trusted && e.proposer in carriers && carriers.add(e.key)) changed = true
+        }
+        val gone = buildSet {
+            if (dead) add(first)
+            addAll(recovery)
+            if (mutant == SixMutant.KilledKeysCarry) addAll(endorsements.filter { it.hash in killed }.map { it.key } - live.map { it.key }.toSet())
+        }
+        val rank = HashMap<K, Rank>()
+        for (e in carrying) if (e.proposer in carriers && e.key !in gone) {
+            if (e.rank == Rank.Trusted || rank[e.key] == null) rank[e.key] = e.rank
+        }
+        if (!dead) rank[first] = Rank.Trusted
+        if (mutant == SixMutant.FirstEdgeRank) {
+            for (k in rank.keys.toList().filter { it != first }) {
+                rank[k] = carrying.filter { it.key == k && it.proposer in carriers }.minBy { arrival[it.hash] ?: Int.MAX_VALUE }.rank
+            }
+        }
+        return rank.toList().sortedBy { it.first }.toMap()
+    }
+
+    /** Keys a set mentions: the first key, every committed key, every endorsed key. */
+    private fun appears(set: Set<H>): Set<K> = set.sorted().map(::statement).flatMap { s ->
+        when (s) {
+            is RuleStatement.Inception -> listOf(s.first) + s.committed.map { it.key }
+            is RuleStatement.Endorse -> listOf(s.key)
+            else -> emptyList()
+        }
+    }.toSet()
 
     // ---- holding ----
 
@@ -312,216 +519,20 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         return namedReady && (prev == null || prev in done)
     }
 
-    /** A device statement is named by its proposer and seq; a recovery one by any of its signers, with seq 0. */
+    /** A device statement is named by its proposer and seq; a recovery one by its signer, with seq 0. */
     private fun names(entry: Entry<K, H>, named: RuleStatement<K, H>): Boolean = when (val causal = named.causal) {
         is RuleCausal.Device -> named.proposer == entry.replica && causal.seq == entry.seq
-        is RuleCausal.Recovery -> entry.seq == 0L && (named.proposer == entry.replica || entry.replica in named.coSigners)
+        is RuleCausal.Recovery -> entry.seq == 0L && named.proposer == entry.replica
     }
 
-    // ---- judging ----
+    // ---- equivocation ----
 
-    private fun judge(set: Set<H>): Judgement<K, H> = memo.getOrPut(set) { judgeUncached(set) }
-
-    private fun judgeUncached(set: Set<H>): Judgement<K, H> {
-        val inc = inception
-        if (inc == null || inc.hash !in set) return empty()
-        val statements = set.sortedWith(naturalOrder()).map(::statement).filter { it !== inc }
-
-        // Stratum 1: each statement against its own context.
-        val authorised = statements.filter { authorise(it) }.map { it.hash }.toSet()
-        fun <T : RuleStatement<K, H>> authorisedOf(type: (RuleStatement<K, H>) -> T?): List<T> =
-            statements.filter { it.hash in authorised }.mapNotNull(type)
-
-        val abandoned = authorisedOf { it as? RuleStatement.Abandon<K, H> }.map { it.abandoned }.toSet()
-        val authorisedAmends = authorisedOf { it as? RuleStatement.Amend<K, H> }.filter { it.hash !in abandoned }
-        val authorisedRevokes = authorisedOf { it as? RuleStatement.Revoke<K, H> }
-
-        // Stratum 2: rule 8, against the witnesses the unabandoned amendments list.
-        val witnesses = commitments(inc, authorisedAmends)
-            .filter { it.role == Committed.Role.Witness }.map { it.key }.sorted()
-        val late = statements.filter { isLate(it, inc.graceWindowMillis, witnesses, authorisedRevokes) }.map { it.hash }.toSet()
-        val live = authorised - late
-        val liveRevokes = authorisedRevokes.filter { it.hash in live }
-
-        // Stratum 3: rule 6.
-        val amends = authorisedAmends.filter { it.hash in live && !fallsWithItsSigners(it, liveRevokes) }
-
-        // Stratum 4: commitments and recovery roots (rule 1).
-        val committed = commitments(inc, amends)
-        val recoveryCommitted = committed.filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
-        val revealed = statements.flatMap { it.coSigners + it.proposer }.toSet()
-        val recoveryRoots = recoveryCommitted.filter { it in revealed }.toSet()
-
-        // Stratum 5: rule 7.
-        val endorsements = statements.filter { it.hash in live }.filterIsInstance<RuleStatement.Endorse<K, H>>()
-        val recoveryRooted = reachable(recoveryRoots, endorsements)
-        val revokes = liveRevokes.filter { revocation ->
-            revocation.key !in recoveryRooted ||
-                revocation.causal is RuleCausal.Recovery ||
-                revocation.proposer in recoveryRooted
-        }
-
-        // Stratum 6: removal, cuts and paths (rules 3–5); rule 10.
-        val retirements = statements.filter { it.hash in live }.filterIsInstance<RuleStatement.Retire<K, H>>()
-        val retired = retirements.isNotEmpty()
-        val removed = revokes.map { it.key }.toSet()
-        val keys = if (retired) emptyMap() else paths(setOf(inc.first) + recoveryRoots, endorsements, revokes, removed)
-            .filterKeys { it !in recoveryCommitted }
-
-        val abandons = statements.filter { it.hash in live }.filterIsInstance<RuleStatement.Abandon<K, H>>()
-        val counted = buildSet {
-            add(inc.hash)
-            endorsements.forEach { add(it.hash) }
-            revokes.forEach { add(it.hash) }
-            amends.forEach { add(it.hash) }
-            retirements.forEach { add(it.hash) }
-            abandons.forEach { add(it.hash) }
-        }
-        return Judgement(keys, retired, counted, removed, if (retired) emptySet() else recoveryCommitted)
-    }
-
-    /** Rule 2's row requirement in `valid(context)`, plus the appearance check and rule 6's ban. */
-    private fun authorise(s: RuleStatement<K, H>): Boolean {
-        if (s is RuleStatement.Inception<K, H>) return false // a second inception never counts
-        val ctx = ctx(s.hash)
-        val verdict = judge(ctx)
-        if (verdict.retired) return false
-        val recoverySigned = s.causal is RuleCausal.Recovery
-        val device = s.causal as? RuleCausal.Device<K, H>
-        // A recovery layout does not name its signer, so any committed recovery method that signed it suffices.
-        val byRecovery = recoverySigned && (s.coSigners + s.proposer).any { it in verdict.recoveryCommitted }
-        val byTrusted = device != null && verdict.keys[s.proposer] == Rank.Trusted
-        return when (s) {
-            is RuleStatement.Endorse -> byRecovery || byTrusted
-            is RuleStatement.Revoke -> {
-                val appearing = appears(ctx)
-                val signerMayRevoke = byRecovery || (byTrusted && s.key !in everRecovery(ctx))
-                signerMayRevoke && s.key in appearing && appearing.containsAll(s.keep)
-            }
-            is RuleStatement.Amend -> {
-                val signers = s.coSigners + s.proposer
-                val recoveryAmong = if (recoverySigned) byRecovery else signers.any { it in verdict.recoveryCommitted }
-                val everyValidKey = device != null && verdict.keys.isNotEmpty() && signers.containsAll(verdict.keys.keys)
-                val removesRecovery = s.removed.any { it.role == Committed.Role.Recovery }
-                if (removesRecovery) recoveryAmong else recoveryAmong || everyValidKey
-            }
-            is RuleStatement.Retire -> if (verdict.recoveryCommitted.isNotEmpty()) byRecovery else byTrusted
-            is RuleStatement.Abandon -> {
-                // Only a still-valid proposer gives up its own amendment, and only one that has not
-                // gathered its signatures where the abandon was signed: an abandon cannot void an
-                // amendment that already counts. An unauthorised abandon still spends its own dot.
-                val amendment = byHash[s.abandoned] as? RuleStatement.Amend<K, H>
-                device != null && amendment != null && amendment.proposer == s.proposer &&
-                    amendment.hash in ctx && amendment.hash !in verdict.counted && s.proposer in verdict.keys
-            }
-            is RuleStatement.Inception, is RuleStatement.Receipt -> false
-        }
-    }
-
-    /** Rule 8: some listed witness ordered a revocation of the proposer more than the window before it. */
-    private fun isLate(
-        s: RuleStatement<K, H>,
-        graceWindowMillis: Long?,
-        witnesses: List<K>,
-        revocations: List<RuleStatement.Revoke<K, H>>,
-    ): Boolean {
-        if (graceWindowMillis == null) return false
-        val against = revocations.filter { it.key == s.proposer && it.hash != s.hash && s.hash !in down(it.hash) }
-        return witnesses.any { witness ->
-            val own = receiptOf(witness, s.hash)
-            against.any { revocation ->
-                val ofRevocation = receiptOf(witness, revocation.hash) ?: return@any false
-                own == null || (own.seq > ofRevocation.seq && own.time - ofRevocation.time > graceWindowMillis)
-            }
-        }
-    }
-
-    private fun receiptOf(witness: K, of: H): RuleStatement.Receipt<K, H>? =
-        receipts.filter { it.witness == witness && it.of == of }.minWithOrNull(compareBy<RuleStatement.Receipt<K, H>> { it.seq }.thenBy { it.hash })
-
-    /** Rule 6: a signer removed, from outside the amendment's context, by a context key that did not sign. */
-    private fun fallsWithItsSigners(
-        amendment: RuleStatement.Amend<K, H>,
-        revocations: List<RuleStatement.Revoke<K, H>>,
-    ): Boolean {
-        val signers = amendment.coSigners + amendment.proposer
-        val ctx = ctx(amendment.hash)
-        val appearing = appears(ctx)
-        return revocations.any { revocation ->
-            // A recovery layout does not name its signer, so whoever signed it first is no more its
-            // author than any co-signer: any of them that the context names, and that did not sign
-            // the amendment, brings it down.
-            val revokers = if (revocation.causal is RuleCausal.Recovery) revocation.coSigners + revocation.proposer else setOf(revocation.proposer)
-            revocation.key in signers &&
-                revocation.hash !in ctx &&
-                revokers.any { it in appearing && it !in signers }
-        }
-    }
-
-    private fun commitments(
-        inc: RuleStatement.Inception<K, H>,
-        amends: List<RuleStatement.Amend<K, H>>,
-    ): Set<Committed<K>> = (inc.committed + amends.flatMap { it.added }) - amends.flatMap { it.removed }.toSet()
-
-    /** Keys a set mentions: the first key, every endorsed key, every committed key. */
-    private fun appears(set: Set<H>): Set<K> = set.map(::statement).flatMap { s ->
-        when (s) {
-            is RuleStatement.Inception -> listOf(s.first) + s.committed.map { it.key }
-            is RuleStatement.Endorse -> listOf(s.key)
-            is RuleStatement.Amend -> s.added.map { it.key }
-            else -> emptyList()
-        }
-    }.toSet()
-
-    /** Every key a set ever committed as a recovery method, counted or not. */
-    private fun everRecovery(set: Set<H>): Set<K> = set.map(::statement).flatMap { s ->
-        when (s) {
-            is RuleStatement.Inception -> s.committed
-            is RuleStatement.Amend -> s.added
-            else -> emptySet()
-        }.filter { it.role == Committed.Role.Recovery }.map { it.key }
-    }.toSet()
-
-    private fun reachable(from: Set<K>, endorsements: List<RuleStatement.Endorse<K, H>>): Set<K> {
-        val reached = from.toMutableSet()
-        var changed = true
-        while (changed) {
-            changed = false
-            for (e in endorsements) if (e.proposer in reached && reached.add(e.key)) changed = true
-        }
-        return reached
-    }
-
-    /** Rules 3–5: ranks of the keys reachable from [roots] along uncut edges, through no removed key. */
-    private fun paths(
-        roots: Set<K>,
-        endorsements: List<RuleStatement.Endorse<K, H>>,
-        revokes: List<RuleStatement.Revoke<K, H>>,
-        removed: Set<K>,
-    ): Map<K, Rank> {
-        val revocationsOf = revokes.groupBy { it.key }
-        fun cut(from: K, to: K): Boolean = revocationsOf[from].orEmpty().any { to !in it.keep }
-        val rank = HashMap<K, Rank>()
-        roots.filter { it !in removed }.forEach { rank[it] = Rank.Trusted }
-        var changed = true
-        while (changed) {
-            changed = false
-            for (e in endorsements) {
-                if (e.key in removed || cut(e.proposer, e.key)) continue
-                val carries = e.proposer in roots || rank[e.proposer] == Rank.Trusted
-                if (!carries) continue
-                val now = rank[e.key]
-                if (now == null || (now == Rank.Ordinary && e.rank == Rank.Trusted)) {
-                    rank[e.key] = e.rank
-                    changed = true
-                }
-            }
-        }
-        return rank.toList().sortedBy { it.first }.toMap()
-    }
-
-    // ---- forks ----
-
+    /**
+     * Two layouts under one dot, and every broken chain: a `prev` that does not name the signer's
+     * statement at `seq - 1`. A statement at `seq` 2 or later with no `prev` is reported with a null
+     * [Fork.first] and is not held: nothing could ever arrive to complete it, so holding it would
+     * only hide the evidence, and it is judged in its own context like any other statement.
+     */
     private fun forks(): Set<Fork<K, H>> {
         val device = ready.map(::statement).mapNotNull { s -> s.dot?.let { s to it } }
         val byDot = device.groupBy({ it.second }, { it.first.hash })
@@ -531,62 +542,19 @@ private class Engine<K : Comparable<K>, H : Comparable<H>>(input: Collection<Rul
         }
         val brokenPrev = device.mapNotNull { (s, dot) ->
             val prev = prevOf(s)
-            val intact = if (dot.seq == 1L) {
-                prev == null
-            } else {
-                prev?.let { byHash[it] }?.dot == RuleDot(dot.replica, dot.seq - 1)
-            }
+            val intact = if (dot.seq == 1L) prev == null else prev?.let { byHash[it] }?.dot == RuleDot(dot.replica, dot.seq - 1)
             if (intact) return@mapNotNull null
             val predecessor = byDot[RuleDot(dot.replica, dot.seq - 1)]?.minOrNull()
-            (predecessor ?: prev)?.let { Fork(dot.replica, it, s.hash) }
+            Fork(dot.replica, predecessor ?: prev, s.hash)
         }
         return (sameDot + brokenPrev).sortedWith(compareBy<Fork<K, H>> { it.key }.thenBy { it.first }.thenBy { it.second }).toSet()
     }
 
     // ---- plumbing ----
 
-    private fun statement(hash: H): RuleStatement<K, H> =
-        byHash[hash] ?: throw IllegalStateException("no statement $hash")
-
+    private fun statement(hash: H): RuleStatement<K, H> = byHash[hash] ?: throw IllegalStateException("no statement $hash")
     private fun ctx(hash: H): Set<H> = ctxOf[hash] ?: throw IllegalStateException("$hash is held")
-
     private fun down(hash: H): Set<H> = downOf[hash] ?: throw IllegalStateException("$hash is held")
-
     private fun prevOf(s: RuleStatement<K, H>): H? = (s.causal as? RuleCausal.Device<K, H>)?.prev
-
     private fun seqOf(s: RuleStatement<K, H>): Long = s.dot?.seq ?: 0L
-
-    /**
-     * One statement per layout hash, every signer kept. A device layout names its signer (the dot),
-     * so its copies differ only in co-signers. A recovery layout does not, so copies arrive with
-     * different first signers: anyone who sees it can sign it too. That is attacker input and never
-     * throws: the proposer is the smallest signer among copies whose first signer was ever
-     * committed as a recovery method (all copies if none was), the other copies' signers become
-     * co-signers, and a copy whose first signer was never committed is dropped. Copies that differ
-     * in anything else are a hash collision, which a real layout hash rules out.
-     */
-    private fun unionSigners(copies: List<RuleStatement<K, H>>, everRecovery: Set<K>): RuleStatement<K, H> {
-        val kept = if (copies.first().causal is RuleCausal.Recovery) {
-            copies.filter { it.proposer in everRecovery }.ifEmpty { copies }
-        } else {
-            val signer = copies.minOf { it.proposer }
-            copies.filter { it.proposer == signer } // two device signers on one layout is a collision too
-        }
-        val proposer = kept.minOf { it.proposer }
-        val coSigners = kept.flatMap { it.coSigners + it.proposer }.toSet() - proposer
-        val merged = withSigners(kept.first { it.proposer == proposer }, proposer, coSigners)
-        require(kept.all { withSigners(it, proposer, coSigners) == merged }) { "two layouts share hash ${merged.hash}" }
-        return merged
-    }
-
-    private fun withSigners(s: RuleStatement<K, H>, proposer: K, coSigners: Set<K>): RuleStatement<K, H> = when (s) {
-        is RuleStatement.Endorse -> s.copy(proposer = proposer, coSigners = coSigners)
-        is RuleStatement.Revoke -> s.copy(proposer = proposer, coSigners = coSigners)
-        is RuleStatement.Amend -> s.copy(proposer = proposer, coSigners = coSigners)
-        is RuleStatement.Retire -> s.copy(proposer = proposer, coSigners = coSigners)
-        is RuleStatement.Abandon -> s.copy(proposer = proposer, coSigners = coSigners)
-        is RuleStatement.Inception, is RuleStatement.Receipt -> s
-    }
-
-    private fun empty(): Judgement<K, H> = Judgement(emptyMap(), false, emptySet(), emptySet(), emptySet())
 }

@@ -1,10 +1,13 @@
 # Formal models of the persona rules
 
-`personas.als` is a small Alloy 6 model of rules 1–10 in
-`docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3988, part of #3987). It
+`personas.als` is a small Alloy 6 model of the six rules in
+`docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002). It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
-model checker (task 0.2, #3919) and the engine take it. Gradle never builds it, and it proves
-nothing beyond the scopes below. The engine and 0.2's checker remain the gate.
+model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
+scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.
+
+The ten-rule model it replaces, with its rule variants and their findings (#3987), is in this file's
+history before #4002.
 
 The admission handshake and the device proof have their own ProVerif models, in
 [a later section](#the-admission-handshake-and-the-device-proof-proverif), and so does a passkey
@@ -19,8 +22,8 @@ to a scratch directory, then run one command headless:
 
 ```bash
 JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem
-timeout 900 $JAVA_HOME/bin/java -jar /path/to/alloy.jar exec -f -s glucose -t text \
-  -o /tmp/alloy-out/F2_asWritten -c F2_asWritten docs/superpowers/formal/personas.als
+timeout 1800 $JAVA_HOME/bin/java -jar /path/to/alloy.jar exec -f -s glucose -t text \
+  -o /tmp/alloy-out/P5_six -c P5_six docs/superpowers/formal/personas.als
 ```
 
 `exec` writes into a directory named after the model unless you pass `-o`, so point `-o` outside
@@ -29,86 +32,84 @@ means none exists within the scope.
 
 ## What it models
 
-- **Statements:** inception, endorse, revoke (with `keep`), amend (recovery and witness commitments
-  added or removed), retire, and witness receipts with a clock. Each statement has a context: a
-  strict, down-closed prefix of the graph.
-- **`valid(X)`** is computed for every context, for every statement's own causal past, and for the
-  whole graph. It follows the engine's strata (#3970): authorise each statement against its context;
-  rule 8; rule 6; commitments; rule 7; then removal, cuts and paths. Recovery methods are roots but
-  never valid keys (#3971 B).
-- **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks
-  (rule 9), holding, and abandon statements.
-- **The honest write** is modelled for the answering device: the largest context, over what it had
-  seen, after dropping statements that show its key revoked.
+- **Statements:** v1's inception (first key and recovery methods, no witnesses), endorse, revoke
+  (with `keep`) and retire, each with one signer. Each has a context: a strict, down-closed prefix
+  of the graph. Amendments, abandons, witnesses and receipts are phase 4.
+- **`valid(X)`** is computed for every context, for each pair of contexts rule 3 joins, and for the
+  whole graph. A statement stands when its signer had authority in its own context (rules 1, 2).
+  A standing revocation kills an endorsement of its key that it saw, any endorsement when a
+  recovery method signed it, or one whose contexts joined leave the revoker trusted (rule 3). Rules
+  4–6 then give validity. Recovery methods are roots, never valid keys.
+- **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks,
+  holding, and the appearance rule for a revoked key (a thief may name a key before it sees it).
+- **The honest write** is a union: the writer's own path, with authority, and maximal against
+  adding one more statement it saw. The engine's greedy pass need not be maximal, so the Kotlin
+  checker, which runs that pass, is the gate for it.
+- **Not modelled from the rulings of 2026-12-02 on #3971.** Ruling A (the writer needs authority
+  on its own path before any join) is not encoded: `honestCtx` asks for authority in the context it
+  picks, so here a join may still lend it. That widens the honest writer, so a check of what the
+  owner can do (theft, recovery) may hold here and not under A; the Kotlin checker gates A. Ruling B (signer arity per
+  kind) needs nothing: every statement here has one signer, which is the stored form B fixes, and
+  P12 runs only in the Kotlin checker, through its merge model.
 
 ### Scenarios
 
-- **Theft (P3, P10):** the owner endorsed T as trusted, and T is stolen. The owner answers with one
-  revocation of T, by a device key that was trusted in a context it had seen, using the honest-write
-  rule. Every other statement is the thief's. The thief holds every key the owner never made, but
-  forges no owner signature. The check: no thief key is valid.
-- **Recovery (P5):** a recovery method in the inception revokes T, then endorses a new key N. Every
-  other statement is the thief's. The check: N is valid.
+- **Theft (P3, P10):** the owner endorsed T as trusted, before the theft (no owner endorsement's
+  context holds a thief statement), and T is stolen. The owner answers with one revocation of T by
+  an owner device, written honestly. Every other statement is the thief's, who holds every key the
+  owner never made but forges no owner signature. The check: no thief key is valid.
+- **Recovery (P5, restated):** in any graph `X` that is not retired, a recovery method the thief
+  does not hold revokes every adversary key valid in `X`, from all of `X`, then endorses a key
+  nobody has named. The check: that key is trusted, and no thief key is valid.
+- **K3:** the recovery method revokes T, then endorses N; the thief may name N afterwards. The
+  check: N stays valid.
+- **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
+  a recovery method no device retirement stands.
+- **Fixed graphs from #3971:** item 2 (the honest write on the union), Q2's four-key graph and Q3
+  (Reading 2).
 
-Only these properties are encoded. Following the scope change on #3987, P1–P10 are not ported.
+### Mutants
 
-### Rule variants
+Each `Flag` weakens one rule; with none set the model is the six rules.
 
-Each `Flag` switches one rule. `Rulings` is Iain's rulings on #3971 plus F2's cascade.
-
-| Flag | Rule |
+| Flag | Weakens |
 |---|---|
-| none | rules 1–10 as the engine merged them, Reading 2 of #3971 A |
-| `Reading1` | #3971 A, Reading 1: validity passes through a removed key along kept edges |
-| `F2Cascade` | F2's candidate fix: a recovery-signed statement counts only if its signer is committed in X itself. One pass; 0.2 iterates to a fixpoint |
-| `F3InceptionOnly` | F3 ruling: rule 8 reads witnesses from the inception only |
-| `F4NoLongerTrusted` | F4 ruling: drop statements whose own causal past shows the key trusted before and not now |
-| `TrustedCoSigners` | ruling: an amendment needs every trusted key, not every valid key |
-| `F4OwnPath` | proposed here: drop a statement when it, together with the writer's own endorsement path, leaves the key untrusted |
-| `R7Narrow` | proposed here: rule 7 bars only a key that a recovery method revoked, and the keys it endorsed |
-| `RecHonestWrite` | proposed here: a recovery method signs from the largest context in which it is still committed |
-| `F2Grounded` | proposed here, in place of `F2Cascade`: a recovery-signed statement stands only if a signer is committed by the inception and the standing amendments in its own context |
-
-`RulingsGrounded` swaps `F2Cascade` for `F2Grounded`. `Proposed` is `RulingsGrounded` plus
-`RecHonestWrite`, `F4OwnPath` and `R7Narrow`.
+| `NoJoinedContext` | rule 3 judged in the revocation's own context only, so it kills every endorsement it did not see (the engine's `SixMutant` of that name) |
+| `RecoveryKillsOnlyWhatItSaw` | rule 3 loses "a recovery method signed it" |
+| `PerStatementWrite` | the honest write checks each statement alone, with its own path |
+| `DeviceRetires` | rule 2 lets a trusted device retire when a recovery method is committed |
 
 ## Scope
 
-- **Recovery checks:** 7 statements, 5 keys, 15 judgement points, no receipts.
-- **Theft checks:** 6 statements, 5 keys, 19 points, and up to 2 receipts.
-- **Integers:** 4-bit (−8..7), which bounds the grace window and receipt times.
+- **Theft checks:** 6 statements, 5 keys (with 0 and with 1 recovery method), 28 judgement points;
+  `P3P10_six_small` at 5 statements and 4 keys.
+- **Recovery and K3 checks:** 7 statements, 5 keys, 24 points.
+- **P4, P8:** 6 statements, 5 keys.
 
-Every hole that #3971 recorded fits inside these scopes.
+## Results (2026-12-02, Alloy 6.2.0, glucose)
 
-## Results (2026-12-01, Alloy 6.2.0, glucose)
-
-Every counterexample below is the solver's own; none was hand-built. Each finding has its full
-graph in a comment on #3987. A run "timed out" when it passed the 900 s fence on a loaded machine;
-it has no verdict.
+Every counterexample below is the solver's own; none was hand-built. Times are on a 16-core Mac
+at a 5-minute load of about 8.
 
 | Command | Result | Meaning |
 |---|---|---|
-| `F2_asWritten`, `F3_asWritten`, `F4_asWritten` | SAT | the positive control: all three holes reproduce |
-| `F2_fixed`, `All_R2_P5`, `All_R1_P5` | SAT | F2's cascade leaves P5 open (N4) |
-| `F2_grounded` | SAT | the recovery method has no honest-write rule (N5) |
-| `F2_grounded_recHonest`, `Grounded_R1_P5`, `Grounded_R2_P5`, `Grounded_R2_P5_narrow` | UNSAT | the grounded F2 fix plus the recovery method's honest write closes P5 here |
-| `F4_fixed` | SAT | F4's ruling, applied statement by statement, misses a concurrent endorsement (N2) |
-| `F4_ownPath` | UNSAT | judging with the writer's own path closes it |
-| `R7_recoveryEndorsedDevice` | SAT | rule 7 stops the inception device revoking a recovery-endorsed device (N1) |
-| `R7_narrow` | UNSAT | narrowing rule 7 closes it |
-| `W1_inceptionWitness`, `Q1_fix_P3` | SAT | with a witness, a thief who revokes first keeps the persona, under 0.2's rule 8 fix too (N3) |
-| `Proposed_R2_P5`, `Proposed_R1_P5`, `Proposed_R2_P3P10` | UNSAT | every proposal together |
-| `Proposed_R1_P3P10` | timed out | no verdict |
-| `Q1_noReceipt`, `Q1_receipted`, `Q1_receipted_fix` | as on #3977 | rule 8 isn't monotone; 0.2's fix closes that graph |
-| `Q1_v1_P4_*` | SAT | rule 7 un-removes a key in v1, under every rule set |
-| `Q1_v1_P8_*` | SAT | each F2 fix un-counts a retirement in v1 |
-| `Q3_reading1_keptKeyValid` / `Q3_reading2_keptKeyValid` | SAT / UNSAT | Reading 1 keeps X, Reading 2 drops it |
+| `P3P10_six`, `P3P10_six_rec`, `P3P10_six_small` | UNSAT | after the owner's honest answer no thief key is valid, with and without a recovery method |
+| `P5_six` | UNSAT | recovery establishes a trusted fresh key and leaves no thief key valid |
+| `K3_six` | UNSAT | the thief naming N after recovery endorsed it cannot remove N |
+| `P4_six`, `P8_six` | UNSAT | standing and kills hold in every superset; a retirement is final, and no device retires a persona with a recovery method |
+| `FourKey_six`, `item2_union_neverFalls` | UNSAT | Q2's four-key graph keeps the stolen key out; the union write's answer in item 2 stands |
+| `theftAnswerStands`, `recoveryAgainstAThief`, `k3ThiefNamesN`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, the thief's revocation of N standing) |
+| `q3_reading2_keptKeyValid` / `q3_reading2_keptKeyInvalid` | UNSAT / SAT | Reading 2: a `keep` on a lower device keeps nothing |
+| `K3_noJoinedContext`, `K3_recoveryKillsOnlyWhatItSaw` | SAT | positive control: judging a revocation in its own context alone lets the thief's minted key remove N, and so does dropping rule 3's recovery arm (K3); the engine's `k3ReopensWithoutRule3sJoinedContext` agrees on the first |
+| `item2_perStatement_answerFalls` | SAT | positive control: a per-statement honest write signs an answer that does not stand (#3971 item 2) |
+| `P8_deviceRetires` | SAT | positive control: letting a device retire breaks P8 |
+
+Every command finished in under 70 s.
 
 Known gaps:
-- `F2Cascade` is applied in one pass, where 0.2 iterates it to a fixpoint. N4's two shapes hold
-  under both.
-- The honest write's own `prev` entry is not modelled.
-- P1, P2, P6, P7, P9 and P11 are not encoded.
+- The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
+- The theft scenario answers with one device revocation; P10's recovery answer is P5's scenario.
+- P1, P2, P9 and P11 are the Kotlin checker's alone; forks and `prev` are not modelled.
 
 ## The admission handshake and the device proof (ProVerif)
 

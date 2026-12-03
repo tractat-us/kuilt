@@ -7,7 +7,6 @@ import us.tractat.kuilt.identity.HonestAction.RecoverRevoke
 import us.tractat.kuilt.identity.HonestAction.Retire
 import us.tractat.kuilt.identity.HonestAction.Revoke
 import us.tractat.kuilt.identity.ReferenceRank.ORDINARY
-import us.tractat.kuilt.identity.ReferenceRank.RECOVERY
 import us.tractat.kuilt.identity.ReferenceRank.TRUSTED
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -17,7 +16,7 @@ import kotlin.test.assertFailsWith
 
 /**
  * The reference P11 compares the rule engine against, checked against outcomes worked out by hand
- * from the spec's prose (§ Persona graph, rules 1–10, and § *How an honest device writes*).
+ * from the spec's prose (§ Persona graph, the six rules, and § *How an honest device writes*).
  *
  * Every expected answer here names at least one valid key, so a reference that answers "nobody"
  * fails every arm but the retirement ones, and those assert a non-empty prefix first.
@@ -34,13 +33,10 @@ class HonestReferenceTest {
         assertAll(
             // The rig: X is valid through T before T is revoked.
             { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, X to TRUSTED), valid(before)) },
-            // Rule 4: `keep` spares T's edge to X, so X stays valid though T is removed. T is not a
-            // root, so this arm rests on the reference's choice to pass validity and trust through
-            // a removed non-root key along a kept edge, pending a spec ruling; H2 forces only the
-            // root case.
-            { assertEquals(mapOf(O to TRUSTED, X to TRUSTED), valid(before + Revoke(O, T, keep = setOf(X)))) },
-            // Without `keep` the edge is cut and X falls with T.
+            // Rule 3 kills O→T, so T carries nothing and X falls with it.
             { assertEquals(mapOf(O to TRUSTED), valid(before + Revoke(O, T))) },
+            // Reading 2 (#3971 Q5): `keep` on a key that is not the first changes nothing.
+            { assertEquals(mapOf(O to TRUSTED), valid(before + Revoke(O, T, keep = setOf(X)))) },
         )
     }
 
@@ -66,12 +62,12 @@ class HonestReferenceTest {
         val wiped = lost + RecoverRevoke(R, O) + RecoverRevoke(R, T) + RecoverRevoke(R, P)
         val restored = wiped + RecoverEndorse(R, N) + Endorse(N, M, trusted = false)
         assertAll(
-            // A committed recovery method is not a root until it signs (rule 1).
+            // A recovery method is never itself a valid key (rule 4).
             { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, P to ORDINARY), valid(lost)) },
-            // Every device is gone; the revealed recovery method is all that is left.
-            { assertEquals(mapOf(R to RECOVERY), valid(wiped)) },
+            // Every device is gone.
+            { assertEquals(emptyMap(), valid(wiped)) },
             // The restored device is trusted, and can endorse again.
-            { assertEquals(mapOf(R to RECOVERY, N to TRUSTED, M to ORDINARY), valid(restored)) },
+            { assertEquals(mapOf(N to TRUSTED, M to ORDINARY), valid(restored)) },
         )
     }
 
@@ -82,7 +78,7 @@ class HonestReferenceTest {
         assertAll(
             // The rigs: both personas hold valid keys before they retire.
             { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, P to ORDINARY), valid(plain)) },
-            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, R to RECOVERY, N to TRUSTED), valid(guarded)) },
+            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, N to TRUSTED), valid(guarded)) },
             // With no recovery method, any valid trusted key retires it.
             { assertEquals(emptyMap(), valid(plain + Retire(T))) },
             // With one, the recovery method retires it, and the recovery method goes too.
@@ -154,7 +150,7 @@ class HonestReferenceTest {
         )
     }
 
-    /** Rule 7, from the side that counts: a key recovery restored revokes the devices it replaced. */
+    /** A key recovery restored revokes the devices it replaced, the first key included (rule 5). */
     @Test
     fun aRecoveredKeyRevokesTheOldDevices() {
         val run = HonestRun(
@@ -164,7 +160,43 @@ class HonestReferenceTest {
             Revoke(N, T),
             Revoke(N, O),
         )
-        assertEquals(mapOf(R to RECOVERY, N to TRUSTED), HonestReference.valid(run))
+        assertEquals(mapOf(N to TRUSTED), HonestReference.valid(run))
+    }
+
+    /**
+     * Rule 3 on a re-endorsement: it stands, and counts only when the revocation before it was a
+     * device's that is no longer trusted. A recovery method's revocation kills it whatever happens.
+     */
+    @Test
+    fun aReEndorsementCountsOnlyOnceItsRevokerIsGone() {
+        val base = listOf(Incept(O, recovery = setOf(R)), Endorse(O, A, trusted = true), Endorse(O, T, trusted = true))
+        assertAll(
+            // The rig: T is valid before anyone revokes it.
+            { assertEquals(mapOf(O to TRUSTED, A to TRUSTED, T to TRUSTED), valid(base)) },
+            // A revokes T and is still trusted when O endorses T again: the endorsement is killed.
+            { assertEquals(mapOf(O to TRUSTED, A to TRUSTED), valid(base + Revoke(A, T) + Endorse(O, T, trusted = true))) },
+            // O revokes A first, so A is not trusted where the new endorsement joins: T counts again.
+            {
+                assertEquals(
+                    mapOf(O to TRUSTED, T to TRUSTED),
+                    valid(base + Revoke(A, T) + Revoke(O, A) + Endorse(O, T, trusted = true)),
+                )
+            },
+            // A recovery method's revocation kills every endorsement of T, later ones included.
+            { assertEquals(mapOf(O to TRUSTED, A to TRUSTED), valid(base + RecoverRevoke(R, T) + Endorse(O, T, trusted = true))) },
+        )
+    }
+
+    /** Rule 5: a revoked first key carries only what every revocation of it keeps. */
+    @Test
+    fun aRevokedFirstKeyCarriesWhatItsRevocationsKeep() {
+        val base = listOf(Incept(O), Endorse(O, A, trusted = true), Endorse(O, B, trusted = true))
+        assertAll(
+            { assertEquals(mapOf(A to TRUSTED, B to TRUSTED), valid(base + Revoke(A, O, keep = setOf(A, B)))) },
+            { assertEquals(mapOf(A to TRUSTED), valid(base + Revoke(A, O, keep = setOf(A)))) },
+            // A second revocation that keeps less cuts what the first kept.
+            { assertEquals(mapOf(A to TRUSTED), valid(base + Revoke(A, O, keep = setOf(A, B)) + Revoke(A, O, keep = setOf(A)))) },
+        )
     }
 
     /**
@@ -186,29 +218,28 @@ class HonestReferenceTest {
             // Decided 19: an ordinary key neither endorses nor revokes.
             { refused(Endorse(P, X, trusted = false)) },
             { refused(Revoke(P, T)) },
-            // A removed key signs nothing, and nothing brings it back (rule 3).
+            // A revoked key has no authority left to sign with (rule 2).
             { refused(Revoke(O, T), Endorse(T, X, trusted = false)) },
-            { refused(Revoke(O, P), Endorse(O, P, trusted = false)) },
-            // Rule 2: a revocation names only keys it has seen.
-            { refused(Revoke(O, X)) },
+            // Rule 2: a revocation keeps only keys its context mentions.
             { refused(Revoke(O, T, keep = setOf(X))) },
-            // Rule 7: a device rooted only in the inception cannot revoke a key recovery restored.
-            { refused(RecoverEndorse(R, N), Revoke(O, N)) },
-            // Rule 6: no device-signed revocation names a recovery method.
-            // R is never a known device key, so the unseen-key guard would refuse this too: assert
-            // the refusal names rule 6, so deleting rule 6's own guard reds this arm.
+            // Rule 2: nothing endorses or revokes a recovery method. Assert the refusal names it,
+            // so deleting that guard reds this arm rather than another guard catching it.
             {
                 val refusal = assertFailsWith<IllegalArgumentException> {
                     valid(base + RecoverEndorse(R, N) + Revoke(N, R))
                 }
-                assertContains(refusal.message.orEmpty(), "(rule 6)")
+                assertContains(refusal.message.orEmpty(), "nothing endorses or revokes a recovery method")
             },
-            // Decided 23: a persona with a recovery method is retired only by one.
+            // Rule 2: a persona with a recovery method is retired only by one.
             { refused(Retire(T)) },
             // A recovery method the inception does not commit is no recovery method.
             { refused(RecoverEndorse(X, N)) },
-            // Rule 10: retirement is final.
+            // Rule 6: nothing stands on top of a retirement.
             { refused(Retire(R), Endorse(O, X, trusted = false)) },
+            // No rule 7 any more: the inception device revokes a key recovery restored.
+            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED, P to ORDINARY), valid(base + RecoverEndorse(R, N) + Revoke(O, N))) },
+            // Re-endorsing a revoked key is honest; rule 3 kills it, since O is still trusted.
+            { assertEquals(mapOf(O to TRUSTED, T to TRUSTED), valid(base + Revoke(O, P) + Endorse(O, P, trusted = false))) },
         )
     }
 

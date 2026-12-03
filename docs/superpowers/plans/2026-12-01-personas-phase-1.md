@@ -4,11 +4,11 @@
 
 **Goal:** An app can mint a persona, join and host rooms as it, and have a room recognise it again on every target, with two personas on one device presenting nothing at kuilt's layer that links them.
 
-**Architecture:** `:kuilt-identity` gains the persona. Signed statements carry a proposer-first signer list. A `PersonaId` is the hash of the inception's layout. Validity is a pure function of a grow-only set of statements keyed by layout hash (rules 1–10 of the spec). Every signing key is a `:kuilt-crdt` `ReplicaId`. A device-signed statement carries a `Dot`, the hash of its signer's previous statement (`prev`), and a context of hash-pinned `(replica, seq, hash)` entries. A recovery-signed statement carries its signer and a context, and no dot. A fork under one dot is evidence that raises an alert; it never removes a key. A bounded model checker settles the rules first, then runs against the shipped engine. Key stores keep each persona key under a random handle, with that key's last signed statement beside it, in one write. `Grant` goes to v2. `:kuilt-session` carries Challenge v2 / Proof v2 with a minimal proof of validity, puts `Member.persona` on the roster, and makes the acting persona a required argument. `:kuilt-websocket`'s hub proof goes to v2.
+**Architecture:** `:kuilt-identity` gains the persona. Signed statements carry a proposer-first signer list. A `PersonaId` is the hash of the inception's layout. Validity is a pure function of a grow-only set of statements keyed by layout hash (the spec's six rules, #3971 S1). Every signing key is a `:kuilt-crdt` `ReplicaId`. A device-signed statement carries a `Dot`, the hash of its signer's previous statement (`prev`), and a context of hash-pinned `(replica, seq, hash)` entries. A recovery-signed statement carries its signer and a context, and no dot. A fork under one dot is evidence that raises an alert; it never removes a key. A bounded model checker settles the rules first, then runs against the shipped engine. Key stores keep each persona key under a random handle, with that key's last signed statement beside it, in one write. `Grant` goes to v2. `:kuilt-session` carries Challenge v2 / Proof v2 with a minimal proof of validity, puts `Member.persona` on the roster, and makes the acting persona a required argument. `:kuilt-websocket`'s hub proof goes to v2.
 
 **Tech Stack:** Kotlin Multiplatform (JVM, Android, iOS, macOS, wasmJs). `:kuilt-crdt` (`ReplicaId`, `Dot`). org.kotlincrypto `hash:sha2` (synchronous SHA-256 on every target; already in the catalog as `libs.kotlincrypto.hash.sha2`, used by `:kuilt-deal`). cryptography-kotlin (ECDSA and ECDH P-256, as `:kuilt-identity` already uses). `:kuilt-store` (`DurableStore`). `:kuilt-conformance` suites. `:kuilt-identity-test` (`FakeKeyScheme`, `fakeKeyStore`). `:kuilt-test` (`assertAll`).
 
-**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` at `1162536868` or later (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–31 are binding. Rules are 1–10 and properties P1–P11. The earlier rule sets the checker's positive control must reject are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c`, and the third draft (bare `VersionVector` contexts, `keep` re-roots, equivocation removes) at `47112945ce`.
+**Spec:** `docs/superpowers/specs/2026-12-01-personas-design.md` at `1162536868` or later (Draft PR #3914, issue #3907). It builds on `docs/superpowers/specs/2026-11-12-identity-key-bound-admission-design.md` (*the admission spec*). Decided 1–31 are binding. The rules are the spec's six rules and the properties P1–P12 and P5's survival clause, P6 and P7 deferred to phase 4 (#3971 S1–S4). The earlier rule sets the checker's positive control must reject are in this branch's history: the first draft at `02c7eba7a9`, the second draft with its whole-set retirement rule at `829219140c`, the third draft (bare `VersionVector` contexts, `keep` re-roots, equivocation removes) at `47112945ce`, and the ten-rule candidate, kept in the tests as `TenRules`.
 
 ## Rulings for this plan (Iain, 2026-12-01, from the dispatch arguments)
 
@@ -37,6 +37,13 @@
 14. **#3971 and the walls (Iain, 2026-12-01 ~22:00 ET).**
     - #3971: A (0.2 runs both readings and keeps the one that passes; Reading 2 if both pass), B, C, D, F3 (witnesses from the inception only), F4 ("revoked" means no longer trusted), and amendment co-signers are the **trusted** keys only.
     - Walls 1.3, 2.4 and 5.5: the plan's proposals are accepted. 6.3 is a sizing step only. 3.6 changes: `minSdk` goes to 31 (3.0, #3980), with no software fallback.
+15. **#3971 S1–S4 (Iain, 2026-12-02).**
+    - **S1:** the six rules replace rules 1–10. P5 becomes "recovery can always establish a live owner key", and the honest write is a check on the union of what the device has seen and signed.
+    - **S3:** the inception carries no witness commitments.
+    - **Ruling A (2026-12-02):** the honest write needs authority before the join; a join cannot grant authority the device lacked.
+    - **Ruling B, final (2026-12-02):** signer arity is a property of the kind. The single-signer kinds store the layout and the proposer's smallest verifying signature, extras are discarded, and a co-signature on an inception, endorse, revoke or retire never means anything (a permanent format promise).
+    - **Ruling C (2026-12-02):** a revoked thief writing as if unaware can revoke the first key, or retire a persona with no recovery method, and leave no valid key. A v1 limit; witnesses are the defence.
+    - **S2, S4:** the format keeps the signer list, `-amend` and `-abandon`; the v1 rules refuse amendments and abandons, and a v1 device drops them. Rule 6 and its riders (Q3, Q4's widening, Q6.1, Q6.2, ruling D) and task 2.4 move to phase 4 (spec § Phase 4). Ruling 14's amendment co-signers, F3 and Q1's grace window wait with them.
 10. **Full documentation write-up (Iain).** Slice 9 adds:
     - a guide section and a narrative vision doc with diagrams, both for the `technical-writer` agent;
     - `module.md` and `@sample` coverage;
@@ -76,7 +83,7 @@ From the Fable reviews, via the coordinator, 2026-12-01, quoted verbatim. Notati
 - **B2 / K2, "both forks stop counting".** `O:1` inception; `O:2` O→L; `O:3` O→Q; `L:1` rev(Q by L). Later the thief holds L and Q and signs `L:1'`; L removed, `L:1` stops counting, Q valid again (P4). Also `O:1`; `O:2` O→T; `T:1` retire; `T:1'` — the retirement uncounts (P8). (Fixed by Decided 28.)
 - **B3 / K1, `keep` re-roots.** `O:1`; `O:2` O→T (trusted); `T:1` T→X (trusted) ctx{O:2}; `T:2` rev(O by T, keep{X}) ctx{O:2,T:1}; `O:3` rev(T by O) ctx{O:2}. Both revocations count; removed = {O,T}; X a root ⇒ valid = {X}: last mover keeps (P3). (Fixed by rule 4: keep spares edges, never roots; expected result ∅.)
 - **B4, owner cannot answer.** The owner's device merges `rev(O by T, keep{T})`, is removed in its own context, and an honest write path that judges authority against the merged context refuses to revoke T; the thief keeps with no forgery. (Fixed by the authority-context write path; P10.)
-- **B5 / K3, endorsees of an RM-revoked key.** `O:1` (RM committed); `O:2` O→T; `T:1` T→X; `RM:1` rev(T by RM); `RM:2` RM→N; `T:2` T→N ctx{O:2,T:1}; `X:1` rev(N by X) ctx{O:2,T:2}. N removed (P5). (Fixed by rule 7.)
+- **B5 / K3, endorsees of an RM-revoked key.** `O:1` (RM committed); `O:2` O→T; `T:1` T→X; `RM:1` rev(T by RM); `RM:2` RM→N; `T:2` T→N ctx{O:2,T:1}; `X:1` rev(N by X) ctx{O:2,T:2}. N removed (P5). (Fixed by rule 7 in the ten-rule set; under the six rules by rule 3's joined context and recovery arm, each of which the Alloy model shows K3 needs.)
 - **B5 / K6, a device removes the recovery commitment.** `T:1` rev(O by T, keep{T}); `T:2` amend(remove RM) signed by T alone; `RM:1` rev(T by RM); `RM:2` RM→N. RM no longer committed, N invalid (P5). (Fixed by rule 6.)
 - **B5 / K5, late RM against retirement.** `O:1`; `O:2` O→T; `O:3` amend(+RM) signed by O and T; T stolen; `T:1` retire ctx{O:2}. Counts and is final (P8 second clause, P6). (Accepted by Decided 29: P6/P8 narrowed to an inception RM; the checker must show K5 is *allowed* under the narrowed properties and *rejected* under the full ones.)
 - **B6, honest evidence.** Two processes on one key; backup restore rewinding head and graph while the key survives; crash after `advance` before persisting; a counterless passkey used from two devices. (Under Decided 28 these are alerts; the head-with-key design and counterless recovery statements remove the common causes.)
@@ -85,8 +92,8 @@ From the Fable reviews, via the coordinator, 2026-12-01, quoted verbatim. Notati
 
 The spec leaves these to the builder. Reviewers may challenge them; workers do not change them.
 
-- **One rule engine, written once.** 0.1 writes it in `commonTest`, generic over key and hash types. 2.1 moves the file to `commonMain` unchanged as `internal`, and the checker then runs against the shipped copy. The engine also owns `authorityContext`, the honest write path's "largest context in which I still have authority". The checker's honest generator and the real write path (2.3) both call it, so they cannot drift apart.
-- **The P11 reference is independent by construction.** Task 0.0 writes it from the spec's prose alone, in parallel with 0.1, by a worker briefed not to open `PersonaRules.kt`.
+- **One rule engine, written once.** `PersonaRules.kt` holds it in `commonTest`, generic over key and hash types: `PersonaRules` over `PersonaEngine`, the six rules (#4002). 2.1 moves the file to `commonMain` unchanged as `internal`, and the checker then runs against the shipped copy. The engine also owns `authorityContext`, the honest write on the union. The checker's honest generator and the real write path (2.3) both call it, so they cannot drift apart. The engine's one test hook, a `SixMutant?` that weakens a rule for the checker's controls, moves with it as `internal`; the mutants themselves stay in the tests.
+- **The P11 reference is independent by construction.** Task 0.0 wrote it from the spec's prose alone, in parallel with 0.1, by a worker briefed not to open `PersonaRules.kt`. When the review of #4010 found its validity loop a near copy of the engine's, 0.2 rewrote it in another shape (a backward search from each key, where the engine grows carriers forward), and `SixMutant.KeepOnAnyKey`, a misreading of rule 5 the engine carries and the reference does not, reds P11 as the control.
 - **`:kuilt-identity` takes an `api` dependency on `:kuilt-crdt`** (1.1), for `ReplicaId` and `Dot` in public statement types (Decided 27). The edge is legal: per AGENTS.md's module table, `:kuilt-crdt` depends only on kotlinx-serialization and `:kuilt-math`, so no cycle forms and nothing points back into `:kuilt-core`. The graph is **not** a `Causal<DotFun<…>>` (Decided 27, as revised), so the edge buys only those two types and phase 2's vocabulary. The same PR edits these three, then reruns `python3 .github/scripts/llms-txt.py`:
   - `:kuilt-identity`'s AGENTS.md row: add `:kuilt-crdt`, as `api`, with the reason.
   - `kuilt-identity/module.md`'s dependency paragraph.
@@ -104,8 +111,8 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
   - The proposer comes first.
   - The proposer is judged by key, not by position: a statement stands if any listed signature by its proposer verifies, and is dropped whole, never evidence, if none does. The layout fixes the proposer (a dot's key, or a recovery-signed layout's signer), so a keyless copy listing a garbage proposer signature cannot drop a valid statement. This is a dispatcher decision on #3971, for Iain to confirm.
   - An invalid co-signature is discarded on its own.
-  - The stored form keeps one signature per signer: the smallest bytes.
-  - `merge` unions the signer lists of statements with one layout hash.
+  - Signer arity is a property of the kind (#3971 ruling B). The inception, endorse, revoke, retire and abandon have one signer, the proposer: the stored form is the layout plus the proposer's smallest verifying signature, any other entry is discarded (never a reason to refuse), and `merge` keeps the smaller verifying proposer signature of two copies with one layout hash. A co-signature on an inception, endorse, revoke or retire never means anything, in any version. Amendments, the only multi-signer kind, get their rule in phase 4.
+  - A v1 device drops amendments and abandons: it neither stores nor relays them.
 - **The graph is a grow-only map keyed by layout hash.** Evidence (forks) sits beside it. The held set has a fixed per-persona bound, `PersonaGraph.MAX_HELD = 256`. Past it, the newest-arrived held statement is dropped. A held statement is never recursed into.
 - **The chain head lives in the key store, with the key, in one write.** `PersonaDeviceKey.signNext(compose)` does five things under the key's lock:
   1. Reads its stored last statement.
@@ -189,9 +196,10 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
    - the proposer's signature is invalid;
    - a co-signature is invalid;
    - a signer appears twice;
-   - two copies arrive with different signatures.
+   - two copies arrive with different signatures;
+   - a stranger co-signs a copy, which arrives first or replaces the original.
 
-   Tests: 1.1 (`invalidProposerSignatureDropsTheWholeStatement`, `invalidCoSignatureIsDiscardedAlone`), 2.1 (`mergeUnionsSignerListsAndKeepsTheSmallestSignature`).
+   Tests: 1.1 (`invalidProposerSignatureDropsTheWholeStatement`, `invalidCoSignatureIsDiscardedAlone`), 2.1 (`mergeKeepsOneProposerSignatureAndNoStrangers`, `aCoSignedCopyArrivingFirstDoesNotVoidTheStatement`, `tenThousandStrangerCoSignaturesLeaveTheStoredBytesUnchanged`).
 4. **An honest accident that forks:**
    - two tabs or two processes on one key;
    - a restore from backup;
@@ -260,7 +268,7 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 
 ### Task 0.0: An independent honest-run reference for P11
 
-**Brief:** work from the spec's prose only (§ Persona graph rules 1–10 and § *How an honest device writes*). **Do not open `PersonaRules.kt` or any branch of 0.1.** The reference exists so that a rule set that answers "nobody" cannot pass, so it must not share a line of code with the engine.
+**Landed, then realigned by #4002 to the six rules and Reading 2.** **Brief:** work from the spec's prose only (§ Persona graph, its six rules and § *How an honest device writes*). **Do not open `PersonaRules.kt` or any branch of 0.1.** The reference exists so that a rule set that answers "nobody" cannot pass, so it must not share a line of code with the engine.
 
 **Files:**
 - Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/HonestReference.kt`.
@@ -285,6 +293,8 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Gate `G`. Commit: `identity: an independent honest-run reference for the persona rules (#3907)`.
 
 ### Task 0.1: The persona rule engine, rules 1–10, and the authority context
+
+**Landed as the ten-rule candidate, then replaced by #4002.** `PersonaRules` is now the six rules (spec § Persona graph); the ten-rule engine lives on in `RejectedPersonaRules.kt` as `TenRules`, and its rule-by-rule tests in `TenRulesTest.kt`. The six rules' tests are `PersonaRulesTest.kt`. The interfaces below changed in two places: `Fork.first` is nullable (a statement at `seq` 2 or later with no `prev` has nothing to name, and is reported, not held), and `authorityContext` takes the device's own pairings (`ownPath`). The step list is the record of what 0.1 did.
 
 **Files:**
 - Create: `kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/PersonaRules.kt`.
@@ -357,6 +367,8 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 - [ ] **Step 5:** Gate `G`. Commit: `identity: the persona rule engine, rules 1–10, test-only (#3907)`.
 
 ### Task 0.2: The bounded model checker, properties P1–P11, and its controls
+
+**Landed; #4002 moved its gate to the six rules.** `SixRulesModelCheckTest` gates the adopted rules on v1's space, `PersonaModelCheckerTest` keeps the rejected sets' controls (`TenRules` among them), and `SixRulesMutantTest` pins one `SixMutant` per property. The steps below are the record of the original task.
 
 **Design wall, expected.** Stop after Step 5 if any of these happens:
 - The candidate fails any property.
@@ -591,7 +603,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 ### Task 2.1: `PersonaGraph`: the shipped engine, merge, forks and the held bound
 
 **Files:**
-- Move: `PersonaRules.kt` from `commonTest` to `commonMain` (`git mv`, no edits).
+- Move: `PersonaRules.kt` from `commonTest` to `commonMain` (`git mv`, no edits). It holds the six rules, `PersonaRules` over `PersonaEngine`.
 - Create: `PersonaGraph.kt`, `PersonaFork.kt`.
 - Test: `PersonaGraphTest.kt`, `PersonaGraphPropertyTest.kt`.
 
@@ -620,7 +632,9 @@ A receipt generator emits witness receipts in every relative order to revocation
     - `contextNamingAnUnheldHashStaysHeld`
     - `heldSetIsBoundedAndNeverRecursedInto`: `MAX_HELD + 50` held statements leave exactly `MAX_HELD` held, and evaluation touches none of them.
     - `foreignPersonaStatementIsRefused`
-    - `mergeUnionsSignerListsAndKeepsTheSmallestVerifyingSignature`: a garbage signature by the proposer never displaces a verifying one, so no keyless copy can kill a statement, the inception included.
+    - `mergeKeepsOneProposerSignatureAndNoStrangers`: a garbage signature by the proposer never displaces a verifying one, so no keyless copy can kill a statement, the inception included; of two verifying proposer signatures the smaller is kept; no other signer's entry is stored.
+    - `aCoSignedCopyArrivingFirstDoesNotVoidTheStatement`: a stranger's co-signed copy of an endorsement, merged before the plain one and alone, leaves the verdict the layouts give (P12).
+    - `tenThousandStrangerCoSignaturesLeaveTheStoredBytesUnchanged`: ten thousand copies, each co-signed by a different stranger, leave the stored bytes equal to the plain statement's; the test asserts that its copies reached the merge (the count of discarded entries is ten thousand), so it cannot pass by never merging them.
     - `revealComesOnlyFromAnEntryThatVerified`
     - `passkeyCommitmentIsRevealedThroughItsCommittedKey`, and `p256CommitmentNeverRevealsAPasskey`
     - `abandonNeedsTheTargetEarlierOnTheProposersChain`
@@ -635,7 +649,7 @@ A receipt generator emits witness receipts in every relative order to revocation
     - `honestRunsMatchTheReference` (P11, against `HonestReference` from 0.0)
 - [ ] **Step 2:** Repoint `PersonaModelChecker` at the moved engine and rerun `--tests "*PersonaModelChecker*"`. Expected: the controls are unchanged.
 - [ ] **Step 3:** Run the new tests. Expected: FAIL.
-- [ ] **Step 4:** Implement it over `PersonaRules`, with `K = DidKey` ordered by replica and `H = StatementHash` ordered by unsigned bytes. Statements are stored in a grow-only `Map<StatementHash, PersonaStatement>`. A commitment is revealed by `Commitment.of(<verified entry>.committedKey(), inception.salt)`, never `Commitment.of(signer, salt)`, which would not reveal a passkey (1.3). The rule model's key carries kind and rpId (`Committed`). The reveal reads only from an entry that verified, and each named key verifies in the kind its layout fixes: an inception's first key and a device dot are P256. `Abandoned.abandons(target)` also needs `target.seq < abandon.seq` on the proposer's chain, checked here or in the engine. Merge unions the signer lists and keeps, per signer, the smallest signature *that verifies*. It builds envelopes through the init-checked constructor with the proposer first, so a merged statement can't be malformed. The proposer is judged by key (1.1), a dispatcher decision on #3971 for Iain to confirm. No receipts decode in phase 1.
+- [ ] **Step 4:** Implement it over `PersonaRules`, with `K = DidKey` ordered by replica and `H = StatementHash` ordered by unsigned bytes. v1 judges no amendment or abandon (#3971 S2, S4) and reads layouts only (ruling B): decode keeps every kind, and the graph hands the engine only what `v1Admissible` keeps. When phase 4 brings co-signers, a co-signer counts as a device key only through a P256 entry; a WebAuthn entry counts only as a recovery method, revealed from its verified `committedKey()`. The commitment binds the kind (the rpId is empty exactly for P256), so the layout needs no kind field. Statements are stored in a grow-only `Map<StatementHash, PersonaStatement>`. A commitment is revealed by `Commitment.of(<verified entry>.committedKey(), inception.salt)`, never `Commitment.of(signer, salt)`, which would not reveal a passkey (1.3). The rule model's key carries kind and rpId (`Committed`). The reveal reads only from an entry that verified, and each named key verifies in the kind its layout fixes: an inception's first key and a device dot are P256. `Abandoned.abandons(target)` also needs `target.seq < abandon.seq` on the proposer's chain, checked here or in the engine. Merge follows ruling B on #3971: for the single-signer kinds it keeps the layout and the proposer's smallest signature *that verifies*, and discards every other entry, so the stored bytes are the same on every replica whatever arrived first. The stored-signature choice is per committed key, and a reveal reads the proposer's verified entry only. It builds envelopes through the init-checked constructor with the proposer first, so a merged statement can't be malformed. The graph collapses copies by layout hash before `v1Admissible`, which reads layouts only, and drops amendments and abandons without storing or relaying them. The proposer is judged by key (1.1), a dispatcher decision on #3971 for Iain to confirm. No receipts decode in phase 1.
 - [ ] **Step 5:** Run on JVM, `macosArm64` and `:kuilt-identity:wasmJsTest --tests "*PersonaGraph*"`. Expected: PASS on all three.
 - [ ] **Step 6:** Run `updateKotlinAbi`. Add the skill row and a cookbook entry: "which of my devices still count?" routes to `PersonaGraph.validKeys`. Run `G`. Commit: `identity: PersonaGraph over the model-checked rules (#3907)`.
 
@@ -684,11 +698,14 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 **How a device-signed write works.** It calls `by.signNext { seq, prev -> layout with authorityContext(by.id) }` (see § Plan decisions), and refuses when the row's signer requirement is not met in the authority context.
 
+**A revocation always keeps the writer's own chain (#4010 ruling D).** Before it signs a revocation, the writer judges its authority context with the revocation added. It refuses with `Refused` when that leaves `by` without a chain. When it revokes the first key, `keep` must name the key `by`'s own chain passes through, and a `keep` the caller passed is extended to do so. A device that cut itself cannot sign again until it gets a fresh endorsement of its own: a recovery method's re-endorsement of its ancestor makes it valid but does not let it sign (ruling A).
+
 - [ ] **Step 1: Write the failing tests.**
   - `inceptThenEndorseMakesTwoValidKeys`.
   - `ordinaryKeyCannotEndorse`.
   - `revokedKeyCannotWrite`.
   - `revokeWithKeepReplacesTheFirstDevice`.
+  - `aRevocationAlwaysKeepsTheWritersOwnChain`. A device two below the first key revokes the first key with an empty `keep`, and the written revocation keeps its chain, so the device still signs afterwards. Its revocation of its own parent is `Refused`.
   - `revokedOwnerSignsFromItsAuthorityContextAndRevokesTheThief` (P10 end to end).
   - `retireByKeyIsRefusedWhenAnInceptionRecoveryMethodExists`.
   - `recoverySignedRetireCounts`.
@@ -701,6 +718,8 @@ A receipt generator emits witness receipts in every relative order to revocation
 
 ### Task 2.4: Amendments co-signed by every trusted key, and abandoning one
 
+**Moved to phase 4 (#3971 S2).** The v1 rules refuse amendments and abandons, so nothing in phase 1 builds this. It is kept here as phase 4's starting point, with the spec's § Phase 4 riders; no sub-issue opens for it in phase 1.
+
 **Ruled (Iain, 2026-12-01):** the proposal below is accepted as written. Skip the post-and-stop step and implement it. Per #3971, the co-signers are the **trusted** keys, not every valid key.
 
 **Design wall (resolved).** The proposal to post, from the third review: `PersonaGraph.proposeAmendment(by, added, removed): PendingAmendment` spends the proposer's dot through `signNext` at proposal time. Its members:
@@ -709,7 +728,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 - `suspend fun coSign(by: PersonaDeviceKey)`, which does not advance the co-signer's chain
 - `fun addSignature(signature)`
 
-The pending amendment is publishable at any point; signatures union on merge (§ Plan decisions). A proposer that gives up signs an `Abandoned` statement naming the layout hash, which spends its dot publicly, so the dot is never reused.
+The pending amendment is publishable at any point. How its signatures merge is phase 4's design (ruling B on #3971: an amendment's standing growing with its signer set after other statements cite its hash is accepted debt). A proposer that gives up signs an `Abandoned` statement naming the layout hash, which spends its dot publicly, so the dot is never reused.
 
 **Files:**
 - Create: `PendingAmendment.kt`.
@@ -1698,7 +1717,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
 4. **What "a check" means before reclaiming an orphan handle.** The spec does not say. The plan re-binds a handle from its stored head and otherwise leaves reclaiming to an explicit app call (3.2).
 5. **No cross-process lock on iOS Keychain or Android.** A fork there is an alert under Decided 28; the KDoc states it.
 6. **WebAuthn field checks** (1.3).
-7. **Amendment signature collection** (2.4).
+7. **Amendment signature collection** (2.4, moved to phase 4).
 8. **Android's sealing key below API 31** (3.6).
 9. **`DepartedMembers` keying** (5.5).
 10. **Per-persona peer ids** (6.3).
