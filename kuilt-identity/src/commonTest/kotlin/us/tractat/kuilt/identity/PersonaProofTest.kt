@@ -1,0 +1,195 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.Graphs.device
+import us.tractat.kuilt.identity.Graphs.endorse
+import us.tractat.kuilt.identity.Graphs.graphOf
+import us.tractat.kuilt.identity.Graphs.incept
+import us.tractat.kuilt.identity.Graphs.key
+import us.tractat.kuilt.identity.Graphs.retire
+import us.tractat.kuilt.identity.Graphs.revoke
+import us.tractat.kuilt.identity.Graphs.scheme
+import us.tractat.kuilt.identity.Graphs.with
+import us.tractat.kuilt.identity.PersonaWorlds.generate
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * [PersonaGraph.proofFor]: the minimal proof keeps the key it proves valid on its own, carries no
+ * revocation only because it exists, never cuts a path to fit, and fills what budget is left with
+ * news, retirements first.
+ */
+class PersonaProofTest {
+    private val o = key(1)
+    private val a = key(2)
+    private val b = key(3)
+    private val c = key(4)
+
+    @Test
+    fun proofForAValidKeyKeepsItValid() = runTest {
+        var proved = 0
+        var smaller = 0
+        var withRevocation = 0
+        var forkCarried = 0
+        for (seed in SEEDS) {
+            val world = generate(seed, sequential = seed % 2 == 0)
+            val random = Random(seed * 7 + 11)
+            // Half the worlds carry a fork: a device statement's twin at the same dot.
+            val devices = world.statements.filter { it.causal is CausalFields.Device }.sortedBy { it.hash }
+            val twin = if (seed % 3 == 0) {
+                val s = devices[random.nextInt(devices.size)]
+                Endorsement.signed(world.inception.persona, s.causal, key(80_000 + seed).id, Graphs.sealing(0), DeviceRank.Ordinary, listOf(world.signers.getValue(s.proposer)))
+            } else {
+                null
+            }
+            val graph = graphOf(world.inception).merge(world.statements + listOfNotNull(twin), scheme).graph
+            for (k in graph.validKeys.keys.sortedBy { it.value }) {
+                for (seen in listOf(emptySet(), graph.validKeys.keys)) {
+                    val proof = graph.proofFor(k, seen, budgetBytes = 0)
+                    val rebuilt = graphOf(world.inception).merge(proof.statements, scheme).graph
+                    if (!rebuilt.isValid(k)) fail("seed $seed: ${k.value} is valid in the graph but not in its proof\n  proof: ${proof.statements.map { it.hash }}")
+                    if (rebuilt.held.isNotEmpty()) fail("seed $seed: the proof is not closed under contexts: ${rebuilt.held.map { it.hash }} held")
+                    val fork = graph.forks.firstOrNull { it.key in seen }
+                    if (fork != null) {
+                        if (proof.statements.none { it.hash == fork.second.hash }) fail("seed $seed: the fork by ${fork.key.value} is not carried")
+                        forkCarried++
+                    }
+                    if (proof.statements.size < graph.statements.size) smaller++
+                    if (proof.statements.any { it is Revocation }) withRevocation++
+                    proved++
+                }
+            }
+        }
+        assertAll(
+            { assertTrue(proved > SEEDS.count(), "the rig: many valid keys proved ($proved)") },
+            { assertTrue(smaller > proved / 4, "the rig: the proof is often smaller than the graph, so it is not every statement ($smaller of $proved)") },
+            { assertTrue(withRevocation > 0, "the rig: some proofs carry a revocation ($withRevocation)") },
+            { assertTrue(forkCarried > 0, "the rig: some proofs carry a fork ($forkCarried)") },
+        )
+    }
+
+    @Test
+    fun junkRevocationsDoNotEnterAMinimalProof() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        // A endorses its junk keys, then O revokes A, having seen only O→A.
+        val junk = (0 until JUNK).map { key(10_000 + it).id }
+        val endorsements = ArrayList<PersonaScopedStatement>()
+        var lastOfA: PersonaScopedStatement? = null
+        for (j in junk) {
+            val e = endorse(p, a, device(a, lastOfA, listOf(oa)), j, DeviceRank.Ordinary)
+            endorsements += e
+            lastOfA = e
+        }
+        val revokeA = revoke(p, o, device(o, oa), a.id)
+        val ob = endorse(p, o, device(o, revokeA), b.id)
+        // A, removed, revokes every junk key from a context that never saw its own revocation.
+        val junkRevocations = ArrayList<PersonaScopedStatement>()
+        for (j in junk) {
+            val r = revoke(p, a, device(a, lastOfA, listOf(oa)), j)
+            junkRevocations += r
+            lastOfA = r
+        }
+        val graph = graphOf(inception).merge(listOf(oa) + endorsements + listOf(revokeA, ob) + junkRevocations, scheme).graph
+        val minimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = 0)
+        val atMinimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = minimal.wireSize)
+        val budget = minimal.wireSize + 2_000
+        val withNews = graph.proofFor(b.id, setOf(o.id), budgetBytes = budget)
+        val junkHashes = junkRevocations.map { it.hash }.toSet()
+        // The control: a host that has seen one junk key gets that key's revocation.
+        val seenJunk = graph.proofFor(b.id, setOf(o.id, junk.first()), budgetBytes = 0)
+        assertAll(
+            { assertEquals(junkHashes, junkHashes.filterTo(HashSet()) { it in graph.counted }, "the rig: every junk revocation counts") },
+            { assertFalse(graph.isValid(a.id)) },
+            { assertTrue(graph.isValid(b.id)) },
+            { assertEquals(setOf(inception.hash, oa.hash, revokeA.hash, ob.hash), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(minimal.statements, atMinimal.statements, "a budget of the minimal proof's size adds nothing") },
+            { assertTrue(withNews.wireSize <= budget, "news stays within the budget: ${withNews.wireSize} > $budget") },
+            { assertTrue(withNews.statements.size > minimal.statements.size, "the rig: some news fitted") },
+            { assertTrue(withNews.statements.containsAll(minimal.statements)) },
+            { assertTrue(junkRevocations.first().hash in seenJunk.statements.map { it.hash }) },
+        )
+    }
+
+    @Test
+    fun retirementIsAlwaysFirstNews() = runTest {
+        // A retirement that counts touches every key, so it is in the proof at a budget of nothing.
+        val plain = incept(1)
+        val oa = endorse(plain.persona, o, device(o, plain), a.id)
+        val retired = graphOf(plain).with(oa, retire(plain.persona, a, device(a, null, listOf(oa))))
+        val tombstone = retired.proofFor(a.id, emptySet(), budgetBytes = 0)
+
+        // With a recovery method committed, a device's retirement does not count: it is news, and first.
+        val withRecovery = incept(1, listOf(CommittedKey(c.id, SignatureKind.P256, "")))
+        val p = withRecovery.persona
+        val ra = endorse(p, o, device(o, withRecovery), a.id)
+        val rb = endorse(p, o, device(o, ra), b.id)
+        val revokeB = revoke(p, o, device(o, rb), b.id)
+        val ordinary = endorse(p, o, device(o, revokeB), key(5).id, DeviceRank.Ordinary)
+        val deviceRetirement = retire(p, a, device(a, null, listOf(ra)))
+        val graph = graphOf(withRecovery).with(ra, rb, revokeB, ordinary, deviceRetirement)
+        val minimal = graph.proofFor(a.id, emptySet(), budgetBytes = 0)
+        val tight = graph.proofFor(a.id, emptySet(), budgetBytes = minimal.wireSize + deviceRetirement.wire.size)
+        val ample = graph.proofFor(a.id, emptySet(), budgetBytes = Int.MAX_VALUE)
+        val order = ample.statements.map { it.hash }
+        assertAll(
+            { assertTrue(retired.isRetired, "the rig: the plain persona is retired") },
+            { assertTrue(tombstone.statements.any { it is Retirement }) },
+            { assertFalse(graph.isRetired, "the rig: a device cannot retire a persona that commits a recovery method") },
+            { assertTrue(revokeB.hash in graph.counted, "the rig: the revocation of a trusted key counts") },
+            { assertEquals(setOf(withRecovery.hash, ra.hash), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(minimal.statements + deviceRetirement, tight.statements, "the one news that fits is the retirement") },
+            { assertTrue(order.indexOf(deviceRetirement.hash) < order.indexOf(revokeB.hash), "retirement before a revocation of a trusted key: $order") },
+            { assertTrue(order.indexOf(revokeB.hash) < order.indexOf(ordinary.hash), "a revocation of a trusted key before the rest: $order") },
+            { assertEquals(graph.statements.size, ample.statements.size, "an ample budget carries every statement") },
+        )
+    }
+
+    @Test
+    fun proofStaysWithinTheBudgetOrSaysItCannot() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
+        val bc = endorse(p, b, device(b, null, listOf(ab)), c.id)
+        // Side news, chained on O's own count so none of it is a fork O's path would carry.
+        val side = ArrayList<PersonaScopedStatement>()
+        var lastOfO: PersonaScopedStatement = oa
+        for (i in 0 until 6) {
+            lastOfO = endorse(p, o, device(o, lastOfO), key(20 + i).id, DeviceRank.Ordinary)
+            side += lastOfO
+        }
+        val graph = graphOf(inception).merge(listOf(oa, ab, bc) + side, scheme).graph
+        val minimal = graph.proofFor(c.id, emptySet(), budgetBytes = 0)
+        val under = graph.proofFor(c.id, emptySet(), budgetBytes = minimal.wireSize - 1)
+        val rebuilt = graphOf(inception).merge(under.statements, scheme).graph
+        val everything = graph.statements.sumOf { it.wire.size }
+        val overBudget = (minimal.wireSize..everything + 10 step 37).filter { budget ->
+            graph.proofFor(c.id, emptySet(), budget).wireSize > budget
+        }
+        assertAll(
+            { assertEquals(listOf(inception, oa, ab, bc).map { it.hash }.toSet(), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(minimal.statements, under.statements, "the path is returned whole, never cut") },
+            { assertTrue(under.wireSize > minimal.wireSize - 1, "and its size reports the overrun") },
+            { assertTrue(rebuilt.isValid(c.id)) },
+            { assertEquals(emptyList(), overBudget, "a budget the minimal proof fits is never exceeded") },
+            { assertEquals(graph.statements.size, graph.proofFor(c.id, emptySet(), everything).statements.size) },
+            { assertFailsWith<IllegalArgumentException> { graph.proofFor(c.id, emptySet(), -1) } },
+        )
+    }
+
+    private companion object {
+        val SEEDS = 1..60
+        const val JUNK = 1_000
+    }
+}
