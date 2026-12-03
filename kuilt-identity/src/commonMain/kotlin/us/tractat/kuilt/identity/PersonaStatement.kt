@@ -166,7 +166,7 @@ public class Inception private constructor(
         internal const val FIELD_COUNT = 9
         private const val FIRST_KEY = 4
         private const val SEALING_KEY = 5
-        private const val RECOVERY = 6
+        internal const val RECOVERY = 6
         private const val SALT = 7
         private const val RESERVED = 8
 

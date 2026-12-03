@@ -85,6 +85,52 @@ class PersonaInceptionTest {
         )
     }
 
+    /**
+     * An inception does not commit its own first key as a recovery method, so the device and
+     * recovery roles stay disjoint (ruling on #4019, option a). Refused at create, where the salt is
+     * drawn inside, at the pinned-salt build, and at decode of a layout the first key signed itself.
+     * Each refusal has a control of the same shape, one commitment swapped for another key's, that
+     * is accepted.
+     */
+    @Test
+    fun anInceptionCommittingItsOwnFirstKeyIsRefusedAtCreateAndAtDecode() = runTest {
+        val first = DeviceKey.generate()
+        val signer = first.asStatementSigner()
+        val salt = countingBytes(0x40, Inception.SALT_SIZE)
+        val own = Commitment.of(first.id, salt)
+        val other = Commitment.of(OTHER_KEY, salt)
+        val control = Inception.incept(signer, SEALING_KEY, listOf(other), salt)
+        val fields = assertNotNull(Layout.decode(control.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+
+        // The control's layout with its commitments replaced, signed by the first key itself.
+        suspend fun signedWith(commitments: List<Commitment>): ByteArray {
+            val layout = Layout.encode(
+                Inception.TAG,
+                Inception.VERSION,
+                fields.withField(Inception.RECOVERY, PersonaStatementCodec.commitments(commitments.sorted())),
+            )
+            return PersonaStatementCodec.wire(layout, listOf(signer.sign(layout)))
+        }
+        val otherOnly = signedWith(listOf(other))
+        val ownOnly = signedWith(listOf(own))
+        val ownAmongOthers = signedWith(listOf(own, other))
+
+        val created = Inception.create(signer, SEALING_KEY, listOf(CommittedKey(OTHER_KEY, SignatureKind.P256, "")))
+        val createdOwn = assertFailsWith<IllegalArgumentException> {
+            Inception.create(signer, SEALING_KEY, listOf(CommittedKey(OTHER_KEY, SignatureKind.P256, ""), CommittedKey(first.id, SignatureKind.P256, "")))
+        }
+        val inceptedOwn = assertFailsWith<IllegalArgumentException> { Inception.incept(signer, SEALING_KEY, listOf(own), salt) }
+        assertAll(
+            { assertContentEquals(control.layout, otherOnly.copyOfRange(0, control.layout.size), "the rig: the control re-signs the same layout") },
+            { assertNotNull(PersonaStatement.decode(otherOnly), "control: another key's commitment decodes") },
+            { assertNull(PersonaStatement.decode(ownOnly), "the first key committed alone") },
+            { assertNull(PersonaStatement.decode(ownAmongOthers), "the first key committed beside another") },
+            { assertEquals(listOf(Commitment.of(OTHER_KEY, created.salt)), created.recoveryCommitments, "control: create commits another key") },
+            { assertTrue("first key" in createdOwn.message.orEmpty(), createdOwn.message) },
+            { assertTrue("first key" in inceptedOwn.message.orEmpty(), inceptedOwn.message) },
+        )
+    }
+
     @Test
     fun inceptionCausalFieldsAreTheFirstKeysFirstDot() = runTest {
         val first = DeviceKey.generate()

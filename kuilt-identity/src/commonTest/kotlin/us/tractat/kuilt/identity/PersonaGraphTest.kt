@@ -20,6 +20,7 @@ import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -386,6 +387,40 @@ class PersonaGraphTest {
         assertAll(
             { assertFalse(endorsedRecovery.isValid(recoveryKey.id), "nothing endorses a recovery method (rule 2), blinded or not") },
             { assertTrue(endorsedDevice.isValid(a.id)) },
+        )
+    }
+
+    /**
+     * The graph from the first-key-committed finding on #4019: O's inception commits O itself as a
+     * P-256 recovery key, O endorses A, and A revokes O keeping A. It read O as a device for validity
+     * and as a recovery method for revocation, so O could never be revoked. Under the ruling (option
+     * a) that inception cannot be made, and its bytes, signed by O, do not decode, so it never
+     * enters a graph and neither statement after it has one to join. The control builds the same
+     * graph with another key committed, and there A's revocation of O stands.
+     */
+    @Test
+    fun anInceptionCommittingItsOwnFirstKeyNeverEntersAGraph() = runTest {
+        val recoveryKey = key(70)
+        val control = incept(1, recovery = listOf(CommittedKey(recoveryKey.id, SignatureKind.P256, "")))
+        val p = control.persona
+        val oa = endorse(p, o, device(o, control), a.id)
+        val aRevokesO = revoke(p, a, device(a, null, listOf(oa)), o.id, keep = listOf(a.id))
+        val controlGraph = graphOf(control).with(oa, aRevokesO)
+
+        // The control's layout with O's own commitment in place of the recovery key's, signed by O.
+        val fields = assertNotNull(Layout.decode(control.layout, Inception.TAG, Inception.VERSION, Inception.FIELD_COUNT))
+        val ownLayout = Layout.encode(
+            Inception.TAG,
+            Inception.VERSION,
+            fields.withField(Inception.RECOVERY, PersonaStatementCodec.commitments(listOf(Commitment.of(o.id, control.salt)))),
+        )
+        val ownWire = PersonaStatementCodec.wire(ownLayout, listOf(o.asStatementSigner().sign(ownLayout)))
+        val refused = assertFailsWith<IllegalArgumentException> { incept(1, recovery = listOf(CommittedKey(o.id, SignatureKind.P256, ""))) }
+        assertAll(
+            { assertEquals(setOf(oa.hash, aRevokesO.hash), controlGraph.judged - control.hash, "the rig: both statements are judged") },
+            { assertEquals(setOf(a.id), controlGraph.validKeys.keys, "control: A's revocation of O stands") },
+            { assertTrue("first key" in refused.message.orEmpty(), refused.message) },
+            { assertNull(PersonaStatement.decode(ownWire), "O's own signature over the layout is no inception either") },
         )
     }
 
