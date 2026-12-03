@@ -112,7 +112,7 @@ store's test is the whole pattern:
 ```kotlin
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
-        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade, clock -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade, clock) }
 
     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
         private val medium = InMemoryDeviceKeyStore.Medium()

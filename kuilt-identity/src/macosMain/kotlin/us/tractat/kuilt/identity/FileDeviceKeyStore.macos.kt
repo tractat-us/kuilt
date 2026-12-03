@@ -1,6 +1,7 @@
 package us.tractat.kuilt.identity
 
 import us.tractat.kuilt.store.NSFileManagerDurableStore
+import kotlin.time.Clock
 
 /**
  * This device's key store on macOS: the key in a file only this user can read, and the grants beside
@@ -57,6 +58,10 @@ internal fun macosDeviceKeyStore(
 internal fun fileDeviceKeyStore(directory: String, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
     fileDeviceKeyStore(directory, SelfTestVerifier.Provider, beforeKeyIsMade)
 
+/** [fileDeviceKeyStore] reading [clock]: the conformance suite's way in. */
+internal fun fileDeviceKeyStore(directory: String, clock: Clock, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
+    macosFileKeyStore(directory, beforeKeyIsMade = beforeKeyIsMade, clock = clock)
+
 /** [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
 internal fun fileDeviceKeyStore(
     directory: String,
@@ -68,7 +73,7 @@ internal fun fileDeviceKeyStore(
  * The store over [directory], with every test hook: the device key's ([selfTestVerifier],
  * [beforeKeyIsMade]), and the persona key writes' ([beforePersonaKeyRename], a throw from which fails
  * the write before its rename, and [personaDirectoryFlushFault], an `errno` that fails the directory
- * flush after it).
+ * flush after it), and the [clock] a kept grant's expiry is judged by.
  */
 internal fun macosFileKeyStore(
     directory: String,
@@ -76,6 +81,7 @@ internal fun macosFileKeyStore(
     beforeKeyIsMade: suspend () -> Unit = {},
     beforePersonaKeyRename: () -> Unit = {},
     personaDirectoryFlushFault: () -> Int? = { null },
+    clock: Clock = Clock.System,
 ): MacosFileKeyStore {
     val medium = FileKeyMedium(directory)
     val personaKeys = FilePersonaKeys(medium, beforePersonaKeyRename, personaDirectoryFlushFault)
@@ -87,6 +93,7 @@ internal fun macosFileKeyStore(
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
         personaKeys = personaKeys,
+        clock = clock,
     )
     return MacosFileKeyStore(device, personaKeys)
 }

@@ -69,8 +69,8 @@ class AndroidKeystoreDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSu
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
         val directory = Files.createTempDirectory("kuilt-keystore-grants").toFile()
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade, _ ->
-                AndroidKeystoreDeviceKeyStore(alias, directory, keystore, SDK, { NOW }, beforeKeyIsMade = beforeKeyIsMade)
+            reopen = { beforeKeyIsMade, clock ->
+                AndroidKeystoreDeviceKeyStore(alias, directory, keystore, SDK, { clock.now().toEpochMilliseconds() }, beforeKeyIsMade = beforeKeyIsMade)
             },
             corruptKey = { keystore.damage(alias) { AospKeystore.signFailure(AospKeystore.VALUE_CORRUPTED) } },
             plantMismatchedKey = {
@@ -129,12 +129,10 @@ class AndroidKeystoreDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSu
     private companion object {
         const val SDK = 33
 
-        /**
-         * No property here waits on the clock. The unreadable-key rig's `SYSTEM_ERROR` is of unknown cause,
-         * so the store keeps the key only for the hour; a clock that never moves never reaches it.
-         * `AndroidKeystoreDeviceKeyStoreTest` covers the hour.
-         */
-        const val NOW = 1_700_000_000_000L
+        // The store reads the suite's clock, which holds still in every property that rigs a failure.
+        // The unreadable-key rig's `SYSTEM_ERROR` is of unknown cause, so the store keeps the key only
+        // for the hour; a clock that never moves never reaches it. `AndroidKeystoreDeviceKeyStoreTest`
+        // covers the hour.
 
         /** A record beside the grants, written only by the unreadable-grants rig's write probe. */
         val PROBE_WRITE = StoreKey("probe-write")

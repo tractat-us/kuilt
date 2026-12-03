@@ -44,7 +44,7 @@ class FileDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         val directory = createTempDirectory("kuilt-device-key")
         val keyFile = directory.resolve(FileDeviceKeyStore.KEY_FILE)
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade, _ -> FileDeviceKeyStore(directory, beforeKeyIsMade) },
+            reopen = { beforeKeyIsMade, clock -> FileDeviceKeyStore(directory, beforeKeyIsMade, clock = clock) },
             corruptKey = { keyFile.writeBytes(keyFile.readBytes().let { it.copyOf(it.size / 2) }) },
             plantMismatchedKey = { plantMismatchedKey(keyFile) },
             clearKey = { check(keyFile.deleteIfExists()) { "precondition: there was a key file to clear" } },

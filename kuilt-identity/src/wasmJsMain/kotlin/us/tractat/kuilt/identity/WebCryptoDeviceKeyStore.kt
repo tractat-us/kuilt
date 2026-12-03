@@ -19,6 +19,7 @@ import us.tractat.kuilt.store.IndexedDbDurableStore
 import us.tractat.kuilt.store.StoreKey
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.js.JsAny
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDeviceKeyStore")
 
@@ -117,6 +118,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *   Lock. Production shares [InPageLocks.SHARED]; a test hands two stores two, as [inPage] does.
  * @param headWriteRig the tests' hold on each head write: aborting one, or holding back its outcome.
  *   Production's is [HeadWriteRig.None].
+ * @param clock what a kept grant's [Grant.notAfter] is judged by ([DeviceKeyStore.keepGrant]): the
+ *   system clock, or a test's.
  */
 internal class WebCryptoDeviceKeyStore(
     private val database: String,
@@ -125,10 +128,15 @@ internal class WebCryptoDeviceKeyStore(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val personaLocks: InPageLocks = InPageLocks.SHARED,
     private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
+    private val clock: Clock = Clock.System,
 ) : DeviceKeyStore {
-    /** A store holding the mutex every store over [database] in this page shares. */
+    /** A store holding the mutex every store over [database] in this page shares, reading the system clock. */
     constructor(database: String, grantMedium: GrantMedium, beforeKeyIsMade: suspend () -> Unit) :
         this(database, grantMedium, mutexFor(database), beforeKeyIsMade)
+
+    /** A store holding the mutex every store over [database] in this page shares, reading [clock]: the conformance suite's way in. */
+    constructor(database: String, grantMedium: GrantMedium, clock: Clock, beforeKeyIsMade: suspend () -> Unit) :
+        this(database, grantMedium, mutexFor(database), beforeKeyIsMade, clock = clock)
 
     /** Read and written only inside [exclusively] or as a plain read: wasmJs runs one thread per page. */
     private var key: DeviceKey? = null
@@ -163,7 +171,7 @@ internal class WebCryptoDeviceKeyStore(
     private suspend fun keep(grant: Grant, fresh: Boolean): Unit = exclusively {
         grantMedium.use { grants ->
             val current = readGrants(grants)
-            val next = current.keeping(grant, fresh)
+            val next = current.keeping(grant, clock.now().toEpochMilliseconds(), fresh)
             if (next !== current) grants.write(GRANTS, next.encode())
         }
     }

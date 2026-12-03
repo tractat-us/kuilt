@@ -680,7 +680,7 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 ```kotlin
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
-        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade, clock -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade, clock) }
 
     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
         private val medium = InMemoryDeviceKeyStore.Medium()

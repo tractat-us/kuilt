@@ -71,8 +71,8 @@ class AndroidKeystoreDeviceKeyStoreDeviceConformanceTest : DeviceKeyStoreConform
         val alias = "kuilt-identity-device-test-${UUID.randomUUID()}".also(aliases::add)
         val directory = deviceFixtureDirectory("kuilt-keystore-device").also(directories::add)
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade, _ ->
-                AndroidKeystoreDeviceKeyStore(alias, directory, AndroidKeystoreBackend, Build.VERSION.SDK_INT, { NOW }, beforeKeyIsMade = beforeKeyIsMade)
+            reopen = { beforeKeyIsMade, clock ->
+                AndroidKeystoreDeviceKeyStore(alias, directory, AndroidKeystoreBackend, Build.VERSION.SDK_INT, { clock.now().toEpochMilliseconds() }, beforeKeyIsMade = beforeKeyIsMade)
             },
             corruptKey = { KeystoreFaults.corruptKeyMetadata(alias) },
             plantMismatchedKey = { plantMismatchedKey(alias) },
@@ -137,12 +137,10 @@ class AndroidKeystoreDeviceKeyStoreDeviceConformanceTest : DeviceKeyStoreConform
     }
 
     private companion object {
-        /**
-         * A fixed clock, so no rig ever reaches the hour. On API 33 and later the unreadable-key rig
-         * (a stopped Keystore) throws a bare NPE, which `judge` calls Unknown. "Refused, not replaced"
-         * here therefore means refused within the hour.
-         */
-        const val NOW = 1_700_000_000_000L
+        // The store reads the suite's clock, which holds still in every property that rigs a failure,
+        // so no rig ever reaches the hour. On API 33 and later the unreadable-key rig (a stopped
+        // Keystore) throws a bare NPE, which `judge` calls Unknown. "Refused, not replaced" here
+        // therefore means refused within the hour.
 
         val PROBE_WRITE = StoreKey("probe-write")
     }

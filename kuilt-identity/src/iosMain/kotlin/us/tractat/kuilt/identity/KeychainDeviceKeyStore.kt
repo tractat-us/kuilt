@@ -53,6 +53,7 @@ import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
 import platform.posix.memcpy
 import us.tractat.kuilt.store.NSFileManagerDurableStore
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.KeychainDeviceKeyStore")
 
@@ -115,7 +116,16 @@ internal fun keychainDeviceKeyStore(
     applicationSupport: String,
     keychain: KeychainBackend,
     beforeKeyIsMade: suspend () -> Unit,
-): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, beforeKeyIsMade)
+): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, Clock.System, beforeKeyIsMade)
+
+/** [keychainDeviceKeyStore] reading [clock]: the conformance suite's way in. */
+internal fun keychainDeviceKeyStore(
+    appId: String,
+    applicationSupport: String,
+    keychain: KeychainBackend,
+    clock: Clock,
+    beforeKeyIsMade: suspend () -> Unit,
+): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, clock, beforeKeyIsMade)
 
 /** [keychainDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
 internal fun keychainDeviceKeyStore(
@@ -123,6 +133,16 @@ internal fun keychainDeviceKeyStore(
     applicationSupport: String,
     keychain: KeychainBackend,
     selfTestVerifier: SelfTestVerifier,
+    beforeKeyIsMade: suspend () -> Unit,
+): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, selfTestVerifier, Clock.System, beforeKeyIsMade)
+
+/** [keychainDeviceKeyStore] with every seam: the self-test's verify and the clock grants are judged by. */
+internal fun keychainDeviceKeyStore(
+    appId: String,
+    applicationSupport: String,
+    keychain: KeychainBackend,
+    selfTestVerifier: SelfTestVerifier,
+    clock: Clock,
     beforeKeyIsMade: suspend () -> Unit,
 ): KeychainKeyStore {
     requireAppId(appId)
@@ -138,6 +158,7 @@ internal fun keychainDeviceKeyStore(
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
         personaKeys = personaKeys,
+        clock = clock,
     )
     return KeychainKeyStore(device, personaKeys)
 }
