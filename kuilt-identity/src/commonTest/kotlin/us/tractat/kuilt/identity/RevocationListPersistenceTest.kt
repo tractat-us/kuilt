@@ -105,7 +105,16 @@ class RevocationListPersistenceTest {
         val corrupt = mapOf(
             "empty" to byteArrayOf(),
             "foreign" to "not a revocation list".encodeToByteArray(),
-            "unknown version" to MAGIC + byteArrayOf(0x02) + entry,
+            "unknown version" to MAGIC + byteArrayOf(0x03) + entry,
+            "v2 truncated entry" to V2_HEADER + V2_KEY_ENTRY.copyOf(V2_KEY_ENTRY.size - 1),
+            "v2 truncated length" to V2_HEADER + byteArrayOf(0x01, 0x00),
+            "v2 key of the wrong size" to V2_HEADER + byteArrayOf(0x01, 0x00, 0x20) + POINT.copyOf(32) + CUTOFF_BYTES,
+            "v2 persona of the wrong size" to V2_HEADER + byteArrayOf(0x02, 0x00, 0x21) + PERSONA_HASH + byteArrayOf(0x00) + CUTOFF_BYTES,
+            "v2 uncompressed lead byte" to V2_HEADER + byteArrayOf(0x01, 0x00, 0x21, 0x04) + POINT.copyOfRange(1, POINT.size) + CUTOFF_BYTES,
+            "v2 one subject twice" to V2_HEADER + V2_PERSONA_ENTRY + V2_PERSONA_ENTRY,
+            "v2 out of order" to V2_HEADER + V2_PERSONA_ENTRY + V2_KEY_ENTRY,
+            "v2 unknown arm runs past the end" to V2_HEADER + byteArrayOf(0x7f, 0x00, 0x40) + ByteArray(8) + CUTOFF_BYTES,
+            "v2 unknown arm out of order" to V2_HEADER + V2_UNKNOWN_ENTRY + V2_KEY_ENTRY,
             "truncated entry" to HEADER + entry.copyOf(entry.size - 1),
             "uncompressed lead byte" to HEADER + byteArrayOf(0x04) + POINT.copyOfRange(1, POINT.size) + CUTOFF_BYTES,
             "one subject twice" to HEADER + entry + entry,
@@ -259,27 +268,108 @@ class RevocationListPersistenceTest {
     }
 
     @Test
+    fun v1PersistedLayoutStillReads() = runTest {
+        // A host that revoked keys under the build before personas has a v1 list on disk; this build
+        // opens it, and finds each key's cutoff under the key arm.
+        val store = InMemoryDurableStore()
+        store.write(RevocationList.DEFAULT_STORE_KEY, HEADER + POINT + CUTOFF_BYTES)
+        val list = RevocationList.open(store)
+        assertAll(
+            { assertEquals(CUTOFF, list.notBefore(GrantSubject.Key(SUBJECT))) },
+            { assertEquals(CUTOFF, list.notBefore(SUBJECT), "the key form reads the same entry") },
+            { assertNull(list.notBefore(GrantSubject.Persona(PERSONA)), "a v1 list holds no persona") },
+        )
+    }
+
+    @Test
+    fun keyOnlyListIsWrittenAsV1() = runTest {
+        // A host that only ever revokes keys must stay readable by the build before personas, which
+        // refuses any other version: so its list is written byte for byte as that build wrote it.
+        val store = InMemoryDurableStore()
+        val list = RevocationList.open(store)
+        list.revoke(GrantSubject.Key(SUBJECT), notBefore = CUTOFF)
+        list.revoke(PHONE, notBefore = 1_000)
+        val stored = assertNotNull(store.read(RevocationList.DEFAULT_STORE_KEY))
+        val v1 = HEADER + listOf(SUBJECT to CUTOFF_BYTES, PHONE to 1_000L.toBigEndian())
+            .sortedBy { it.first.value }
+            .fold(byteArrayOf()) { out, (key, cutoff) -> out + key.compressedPoint() + cutoff }
+        assertContentEquals(v1, stored)
+    }
+
+    @Test
+    fun firstPersonaRevocationSwitchesToV2() = runTest {
+        // The first persona revoked is the first entry v1 cannot hold, so that write, and every one
+        // after it, is v2. A cutoff is never removed, so the list never goes back.
+        val store = InMemoryDurableStore()
+        val list = RevocationList.open(store)
+        list.revoke(GrantSubject.Key(SUBJECT), notBefore = CUTOFF)
+        val beforePersona = assertNotNull(store.read(RevocationList.DEFAULT_STORE_KEY))
+        list.revoke(GrantSubject.Persona(PERSONA), notBefore = CUTOFF)
+        val afterPersona = assertNotNull(store.read(RevocationList.DEFAULT_STORE_KEY))
+        val restarted = RevocationList.open(store)
+        assertAll(
+            { assertEquals(0x01, beforePersona[MAGIC.size].toInt(), "rig: a key alone is written as v1") },
+            { assertEquals(GOLDEN_V2, afterPersona.toHexString(), "then the list is v2, key entry first") },
+            { assertEquals(CUTOFF, restarted.notBefore(GrantSubject.Key(SUBJECT)), "the key came through the switch") },
+            { assertEquals(CUTOFF, restarted.notBefore(GrantSubject.Persona(PERSONA)), "and so did the persona") },
+        )
+    }
+
+    @Test
+    fun anUnknownSubjectArmIsCarriedNotRefused() = runTest {
+        // A later build may revoke a kind of subject this one has no arm for. Should this build meet
+        // that list after a rollback, it opens the rest rather than refusing the host a start, and
+        // writes the entry it cannot read back as it was, so the later build finds it again.
+        val store = InMemoryDurableStore()
+        store.write(RevocationList.DEFAULT_STORE_KEY, V2_HEADER + V2_KEY_ENTRY + V2_UNKNOWN_ENTRY)
+        val list = RevocationList.open(store)
+        val heldKey = list.notBefore(SUBJECT)
+        list.revoke(PHONE, notBefore = 1_000)
+        val stored = assertNotNull(store.read(RevocationList.DEFAULT_STORE_KEY))
+        val restarted = RevocationList.open(store)
+        assertAll(
+            { assertEquals(CUTOFF, heldKey, "the entry it reads opened") },
+            { assertEquals(0x02, stored[MAGIC.size].toInt(), "a list carrying an unread entry stays v2") },
+            { assertTrue(stored.toHexString().contains(V2_UNKNOWN_ENTRY.toHexString()), "the unread entry is written back as it was") },
+            { assertEquals(1_000L, restarted.notBefore(PHONE), "the new revocation is kept beside it") },
+            { assertEquals(CUTOFF, restarted.notBefore(SUBJECT)) },
+        )
+    }
+
+    @Test
     fun storedLayoutIsPinned() {
         // The bytes a host restart reads back are a format other versions must read: magic `KRL`,
         // version 1, then per subject its 33-byte compressed point and an 8-byte big-endian cutoff.
-        val encoded = RevocationListLayout.encode(mapOf(SUBJECT to CUTOFF))
+        val encoded = RevocationListLayout.encode(mapOf(GrantSubject.Key(SUBJECT) to CUTOFF))
         assertAll(
             { assertEquals(GOLDEN, encoded.toHexString()) },
-            { assertEquals(mapOf(SUBJECT to CUTOFF), assertNotNull(RevocationListLayout.decode(encoded))) },
-            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(HEADER)), "a header alone is an empty list") },
+            { assertEquals(mapOf<GrantSubject, Long>(GrantSubject.Key(SUBJECT) to CUTOFF), assertNotNull(RevocationListLayout.decode(encoded)).cutoffs) },
+            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(HEADER), "a header alone is an empty list").cutoffs) },
+            { assertEquals(emptyMap(), assertNotNull(RevocationListLayout.decode(V2_HEADER), "a v2 header alone is an empty list").cutoffs) },
             {
                 // The control for "out of order": the same two entries in the order the encoder writes them.
                 val inOrder = HEADER + LOW_POINT + CUTOFF_BYTES + HIGH_POINT + CUTOFF_BYTES
-                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "two sorted entries decode").size)
+                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "two sorted entries decode").cutoffs.size)
+            },
+            {
+                // The v2 control for "out of order", "twice" and "unknown arm out of order": the entries
+                // in the order the encoder writes them, an unread arm last.
+                val inOrder = V2_HEADER + V2_KEY_ENTRY + V2_PERSONA_ENTRY + V2_UNKNOWN_ENTRY
+                assertEquals(2, assertNotNull(RevocationListLayout.decode(inOrder), "sorted v2 entries decode").cutoffs.size)
             },
         )
     }
 
     @Test
     fun storedLayoutDoesNotDependOnRevocationOrder() {
-        val ab = RevocationListLayout.encode(linkedMapOf(PHONE to 1L, LAPTOP to 2L, TABLET to 3L))
-        val ba = RevocationListLayout.encode(linkedMapOf(TABLET to 3L, LAPTOP to 2L, PHONE to 1L))
-        assertContentEquals(ab, ba)
+        val ab = RevocationListLayout.encode(linkedMapOf(GrantSubject.Key(PHONE) to 1L, GrantSubject.Key(LAPTOP) to 2L, GrantSubject.Key(TABLET) to 3L))
+        val ba = RevocationListLayout.encode(linkedMapOf(GrantSubject.Key(TABLET) to 3L, GrantSubject.Key(LAPTOP) to 2L, GrantSubject.Key(PHONE) to 1L))
+        val abV2 = RevocationListLayout.encode(linkedMapOf(GrantSubject.Persona(ALICE) to 1L, GrantSubject.Key(PHONE) to 2L, GrantSubject.Persona(BOB) to 3L))
+        val baV2 = RevocationListLayout.encode(linkedMapOf(GrantSubject.Persona(BOB) to 3L, GrantSubject.Key(PHONE) to 2L, GrantSubject.Persona(ALICE) to 1L))
+        assertAll(
+            { assertContentEquals(ab, ba) },
+            { assertContentEquals(abV2, baV2) },
+        )
     }
 
     /** A store whose first write is held until [release]; every later write goes straight through. */
@@ -385,5 +475,24 @@ class RevocationListPersistenceTest {
         val MAGIC = "KRL".encodeToByteArray()
         val HEADER = MAGIC + byteArrayOf(0x01)
         const val GOLDEN = "4b524c01" + "02" + "1111111111111111111111111111111111111111111111111111111111111111" + "0102030405060708"
+
+        val V2_HEADER = MAGIC + byteArrayOf(0x02)
+        val PERSONA_HASH = ByteArray(StatementHash.SIZE) { 0x33 }
+        val PERSONA = PersonaId.of(StatementHash(PERSONA_HASH))
+        val ALICE = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0xa0.toByte() }))
+        val BOB = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0xb0.toByte() }))
+
+        /** v2 entries, by hand: an arm tag, the subject's length as a big-endian u16, the subject, the cutoff. */
+        val V2_KEY_ENTRY = byteArrayOf(0x01, 0x00, 0x21) + POINT + CUTOFF_BYTES
+        val V2_PERSONA_ENTRY = byteArrayOf(0x02, 0x00, 0x20) + PERSONA_HASH + CUTOFF_BYTES
+
+        /** An arm no build has yet, well framed: what a later build might write. */
+        val V2_UNKNOWN_ENTRY = byteArrayOf(0x7f, 0x00, 0x03, 0x0a, 0x0b, 0x0c) + CUTOFF_BYTES
+
+        const val GOLDEN_V2 = "4b524c02" +
+            "01" + "0021" + "02" + "1111111111111111111111111111111111111111111111111111111111111111" + "0102030405060708" +
+            "02" + "0020" + "3333333333333333333333333333333333333333333333333333333333333333" + "0102030405060708"
+
+        fun Long.toBigEndian(): ByteArray = ByteArray(8) { (this ushr (56 - 8 * it)).toByte() }
     }
 }
