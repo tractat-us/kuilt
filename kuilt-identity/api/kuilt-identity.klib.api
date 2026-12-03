@@ -793,6 +793,7 @@ final class us.tractat.kuilt.identity/PersonaGraph { // us.tractat.kuilt.identit
         final fun <get-validKeys>(): kotlin.collections/Map<us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/DeviceRank> // us.tractat.kuilt.identity/PersonaGraph.validKeys.<get-validKeys>|<get-validKeys>(){}[0]
 
     final fun authorityContext(us.tractat.kuilt.identity/DidKey): kotlin.collections/List<us.tractat.kuilt.identity/ContextEntry> // us.tractat.kuilt.identity/PersonaGraph.authorityContext|authorityContext(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun hasAuthority(us.tractat.kuilt.identity/DidKey): kotlin/Boolean // us.tractat.kuilt.identity/PersonaGraph.hasAuthority|hasAuthority(us.tractat.kuilt.identity.DidKey){}[0]
     final fun isValid(us.tractat.kuilt.identity/DidKey): kotlin/Boolean // us.tractat.kuilt.identity/PersonaGraph.isValid|isValid(us.tractat.kuilt.identity.DidKey){}[0]
     final fun lastOf(us.tractat.kuilt.identity/DidKey): us.tractat.kuilt.identity/PersonaScopedStatement? // us.tractat.kuilt.identity/PersonaGraph.lastOf|lastOf(us.tractat.kuilt.identity.DidKey){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaGraph.toString|toString(){}[0]
