@@ -117,7 +117,7 @@ fact points {
   all s: Stmt | s.cp.mem = s.ctx and s.wp.mem = s.ctx + s + Own.path
   Top.mem = Stmt
   all p, q: Point | p.mem = q.mem => p = q
-  Point = Stmt.cp + Stmt.wp + Top + Pair.pp + Ext.ep
+  Point = Stmt.cp + Stmt.wp + Top + Pair.pp + Ext.ep + Short.sp
   Own.path in Inception + Endorse
   Own.path.ctx in Own.path
 }
@@ -359,48 +359,182 @@ pred fourKey[k4: Device] {
 }
 
 // ---------------------------------------------------------------------------------------------
+// #4068: a short reason that a seen key is dead (option 2), a candidate rule, not adopted
+// ---------------------------------------------------------------------------------------------
+
+/*
+ * A host that has seen key H learns that H is dead from a revocation `sr` of H, carried with only
+ * part of its context: `smem`, closed under contexts and holding the inception, the rest of
+ * sr.ctx left out. The host judges sr in smem alone. Every other statement is judged as always.
+ *
+ * The presenter picks smem; the host checks only that smem is closed and that sr's signer has
+ * authority in it. Nothing forces smem to be the signer's endorsement path, which widens what a
+ * lying presenter can do. A short reason kills only an endorsement it shows it saw (one in smem),
+ * or every endorsement of H when a recovery method signed it; it never claims rule 3's joined-
+ * context kill, so leaving that arm out can only cost the host a kill, never add one.
+ *
+ * In the engine a statement is judged in its context's closure (`ctx` in PersonaRules.kt), never
+ * its `prev` chain, which only decides when it stops being held. So a short reason elides from
+ * sr.ctx: when the signer's context names its own head, its whole history is in sr.ctx and smem
+ * leaves it out; this is what Short models. With no Short, every verdict is the six rules'. Every
+ * command before this section has scope 0 Short, so this section costs them nothing.
+ */
+sig Short {
+  sr: one Revoke,
+  smem: set Stmt,
+  sp: one Point
+}
+fact shortReason {
+  lone Short
+  all x: Short {
+    x.smem in x.sr.ctx
+    x.smem.ctx in x.smem
+    Inception in x.smem
+    x.sp.mem = x.smem
+  }
+}
+
+/* What the short reason leaves out of sr's context. */
+fun elided: set Stmt { Short.sr.ctx - Short.smem }
+
+/* Rules 1 and 2 for sr, judged in smem. */
+pred standsShort {
+  let r = Short.sr, p = Short.sp {
+    p not in Ret
+    byRec[r] or (r.proposer in Device and r.proposer in p.trusted)
+    r.keep in appears[Short.smem]
+  }
+}
+
+/* Rule 3 for sr as the host applies it: what it shows it saw, or all if a recovery method signed. */
+pred killsShort[e: Endorse] {
+  Short.sr.rkey = e.ekey and (e in Short.smem or recSigned[Short.sr])
+}
+
+/* The short reason never makes the host count more than the whole graph does. */
+pred shortSound {
+  standsShort => (Short.sr in Standing and all e: Endorse | killsShort[e] => kills[Short.sr, e])
+}
+
+/*
+ * A sufficient condition, read from the left-out statements: none of them is a standing
+ * retirement, and none is a standing revocation of a key smem mentions (so of no key on the
+ * signer's chain, and not of the first key). Holds in #4068's attack, where the thief's left-out
+ * statements revoke only the junk keys it endorsed itself.
+ */
+pred shortCondition {
+  no elided & Standing & Retire
+  no (elided & Standing & Revoke).rkey & appears[Short.smem]
+}
+
+/*
+ * #4068's shape: the signer T is a device the first key endorsed as trusted, shown in smem, and it
+ * revokes another key.
+ */
+pred issueShape {
+  let t = Short.sr.proposer {
+    t in Device - Inception.first
+    Short.sr.rkey != t
+    some e: Short.smem & Endorse | e.proposer = Inception.first and e.ekey = t and e.rank = Trusted
+  }
+}
+
+/*
+ * H is valid in the whole graph, and the short reason shows its revocation standing and killing
+ * every standing endorsement of H: a host holding only those believes H dead.
+ */
+pred hostBelievesLiveKeyDead {
+  let h = Short.sr.rkey {
+    h in Top.valid
+    standsShort
+    some e: Endorse & Standing | e.ekey = h
+    all e: Endorse & Standing | e.ekey = h => killsShort[e]
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Commands. "for 5" bounds every sig not named; Point, Pair and Ext bound the judgements.
 // ---------------------------------------------------------------------------------------------
 
 pred sixRules { no Cfg.on }
 
 // The six rules.
-check P3P10_six { sixRules => P3P10 } for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 0 Recovery
-check P3P10_six_rec { sixRules => P3P10 } for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 1 Recovery
-check P3P10_six_small { sixRules => P3P10 } for 4 but 5 Stmt, 22 Point, 6 Pair, 4 Ext
-check P5_six { sixRules => P5 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
-check K3_six { sixRules => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
-check P4_six { sixRules => P4 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
-run fourKeyExists { sixRules and some k4: Device | fourKey[k4] } for 5 but 5 Stmt, 17 Point, 6 Pair, 0 Ext
-check P8_six { sixRules => P8 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
+check P3P10_six { sixRules => P3P10 } for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 0 Recovery, 0 Short
+check P3P10_six_rec { sixRules => P3P10 } for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 1 Recovery, 0 Short
+check P3P10_six_small { sixRules => P3P10 } for 4 but 5 Stmt, 22 Point, 6 Pair, 4 Ext, 0 Short
+check P5_six { sixRules => P5 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
+check K3_six { sixRules => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
+check P4_six { sixRules => P4 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Short
+run fourKeyExists { sixRules and some k4: Device | fourKey[k4] } for 5 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 0 Short
+check P8_six { sixRules => P8 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Short
 check FourKey_six { sixRules => all k4: Device | fourKey[k4] => k4 not in Top.valid }
-  for 5 but 5 Stmt, 17 Point, 6 Pair, 0 Ext
+  for 5 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 0 Short
 
 // Non-vacuity: each scenario exists with the property's subject in play.
 run theftAnswerStands { sixRules and
   some t: Device, a: Revoke | theft[t, a] and a in Top.counted and some (Adv & Revoke.proposer) and some Top.valid }
-  for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext
+  for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 0 Short
 run recoveryAgainstAThief { sixRules and some (Adv & Device) and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and some xp.valid & Adv }
-  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
 run k3ThiefNamesN { sixRules and
   some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and
     some r: Revoke | r.proposer in Adv and r.rkey = en.ekey and r in Top.counted }
-  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
 run honestKeep { sixRules and no Adv and some r: Revoke | some r.keep and r in Top.counted and r.keep in Top.valid }
-  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 0 Short
 run item2_union_answerStands { sixRules and some a: Revoke | item2[a] and a in Standing }
-  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
+  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext, 0 Short
 run q3_reading2_keptKeyValid { sixRules and q3Graph and Revoke.keep in Top.valid }
-  for 5 but 4 Stmt, 9 Point, 2 Pair, 0 Ext
+  for 5 but 4 Stmt, 9 Point, 2 Pair, 0 Ext, 0 Short
 run q3_reading2_keptKeyInvalid { sixRules and q3Graph and no Revoke.keep & Top.valid }
-  for 5 but 4 Stmt, 9 Point, 2 Pair, 0 Ext
+  for 5 but 4 Stmt, 9 Point, 2 Pair, 0 Ext, 0 Short
 
 // Positive control: each mutant reproduces the hole its rule closes.
-check K3_noJoinedContext { Cfg.on = NoJoinedContext => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
-check K3_recoveryKillsOnlyWhatItSaw { Cfg.on = RecoveryKillsOnlyWhatItSaw => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
-check P8_deviceRetires { Cfg.on = DeviceRetires => P8 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
+check K3_noJoinedContext { Cfg.on = NoJoinedContext => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
+check K3_recoveryKillsOnlyWhatItSaw { Cfg.on = RecoveryKillsOnlyWhatItSaw => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext, 0 Short
+check P8_deviceRetires { Cfg.on = DeviceRetires => P8 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Short
 run item2_perStatement_answerFalls { Cfg.on = PerStatementWrite and some a: Revoke | item2[a] and a not in Standing }
-  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
+  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext, 0 Short
 check item2_union_neverFalls { sixRules => all a: Revoke | item2[a] => a in Standing }
-  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
+  for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext, 0 Short
+
+// #4068: a short reason (option 2). Every instance is the solver's own; none is hand-built.
+// Question 1: does judging sr in what the short reason shows ever count more than the whole graph?
+check short_sound { sixRules and some Short.sr => shortSound } for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+// The counterexamples, one per kind of left-out statement. The first is the one that matters.
+run short_selfCut { sixRules and no Own.path and some Short.sr and issueShape and
+  elided.proposer = Short.sr.proposer and no elided & Retire and Short.sr not in Standing and
+  hostBelievesLiveKeyDead }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+run short_revokedSignerElided { sixRules and no Own.path and some Short.sr and issueShape and
+  (some r: elided & Standing & Revoke | r.rkey = Short.sr.proposer and r.proposer = Inception.first) and
+  Short.sr not in Standing and hostBelievesLiveKeyDead }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+run short_ownRetirement { sixRules and no Own.path and some Short.sr and issueShape and
+  elided.proposer = Short.sr.proposer and some elided & Standing & Retire and
+  standsShort and Short.sr not in Standing }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+// Question 2: the condition, and a control for each of its halves.
+check short_underCondition { sixRules and some Short.sr and shortCondition => shortSound }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+check short_condition_noRetireHalf { sixRules and some Short.sr and
+  no (elided & Standing & Revoke).rkey & appears[Short.smem] => shortSound }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+check short_condition_noRevokeHalf { sixRules and some Short.sr and no elided & Standing & Retire => shortSound }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+// Non-vacuity: #4068's attack meets the condition, with a thief revocation left out and H dead.
+run short_attackShape { sixRules and some Short.sr and issueShape and shortCondition and
+  (some r: elided & Standing & Revoke | r.proposer = Short.sr.proposer) and
+  Short.sr in Standing and standsShort and Short.sr.rkey not in Top.valid and
+  (some e: Short.smem & Endorse & Standing | e.proposer = Inception.first and killsShort[e]) }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+// A short reason is judged exactly as a fork its signer could write from what it shows.
+check short_isAFork { sixRules and some Short.sr => all f: Revoke - Short.sr |
+  (f.proposer = Short.sr.proposer and f.rkey = Short.sr.rkey and f.keep = Short.sr.keep and f.ctx = Short.smem) =>
+    ((standsShort iff f in Standing) and (all e: Endorse | killsShort[e] => kills[f, e])) }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short
+run short_forkInPlay { sixRules and some Short.sr and Short.sr not in Standing and
+  some f: Revoke & Standing - Short.sr | f.proposer = Short.sr.proposer and f.rkey = Short.sr.rkey and
+    f.keep = Short.sr.keep and f.ctx = Short.smem }
+  for 4 but 5 Stmt, 17 Point, 6 Pair, 0 Ext, 1 Short

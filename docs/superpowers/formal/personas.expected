@@ -25,3 +25,13 @@ check K3_recoveryKillsOnlyWhatItSaw SAT
 check P8_deviceRetires SAT
 run item2_perStatement_answerFalls SAT
 check item2_union_neverFalls UNSAT
+check short_sound SAT
+run short_selfCut SAT
+run short_revokedSignerElided SAT
+run short_ownRetirement SAT
+check short_underCondition UNSAT
+check short_condition_noRetireHalf SAT
+check short_condition_noRevokeHalf SAT
+run short_attackShape SAT
+check short_isAFork UNSAT
+run short_forkInPlay SAT
