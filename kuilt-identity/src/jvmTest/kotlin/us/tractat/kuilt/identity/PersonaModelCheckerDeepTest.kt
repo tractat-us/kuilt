@@ -26,7 +26,7 @@ class PersonaModelCheckerDeepTest {
         ModelBound(k, s, graceWindows = System.getProperty("persona.modelcheck.graceWindows") != "false")
     }
 
-    // ---- full runs: the variants #3971 rejected, so each is expected to red ----
+    // ---- full runs of the variants #3971 rejected: each reds at DEFAULT_BOUND and prints what it breaks (#4022) ----
 
     @Test fun candidateV2ReadingOneSatisfiesEveryProperty() = satisfiesEverything(RuleMutants.candidateV2(readingOne = true), bound)
 
