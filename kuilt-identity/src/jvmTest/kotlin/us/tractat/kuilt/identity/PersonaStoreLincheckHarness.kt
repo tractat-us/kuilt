@@ -12,6 +12,8 @@ import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.assertAll
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
@@ -19,6 +21,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 import kotlin.random.Random
 import kotlin.reflect.KClass
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -28,33 +31,36 @@ import kotlin.test.assertTrue
  *
  * Each invocation builds the device afresh: a [PersonaStore] over an [InMemoryDurableStore] and an
  * [InMemoryDeviceKeyStore], holding personas A and B, with a spare key that both A and B have
- * endorsed, and a pass to each of A's keys. Lincheck's model checker then enumerates the interleavings
- * of the scenario's operations at every shared read, write, lock and atomic in the store, its key
- * store and its durable store.
+ * endorsed, a signer key whose endorsement only a copy of A's graph holds, and a pass to each of A's
+ * keys.
+ *
+ * **Where Lincheck switches threads.** Lincheck cannot instrument [PersonaStore] itself: ASM fails on
+ * the class (an irreducible control-flow graph in its coroutine state machines), so the store's own
+ * reads of its state and its lock are not switch points. Lincheck switches inside what the store calls:
+ * the key store, the durable store, the atomics and locks of both, and the passkey prompt. That still
+ * puts a whole forget between a mint's `signNext` and its write, the shape of #4069. It also cannot
+ * instrument `kotlinx.coroutines.sync.Mutex` or the Kotlin collection facades. [KNOWN_UNTRANSFORMED]
+ * pins the kuilt classes it skips, so a Lincheck or Kotlin upgrade cannot change this silently.
  *
  * **Why invariants and not linearizability.** The store is not linearizable by design: while a
  * forget's mark stands every other change refuses, and no sequential run sees a mark between two
- * operations. So each operation catches the store's documented refusals and records what it did in
- * [History], the verifier accepts every result ([EpsilonVerifier]), and [checkInvariants] checks four
- * properties after each scenario:
+ * operations. So each operation accepts only the store's documented refusals for that operation
+ * ([Op.refusals]); anything else fails the scenario. Each records what it did in [History], the
+ * verifier accepts every result ([EpsilonVerifier]), and [checkInvariants] checks, after each scenario:
  *
  * 1. **An erased key is never bound.** Every persona the store lists, and every record in its durable
- *    bytes that is not being forgotten, names a current key the key store still holds; and so does a
- *    store opened afresh over copies of the same two stores.
+ *    bytes, names a current key the key store still holds; so does a store opened afresh over copies.
  * 2. **One persona per successful mint.** Successful mints answer distinct personas, each still held
- *    when no forget overlapped or followed it; and a fresh open finds no more personas beyond A, B
- *    and the successful mints' than there were mints that did not answer (each leaves at most its key).
- * 3. **Nothing names a forgotten persona after its forget returns.** For a forget that returned, every
- *    persona it covered (A for [forgetA]; A, B and every persona a call answered before it began for
- *    [forgetPersonas] and [forgetAll]) is gone from the store, from a fresh open, from every key's last
- *    statement and, for A, from every pass, unless an adopt answered it and ended after the forget
- *    began: an overlapping adopt may bind it again, as `forgetLeavesAKeyAnAdoptIsWorkingOn` pins.
- * 4. **Adopt answers the held persona.** An adopt that answers names its graph's persona and the key it
- *    was given ([adopted]), and no key is bound to two personas.
- *
- * The passkey prompt a mint waits on is [prompt], a [RecoveryKeySource] that touches a shared atomic.
- * Lincheck switches threads at shared-memory events rather than only at suspensions, so that touch is
- * where it can run a whole forget inside a mint's prompt: the shape of #4069.
+ *    unless a whole-device forget overlapped or followed it, and a fresh open finds no more personas
+ *    beyond A, B and theirs than there were mints that did not answer.
+ * 3. **Nothing names a forgotten persona after its forget returns**: not the store, a fresh open, any
+ *    key's last statement or, for A, any pass. An adopt that answered the persona after the forget
+ *    began exempts it only while the persona is held.
+ * 4. **Adopt answers the held persona, and binds what it answered.** An adopt that answers names its
+ *    graph's persona and its own key; that key ends bound to that persona or gone from the key store;
+ *    and no key is bound to two personas.
+ * 5. **Nothing is left half done** once every call has returned: no forget's mark, no key held busy
+ *    ([PersonaStore.pending] is every unbound key), and the store lists what its durable bytes hold.
  */
 abstract class PersonaStoreLincheckHarness {
     private val scheme = FakeKeyScheme(Random(4072))
@@ -64,7 +70,7 @@ abstract class PersonaStoreLincheckHarness {
     private val history = History()
     private val prompts = AtomicInteger()
     private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RECOVERY }
-    private val cancelledPrompt = RecoveryKeySource { prompts.incrementAndGet(); throw IllegalStateException("passkey prompt cancelled") }
+    private val cancelledPrompt = RecoveryKeySource { prompts.incrementAndGet(); throw IllegalStateException(PROMPT_CANCELLED) }
     private val probe = Tally.probe()
 
     private val store: PersonaStore
@@ -121,8 +127,8 @@ abstract class PersonaStoreLincheckHarness {
 
     /** A mint whose passkey prompt is cancelled: it throws and leaves its key for the next [mint] to finish. */
     open suspend fun mintCancelled() = record(Op.MINT_CANCELLED) {
-        store.mint(Random(history.nextSeed()), listOf(cancelledPrompt))
-        error("a mint whose passkey prompt was cancelled answered")
+        val minted = store.mint(Random(history.nextSeed()), listOf(cancelledPrompt))
+        throw AssertionError("a mint whose passkey prompt was cancelled answered ${minted.id.value}")
     }
 
     open suspend fun adoptIntoA() = record(Op.ADOPT_A) { adopted(store.adopt(spare, graphA), graphA) }
@@ -133,7 +139,9 @@ abstract class PersonaStoreLincheckHarness {
 
     private fun adopted(result: StoredPersona?, graph: PersonaGraph, key: PersonaDeviceKey = spare): Outcome {
         result ?: return Outcome.Done
-        check(result.id == graph.persona && result.key.handle == key.handle) { "adopt answered $result for ${graph.persona.value}" }
+        if (result.id != graph.persona || result.key.handle != key.handle) {
+            throw AssertionError("adopt answered ${result.id.value} under ${result.key.handle.value} for ${graph.persona.value} under ${key.handle.value}")
+        }
         return Outcome.Persona(result.id, result.key.handle)
     }
 
@@ -172,26 +180,23 @@ abstract class PersonaStoreLincheckHarness {
         Outcome.Done
     }
 
-    /** The four invariants, after a scenario. Subclasses annotate an override with `@Validate`. */
+    /** The invariants, after a scenario. Subclasses annotate an override with `@Validate`. */
     open fun checkInvariants(): Unit = runNow {
         val calls = history.calls()
         probe.validated(calls, prompts.get())
         val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY)
         val liveHandles = medium.handles().toSet()
         val reopened = reopenedCopy(bytes)
+        val decoded = bytes?.let { checkNotNull(PersonaStoreLayout.decode(it)) { "the durable bytes do not decode" } }
+        val records = decoded?.records.orEmpty()
+        val ownerOf = records.flatMap { record -> (record.former + record.current).map { it to record.persona } }.toMap()
 
         // 1. An erased key is never bound.
         for (listed in store.personas() + reopened.personas()) {
             check(listed.key.handle in liveHandles) { "persona ${listed.id.value} is bound to erased key ${listed.key.handle.value}\n$calls" }
         }
-        if (bytes != null) {
-            val decoded = checkNotNull(PersonaStoreLayout.decode(bytes)) { "the durable bytes do not decode" }
-            for (record in decoded.records.filter { !it.forgetting }) {
-                check(record.current in liveHandles) { "the stored record of ${record.persona.value} names erased key ${record.current.value}\n$calls" }
-            }
-            // 4. No key is bound to two personas.
-            val bound = decoded.records.flatMap { it.former + it.current }
-            check(bound.size == bound.toSet().size) { "a key is bound to two personas: $bound\n$calls" }
+        for (record in records) {
+            check(record.current in liveHandles) { "the stored record of ${record.persona.value} names erased key ${record.current.value}\n$calls" }
         }
 
         // 2. One persona per successful mint.
@@ -200,7 +205,7 @@ abstract class PersonaStoreLincheckHarness {
         check(minted.toSet().size == minted.size) { "two mints answered one persona\n$calls" }
         for (call in mints.filter { it.outcome is Outcome.Persona }) {
             val persona = (call.outcome as Outcome.Persona).persona
-            if (calls.none { it.op.forgets && it.end > call.start }) {
+            if (calls.none { it.op.forgetsMinted && it.end > call.start }) {
                 check(store.personas().any { it.id == persona }) { "minted ${persona.value} is not held\n$calls" }
             }
         }
@@ -235,6 +240,26 @@ abstract class PersonaStoreLincheckHarness {
                 }
             }
         }
+
+        // 4. Adopt binds what it answered, and no key is bound to two personas.
+        for (call in calls.filter { it.op.adopts }) {
+            val answered = call.outcome as? Outcome.Persona ?: continue
+            check(answered.handle !in liveHandles || ownerOf[answered.handle] == answered.persona) {
+                "adopt answered ${answered.persona.value} under ${answered.handle.value}, which is kept but bound to ${ownerOf[answered.handle]?.value}\n$calls"
+            }
+        }
+        val bound = records.flatMap { it.former + it.current }
+        check(bound.size == bound.toSet().size) { "a key is bound to two personas: $bound\n$calls" }
+
+        // 5. Nothing is left half done.
+        check(decoded == null || (!decoded.wiping && !decoded.clearing && records.none { it.forgetting })) {
+            "a forget's mark stands after every call returned: wiping=${decoded?.wiping} clearing=${decoded?.clearing} " +
+                "forgetting=${records.filter { it.forgetting }.map { it.persona.value }}\n$calls"
+        }
+        val unbound = liveHandles - bound.toSet()
+        check(store.pending().toSet() == unbound) { "pending ${store.pending()} is not every unbound key $unbound: a key is held busy\n$calls" }
+        val listed = store.personas().map { it.id to it.key.handle }.toSet()
+        check(listed == records.map { it.persona to it.current }.toSet()) { "the store lists $listed, its durable bytes ${records.map { it.persona to it.current }}\n$calls" }
     }
 
     /** A store opened over copies of the durable bytes and the persona keys, so opening changes nothing here. */
@@ -246,6 +271,10 @@ abstract class PersonaStoreLincheckHarness {
         return PersonaStore.open(durableCopy, keysCopy, scheme)
     }
 
+    /**
+     * Runs [block] as one call of [op] and records it. A refusal [op] documents is recorded as one;
+     * any other throw, an [AssertionError] of the harness's own included, fails the scenario.
+     */
     private suspend fun record(op: Op, block: suspend () -> Outcome) {
         val start = history.begin()
         val outcome = try {
@@ -255,11 +284,17 @@ abstract class PersonaStoreLincheckHarness {
             history.end(op, start, Outcome.Cancelled)
             throw cancelled
         } catch (refusal: IllegalStateException) {
-            Outcome.Refused(refusal.message.orEmpty())
+            refused(op, refusal)
         } catch (refusal: IllegalArgumentException) {
-            Outcome.Refused(refusal.message.orEmpty())
+            refused(op, refusal)
         }
         history.end(op, start, outcome)
+    }
+
+    private fun refused(op: Op, refusal: RuntimeException): Outcome {
+        val message = refusal.message.orEmpty()
+        if (op.refusals.none { it in message }) throw AssertionError("$op threw what it does not document: $refusal", refusal)
+        return Outcome.Refused(message)
     }
 
     /** What one operation call did: its interval on [History]'s clock, and its outcome. */
@@ -277,9 +312,29 @@ abstract class PersonaStoreLincheckHarness {
         data class Refused(val failure: String) : Outcome
     }
 
-    enum class Op(val forgets: Boolean = false, val adopts: Boolean = false) {
-        MINT, MINT_CANCELLED, ADOPT_A(adopts = true), ADOPT_B(adopts = true), ADOPT_SIGNER(adopts = true), MERGE_A, FORGET_A(forgets = true),
-        FORGET_PERSONAS(forgets = true), FORGET_ALL(forgets = true), RECLAIM, PERSONAS, PENDING,
+    /**
+     * The operations, and the refusals each may answer with: substrings of the messages the store
+     * documents for that call. [forgetsMinted] marks the forgets that can erase a persona a mint made.
+     */
+    enum class Op(
+        val refusals: List<String> = emptyList(),
+        val forgets: Boolean = false,
+        val forgetsMinted: Boolean = false,
+        val adopts: Boolean = false,
+        val answers: Boolean = false,
+    ) {
+        MINT(listOf(MARKED, FORGET_RAN), answers = true),
+        MINT_CANCELLED(listOf(PROMPT_CANCELLED)),
+        ADOPT_A(ADOPT_REFUSALS, adopts = true, answers = true),
+        ADOPT_B(ADOPT_REFUSALS, adopts = true, answers = true),
+        ADOPT_SIGNER(ADOPT_REFUSALS, adopts = true, answers = true),
+        MERGE_A(listOf(MARKED, NOT_HELD)),
+        FORGET_A(listOf(MARKED), forgets = true),
+        FORGET_PERSONAS(listOf(WIPING), forgets = true, forgetsMinted = true),
+        FORGET_ALL(forgets = true, forgetsMinted = true),
+        RECLAIM(listOf(BUSY, NOT_PENDING)),
+        PERSONAS,
+        PENDING,
     }
 
     /**
@@ -311,12 +366,12 @@ abstract class PersonaStoreLincheckHarness {
     class Probe {
         @Volatile var validations = 0
         @Volatile var prompts = 0
-        @Volatile var calls: List<Op> = emptyList()
+        @Volatile var calls: List<Call> = emptyList()
 
         fun validated(made: List<Call>, promptsSeen: Int) {
             validations++
             prompts = promptsSeen
-            calls = made.map { it.op }
+            calls = made
         }
     }
 
@@ -334,36 +389,89 @@ abstract class PersonaStoreLincheckHarness {
 
         fun prompts(): Int = probes.sumOf { it.prompts }
 
-        fun calls(): Map<Op, Int> = Op.entries.associateWith { op -> probes.sumOf { probe -> probe.calls.count { it == op } } }
+        fun calls(): Map<Op, Int> = Op.entries.associateWith { op -> probes.sumOf { probe -> probe.calls.count { it.op == op } } }
+
+        fun answered(): Map<Op, Int> =
+            Op.entries.associateWith { op -> probes.sumOf { probe -> probe.calls.count { it.op == op && it.outcome is Outcome.Persona } } }
+
+        fun cancelled(): Int = probes.sumOf { probe -> probe.calls.count { it.outcome == Outcome.Cancelled } }
+    }
+
+    /**
+     * How hard one run looks: [randomScenarios] generated scenarios at [perRandom] invocations each,
+     * then each custom scenario at [perCustom].
+     */
+    class Budget(val randomScenarios: Int, val perRandom: Int, val perCustom: Int) {
+        override fun toString(): String = "$randomScenarios random × $perRandom, custom × $perCustom"
     }
 
     companion object {
         private val RECOVERY: DidKey = fakeDidKey(4072)
 
         /**
-         * Model-checks [test] over [randomScenarios] generated scenarios plus [custom], with
-         * [invocations] interleavings each, and asserts the run explored something: the invariants
-         * were checked at least once per scenario, and every operation in [expected] ran.
+         * `jvmTest`'s run: a regression gate, too small to find a race. A custom scenario at 100
+         * invocations misses a race Lincheck first reaches after several hundred.
+         */
+        val DEFAULT = Budget(randomScenarios = 8, perRandom = 100, perCustom = 100)
+
+        /** The `-Ppersona.modelcheck.deep=true` run, `personaStoreLincheckDeep`: where races are hunted. */
+        val DEEP = Budget(randomScenarios = 40, perRandom = 300, perCustom = 2_500)
+
+        /** Lincheck's own log, where it names each class it could not instrument. Set before Lincheck loads. */
+        private val LINCHECK_LOG: File = File.createTempFile("lincheck", ".log").also {
+            it.deleteOnExit()
+            System.setProperty("lincheck.logFile", it.path)
+        }
+
+        /** The kuilt classes Lincheck 4.0 cannot instrument, outside the test classes themselves. */
+        val KNOWN_UNTRANSFORMED = setOf("us/tractat/kuilt/identity/PersonaStore", "us/tractat/kuilt/identity/Inception\$Companion")
+
+        /**
+         * Model-checks [test] at [budget] over its random scenarios and [custom], and asserts the run
+         * explored what it claims: one validation per invocation, at least the budget's invocations,
+         * every operation in [expected] run, and each operation that answers a persona answering one.
          */
         fun runModelCheck(
             test: KClass<out PersonaStoreLincheckHarness>,
             expected: Set<Op>,
-            randomScenarios: Int,
-            invocations: Int,
+            budget: Budget,
             custom: List<DSLScenarioBuilder.() -> Unit> = emptyList(),
         ) {
             Tally.reset()
-            Lincheck.runConcurrentTest(settings(randomScenarios, invocations, custom), test)
+            if (budget.randomScenarios > 0) Lincheck.runConcurrentTest(settings(budget.randomScenarios, budget.perRandom, emptyList()), test)
+            if (custom.isNotEmpty()) Lincheck.runConcurrentTest(settings(0, budget.perCustom, custom), test)
             val ran = Tally.calls()
+            val answered = Tally.answered()
             val validations = Tally.validations()
+            val floor = budget.randomScenarios * budget.perRandom + custom.size * budget.perCustom
             println(
-                "${test.simpleName}: ${Tally.instances()} test instances, $validations validations, " +
-                    "${Tally.prompts()} passkey prompts; calls per operation $ran",
+                "${test.simpleName} at $budget: ${Tally.instances()} test instances, $validations validations, ${Tally.prompts()} passkey prompts, " +
+                    "${Tally.cancelled()} cancelled calls; calls per operation $ran; answers $answered",
             )
-            val scenarios = randomScenarios + custom.size
-            assertTrue(validations >= scenarios, "rig: the invariants were checked $validations times for $scenarios scenarios")
-            assertTrue(expected.all { (ran[it] ?: 0) > 0 }, "rig: every operation in $expected ran at least once: $ran")
-            if (Op.MINT in expected) assertTrue(Tally.prompts() > 0, "rig: a mint reached its passkey prompt")
+            assertAll(
+                { assertEquals(Tally.instances(), validations, "rig: every test instance Lincheck made was validated") },
+                { assertTrue(validations >= floor, "rig: $validations validations, fewer than the $floor invocations of $budget") },
+                { assertTrue(expected.all { (ran[it] ?: 0) > 0 }, "rig: every operation in $expected ran at least once: $ran") },
+                {
+                    val answering = expected.filter { it.answers }
+                    assertTrue(answering.all { (answered[it] ?: 0) > 0 }, "rig: each of $answering answered a persona at least once: $answered")
+                },
+                { if (Op.MINT in expected) assertTrue(Tally.prompts() > 0, "rig: a mint reached its passkey prompt") },
+                { assertUntransformedAsKnown() },
+            )
+        }
+
+        /**
+         * The kuilt classes Lincheck logged it could not instrument are [KNOWN_UNTRANSFORMED] and the
+         * Lincheck test classes, no more and no fewer: a class newly skipped drops switch points
+         * silently, and one newly instrumented changes what a green means.
+         */
+        private fun assertUntransformedAsKnown() {
+            val skipped = LINCHECK_LOG.readLines()
+                .mapNotNull { Regex("Unable to transform (us/tractat/\\S+?),").find(it)?.groupValues?.get(1) }
+                .filterNot { "Lincheck" in it }
+                .toSet()
+            assertEquals(KNOWN_UNTRANSFORMED, skipped, "the kuilt classes Lincheck could not instrument changed; see $LINCHECK_LOG")
         }
 
         private fun settings(randomScenarios: Int, invocations: Int, custom: List<DSLScenarioBuilder.() -> Unit>) = LincheckSettings {
@@ -390,8 +498,8 @@ abstract class PersonaStoreLincheckHarness {
 
         /**
          * Classes Lincheck runs as one step. None holds a lock, reads the key store or the durable
-         * store, or publishes state: each computes a value from immutable inputs. The store, its key
-         * store, its durable store and the coroutine `Mutex` stay analysed.
+         * store, or publishes state: each computes a value from immutable inputs. The key store, the
+         * durable store and their locks stay analysed.
          */
         private val PURE = setOf(
             "us.tractat.kuilt.identity.PersonaStore\$State",
@@ -428,3 +536,12 @@ abstract class PersonaStoreLincheckHarness {
         }
     }
 }
+
+private const val PROMPT_CANCELLED = "passkey prompt cancelled"
+private const val MARKED = "every persona on this device is being forgotten"
+private const val WIPING = "every persona and the device key are being forgotten"
+private const val FORGET_RAN = "a forget ran while this mint was under way"
+private const val BUSY = "is being minted, adopted or reclaimed already"
+private const val NOT_HELD = "this device does not hold persona"
+private const val NOT_PENDING = "it is not pending"
+private val ADOPT_REFUSALS = listOf(MARKED, BUSY, "is being forgotten", "is bound to", "is not one of this store's keys")

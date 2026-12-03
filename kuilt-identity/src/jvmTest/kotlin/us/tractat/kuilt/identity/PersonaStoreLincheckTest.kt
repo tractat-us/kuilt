@@ -8,13 +8,22 @@ import kotlin.test.assertFails
 import kotlin.test.assertTrue
 
 /**
- * Mints and retried mints, adopts of one key into two personas, merges, a forget of one persona, a
- * reclaim and the reads, in every pairing but one: the owner and busy checks (#4046) and an adopt
- * racing a forget (#4061). The adopt of a key whose last statement names A never runs alongside a
- * forget of A: that race is red on `main`, and is [PersonaStoreForgetRaceLincheckTest]'s.
- * Whole-device forgets are [PersonaStoreWholeDeviceLincheckTest]'s.
+ * Mints and retried mints, adopts of one key into two personas and of the signer into A, merges, a
+ * forget of one persona, a reclaim and the reads: the owner and busy checks (#4046) and an adopt
+ * racing a forget (#4061).
+ *
+ * The random scenarios sample which pairs run on two threads; the custom ones name the pairs this
+ * class is about, and are the only guarantee. At [PersonaStoreLincheckHarness.DEFAULT] the run is a
+ * regression gate: 8 random scenarios cover some of the 55 cross-thread pairs, and 100 invocations
+ * per custom scenario is too few to find a race. [PersonaStoreLincheckDeepTest] runs the same class
+ * at [PersonaStoreLincheckHarness.DEEP].
+ *
+ * The adopt of the signer, whose last statement names A, never runs alongside a forget of A: that
+ * race is red on `main` and is [PersonaStoreForgetRaceLincheckTest]'s.
  */
-class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
+open class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
+    protected open val budget: Budget = DEFAULT
+
     @Operation override suspend fun mint() = super.mint()
 
     @Operation override suspend fun mintCancelled() = super.mintCancelled()
@@ -39,10 +48,11 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
 
     @Test
     fun modelCheck() = runModelCheck(
-        PersonaStoreLincheckTest::class,
-        expected = setOf(Op.MINT, Op.MINT_CANCELLED, Op.ADOPT_A, Op.ADOPT_B, Op.ADOPT_SIGNER, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
-        randomScenarios = 8,
-        invocations = 100,
+        this::class,
+        expected = setOf(
+            Op.MINT, Op.MINT_CANCELLED, Op.ADOPT_A, Op.ADOPT_B, Op.ADOPT_SIGNER, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING,
+        ),
+        budget = budget,
         custom = listOf(
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::adoptIntoB) } } },
@@ -53,19 +63,30 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
         ),
     )
 
-    private companion object {
-        /** An adopt of the signer alongside a forget of A leaves the signer naming A: red on `main`. */
+    protected companion object {
+        /**
+         * An adopt of the signer alongside a forget of A leaves the signer naming A, red on `main`
+         * (#4085). Once fixed, drop this group and add the pair to the custom scenarios.
+         */
         const val SIGNER_AND_FORGET = "signerAndForget"
     }
+}
+
+/** [PersonaStoreLincheckTest] at [PersonaStoreLincheckHarness.DEEP]: only in `personaStoreLincheckDeep`. */
+class PersonaStoreLincheckDeepTest : PersonaStoreLincheckTest() {
+    override val budget: Budget = DEEP
 }
 
 /**
  * [PersonaStore.forgetPersonas] and [PersonaStore.forgetAll] against mints and retried mints (#4069),
  * merges, a forget of one persona, a reclaim, the reads and each other. Adopts run here too, but
  * never alongside a whole-device forget: that pairing is [PersonaStoreForgetRaceLincheckTest]'s, and
- * it is red on `main`.
+ * it is red on `main`. The random scenarios sample pairs, the custom ones are the guarantee, and
+ * [PersonaStoreWholeDeviceLincheckDeepTest] runs the class at [PersonaStoreLincheckHarness.DEEP].
  */
-class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
+open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
+    protected open val budget: Budget = DEFAULT
+
     @Operation override suspend fun mint() = super.mint()
 
     @Operation override suspend fun mintCancelled() = super.mintCancelled()
@@ -90,10 +111,11 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
 
     @Test
     fun modelCheck() = runModelCheck(
-        PersonaStoreWholeDeviceLincheckTest::class,
-        expected = setOf(Op.MINT, Op.MINT_CANCELLED, Op.FORGET_PERSONAS, Op.FORGET_ALL, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
-        randomScenarios = 8,
-        invocations = 100,
+        this::class,
+        expected = setOf(
+            Op.MINT, Op.MINT_CANCELLED, Op.ADOPT_A, Op.FORGET_PERSONAS, Op.FORGET_ALL, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING,
+        ),
+        budget = budget,
         custom = listOf(
             { parallel { thread { actor(::mint) }; thread { actor(::forgetPersonas) } } },
             { parallel { thread { actor(::mint) }; thread { actor(::forgetAll) } } },
@@ -105,20 +127,25 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
         ),
     )
 
-    private companion object {
+    protected companion object {
         /**
          * An adopt alongside a whole-device forget binds a key the forget erased: the race
-         * [PersonaStoreForgetRaceLincheckTest] finds on `main`. Kept apart here so this class is green.
+         * [PersonaStoreForgetRaceLincheckTest] finds on `main` (#4085). Once fixed, drop this group and
+         * add the pairs to the custom scenarios.
          */
         const val ADOPTS_AND_ERASERS = "adoptsAndErasers"
     }
 }
 
+/** [PersonaStoreWholeDeviceLincheckTest] at [PersonaStoreLincheckHarness.DEEP]: only in `personaStoreLincheckDeep`. */
+class PersonaStoreWholeDeviceLincheckDeepTest : PersonaStoreWholeDeviceLincheckTest() {
+    override val budget: Budget = DEEP
+}
+
 /**
- * The positive controls: races Lincheck finds on `main`. Each test passes when Lincheck finds its race
- * and the invariant it breaks, so the harness is shown to reach an interleaving that matters. When a
- * fix lands, its test here goes red: move its scenario into the green classes above. Both races are
- * tracked by #4085.
+ * The positive controls: races Lincheck finds on `main`, both tracked by #4085. Each test passes when
+ * Lincheck finds its race, breaking the invariant named, within half of [RACE_INVOCATIONS]; it prints
+ * the invocation it found the race at.
  *
  * - An adopt that a whole-device forget runs inside binds the key the forget erased. A mint did the
  *   same until #4069's forget epoch; the epoch covers the mint and not the adopt.
@@ -141,26 +168,40 @@ class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
     @Validate override fun checkInvariants() = super.checkInvariants()
 
     @Test
-    fun adoptAgainstForgetPersonas() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } } }
+    fun adoptAgainstForgetPersonas() = findsRace(ERASED_KEY_BOUND, WHOLE_DEVICE) {
+        parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } }
+    }
 
     @Test
-    fun adoptAgainstForgetAll() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } } }
+    fun adoptAgainstForgetAll() = findsRace(ERASED_KEY_BOUND, WHOLE_DEVICE) {
+        parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } }
+    }
 
     @Test
-    fun refusedAdoptAgainstForget() = findsRace(STILL_NAMES) { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } } }
+    fun refusedAdoptAgainstForget() = findsRace(STILL_NAMES, ONE_PERSONA) {
+        parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } }
+    }
 
-    /** Lincheck, on [scenario] alone, reports a broken invariant whose message holds [broken]. */
-    private fun findsRace(broken: String, scenario: DSLScenarioBuilder.() -> Unit) {
-        val failure = assertFails {
-            runModelCheck(PersonaStoreForgetRaceLincheckTest::class, emptySet(), 0, INVOCATIONS_PER_RACE, listOf(scenario))
+    /** Lincheck, on [scenario] alone, reports a broken invariant whose message holds [broken], well inside its budget. */
+    private fun findsRace(broken: String, movesTo: String, scenario: DSLScenarioBuilder.() -> Unit) {
+        val notFound = "Lincheck did not find the race in $RACE_INVOCATIONS invocations. If #4085 is fixed, move this scenario " +
+            "into $movesTo's custom scenarios, which the deep run checks at ${DEEP.perCustom} invocations, and drop its " +
+            "nonParallelGroup. Otherwise the budget has drifted: Lincheck found it within ${RACE_INVOCATIONS / 2} until now."
+        val failure = assertFails(notFound) {
+            runModelCheck(PersonaStoreForgetRaceLincheckTest::class, emptySet(), Budget(0, 0, RACE_INVOCATIONS), listOf(scenario))
         }
+        val foundAt = Tally.validations()
+        println("${PersonaStoreForgetRaceLincheckTest::class.simpleName}: found \"$broken\" at invocation $foundAt of $RACE_INVOCATIONS")
         val message = failure.message.orEmpty()
         assertTrue("checkInvariants" in message && broken in message, "Lincheck failed, but not on the invariant: $failure")
+        assertTrue(foundAt <= RACE_INVOCATIONS / 2, "found at invocation $foundAt, past half of $RACE_INVOCATIONS: the budget has drifted")
     }
 
     private companion object {
-        const val INVOCATIONS_PER_RACE = 2_000
+        const val RACE_INVOCATIONS = 5_000
         const val ERASED_KEY_BOUND = "is bound to erased key"
         const val STILL_NAMES = "still names"
+        const val WHOLE_DEVICE = "PersonaStoreWholeDeviceLincheckTest"
+        const val ONE_PERSONA = "PersonaStoreLincheckTest"
     }
 }
