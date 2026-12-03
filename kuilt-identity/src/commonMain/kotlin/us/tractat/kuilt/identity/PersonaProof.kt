@@ -27,18 +27,26 @@ public class PersonaProof(statements: List<PersonaStatement>) {
  * proof** the host needs, then **news** up to [budgetBytes] (spec § *Persona graph*, *Size*).
  *
  * A host that builds a graph from the minimal proof alone finds [key] exactly as valid as this graph
- * does, and finds every revocation that counts against a key it has seen. The minimal proof is:
+ * does. Every key it has seen that this graph holds invalid, it holds invalid too, even beside the
+ * endorsements that made that key a key, which a host that saw it holds. The minimal proof is:
  *
  * - the inception;
  * - [key]'s endorsement paths: every endorsement of it that counts and is not killed, and the same
  *   for each device key that signed one, up to the first key or a recovery method;
- * - every revocation that counts against [key], a key on those paths, or a key in [hostHasSeen];
- * - a retirement that counts, which touches every key;
+ * - a retirement that counts, which leaves every key invalid;
+ * - otherwise, for [key], each key on those paths and each key in [hostHasSeen] that this graph holds
+ *   invalid, the **cheapest reason** it is invalid: for each endorsement of it, the revocation that
+ *   kills or cuts it, or the revocations that leave its signer carrying nothing, whichever adds fewer
+ *   bytes;
  * - both sides of any fork by those keys;
  * - and everything those statements' contexts name, followed down, so the host holds none of them.
  *
- * It never carries a revocation only because it exists. A key that a thief endorsed and then
- * revoked by the thousand adds nothing here unless the host has seen it.
+ * It never carries a revocation only because it exists, and never a key's own revocation when the
+ * key is invalid more cheaply without it. A thief that endorsed keys and then revoked them by the
+ * thousand, from the end of a chain it wrote, chooses nothing here: each of those keys is already
+ * invalid through the revocation of the thief, which an honest path carries anyway (#4047). A key
+ * that is invalid **only** through a thief's revocation does bring that revocation and its chain,
+ * since nothing smaller shows a host the key is gone.
  *
  * News is every other statement the graph judges, added in priority order while it fits: retirements
  * first, then revocations of a trusted key (the first key, or a key some endorsement names as
@@ -79,15 +87,20 @@ public fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budgetBy
         }
     }
 
-    val touched = pathKeys + hostHasSeen
-    val revocations = judged.filterIsInstance<Revocation>().filter { it.hash in counted && it.key in touched }.map { it.hash }
+    val touched = pathKeys + hostHasSeen.sortedBy { it.value }
     val retirements = judged.filterIsInstance<Retirement>().filter { it.hash in counted }.map { it.hash }
     val forkSides = forks.filter { it.key in touched }.flatMap { listOf(it.first.hash, it.second.hash) }
 
     val sizes = HashMap<StatementHash, Int>()
     fun sizeOf(hash: StatementHash): Int = sizes.getOrPut(hash) { byHash.getValue(hash).wire.size }
 
-    val minimal = closure(listOf(inception.hash) + path + revocations + retirements + forkSides, byHash)
+    val minimal = HashSet(closure(listOf(inception.hash) + path + retirements + forkSides, byHash))
+    // A retirement that counts leaves no key valid in any set that holds it (P8), so it is reason
+    // enough for every key; otherwise each touched key the graph holds invalid brings its cheapest.
+    if (retirements.isEmpty()) {
+        val reasons = InvalidityReasons(this, judged, byHash, ::sizeOf)
+        for (k in touched) if (!isValid(k)) minimal += closure(reasons.of(k, minimal), byHash)
+    }
     val picked = LinkedHashSet<StatementHash>(minimal.sorted())
     var size = picked.sumOf(::sizeOf)
 
@@ -114,6 +127,133 @@ public fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budgetBy
         size += extraSize
     }
     return PersonaProof(picked.map { byHash.getValue(it) })
+}
+
+/**
+ * Why [graph] holds a key invalid, as statements a host can check: for a key that is invalid, the
+ * cheapest reason the graph holds, so a thief who wrote a long chain cannot choose how big an
+ * honest key's proof is (#4047).
+ *
+ * A reason is sound when a host that holds it, closed, holds the key invalid whatever else of this
+ * graph's statements it holds: in particular beside the endorsements that made the key a key, which
+ * a host that has seen it has. Everything here rests on three properties of the rules, each local to
+ * a statement and what its context names: whether a statement stands (rule 1); whether a revocation
+ * kills an endorsement (rule 3), which then stays killed in every superset (P4); and rule 5's cut of
+ * the first key's endorsements by one standing revocation of it that does not keep the endorsed key.
+ *
+ * Every endorsement of a key that counts must then be broken, one of two ways:
+ *
+ * - **by a revocation**: one that kills it ([PersonaGraph.killedWithin], checked on the two
+ *   statements' closures alone), or a revocation of the first key that cuts it;
+ * - **by its signer**: the signer is not a carrier (rule 4). That holds when every trusted
+ *   endorsement reaching it from a carrier, through other keys that are not carriers, is broken by
+ *   a revocation; the endorsements among those keys need nothing, since without a carrier above
+ *   them none of them carries.
+ *
+ * Of the two, the one that adds fewer bytes to what the proof already holds wins, the signer's on a
+ * tie, and among revocations the cheapest, then the smaller hash. A junk key's endorsement is
+ * broken by its signer, whose revocation the honest path already carries, rather than by the
+ * thief's revocation of it and the chain behind that.
+ *
+ * Every walk is in hash order and every choice ends on a hash, so the reason is the same on every
+ * replica and target.
+ */
+private class InvalidityReasons(
+    private val graph: PersonaGraph,
+    judged: List<PersonaScopedStatement>,
+    private val byHash: Map<StatementHash, PersonaScopedStatement>,
+    private val sizeOf: (StatementHash) -> Int,
+) {
+    private val first = graph.inceptionStatement.firstKey
+    private val killed = graph.killed()
+    private val endorsementsOf: Map<DidKey, List<Endorsement>> =
+        judged.filterIsInstance<Endorsement>().filter { it.hash in graph.counted }.groupBy { it.key }
+    private val revocationsOf: Map<DidKey, List<Revocation>> =
+        judged.filterIsInstance<Revocation>().filter { it.hash in graph.counted }.groupBy { it.key }
+    private val notCarrierMemo = HashMap<DidKey, List<StatementHash>>()
+
+    /**
+     * Seeds whose closure shows [key] invalid to a host, given that the proof already holds [held].
+     * Only for a key the graph holds invalid, in a graph with no retirement that counts.
+     */
+    fun of(key: DidKey, held: Set<StatementHash>): List<StatementHash> {
+        // A recovery method is never a valid key (rule 4), whatever a host holds.
+        if (graph.namesARecoveryMethod(key)) return emptyList()
+        val have = HashSet(held)
+        // The first key is always a carrier; only a standing revocation of it ends its validity (rule 5).
+        if (key == first) {
+            val revocation = revocationsOf[first].orEmpty().minWithOrNull(compareBy<Revocation> { cost(listOf(it.hash), have) }.thenBy { it.hash })
+            return listOf(revocation?.hash ?: unexplained(key))
+        }
+        val seeds = ArrayList<StatementHash>()
+        for (e in endorsementsOf[key].orEmpty()) {
+            val bySigner = if (e.causal is CausalFields.Device && !isCarrier(e.proposer)) notCarrier(e.proposer, have) else null
+            val signerCost = bySigner?.let { cost(it, have) }
+            val byRevocation = revocationBreaking(e, have, below = signerCost)
+            val reason = byRevocation?.let(::listOf) ?: bySigner ?: unexplained(key)
+            seeds += reason
+            have += closure(reason, byHash)
+        }
+        return seeds
+    }
+
+    private fun isCarrier(key: DidKey): Boolean = key == first || graph.validKeys[key] == DeviceRank.Trusted
+
+    /** The bytes [seeds]' closure adds to [have]. */
+    private fun cost(seeds: List<StatementHash>, have: Set<StatementHash>): Int =
+        closure(seeds, byHash).filter { it !in have }.sumOf(sizeOf)
+
+    /**
+     * The cheapest revocation that breaks [e] on its own, adding fewer than [below] bytes when
+     * given; null when none does. A cut by a revocation of the first key needs no check; a kill is
+     * checked on the two closures, cheapest first, so a costly candidate is judged only when every
+     * cheaper one failed.
+     */
+    private fun revocationBreaking(e: Endorsement, have: Set<StatementHash>, below: Int?): StatementHash? {
+        val cuts = if (e.causal is CausalFields.Device && e.proposer == first) revocationsOf[first].orEmpty().filter { e.key !in it.keep } else emptyList()
+        val kills = if (e.hash in killed) revocationsOf[e.key].orEmpty() else emptyList()
+        val candidates = (cuts.map { it.hash to false } + kills.map { it.hash to true })
+            .map { (hash, check) -> Triple(cost(listOf(hash), have), hash, check) }
+            .sortedWith(compareBy<Triple<Int, StatementHash, Boolean>> { it.first }.thenBy { it.second }.thenBy { it.third })
+        for ((size, hash, check) in candidates) {
+            if (below != null && size >= below) return null
+            if (!check || graph.killedWithin(e.hash, closure(listOf(hash, e.hash), byHash))) return hash
+        }
+        return null
+    }
+
+    /**
+     * Seeds showing [key], a device that is not a carrier here, is not one to a host either: the
+     * revocations breaking every trusted endorsement that reaches it from a carrier, through keys
+     * that are not carriers.
+     */
+    private fun notCarrier(key: DidKey, held: Set<StatementHash>): List<StatementHash> = notCarrierMemo.getOrPut(key) {
+        val region = LinkedHashSet<DidKey>()
+        val frontier = ArrayList<Endorsement>()
+        val toVisit = ArrayDeque(listOf(key))
+        while (toVisit.isNotEmpty()) {
+            val next = toVisit.removeFirst()
+            if (!region.add(next)) continue
+            for (e in endorsementsOf[next].orEmpty()) {
+                if (e.rank != DeviceRank.Trusted) continue
+                if (e.causal is CausalFields.Recovery || isCarrier(e.proposer)) frontier += e else toVisit += e.proposer
+            }
+        }
+        val have = HashSet(held)
+        frontier.sortedBy { it.hash }.map { e ->
+            val hash = revocationBreaking(e, have, below = null) ?: unexplained(key)
+            have += closure(listOf(hash), byHash)
+            hash
+        }
+    }
+
+    /**
+     * The graph holds [key] invalid and none of its statements shows why. The rules make every
+     * endorsement of an invalid key killed, cut or signed by a key that carries nothing, so this
+     * cannot happen; a broken invariant throws rather than proving a key a host could see valid.
+     */
+    private fun unexplained(key: DidKey): Nothing =
+        throw IllegalStateException("the graph holds ${key.value} invalid, and none of its statements shows why")
 }
 
 /**
