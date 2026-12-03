@@ -34,6 +34,9 @@ name: apple-nightly
 #   Android emulator (#3842). It is here for the schedule and the alert below, not for a Mac: it
 #   runs on ubuntu-latest, takes none of the five macOS slots, and is free on this public repo.
 #
+#   `persona-model-check` is the other: :kuilt-identity's persona model checker rows that take
+#   too long for a PR's `jvmTest` (#4022). Also ubuntu-latest, here for the schedule and the alert.
+#
 #   The same reasoning makes this lane the home for the `:spike` compile (#1796):
 #   :spike is Apple-only and depends on the cinterop-bearing :kuilt-nw, so it needs
 #   a Mac host too. ci.yml gates it only when a PR edits spike/ sources; a kuilt
@@ -62,6 +65,11 @@ on:
         description: >-
           Run only the Android emulator job (:kuilt-identity's device suite against a real
           Keystore, #3842), skipping every macOS job.
+        type: boolean
+        default: false
+      persona_model_check_only:
+        description: >-
+          Run only the persona model checker's nightly rows (#4022), skipping every other job.
         type: boolean
         default: false
 
@@ -103,7 +111,7 @@ jobs:
   # and an evicted cache is what made the slow branch runs slow (#3115).
   apple:
     # A dispatch with update_abi wants the dumps, not the tests, so this job sits it out.
-    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only && !inputs.persona_model_check_only }}
     name: apple (${{ matrix.target }})
     runs-on: macos-latest
     timeout-minutes: 90
@@ -281,7 +289,7 @@ jobs:
   # `apple` and shared its 60 minutes. Here they have their own, and a slow test task cannot
   # starve them. Same runner and the same resource caps as `apple`.
   apple-extras:
-    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only && !inputs.persona_model_check_only }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -466,7 +474,7 @@ jobs:
   # result as the `abi-dumps` artifact. To refresh: download that artifact over the repo root, read
   # the diff, and commit it with a sentence saying which change it records.
   abi:
-    if: ${{ !inputs.webkit_only && !inputs.android_keystore_only }}
+    if: ${{ !inputs.webkit_only && !inputs.android_keystore_only && !inputs.persona_model_check_only }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -530,7 +538,7 @@ jobs:
   # Out of band like the rest of this file; the alert job below turns a red scheduled run into an
   # issue.
   webkit:
-    if: ${{ !inputs.update_abi && !inputs.android_keystore_only }}
+    if: ${{ !inputs.update_abi && !inputs.android_keystore_only && !inputs.persona_model_check_only }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -615,7 +623,7 @@ jobs:
   # ubuntu-latest, not macOS: Linux runners expose KVM, and a standard runner is free on a public
   # repo.
   android-keystore:
-    if: ${{ !inputs.update_abi && !inputs.webkit_only }}
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.persona_model_check_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -706,14 +714,60 @@ jobs:
             kuilt-identity/build/reports/androidTests/
             kuilt-identity/build/outputs/androidTest-results/
 
+  # ── persona-model-check ──────────────────────────────────────────────────
+  # :kuilt-identity's PersonaModelCheckerNightlyTest (#4022): the ten-rule engine's full run at
+  # DEFAULT_BOUND and every row that reads it, the enumerator's coverage checks among them. Too slow
+  # for a PR's `jvmTest`, whose 15-minute limit they broke (#4010), so `jvmTest` excludes the class.
+  # It runs through `personaModelCheckDeep`, which exists only under -Ppersona.modelcheck.deep=true.
+  # The rest of PersonaModelCheckerDeepTest is by-hand measurement: report tables, rejected
+  # candidates and bounds that take hours.
+  #
+  # One test JVM on one thread, about 1.2M states. 4g of heap: a 2g run measured 7.5 s of GC.
+  # The Gradle task fails when the class matches no test, and on any failed row.
+  persona-model-check:
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25.0.5+100000002.0.LTS'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Persona model checker nightly rows (#4022)
+        run: >-
+          ./gradlew :kuilt-identity:personaModelCheckDeep --max-workers=2
+          -Ppersona.modelcheck.deep=true
+          -Ppersona.modelcheck.tests=us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest
+          -Ppersona.modelcheck.heap=4g
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-persona-model-check
+          path: |
+            kuilt-identity/build/reports/tests/personaModelCheckDeep/
+            kuilt-identity/build/test-results/personaModelCheckDeep/
+
   # Backstop: this lane is out of band and gates nothing, so a red run is
   # silent (that's how #1299 stayed red for a week unnoticed). Mirror of
   # publish.yml's alert: open (or refresh) ONE tracking issue per breakage.
   # Idempotent by exact title; best-effort — the failed jobs are the signal
   # that matters, so the alert never fails the run further. Scheduled runs
   # only: a red workflow_dispatch on a topic branch is the dispatcher's
-  # business, not a main-lane breakage. Its own job, so a red `apple` leg, a red
-  # `apple-extras`, a red `abi` and a red `webkit` each raise it.
+  # business, not a main-lane breakage. Its own job, so a red in any job above raises it.
   #
   # A job that hits its `timeout-minutes` ends `cancelled`, not `failure`, and `failure()` is false
   # for it — so under `if: failure()` the three timed-out `apple` runs of Nov 14-15 skipped this job
@@ -721,7 +775,7 @@ jobs:
   # `always()` so the implicit `success()` does not gate it. The cost: a human cancelling a scheduled
   # run also raises the issue, which is cheap to close and far rarer than a timeout.
   alert:
-    needs: [apple, apple-extras, abi, webkit, android-keystore]
+    needs: [apple, apple-extras, abi, webkit, android-keystore, persona-model-check]
     if: >-
       ${{ always() && github.event_name == 'schedule'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
@@ -744,6 +798,7 @@ jobs:
           ABI_RESULT: ${{ needs.abi.result }}
           WEBKIT_RESULT: ${{ needs.webkit.result }}
           ANDROID_KEYSTORE_RESULT: ${{ needs.android-keystore.result }}
+          PERSONA_RESULT: ${{ needs.persona-model-check.result }}
         run: |
           set -eu
           TITLE="apple-nightly failing on main"
@@ -752,7 +807,7 @@ jobs:
 
           - Failing run: ${RUN_URL}
           - Commit: ${COMMIT_SHA}
-          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}, android-keystore=${ANDROID_KEYSTORE_RESULT}
+          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}, android-keystore=${ANDROID_KEYSTORE_RESULT}, persona-model-check=${PERSONA_RESULT}
 
           A \`cancelled\` job on a scheduled run almost always hit its \`timeout-minutes\`, so its tests never finished: no verdict, not a pass.
 
@@ -764,12 +819,14 @@ jobs:
 
           A red \`webkit\` job means \`:kuilt-identity\`'s wasmJs tests failed in Playwright WebKit. The likeliest cause is that the module imports a compressed P-256 point again, which Safari and WebKit refuse while every per-PR target accepts it (#3246, #3232). Its reports are in the \`test-reports-webkit\` artifact.
 
-          A red \`android-keystore\` job means \`:kuilt-identity\`'s Android Keystore store failed its device suite against a real Keystore, on an API 34 \`google_apis\` emulator (#3842), the only run that does; or the suite skipped a row, which on that image means a rig lost its root. Its reports are in the \`test-reports-android-keystore\` artifact."
+          A red \`android-keystore\` job means \`:kuilt-identity\`'s Android Keystore store failed its device suite against a real Keystore, on an API 34 \`google_apis\` emulator (#3842), the only run that does; or the suite skipped a row, which on that image means a rig lost its root. Its reports are in the \`test-reports-android-keystore\` artifact.
+
+          A red \`persona-model-check\` job means a row of \`:kuilt-identity\`'s \`PersonaModelCheckerNightlyTest\` failed (#4022): the persona model checker's enumerator stopped reaching a feature or a property's precondition, or the ten-rule engine's verdict at \`DEFAULT_BOUND\` changed. No PR runs these rows. Its reports are in the \`test-reports-persona-model-check\` artifact."
 
           # Best-effort label create (idempotent). Title-based search below doesn't
           # depend on it, so a failure here is tolerated.
           gh label create "$LABEL" --color B60205 \
-            --description "apple-nightly.yml is failing on main; Apple K/N, ABI, WebKit or Android Keystore regressions invisible" 2>/dev/null || true
+            --description "apple-nightly.yml is failing on main; Apple K/N, ABI, WebKit, Android Keystore or persona model checker regressions invisible" 2>/dev/null || true
 
           # Find an existing OPEN issue by exact title (title-based idempotency —
           # no label dependency). Comment on it if present; otherwise open one.
