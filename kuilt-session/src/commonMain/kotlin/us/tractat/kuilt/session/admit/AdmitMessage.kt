@@ -200,7 +200,23 @@ public sealed interface AdmitMessage {
      *   and the bootstrap Welcome naming that member: the host checked the member's [Proof] showed its
      *   key valid for that persona when it admitted it. `null` for a member admitted as its device, and
      *   on the host intro, which says nothing of the host's persona yet. On every member's roster it
-     *   becomes `Member.persona`, the host's assertion like [key].
+     *   becomes `Member.persona`, the host's assertion like [key]. Since v12 (personas Task 5.3) the
+     *   host intro names the host's own persona too, and a joiner shows on the host's roster entry the
+     *   persona the signed [hostWelcome] proved, not this field.
+     * [hostWelcome] — the wire form of a signed `us.tractat.kuilt.identity.HostWelcome` (v12, personas
+     *   Task 5.3, ProVerif finding F3), on the direct Welcome only, to a joiner that declared protocol 12
+     *   or later: the host's signature, with the key that signed its challenge, over the room, both
+     *   keys, both personas and both nonces of the exchange. A joiner that answered a version-2
+     *   challenge refuses a direct Welcome without a good one, so a frame forged on its link cannot
+     *   admit it. `null` everywhere else, and on a version-1 exchange (spec Decided 30). Opaque here,
+     *   like [grant]. Compared by content.
+     * [hostPersonaStatements] — the wire forms of the persona statements the host shows beside
+     *   [hostWelcome] when it acts as a persona (v12, spec Decided 32): the minimal proof that the key
+     *   which signed it is valid for the persona it names, then news within 16 KiB in all. The joiner
+     *   trusts a statement only when it verifies and links by hash back to that persona, refuses a list
+     *   over 256 KiB unread, and reads none of it unless [hostWelcome] verified first. The host sends
+     *   it only once the joiner's own proof has verified, so a `Hello` never gets a graph back. Empty
+     *   everywhere else. Compared by content, element by element.
      */
     @Serializable
     @SerialName("welcome")
@@ -217,6 +233,8 @@ public sealed interface AdmitMessage {
         val grant: ByteArray? = null,
         val previousPeerId: String? = null,
         val persona: String? = null,
+        val hostWelcome: ByteArray? = null,
+        val hostPersonaStatements: List<ByteArray> = emptyList(),
     ) : AdmitMessage {
         init {
             require(answers == null || answers.size == Hello.JOINER_NONCE_SIZE) {
@@ -227,7 +245,7 @@ public sealed interface AdmitMessage {
             }
         }
 
-        /** Compares [answers] and [grant] by content: a decoded Welcome equals the one that was encoded. */
+        /** Compares the byte fields by content: a decoded Welcome equals the one that was encoded. */
         override fun equals(other: Any?): Boolean =
             other is Welcome &&
                 assignedPeerId == other.assignedPeerId &&
@@ -241,7 +259,10 @@ public sealed interface AdmitMessage {
                 membership == other.membership &&
                 grant.contentEquals(other.grant) &&
                 previousPeerId == other.previousPeerId &&
-                persona == other.persona
+                persona == other.persona &&
+                hostWelcome.contentEquals(other.hostWelcome) &&
+                hostPersonaStatements.size == other.hostPersonaStatements.size &&
+                hostPersonaStatements.indices.all { hostPersonaStatements[it].contentEquals(other.hostPersonaStatements[it]) }
 
         override fun hashCode(): Int {
             var result = assignedPeerId.hashCode()
@@ -256,7 +277,8 @@ public sealed interface AdmitMessage {
             result = 31 * result + grant.contentHashCode()
             result = 31 * result + (previousPeerId?.hashCode() ?: 0)
             result = 31 * result + (persona?.hashCode() ?: 0)
-            return result
+            result = 31 * result + hostWelcome.contentHashCode()
+            return hostPersonaStatements.fold(result) { hash, wire -> 31 * hash + wire.contentHashCode() }
         }
     }
 

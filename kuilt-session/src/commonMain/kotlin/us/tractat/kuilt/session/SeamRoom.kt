@@ -6316,6 +6316,9 @@ internal class SeamRoom(
      */
     internal fun hostPeer(): PeerId? = lock.withLock { hostPeerId }
 
+    /** **Test-visibility; joiner only.** Whether a direct `Welcome` answering this joiner's Hello has admitted it. */
+    internal fun admittedForTest(): Boolean = admitted.isCompleted
+
     /** Test-visibility: the members a host `Welcome` has named since this joiner's latest Hello (#3615). */
     internal fun namedSinceHelloForTest(): Set<PeerId> = lock.withLock { namedSinceHello.toSet() }
 

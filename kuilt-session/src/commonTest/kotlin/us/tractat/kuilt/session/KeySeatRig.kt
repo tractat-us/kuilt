@@ -361,6 +361,7 @@ internal suspend fun TestScope.rawHost(
     admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
     roomId: RoomId? = KEY_SEAT_ROOM,
     adopted: (FakeSeam) -> Seam = { it },
+    actAs: ActAs = ActAs.Device,
 ): RawHost {
     val seam = FakeSeam(selfId = KEY_SEAT_HOST, initialPeers = setOf(KEY_SEAT_HOST) + joiners)
     val room = SeamRoomFactory(
@@ -368,7 +369,7 @@ internal suspend fun TestScope.rawHost(
         scope = backgroundScope,
         clock = clock,
         deviceKeyStore = store,
-        actAs = { ActAs.Device },
+        actAs = { actAs },
         deviceId = { "test-device" },
         heartbeatConfig = KEY_SEAT_HEARTBEAT,
         admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
@@ -376,7 +377,11 @@ internal suspend fun TestScope.rawHost(
     ).adopt(adopted(seam), AdoptRole.Host(admission, roomId = roomId), memberName = "Host")
     val events = EventLog(room, backgroundScope)
     testScheduler.runCurrent()
-    return RawHost(this, seam, room, hold, events, store.deviceKey().id)
+    val hostKey = when (actAs) {
+        ActAs.Device -> store.deviceKey().id
+        is ActAs.Persona -> actAs.persona.key.id
+    }
+    return RawHost(this, seam, room, hold, events, hostKey)
 }
 
 // ── Real rooms with peer ids the test chooses ────────────────────────────────
