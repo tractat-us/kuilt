@@ -357,7 +357,7 @@ public class ConnectivitySuite {
             hop("electLobby svc=$SVC3")
             val loom = appleNwLoom(SVC3, ROOM_KEY, weaveTimeout = WEAVE_TIMEOUT)
             val factory = SeamRoomFactory.systemClock(loom, scope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" })
-            val lobby = factory.electLobby(pattern())
+            val lobby = factory.electLobby(pattern(), priority = 0)
             // weave already awaited the first peer; confirm the 2-peer lobby is live.
             withTimeout(WEAVE_TIMEOUT) { lobby.peers.first { it.size >= 2 } }
             val amHost = lobby.host.value == lobby.selfId

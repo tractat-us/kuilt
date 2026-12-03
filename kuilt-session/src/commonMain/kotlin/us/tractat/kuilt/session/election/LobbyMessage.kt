@@ -15,7 +15,8 @@ import us.tractat.kuilt.session.RoomFramePrefix
  * [us.tractat.kuilt.session.admit.AdmitMessage].
  *
  * Freeze round: `Freeze` (host→all) → `FreezeAck` (each member→host) → `Commit` (host→all, adopt now)
- * or `Reopen` (host→all, abort). See `docs/host-election-design.md`.
+ * or `Reopen` (host→all, abort). Before it, each peer announces its election priority in a
+ * `Priority` frame. See `docs/host-election-design.md`.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -39,6 +40,23 @@ public sealed interface LobbyMessage {
     @Serializable
     @SerialName("reopen")
     public data class Reopen(val epoch: Long) : LobbyMessage
+
+    /**
+     * Peer→peer: "my election priority is [priority]." Each lobby sends it to every peer it sees, and
+     * once more to a peer whose own first announcement it receives (`ProtocolVersion` 10). A build
+     * before the frame cannot decode it and drops it, and is counted as priority 0 by those that can.
+     *
+     * Never negative, which the constructor enforces on every decode, so [decode] answers `null` for a
+     * negative value off the wire. A peer that has not announced counts as 0, so an announcement can
+     * only raise a peer, never lower it, and a receiving lobby never becomes the host because of one.
+     */
+    @Serializable
+    @SerialName("priority")
+    public data class Priority(val priority: Int) : LobbyMessage {
+        init {
+            require(priority >= 0) { "an election priority is never negative, got $priority" }
+        }
+    }
 
     public companion object {
         /** First byte of every lobby frame. Reserved by [RoomFramePrefix.Lobby] (#2007). */

@@ -83,7 +83,7 @@ class ActAsTest {
         val readsAfterAdopt = adopting.reads
 
         val lobbying = CountingActAs(ActAs.Device)
-        val lobby = joining(InMemoryLoom(), fakeKeyStore(23), lobbying).electLobby(Pattern("lobby"))
+        val lobby = joining(InMemoryLoom(), fakeKeyStore(23), lobbying).electLobby(Pattern("lobby"), priority = 0)
         val readsAfterElectLobby = lobbying.reads
         val alone = lobby.start(memberName = "Alice", admission = open)
 
@@ -192,8 +192,8 @@ class ActAsTest {
         }
         val choices = made.map { CountingActAs(it) }
         val lobbies = listOf(
-            joining(loom, stores[0], choices[0]).electLobby(Pattern("elect")),
-            joining(joinsExisting, stores[1], choices[1]).electLobby(Pattern("elect")),
+            joining(loom, stores[0], choices[0]).electLobby(Pattern("elect"), priority = 0),
+            joining(joinsExisting, stores[1], choices[1]).electLobby(Pattern("elect"), priority = 0),
         )
         val readsBefore = choices.map { it.reads }
         choices.zip(switched).forEach { (choice, next) -> choice.current = next }

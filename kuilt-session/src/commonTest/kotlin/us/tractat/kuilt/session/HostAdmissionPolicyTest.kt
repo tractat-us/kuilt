@@ -207,6 +207,7 @@ class HostAdmissionPolicyTest {
             clock = clock,
             roomKey = null,
             actAs = ActAs.Device,
+            priority = 0,
         )
         val lobbies = listOf(
             lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 0),

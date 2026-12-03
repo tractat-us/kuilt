@@ -103,8 +103,18 @@ package us.tractat.kuilt.session.admit
  * so every member present hears the same device return. A v8 joiner sends no pass, and is vetted on
  * every return its host meant to let it skip, so the gate refuses it.
  *
+ * ## Version 10 — the lobby carries an election priority (#3951)
+ *
+ * Version 10 adds a lobby frame, [us.tractat.kuilt.session.election.LobbyMessage.Priority], in which
+ * each peer of an election lobby tells the others the priority it was given, so the highest priority
+ * hosts. The frame travels before any admission, so this gate never sees it, and nothing a joiner
+ * sends to be admitted changed. A v9 peer drops the frame and elects by peer id alone; a v10 lobby
+ * counts a peer that sent none as priority 0, so the two agree whenever every priority is 0. When one
+ * is not, the lobby elects nobody until the v9 peer leaves, and this gate, which runs only after the
+ * election, cannot help. v9 stays admitted: the personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30).
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
- * terms its host meant, bumps this line again.
+ * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
  * ## The limit of this gate, stated plainly
  *
@@ -114,13 +124,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 9
+    public const val CURRENT: Int = 10
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 9
+    public const val MAX_SUPPORTED: Int = 10
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

@@ -67,8 +67,10 @@ public suspend fun SeamRoomFactory.adopt(
 ): Room
 
 // Symmetric entry both peers call identically: weave the mesh, return a lobby over it.
+// `priority` (#3951): the highest hosts, ties go to the lowest id; 0 is neutral, never negative.
 public suspend fun SeamRoomFactory.electLobby(
     pattern: Pattern,
+    priority: Int,
 ): ElectionLobby
 
 // The lobby: election over live transport peers; NOT a Room.
@@ -76,7 +78,12 @@ public interface ElectionLobby {
     public val selfId: PeerId
     /** Live connected peers (∪ self). Merge / join / leave are set changes. */
     public val peers: StateFlow<Set<PeerId>>
-    /** The elected host — `min(peers ∪ self)` — reactive. Everyone computes the same value. */
+    /** Each peer's announced priority (a `Priority` lobby frame); a silent peer counts as 0. */
+    public val priorities: StateFlow<Map<PeerId, Int>>
+    /**
+     * The elected host — highest priority, then the lowest id (`electHost(peers, priorities)`) —
+     * reactive. Everyone computes the same value once they hold the same peers and priorities.
+     */
     public val host: StateFlow<PeerId>
 
     /**
@@ -99,7 +106,7 @@ public interface ElectionLobby {
 }
 ```
 
-Both peers call `electLobby(pattern)`; the app shows a Start button only to the peer whose `host ==
+Both peers call `electLobby(pattern, priority)`; the app shows a Start button only to the peer whose `host ==
 selfId`. That peer calls `start()` on the Start tap; **every other** peer calls `awaitRoom(...)` and
 handles the `ElectionOutcome` it returns. Keep the `host == selfId` check reactive — it is a live
 value, and a peer that calls `awaitRoom` while it *is* the elected host simply waits (see step 4).

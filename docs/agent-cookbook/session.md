@@ -527,7 +527,15 @@ public suspend fun flushThenLeaveSample(
 ## Host election & the lobby
 
 **Intent:** several peers are connected and one of them has to host — and then that one walks out before the session starts.
-**Primitive:** `SeamRoomFactory.electLobby(pattern)` → `ElectionLobby` (`:kuilt-session`). Every peer computes the same `electHost(peers)`; the elected one calls `start()`, the rest call `awaitRoom()`.
+**Primitive:** `SeamRoomFactory.electLobby(pattern, priority)` → `ElectionLobby` (`:kuilt-session`). Every peer computes the same `electHost(peers, priorities)`; the elected one calls `start()`, the rest call `awaitRoom()`.
+
+**Choosing who hosts is the `priority`, not the peer id.** Apps used to bias the election by giving the peer that should host a low peer id. A peer id derived from a key cannot be chosen, so `electLobby` takes a required `priority`: the highest one hosts, and among peers tied at it the lowest id hosts, as before. Pass 0, the neutral value, everywhere you have no preference. Each lobby tells every peer its priority (`ElectionLobby.priorities`); a peer that has not yet, or runs a build from before `ProtocolVersion` 10, counts as 0. An announcement only ever raises a peer, so it never makes you the host; only a peer leaving does. A peer that leaves is forgotten, so one that returns under the same id is heard afresh. **A nonzero priority in a room with a v9 peer elects nobody until that peer leaves:** the v9 peer elects by id alone, the room never splits, but `start()` keeps retrying, and nothing tells an app before admission that a peer runs v9. Every in-repo caller passes 0, which both rules agree on.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/election/ElectionPrioritySamples.kt#electLobbyWithPrioritySample -->
+```kotlin
+public suspend fun electLobbyWithPrioritySample(factory: SeamRoomFactory, onMains: Boolean): ElectionLobby =
+    factory.electLobby(Pattern("table-7"), priority = if (onMains) 1 else 0)
+```
 
 `awaitRoom()` returns a sealed **`ElectionOutcome`**, not a bare `Room`, and the case that catches people is `BecameHost`: the peer that was hosting left the roster, so this peer is now the elected host — the seam is healthy and the other members are still parked on it. **The recovery is `start()` on the SAME lobby.** Re-running `electLobby(...)` starts a second lobby beside this one: on most looms that is a *fresh* seam, which strands them, and `NwLoom`, which holds one session, answers with this same seam for both lobbies to read; `leave()` first closes the shared seam and collapses them (#1483).
 

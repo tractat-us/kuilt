@@ -14,6 +14,7 @@ class LobbyMessageTest {
             LobbyMessage.FreezeAck(hostId = "aaa", epoch = 7L),
             LobbyMessage.Commit(hostId = "aaa", epoch = 7L),
             LobbyMessage.Reopen(epoch = 7L),
+            LobbyMessage.Priority(priority = 7),
         )
         for (m in messages) {
             assertEquals(m, LobbyMessage.decode(LobbyMessage.encode(m)))

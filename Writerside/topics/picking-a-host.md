@@ -9,7 +9,7 @@ Don't pick a host from the list. Connect the phones together first, then let kui
 pick — with `electLobby`:
 
 ```kotlin
-val lobby = roomFactory.electLobby(Pattern("table-7"))
+val lobby = roomFactory.electLobby(Pattern("table-7"), priority = 0)
 // Whoever ends up hosting decides who gets in. This lets everyone in.
 val admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
 // lobby.host is a live value every phone agrees on.
@@ -20,10 +20,29 @@ Every phone runs the same rule over the same set of *connected* peers, so they a
 reach the same answer with nothing to negotiate. This is the path to use. If your
 transport can connect the phones to each other, take it and stop reading.
 
+## Choosing which phone hosts
+
+Sometimes one phone should host. Maybe it is the tablet in the middle of the
+table, or the one plugged in to charge. Give that phone a higher `priority`:
+
+<!-- condensed from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/election/ElectionPrioritySamples.kt#electLobbyWithPrioritySample -->
+```kotlin
+val lobby = roomFactory.electLobby(Pattern("table-7"), priority = if (pluggedIn) 1 else 0)
+```
+
+The highest priority hosts. When phones tie, the lowest id wins, as before. Pass
+0 when you have no preference. Each phone tells the others its priority, and a
+phone that hasn't told yours yet counts as 0.
+
+One catch: an older phone from before priorities picks by id alone. If one is in
+the room and any phone's priority isn't 0, nobody becomes host until that older
+phone leaves. Your app can't spot such a phone before the game starts. With
+every priority at 0, both kinds of phone pick the same host.
+
 ## What if the host walks out?
 
 Someone puts their phone in their pocket and leaves before the game starts. The
-phone with the next-lowest id is now the host — and it needs to know that, because
+next phone in line is now the host — and it needs to know that, because
 it was waiting to be told the game had begun.
 
 `awaitRoom()` tells it. The call ends one of three ways, and only one of them is

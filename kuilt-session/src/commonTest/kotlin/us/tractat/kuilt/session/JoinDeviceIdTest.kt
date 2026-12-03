@@ -128,6 +128,7 @@ class JoinDeviceIdTest {
             clock = clock,
             roomKey = null,
             actAs = ActAs.Device,
+            priority = 0,
         )
         val lobbies = mapOf(
             5 to lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 5),
@@ -172,6 +173,7 @@ class JoinDeviceIdTest {
             clock = clock,
             roomKey = null,
             actAs = ActAs.Device,
+            priority = 0,
         )
         val lobbies = mapOf(
             10 to lobby(loom.weave(Rendezvous.New(Pattern("wipe"))), device = 10),
