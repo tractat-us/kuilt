@@ -1,21 +1,45 @@
 package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.DEFAULT_PORT_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.DEFAULT_PORT_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.DEFAULT_PORT_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.EDDSA_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.EDDSA_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.EDDSA_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.ES384_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.ES384_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.ES384_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.EVIL_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.EVIL_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.EVIL_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.FOREIGN_ORIGIN_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.FOREIGN_ORIGIN_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.FOREIGN_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.HTTP_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.HTTP_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.HTTP_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.LAYOUT_HASH
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_RP_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_RP_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.LOCALHOST_RP_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.NO_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.NO_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.NO_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_OWN_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_OWN_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_OWN_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.P256_SHA512_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.P256_SHA512_CLIENT_DATA
@@ -24,6 +48,9 @@ import us.tractat.kuilt.identity.WebAuthnVectors.PADDED_CHALLENGE_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.PADDED_CHALLENGE_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.PADDED_CHALLENGE_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.PASSKEY_POINT
+import us.tractat.kuilt.identity.WebAuthnVectors.PORT_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.PORT_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.PORT_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.PRESENCE_ONLY_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.PRESENCE_ONLY_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.PRESENCE_ONLY_SIGNATURE
@@ -44,6 +71,15 @@ import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_PROPOSER_POINT
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_PROPOSER_WEBAUTHN_VALUE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_WEBAUTHN_VALUE
 import us.tractat.kuilt.identity.WebAuthnVectors.STATEMENT_WIRE
+import us.tractat.kuilt.identity.WebAuthnVectors.SUBDOMAIN_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.SUBDOMAIN_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.SUBDOMAIN_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.TRAILING_SLASH_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.TRAILING_SLASH_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.TRAILING_SLASH_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.UPPER_CASE_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.UPPER_CASE_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.UPPER_CASE_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.VALID_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.VALID_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.VALID_SIGNATURE
@@ -142,23 +178,69 @@ class WebAuthnSignatureTest {
     }
 
     @Test
-    fun foreignOriginIsAccepted() = runTest {
-        val foreign = assertion(FOREIGN_ORIGIN_AUTH_DATA, FOREIGN_ORIGIN_CLIENT_DATA, FOREIGN_ORIGIN_SIGNATURE)
-        val foreignVerifies = foreign.verifies()
+    fun foreignOriginIsRefused() = runTest {
+        val valid = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE)
+        // Each differs from VALID in its origin alone, and each is the passkey's good ES256 signature.
+        val refused = mapOf(
+            "https://elsewhere.example:8443" to assertion(FOREIGN_ORIGIN_AUTH_DATA, FOREIGN_ORIGIN_CLIENT_DATA, FOREIGN_ORIGIN_SIGNATURE),
+            "http://personas.example" to assertion(HTTP_ORIGIN_AUTH_DATA, HTTP_ORIGIN_CLIENT_DATA, HTTP_ORIGIN_SIGNATURE),
+            "https://personas.example:8443" to assertion(PORT_ORIGIN_AUTH_DATA, PORT_ORIGIN_CLIENT_DATA, PORT_ORIGIN_SIGNATURE),
+            "https://personas.example:443" to
+                assertion(DEFAULT_PORT_ORIGIN_AUTH_DATA, DEFAULT_PORT_ORIGIN_CLIENT_DATA, DEFAULT_PORT_ORIGIN_SIGNATURE),
+            "https://sub.personas.example" to assertion(SUBDOMAIN_ORIGIN_AUTH_DATA, SUBDOMAIN_ORIGIN_CLIENT_DATA, SUBDOMAIN_ORIGIN_SIGNATURE),
+            "https://evil.example" to assertion(EVIL_ORIGIN_AUTH_DATA, EVIL_ORIGIN_CLIENT_DATA, EVIL_ORIGIN_SIGNATURE),
+            "http://localhost" to assertion(LOCALHOST_ORIGIN_AUTH_DATA, LOCALHOST_ORIGIN_CLIENT_DATA, LOCALHOST_ORIGIN_SIGNATURE),
+            "https://personas.example/" to
+                assertion(TRAILING_SLASH_ORIGIN_AUTH_DATA, TRAILING_SLASH_ORIGIN_CLIENT_DATA, TRAILING_SLASH_ORIGIN_SIGNATURE),
+            "https://PERSONAS.EXAMPLE" to assertion(UPPER_CASE_ORIGIN_AUTH_DATA, UPPER_CASE_ORIGIN_CLIENT_DATA, UPPER_CASE_ORIGIN_SIGNATURE),
+        )
+        val shapes = mapOf(
+            "no origin member" to assertion(NO_ORIGIN_AUTH_DATA, NO_ORIGIN_CLIENT_DATA, NO_ORIGIN_SIGNATURE),
+            "the right origin inside an array" to assertion(ARRAY_ORIGIN_AUTH_DATA, ARRAY_ORIGIN_CLIENT_DATA, ARRAY_ORIGIN_SIGNATURE),
+        )
+        val all = refused + shapes
+        val signedByThePasskey = all.mapValues { (_, it) -> it.isThePasskeysEs256Signature() }
+        val verdicts = all.mapValues { (_, it) -> it.verifies() }
+        val control = valid.verifies()
         assertAll(
-            { assertTrue("https://elsewhere.example:8443" in foreign.clientDataJson.decodeToString(), "precondition: another origin") },
-            { assertTrue(foreignVerifies, "offline, nobody knows the app's origin, so it is not read") },
+            { assertTrue("\"origin\":\"https://personas.example\"" in valid.clientDataJson.decodeToString(), "precondition: the control's origin") },
+            { assertTrue(control, "control: https:// and the rpId, exactly") },
+            *refused.map { (origin, it) ->
+                { assertTrue("\"origin\":\"$origin\"" in it.clientDataJson.decodeToString(), "precondition: origin $origin") }
+            }.toTypedArray(),
+            { assertFalse("\"origin\"" in shapes.getValue("no origin member").clientDataJson.decodeToString(), "precondition: no origin") },
+            *signedByThePasskey.map { (what, good) -> { assertTrue(good, "precondition: $what is a good signature") } }.toTypedArray(),
+            *verdicts.map { (what, verdict) -> { assertFalse(verdict, what) } }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun originIsHttpsOfTheCarriedRpId() = runTest {
+        // other.example's assertion with other.example's origin: the origin follows the rpId, it is not one fixed site.
+        val otherRp = assertion(OTHER_RP_OWN_ORIGIN_AUTH_DATA, OTHER_RP_OWN_ORIGIN_CLIENT_DATA, OTHER_RP_OWN_ORIGIN_SIGNATURE, rpId = "other.example")
+        // A board served from http://localhost, its passkey under rpId localhost: no https origin, so never a signature.
+        val localhost = assertion(LOCALHOST_RP_AUTH_DATA, LOCALHOST_RP_CLIENT_DATA, LOCALHOST_RP_SIGNATURE, rpId = "localhost")
+        val otherRpVerifies = otherRp.verifies()
+        val localhostGood = localhost.isThePasskeysEs256Signature()
+        val localhostVerifies = localhost.verifies()
+        assertAll(
+            { assertTrue(otherRpVerifies, "https://other.example under rpId other.example") },
+            { assertContentEquals(Sha256.digest("localhost".encodeToByteArray()), localhost.authenticatorData.copyOf(32), "precondition: localhost's rpId hash") },
+            { assertTrue(localhostGood, "precondition: a good signature") },
+            { assertFalse(localhostVerifies, "http://localhost under rpId localhost") },
         )
     }
 
     @Test
     fun rpIdHashMustBeTheCommittedRpIds() = runTest {
         val valid = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE)
-        // Signed under other.example, presented as personas.example's.
+        // Signed under other.example's rpId hash with personas.example's origin, presented as personas.example's:
+        // the origin passes, so only the rpId hash refuses it.
         val otherRp = assertion(OTHER_RP_AUTH_DATA, OTHER_RP_CLIENT_DATA, OTHER_RP_SIGNATURE)
-        // The same assertion presented under the rpId it was really made for: every other check passes.
-        val otherRpHonest = assertion(OTHER_RP_AUTH_DATA, OTHER_RP_CLIENT_DATA, OTHER_RP_SIGNATURE, rpId = "other.example")
-        // A personas.example assertion presented as other.example's.
+        // An assertion made for other.example, origin and all, presented under that rpId: every check passes.
+        val otherRpHonest =
+            assertion(OTHER_RP_OWN_ORIGIN_AUTH_DATA, OTHER_RP_OWN_ORIGIN_CLIENT_DATA, OTHER_RP_OWN_ORIGIN_SIGNATURE, rpId = "other.example")
+        // A personas.example assertion presented as other.example's: its rpId hash and its origin both refuse it.
         val relabelled = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE, rpId = "other.example")
         val verdicts = listOf(valid, otherRpHonest, otherRp, relabelled).map { it.verifies() }
         assertAll(
@@ -452,6 +534,12 @@ class WebAuthnSignatureTest {
 
     private fun assertion(authenticatorData: String, clientData: String, signature: String, rpId: String = RP_ID): WebAuthnSignature =
         WebAuthnSignature(rpId, authenticatorData.hexToByteArray(), clientData.hexToByteArray(), signature.hexToByteArray())
+
+    /** Whether the signature alone is good: the passkey's ES256 over the assertion's bytes, with no field read. */
+    private suspend fun WebAuthnSignature.isThePasskeysEs256Signature(): Boolean {
+        val raw = derSignatureToRawOrNull(signature) ?: return false
+        return KeyScheme.P256.verify(passkey, authenticatorData + Sha256.digest(clientDataJson), raw)
+    }
 
     private suspend fun validVerifies(): Boolean = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies()
 
