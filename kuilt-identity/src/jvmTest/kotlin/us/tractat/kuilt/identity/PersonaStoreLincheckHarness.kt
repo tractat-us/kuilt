@@ -64,6 +64,7 @@ abstract class PersonaStoreLincheckHarness {
     private val history = History()
     private val prompts = AtomicInteger()
     private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RECOVERY }
+    private val cancelledPrompt = RecoveryKeySource { prompts.incrementAndGet(); throw IllegalStateException("passkey prompt cancelled") }
     private val probe = Tally.probe()
 
     private val store: PersonaStore
@@ -111,6 +112,12 @@ abstract class PersonaStoreLincheckHarness {
     open suspend fun mint() = record(Op.MINT) {
         val minted = store.mint(Random(history.nextSeed()), listOf(prompt))
         Outcome.Persona(minted.id, minted.key.handle)
+    }
+
+    /** A mint whose passkey prompt is cancelled: it throws and leaves its key for the next [mint] to finish. */
+    open suspend fun mintCancelled() = record(Op.MINT_CANCELLED) {
+        store.mint(Random(history.nextSeed()), listOf(cancelledPrompt))
+        error("a mint whose passkey prompt was cancelled answered")
     }
 
     open suspend fun adoptIntoA() = record(Op.ADOPT_A) { adopted(store.adopt(spare, graphA), graphA) }
@@ -183,7 +190,7 @@ abstract class PersonaStoreLincheckHarness {
         }
 
         // 2. One persona per successful mint.
-        val mints = calls.filter { it.op == Op.MINT }
+        val mints = calls.filter { it.op == Op.MINT || it.op == Op.MINT_CANCELLED }
         val minted = mints.mapNotNull { (it.outcome as? Outcome.Persona)?.persona }
         check(minted.toSet().size == minted.size) { "two mints answered one persona\n$calls" }
         for (call in mints.filter { it.outcome is Outcome.Persona }) {
@@ -266,7 +273,7 @@ abstract class PersonaStoreLincheckHarness {
     }
 
     enum class Op(val forgets: Boolean = false, val adopts: Boolean = false) {
-        MINT, ADOPT_A(adopts = true), ADOPT_B(adopts = true), ADOPT_SIGNER(adopts = true), MERGE_A, FORGET_A(forgets = true),
+        MINT, MINT_CANCELLED, ADOPT_A(adopts = true), ADOPT_B(adopts = true), ADOPT_SIGNER(adopts = true), MERGE_A, FORGET_A(forgets = true),
         FORGET_PERSONAS(forgets = true), FORGET_ALL(forgets = true), RECLAIM, PERSONAS, PENDING,
     }
 
