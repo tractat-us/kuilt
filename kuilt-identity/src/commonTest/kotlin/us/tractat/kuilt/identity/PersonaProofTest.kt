@@ -269,6 +269,71 @@ class PersonaProofTest {
         )
     }
 
+    @Test
+    fun aKeyOnlyAThiefsRevocationKillsBringsTheThiefsChain() = runTest {
+        // #4068, accepted for phase 1: the size is the thief's to choose, and is reported, not
+        // bounded. What is pinned is that the proof stays correct and the work stays linear in it:
+        // ten decoy revocations of H, each at the end of its own chain, kill nothing and are never
+        // walked.
+        val rows = ArrayList<String>()
+        val sizes = ArrayList<Int>()
+        val failures = ArrayList<String>()
+        var rigs = 0
+        for (chain in listOf(10, 100)) {
+            val w = ThiefChains.residual(chain, decoys = DECOYS, decoyChain = DECOY_CHAIN)
+            val held = ThiefChains.closureOf(w.graph, listOf(w.oh))
+            val onHeldAlone = graphOf(w.inception).merge(held, scheme).graph
+            if (!w.graph.isValid(ThiefChains.h.id) && w.graph.isValid(b.id) && onHeldAlone.isValid(ThiefChains.h.id) &&
+                w.graph.killedBy(w.oh.hash) == listOf(w.tRevokesH.hash) && w.decoys.all { it.hash in w.graph.counted }
+            ) {
+                rigs++
+            }
+            val work = ProofWork()
+            val proof = w.graph.proofFor(b.id, setOf(ThiefChains.h.id), budgetBytes = 0, work)
+            val host = graphOf(w.inception).merge(proof.statements + held, scheme).graph
+            rows += "chain $chain: ${proof.statements.size} statements, ${proof.wireSize} B, ${work.visited} walked"
+            sizes += proof.wireSize
+            if (w.tRevokesH !in proof.statements) failures += "chain $chain: T's revocation of H is not carried"
+            if (host.isValid(ThiefChains.h.id)) failures += "chain $chain: beside O→H, the host holds H valid"
+            if (!host.isValid(b.id)) failures += "chain $chain: the host holds B invalid"
+            if (proof.statements.any { it in w.decoys }) failures += "chain $chain: a decoy is carried"
+            if (work.visited > 2 * proof.statements.size + 10) failures += "chain $chain: ${work.visited} walked for ${proof.statements.size} carried"
+        }
+        println(rows.joinToString("\n"))
+        assertAll(
+            { assertEquals(2, rigs, "the rig: H is invalid only through T's revocation, O→H alone shows it valid, the decoys stand: $rows") },
+            { assertEquals(emptyList(), failures) },
+            { assertTrue(sizes[1] > sizes[0], "the known limit (#4068): the thief's chain sets the size: $rows") },
+        )
+    }
+
+    @Test
+    fun aSignerTwoHopsFromACarrierIsShownToCarryNothing() = runTest {
+        // O endorses A1, A1 endorses A2, A2 endorses J; then O revokes A1. J's signer A2 carries
+        // nothing because A1 carries nothing, which only O's revocation of A1, two hops up, shows.
+        val inception = incept(1)
+        val p = inception.persona
+        val a1 = key(21)
+        val a2 = key(22)
+        val j = key(23)
+        val oa1 = endorse(p, o, device(o, inception), a1.id)
+        val a1a2 = endorse(p, a1, device(a1, null, listOf(oa1)), a2.id)
+        val a2j = endorse(p, a2, device(a2, null, listOf(a1a2)), j.id)
+        val revokeA1 = revoke(p, o, device(o, oa1), a1.id)
+        val graph = graphOf(inception).with(oa1, a1a2, a2j, revokeA1)
+        val held = ThiefChains.closureOf(graph, listOf(a2j))
+        val proof = graph.proofFor(o.id, setOf(j.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val onHeldAlone = graphOf(inception).merge(held, scheme).graph
+        assertAll(
+            { assertTrue(!graph.isValid(j.id) && !graph.isValid(a2.id) && a2j.hash !in graph.killed(), "the rig: J is invalid through its signers alone") },
+            { assertTrue(onHeldAlone.isValid(j.id), "the rig: on A2→J alone the host holds J valid") },
+            { assertTrue(revokeA1 in proof.statements, "O's revocation of A1 is carried") },
+            { assertFalse(host.isValid(j.id), "beside A2→J, the host holds J invalid") },
+            { assertTrue(host.isValid(o.id)) },
+        )
+    }
+
     /** #4047 at 10 and 100 junk keys; `PersonaProofThiefChainJvmTest` adds the measured 1,000. */
     @Test
     fun aThiefsChainLengthDoesNotGrowAnHonestProof() = runTest {
@@ -389,6 +454,13 @@ class PersonaProofTest {
          * minute. What this test checks does not depend on the count; Task 5.0 measures the 1,000.
          */
         const val JUNK = 200
+
+        /**
+         * The residual's decoys: ten revocations that kill nothing, each behind a chain of twenty.
+         * Walking them would cost 220 visits, past the bound at either chain length.
+         */
+        const val DECOYS = 10
+        const val DECOY_CHAIN = 20
 
         /** How many retirements the thief signs: enough to fill any budget a revocation would. */
         const val THIEF_RETIREMENTS = 20

@@ -148,8 +148,9 @@ internal data class Fork<K, H>(val key: K, val first: H?, val second: H)
  * The verdict on a set of statements. [keys] are the valid device keys with their ranks (recovery
  * methods are roots, not devices, and are not listed). [counted] are the statements that count,
  * [held] those still waiting on their context, [forks] the equivocation evidence among the rest,
- * and [killed] rule 3's killed endorsements. Only the shipped engine fills [killed]; the rejected
- * rule sets the checker keeps leave it empty, and nothing reads it from them.
+ * and [killed] rule 3's killed endorsements, with [killedBy] the standing revocations that kill
+ * each, in hash order. Only the shipped engine fills [killed] and [killedBy]; the rejected rule sets
+ * the checker keeps leave them empty, and nothing reads them from them.
  */
 internal data class Validity<K, H>(
     val keys: Map<K, Rank>,
@@ -158,6 +159,7 @@ internal data class Validity<K, H>(
     val held: Set<H>,
     val forks: Set<Fork<K, H>>,
     val killed: Set<H> = emptySet(),
+    val killedBy: Map<H, List<H>> = emptyMap(),
 )
 
 /**
@@ -338,7 +340,25 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
     fun validity(): Validity<K, H> {
         val j = judge(readySet)
         val forks = if (mutant == SixMutant.ForksUnreported) emptySet() else forks()
-        return Validity(j.keys, j.retired, j.standing, byHash.keys - readySet, forks, j.killed)
+        return Validity(j.keys, j.retired, j.standing, byHash.keys - readySet, forks, j.killed, killedBy(j))
+    }
+
+    /**
+     * For each endorsement [j] holds killed, every standing revocation that kills it, in hash order.
+     * Rule 3 reads only the two statements and their contexts, so a revocation listed here kills
+     * the endorsement in every set holding both, which is what a proof needs to know; it is read
+     * once, on the whole set, and the judgements it asks for are mostly memoised already.
+     */
+    private fun killedBy(j: PersonaJudgement<K, H>): Map<H, List<H>> {
+        val revocations = j.standing.sorted().map(::statement).filterIsInstance<RuleStatement.Revoke<K, H>>()
+        val revokedSigners = revocations.map { it.key }.toSet()
+        val byKey = revocations.groupBy { it.key }
+        return j.killed.sorted().associateWith { hash ->
+            val e = statement(hash) as RuleStatement.Endorse<K, H>
+            byKey[e.key].orEmpty()
+                .filter { r -> kills(r, e) && !(mutant == SixMutant.KillJudgedInFullGraph && r.proposer in revokedSigners) }
+                .map { it.hash }
+        }
     }
 
     fun killed(): Set<H> = judge(readySet).killed

@@ -23,6 +23,8 @@ internal object ThiefChains {
     val o: DeviceKey = key(1)
     val a: DeviceKey = key(2)
     val b: DeviceKey = key(3)
+    val t: DeviceKey = key(5)
+    val h: DeviceKey = key(6)
 
     class JunkPersona(
         val inception: Inception,
@@ -61,6 +63,57 @@ internal object ThiefChains {
         return JunkPersona(inception, oa, junk, endorsements, revokeA, ob, junkRevocations, graph)
     }
 
+    class Residual(
+        val inception: Inception,
+        val oh: PersonaScopedStatement,
+        val tRevokesH: PersonaScopedStatement,
+        val decoys: List<PersonaScopedStatement>,
+        val graph: PersonaGraph,
+    )
+
+    /**
+     * #4068, the case with no small reason. O endorses T, then [decoys] keys A₁…, then revokes each
+     * A, then endorses H and B, then revokes T. T saw O→H before it was revoked, writes [chain]
+     * statements from a context that leaves its revocation out, and revokes H: that stands and
+     * kills O→H, so H is invalid through T's revocation and nothing else. Each A, from a context
+     * that saw neither its own revocation nor O→H, writes [decoyChain] statements and revokes H too:
+     * each stands and kills nothing, a decoy only.
+     */
+    suspend fun residual(chain: Int, decoys: Int, decoyChain: Int): Residual {
+        val inception = incept(1)
+        val p = inception.persona
+        val statements = ArrayList<PersonaScopedStatement>()
+        var lastOfO: PersonaScopedStatement = endorse(p, o, device(o, inception), t.id)
+        statements += lastOfO
+        val decoyKeys = (0 until decoys).map { key(40_000 + it) }
+        val decoyEndorsements = decoyKeys.map { k -> endorse(p, o, device(o, lastOfO), k.id).also { lastOfO = it; statements += it } }
+        for (k in decoyKeys) {
+            lastOfO = revoke(p, o, device(o, lastOfO), k.id)
+            statements += lastOfO
+        }
+        val oh = endorse(p, o, device(o, lastOfO), h.id)
+        val ob = endorse(p, o, device(o, oh), b.id)
+        val revokeT = revoke(p, o, device(o, ob), t.id)
+        statements += listOf(oh, ob, revokeT)
+        var lastOfT: PersonaScopedStatement? = null
+        for (i in 0 until chain) {
+            lastOfT = endorse(p, t, device(t, lastOfT, listOf(oh)), key(50_000 + i).id, DeviceRank.Ordinary)
+            statements += lastOfT
+        }
+        val tRevokesH = revoke(p, t, device(t, lastOfT, listOf(oh)), h.id)
+        statements += tRevokesH
+        val decoyRevocations = decoyKeys.mapIndexed { index, k ->
+            var last: PersonaScopedStatement? = null
+            for (i in 0 until decoyChain) {
+                last = endorse(p, k, device(k, last, listOf(decoyEndorsements[index])), key(60_000 + index * 1_000 + i).id, DeviceRank.Ordinary)
+                statements += last
+            }
+            revoke(p, k, device(k, last, listOf(decoyEndorsements[index])), h.id).also { statements += it }
+        }
+        val graph = graphOf(inception).merge(statements, scheme).graph
+        return Residual(inception, oh, tRevokesH, decoyRevocations, graph)
+    }
+
     /** [seeds] and everything their contexts name, from [graph]'s statements, in hash order. */
     fun closureOf(graph: PersonaGraph, seeds: List<PersonaStatement>): List<PersonaStatement> {
         val byHash = graph.statements.associateBy { it.hash }
@@ -84,6 +137,7 @@ internal object ThiefChains {
     suspend fun assertChainLengthDoesNotGrowAProof(counts: List<Int>) {
         val rows = ArrayList<String>()
         val sizes = LinkedHashMap<String, MutableSet<Int>>()
+        val walked = LinkedHashMap<String, MutableSet<Int>>()
         var hostWouldAdmit = 0
         var junkCarried = 0
         val failures = ArrayList<String>()
@@ -95,9 +149,11 @@ internal object ThiefChains {
                 val held = closureOf(w.graph, listOf(w.endorsements[index]))
                 if (graphOf(w.inception).merge(held, scheme).graph.isValid(j)) hostWouldAdmit++
                 for ((name, proven) in listOf("B" to b.id, "O" to o.id)) {
-                    val proof = w.graph.proofFor(proven, setOf(o.id, j), budgetBytes = 0)
+                    val work = ProofWork()
+                    val proof = w.graph.proofFor(proven, setOf(o.id, j), budgetBytes = 0, work)
                     sizes.getOrPut(name) { LinkedHashSet() } += proof.wireSize
-                    rows += "$name, $count junk, saw the $place: ${proof.statements.size} statements, ${proof.wireSize} B"
+                    walked.getOrPut(name) { LinkedHashSet() } += work.visited
+                    rows += "$name, $count junk, saw the $place: ${proof.statements.size} statements, ${proof.wireSize} B, ${work.visited} walked"
                     if (proof.statements.any { it.hash in w.junkRevocationHashes }) junkCarried++
                     val host = graphOf(w.inception).merge(proof.statements + held, scheme).graph
                     if (host.isValid(j)) failures += "$name, $count junk: the host rebuilds the $place junk key valid"
@@ -113,6 +169,9 @@ internal object ThiefChains {
             { assertEquals(0, junkCarried, "no proof carries a junk revocation") },
             { assertEquals(1, sizes.getValue("B").size, "B's proof is one size whatever the chain and whichever junk key: $rows") },
             { assertEquals(1, sizes.getValue("O").size, "O's proof is one size whatever the chain and whichever junk key: $rows") },
+            // The junk key's own revocation is a candidate; its chain must never be walked.
+            { assertEquals(1, walked.getValue("B").size, "building B's proof walks as much whatever the chain: $rows") },
+            { assertEquals(1, walked.getValue("O").size, "building O's proof walks as much whatever the chain: $rows") },
         )
     }
 }

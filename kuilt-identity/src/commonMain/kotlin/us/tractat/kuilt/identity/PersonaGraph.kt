@@ -59,13 +59,12 @@ public class PersonaGraph private constructor(
     internal fun killed(): Set<StatementHash> = validity.killed
 
     /**
-     * Whether [endorsement] is killed (rule 3) in [within], a set of judged statements closed under
-     * contexts. Rule 3 reads only the revocation, the endorsement and their contexts, and an
-     * endorsement killed in a set is killed in every superset (P4): a proof reads this to know a
-     * host holding [within] holds the endorsement killed, whatever else it holds.
+     * The revocations that kill [endorsement] (rule 3), in hash order; empty when it is not killed.
+     * Rule 3 reads only the revocation, the endorsement and their contexts, so a host holding one of
+     * these and the endorsement, each with what its context names, holds the endorsement killed
+     * whatever else it holds (P4). Read by a proof; the judgement that gave [validKeys] gave these.
      */
-    internal fun killedWithin(endorsement: StatementHash, within: Set<StatementHash>): Boolean =
-        endorsement in PersonaEngine(translation.rules.filter { it.hash in within }, mutant = null).killed()
+    internal fun killedBy(endorsement: StatementHash): List<StatementHash> = validity.killedBy[endorsement].orEmpty()
 
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.map { fork ->
