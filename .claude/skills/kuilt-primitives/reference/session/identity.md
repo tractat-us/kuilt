@@ -1,7 +1,7 @@
 # kuilt-primitives — session: device identity and return
 
-Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, the device id a join sends, a persona's name, its keys, which of its devices still count, and writing to it.
-The other session routes are in `rejoin.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, and the device id a join sends.
+The other session routes are in `rejoin.md`, `personas.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
@@ -11,8 +11,3 @@ Rows pair `;`-separated groups in order.
 |proving a device's key to a server before any room — a signed query param on a WebSocket upgrade, a "sign this nonce" endpoint, a `signApp` context of your own|`DeviceProof.sign` (audience from the dialled URL) → `wire`; server: `DeviceProofGate.verify` → `DeviceProofVerdict.Proven` (only `pass == GrantVerdict.Valid` is a known device)|`session.md#device-identity--return`|
 |a server's nonce table, a timestamp nonce, an unbounded "seen" set for one-time proofs|`ProofNonces.create` → `issue`, `check` → `NonceCheck.Fresh` → `spend` (`Spent`/`Replayed`/`Expired`/`Overloaded`)|`session.md#device-identity--return`|
 |a device id passed per join, or a wrapper forcing one; a host-only device|`SeamRoomFactory(…, deviceId = { … })`; `SeamHostRoomFactory`|`session.md#device-identity--return`|
-|a persona's name or signed statement off the wire — parsing a profile id by hand, a hash of a key, checking a record of which keys speak for someone|`PersonaId.parse`; `PersonaStatement.decode` + `verifiedSigners()` (empty unless a proposer signature checks out)|`session.md#device-identity--return`|
-|a pass back in for a person rather than a device, or one signed in a persona's name|`Grant.issue(key, GrantAuthority.Persona(…), GrantSubject.Persona(…), …)`; `Grant.issuer`/`subject` are `GrantAuthority`/`GrantSubject`|`session.md#device-identity--return`|
-|a persona's key kept per device — a key file per profile, a "last seq" counter, a hash chain of what the key signed, testing such a store|`PersonaKeyStore` (`newPersonaKey`, `personaKey(handle)`) → `PersonaDeviceKey.signNext` (seq, `prev` and head kept in one write); `InMemoryPersonaKeyStore`; `PersonaKeyStoreConformanceSuite`|`session.md#device-identity--return`|
-|which of a persona's devices still count — a hand-merged valid-key set, a same-seq/fork check, a queue for statements whose parents haven't arrived|`PersonaGraph.of` → `merge` → `PersonaMerge` (`graph.validKeys`, `endorsementsNotBy`, `newForks`); `held` (at most `MAX_HELD`); to sign, `authorityContext` + `hasAuthority`|`session.md#device-identity--return`|
-|writing to a persona — minting one, adding/removing a device, retiring it, a "last seq" bumped by hand, a revocation that keeps its own device|`incept(firstKey, recovery, random)` → `PersonaGraph.endorse`/`revoke`/`retire(by)` (and `…AsRecovery`) → `PersonaWrite.Written`/`Refused`; merge the statement|`session.md#device-identity--return`|
