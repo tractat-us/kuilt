@@ -155,7 +155,9 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     owner is prompted at creation (Decided 23), so phase 1 adds a wasmJs WebAuthn path: create a
     passkey, turn its public key into a recovery key, and sign statements with it. Native passkeys
     stay in phase 4. A WebAuthn relying party cannot be an IP address, so a board served on a LAN
-    IP can never hold a passkey; only `localhost` and hosted boards can, and the app says so.
+    IP can never hold a passkey. Since ruling K1 (#4021) a signature counts only when its
+    `clientDataJSON.origin` is exactly `https://<rpId>`, so a `localhost` board cannot hold one
+    either: only hosted boards on https can, and the app says so.
 ## Goals
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on

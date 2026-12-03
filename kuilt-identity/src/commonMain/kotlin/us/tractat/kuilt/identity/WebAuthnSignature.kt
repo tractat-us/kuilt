@@ -23,9 +23,9 @@ import kotlin.io.encoding.Base64
  *   `challenge` is the string the unpadded base64url of the layout's hash spells, exactly, and whose
  *   `origin` is the string `https://` followed by [rpId], exactly. The origin is compared as a
  *   string, not parsed as a URL: `http://`, any port (`:443` included), a subdomain, a trailing `/`
- *   or a change of case is refused. A browser writes the origin of the page that asked, so a page
- *   on another origin that can reach the passkey still cannot make it sign a statement.
- *   `crossOrigin` and `topOrigin` are not read.
+ *   or a change of case is refused. A browser writes the origin of the page that asked, so an
+ *   assertion a page on any other origin gets from the passkey never counts. `crossOrigin` and
+ *   `topOrigin` are not read.
  * - The [authenticatorData] is at least 37 bytes. Its first 32 are SHA-256 of [rpId]'s UTF-8, and
  *   its flags byte has user presence (`0x01`) set. User verification is not required.
  * - The [signature] is a strict DER `ECDSA-Sig-Value` and is the signer's ES256 signature (ECDSA on

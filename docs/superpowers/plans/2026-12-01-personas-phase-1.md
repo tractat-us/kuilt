@@ -557,7 +557,7 @@ A receipt generator emits witness receipts in every relative order to revocation
 - Check `type == "webauthn.get"`.
 - The challenge is the unpadded base64url of the layout's hash.
 - Require the user-presence (UP) flag. User verification (UV) is not required.
-- Ignore `origin`: offline, no verifier knows an app's origin.
+- Ignore `origin`: offline, no verifier knows an app's origin. **Superseded by ruling K1 (#4021):** `origin` must be exactly `https://<rpId>`, compared as a string.
 - **`rpIdHash` must equal SHA-256 of the committed rpId**, and the verifier refuses otherwise. The commitment covers the rpId (1.1), so a login assertion cannot double as a recovery signature.
 
 **Files:**
@@ -575,7 +575,7 @@ A receipt generator emits witness receipts in every relative order to revocation
   - `paddedChallengeIsRefused`.
   - `wrongTypeIsRefused`.
   - `missingUserPresenceIsRefused`, and `missingUserVerificationIsAccepted`.
-  - `foreignOriginIsAccepted`.
+  - `foreignOriginIsAccepted`, now `foreignOriginIsRefused` (#4021).
   - `rpIdHashForAnotherRpIdIsRefused`: the committed rpId is `a.example`, the assertion is for `b.example`.
   - `nonEs256IsRefused`.
   - `truncatedAuthenticatorDataIsRefused`.
