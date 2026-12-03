@@ -830,6 +830,9 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 public final class us/tractat/kuilt/identity/PersonaStore {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaStore$Companion;
 	public final fun adopt (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun forget (Lus/tractat/kuilt/identity/PersonaId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun forgetAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun forgetPersonas (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
 	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun mint (Lkotlin/random/Random;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -837,7 +840,12 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public final fun pending (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun personas ()Ljava/util/List;
 	public final fun reclaimPending (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordRecovery-FWQZRWY (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun recordRecovery-FWQZRWY$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;[BLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun recoveryMethods (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
+	public final fun recoveryMethodsServingOnly (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public fun toString ()Ljava/lang/String;
+	public final fun tombstone (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
 }
 
 public final class us/tractat/kuilt/identity/PersonaStore$Companion {
@@ -891,6 +899,14 @@ public final class us/tractat/kuilt/identity/ProofNonces$Companion {
 	public static synthetic fun create-gRj5Bb8$default (Lus/tractat/kuilt/identity/ProofNonces$Companion;JILkotlin/time/TimeSource;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun getDEFAULT_TTL-UwyO8pc ()J
 	public final fun getMAX_TTL-UwyO8pc ()J
+}
+
+public final class us/tractat/kuilt/identity/RecordedRecovery {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCredentialId ()[B
+	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/identity/RecoveryKeySource {

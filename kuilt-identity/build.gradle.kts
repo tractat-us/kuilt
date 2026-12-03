@@ -90,6 +90,8 @@ kotlin {
         val macosArm64Test by getting { dependsOn(macosTest) }
 
         commonMain.dependencies {
+            // PersonaStore's one warning: a forget open could not finish, kept for the next try.
+            implementation(libs.kotlin.logging)
             // `api`: `RevocationList.open` takes a `DurableStore` and a `StoreKey`, so a caller names
             // both. Every platform key store also keeps its grants in one (FileDeviceKeyStore in a
             // FileChannelDurableStore). It brings only coroutines and atomicfu, which this module

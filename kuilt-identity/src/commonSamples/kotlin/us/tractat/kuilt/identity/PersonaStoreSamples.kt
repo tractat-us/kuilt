@@ -25,3 +25,38 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
     return nextLaunch.personas().single { it.id == me.id }
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, passkey: DidKey) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val board = personas.mint(secureRandom)
+    val home = personas.mint(secureRandom)
+
+    // Note which recovery method serves which persona, on this device only.
+    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
+    personas.recordRecovery(home.id, passkey)
+
+    // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
+
+    // Forget one persona: its keys, passes, graph and device id go, and no one is told.
+    personas.forget(board.id)
+    check(personas.graph(board.id) == null)
+
+    // Deleting the account: every persona, and the device key with them.
+    personas.forgetAll()
+    check(personas.personas().isEmpty())
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    personas.mint(secureRandom)
+    personas.mint(secureRandom)
+    val device = keys.deviceKey().id
+
+    // End every room acting as a persona first. Then every persona goes, and the device stays.
+    personas.forgetPersonas()
+    check(personas.personas().isEmpty())
+    check(keys.deviceKey().id == device)
+}

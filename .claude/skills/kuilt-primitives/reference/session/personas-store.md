@@ -1,0 +1,11 @@
+# kuilt-primitives — session: the personas a device holds
+
+Routes for the personas this device holds: minting and keeping them, binding keys another device endorsed, the recovery index, and forgetting one, all, or the whole device.
+The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
+Rows pair `;`-separated groups in order.
+
+|You're about to write…|Use instead|Jump to|
+|---|---|---|
+|a device's personas — a profile list, an identity with no sign-up, a per-profile device id, a graph saved by hand, deleting a key no profile names|`PersonaStore.open` → `mint` (`StoredPersona.localDeviceId`), `merge` (every write), `adopt` (a key another device endorsed), `graph`; `pending` → `reclaimPending`|`session.md#device-identity--return`|
+|forgetting a profile, every profile but the device, or everything on an account deletion — a loop deleting key files, a deletion that misses the passes, recovery keys written into a statement, which recovery key only one profile uses|`PersonaStore.forget` (a retired persona keeps its `tombstone`), `forgetPersonas` (keeps the device key and its key-host passes), `forgetAll` (the device key too); `recordRecovery` → `recoveryMethodsServingOnly`|`session.md#device-identity--return`|

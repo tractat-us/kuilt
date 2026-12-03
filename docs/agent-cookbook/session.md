@@ -1214,6 +1214,47 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 }
 ```
 
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, credentialId)` notes on this device which recovery method serves which persona; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
+```kotlin
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, passkey: DidKey) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val board = personas.mint(secureRandom)
+    val home = personas.mint(secureRandom)
+
+    // Note which recovery method serves which persona, on this device only.
+    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
+    personas.recordRecovery(home.id, passkey)
+
+    // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
+
+    // Forget one persona: its keys, passes, graph and device id go, and no one is told.
+    personas.forget(board.id)
+    check(personas.graph(board.id) == null)
+
+    // Deleting the account: every persona, and the device key with them.
+    personas.forgetAll()
+    check(personas.personas().isEmpty())
+}
+```
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersonas -->
+```kotlin
+internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    personas.mint(secureRandom)
+    personas.mint(secureRandom)
+    val device = keys.deviceKey().id
+
+    // End every room acting as a persona first. Then every persona goes, and the device stays.
+    personas.forgetPersonas()
+    check(personas.personas().isEmpty())
+    check(keys.deviceKey().id == device)
+}
+```
+
 **Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. Such a room keeps the pass the host hands it beside the device's own, since the store holds one pass per host, scope and subject, and it presents only the passes naming the persona or its key. The host sees the key alone: a persona proof at admission and the persona's own device id come later.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
