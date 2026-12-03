@@ -413,6 +413,60 @@ class PersonaGraphTest {
         )
     }
 
+    /**
+     * [PersonaGraph.hasAuthority] says whether a statement signed from [PersonaGraph.authorityContext]
+     * stands, which the context's size cannot: it always names the inception. Each "no" arm signs
+     * from its context and shows the statement does not count; each "yes" arm shows it does.
+     */
+    @Test
+    fun hasAuthorityIsWhetherAStatementSignedFromTheAuthorityContextCounts() = runTest {
+        val recoveryKey = key(70)
+        val inception = incept(1, recovery = listOf(CommittedKey(recoveryKey.id, SignatureKind.P256, "")))
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val ob = endorse(p, o, device(o, oa), b.id, DeviceRank.Ordinary)
+        val graph = graphOf(inception).with(oa, ob)
+        val d = key(5)
+        suspend fun signsAndCounts(by: DeviceKey): Boolean {
+            val context = graph.authorityContext(by.id)
+            val previous = graph.lastOf(by.id)
+            val seq = ((previous?.causal as? CausalFields.Device)?.dot?.seq ?: 0L) + 1
+            val next = endorse(p, by, CausalFields.Device(Dot(by.id.replica, seq), previous?.hash, context), d.id)
+            return graph.with(next).isValid(d.id)
+        }
+        val byRecovery = endorse(p, recoveryKey, CausalFields.Recovery(recoveryKey.id, graph.authorityContext(recoveryKey.id)), d.id)
+        assertAll(
+            { assertTrue(graph.hasAuthority(o.id), "the first key") },
+            { assertTrue(signsAndCounts(o)) },
+            { assertTrue(graph.hasAuthority(a.id), "a trusted device") },
+            { assertTrue(signsAndCounts(a)) },
+            { assertFalse(graph.hasAuthority(b.id), "an ordinary device") },
+            { assertFalse(signsAndCounts(b)) },
+            { assertTrue(graph.authorityContext(b.id).isNotEmpty(), "its context is not empty all the same") },
+            { assertFalse(graph.hasAuthority(c.id), "a stranger") },
+            { assertFalse(signsAndCounts(c)) },
+            { assertTrue(graph.hasAuthority(recoveryKey.id), "a recovery method that has signed nothing yet") },
+            { assertTrue(graph.with(byRecovery).isValid(d.id)) },
+        )
+    }
+
+    @Test
+    fun aRevokedDeviceStillHasAuthorityInItsOwnContextAndARetiredOneHasNone() = runTest {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val revokesA = revoke(p, o, device(o, oa), a.id)
+        val revoked = graphOf(inception).with(oa, revokesA)
+        val retiredBy = retire(p, o, device(o, oa))
+        val retired = graphOf(inception).with(oa, retiredBy)
+        assertAll(
+            { assertFalse(revoked.isValid(a.id), "the rig: a is revoked") },
+            { assertTrue(revoked.hasAuthority(a.id), "and still revokes its revoker from what made it a key") },
+            { assertTrue(retired.isRetired, "the rig: the persona is retired") },
+            { assertFalse(retired.hasAuthority(o.id), "its retirement is in everything o signs from") },
+        )
+    }
+
     @Test
     fun lastOfAndAuthorityContextFollowTheHonestWrite() = runTest {
         val inception = incept(1)
