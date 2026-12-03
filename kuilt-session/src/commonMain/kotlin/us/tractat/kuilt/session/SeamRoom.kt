@@ -53,6 +53,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.validFirstHop
 import org.kotlincrypto.random.CryptoRand
 import us.tractat.kuilt.identity.AdmissionProof
+import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
@@ -62,6 +63,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionRequest
@@ -1535,6 +1537,20 @@ internal class SeamRoom(
      */
     private val verifiedHostKeys = mutableMapOf<PeerId, DidKey>()
 
+    /**
+     * **Joiner only.** The challenge from each sender in [verifiedHostKeys] this joiner answered last:
+     * the exchange the direct `Welcome` from that sender must be signed over ([KeyAdmission.checkWelcome],
+     * personas Task 5.3). Guarded by [lock].
+     */
+    private val answeredChallenges = mutableMapOf<PeerId, Challenge>()
+
+    /**
+     * **Joiner only.** The persona each sender proved it acts as, in the signed direct `Welcome` that
+     * admitted this joiner, when it acts as one ([KeyAdmission.checkWelcome]). The host's own roster
+     * entry carries this, never the persona its intro names, which is unsigned. Guarded by [lock].
+     */
+    private val provenHostPersonas = mutableMapOf<PeerId, PersonaId>()
+
     // ── Reconnect / resume state ───────────────────────────────────────────────
 
     /**
@@ -1936,7 +1952,7 @@ internal class SeamRoom(
         }
     }
 
-    private fun dispatchIncoming(swatch: Swatch) {
+    private suspend fun dispatchIncoming(swatch: Swatch) {
         val sender = swatch.sender ?: return
         val bytes = swatch.toByteArray()
         when {
@@ -1991,7 +2007,7 @@ internal class SeamRoom(
 
     // ── Admit protocol ────────────────────────────────────────────────────────
 
-    private fun handleAdmitFrame(sender: PeerId, bytes: ByteArray) {
+    private suspend fun handleAdmitFrame(sender: PeerId, bytes: ByteArray) {
         when (val msg = AdmitMessage.decode(bytes)) {
             is AdmitMessage.Hello -> {
                 if (_role.value == SessionRole.Host) {
@@ -2110,7 +2126,10 @@ internal class SeamRoom(
                 }
             }
             is AdmitMessage.Welcome -> {
-                if (_role.value == SessionRole.Joiner) {
+                // Checked here, in frame order, and inline: the signed Welcome suspends to verify, and
+                // the rest of its burst — the member Welcomes, the host's intro — and anything after it
+                // must not overtake it (personas Task 5.3).
+                if (_role.value == SessionRole.Joiner && checkDirectWelcome(sender, msg)) {
                     handleWelcome(sender, msg)
                 }
             }
@@ -2241,10 +2260,11 @@ internal class SeamRoom(
         deadline: Instant,
         pass: ReturnPass?,
         helloPrincipal: Principal?,
+        signing: WelcomeSigning?,
     ) {
         val exchange = SeatExchange()
         try {
-            seatProvenJoiner(joinerPeerId, keyed, persona, generation, deadline, pass, helloPrincipal, exchange)
+            seatProvenJoiner(joinerPeerId, keyed, persona, generation, deadline, pass, helloPrincipal, signing, exchange)
         } finally {
             // Every pass that does not ask releases the claim already; this covers a throw, a
             // cancellation, and the controller's own failure.
@@ -2269,6 +2289,7 @@ internal class SeamRoom(
         deadline: Instant,
         pass: ReturnPass?,
         helloPrincipal: Principal?,
+        signing: WelcomeSigning?,
         exchange: SeatExchange,
     ) {
         var asked: AskedWindow? = null
@@ -2344,11 +2365,11 @@ internal class SeamRoom(
                             reconnectController?.onPeerRecovered(joinerPeerId, seating.decidedAtMs)
                         }
                     }
-                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored) }
+                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, signing) }
                     return
                 }
                 is SeatOutcome.Admitted -> {
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, signing)
                     return
                 }
                 is SeatOutcome.Superseded -> {
@@ -2358,7 +2379,7 @@ internal class SeamRoom(
                     if (!asked.spent(seating.previous)) {
                         reconnectController?.onPeerRecovered(seating.previous, seating.decidedAtMs)
                     }
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored, signing)
                     // Decided 19: told directly, since the other members' fan-out excludes its subject.
                     // Last, and best-effort: its link is the one that went quiet, and a send into it
                     // must not hold the new member's Welcomes back.
@@ -3309,18 +3330,28 @@ internal class SeamRoom(
      * ([startGrantRenewals]). Every seating sends one: an admission, a restore and a takeover alike,
      * so a member's pass is always dated from its latest Welcome. A pass that fails to sign leaves
      * this Welcome without one, and the renewals start all the same.
+     *
+     * To a joiner that reads one ([signing], protocol 12, personas Task 5.3), the direct Welcome is
+     * also signed over the exchange ([signWelcome], ProVerif finding F3), and, from a host acting as a
+     * persona, carries the persona statements that prove this host's key valid for it now. They go
+     * here, after the joiner's proof verified, never on the challenge, so a `Hello` gets no graph
+     * back. Every member Welcome and the intro carry neither; the intro names the host's persona,
+     * which is how every member's roster comes to show it.
      */
-    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?) {
+    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning?) {
         val member = burst.member
         val welcome = rosterWelcome(member, burst.returning)
         val attemptedAt = clock().toEpochMilliseconds()
         val issued = issueGrant(member.id, member.key, burst.membership)
+        val signed = signing?.let { signWelcome(member.id, answers, it) }
         val direct = AdmitMessage.encode(
             welcome.copy(
                 returnKind = returnKind ?: welcome.returnKind,
                 answers = answers,
                 membership = burst.membership.id,
                 grant = (issued as? PassIssue.Issued)?.grant?.wire,
+                hostWelcome = signed,
+                hostPersonaStatements = if (signed != null) device.personaStatements() else emptyList(),
             ),
         )
         val directSent = runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
@@ -3354,6 +3385,7 @@ internal class SeamRoom(
                 sessionId = selfId.value,
                 key = device.key.id,
                 answers = answers,
+                persona = device.persona?.value,
             ),
         )
         runCatchingCancellable { seam.sendTo(member.id, hostIntro) }
@@ -3367,6 +3399,20 @@ internal class SeamRoom(
             PassIssue.Failed -> startGrantRenewals(member.id, member.key, burst.membership, anchorMs = attemptedAt, retryFirst = true)
             PassIssue.Withheld -> Unit
         }
+    }
+
+    /**
+     * **Host only; outside [lock].** The [HostWelcome] this host signs for the joiner at [peerId] in the
+     * exchange [signing] and [answers] name, as its wire form: this room, this host's key and persona,
+     * the joiner's, and both nonces. `null` when signing fails here, logged: the Welcome then goes
+     * unsigned, the joiner refuses it, and its admit deadline or its next Hello ends the attempt.
+     */
+    private suspend fun signWelcome(peerId: PeerId, answers: ByteArray, signing: WelcomeSigning): ByteArray? = try {
+        HostWelcome.sign(device.key, signedRoomId(), signing.joinerKey, device.persona, signing.joinerPersona, answers, signing.hostNonce).wire
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure) { "room.welcome.sign-failed peer=${peerId.value}" }
+        null
     }
 
     /** What [issueGrant] made of one membership's pass. */
@@ -3628,6 +3674,7 @@ internal class SeamRoom(
                 pending = pending,
                 roomId = signedRoomId(),
                 hostKey = device.key.id,
+                hostPersona = device.persona,
                 hostPeerId = selfId,
                 sender = sender,
                 scheme = device.scheme,
@@ -3659,8 +3706,22 @@ internal class SeamRoom(
             PassCheck.None -> null
             PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
-        seatProvenJoiner(sender, pending.keyed, persona, pending.generation, pending.deadline, pass, pending.principal)
+        // A v12 joiner reads a signed Welcome, over this exchange (personas Task 5.3); an older one reads none.
+        val signing = if (ProtocolVersion.signsWelcome(pending.keyed.hello.protocolVersion)) {
+            WelcomeSigning(pending.keyed.key, persona, pending.hostNonce)
+        } else {
+            null
+        }
+        seatProvenJoiner(sender, pending.keyed, persona, pending.generation, pending.deadline, pass, pending.principal, signing)
     }
+
+    /**
+     * What the direct `Welcome` of one exchange is signed over, besides what the host knows of itself
+     * (personas Task 5.3): the [joinerKey] the proof proved, the [joinerPersona] it was judged valid for
+     * (`null` for a device), and the [hostNonce] of the challenge it answered. The joiner's nonce is
+     * the burst's own.
+     */
+    private class WelcomeSigning(val joinerKey: DidKey, val joinerPersona: PersonaId?, val hostNonce: ByteArray)
 
     /**
      * **Host only.** [KeyAdmission.judgePersona] on [msg], whose proof has passed [KeyAdmission.checkProof]:
@@ -3850,7 +3911,10 @@ internal class SeamRoom(
                 return
             }
         }
-        lock.withLock { verifiedHostKeys[sender] = answer.hostKey }
+        lock.withLock {
+            verifiedHostKeys[sender] = answer.hostKey
+            answeredChallenges[sender] = answer.challenge
+        }
         val passes = passesFrom(answer.hostKey, answer.proof.roomId, signer = device.key.id)
         // Only a version-2 proof names a persona; a device answering a version-1 host shows none.
         val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
@@ -3979,6 +4043,45 @@ internal class SeamRoom(
      * reconnect as a restore is read from its membership id, against the one this room already
      * holds ([membership]), never from its `returnKind`.
      */
+    /**
+     * **Joiner only.** Whether [welcome] from [sender] may go on to [handleWelcome]: always, except the
+     * direct `Welcome` naming this joiner, which must pass [KeyAdmission.checkWelcome] against the
+     * challenge from [sender] this joiner answered (personas Task 5.3). After a version-2 challenge
+     * that means a signature by the challenge key over the exchange (ProVerif finding F3), checked
+     * before any host statement is read, and, from a host acting as a persona, statements that hold
+     * that key valid for it now. The persona it proved is kept for the host's roster entry.
+     *
+     * A `Welcome` from a sender whose challenge this joiner never answered goes on: [acceptWelcome]
+     * drops it. A refused one is logged and dropped, never answered, and ends nothing, so a forged
+     * `Welcome` cannot end a join; a check that cannot run here is logged and treated the same way.
+     *
+     * Runs outside [lock], since the check suspends; the challenge is read under it.
+     */
+    private suspend fun checkDirectWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): Boolean {
+        if (welcome.assignedPeerId != selfId.value) return true
+        val challenge = lock.withLock { answeredChallenges[sender] } ?: return true
+        val verdict = try {
+            KeyAdmission.checkWelcome(welcome, challenge, device.key.id, device.persona, device.scheme)
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.welcome.check-failed from=${sender.value}" }
+            return false
+        }
+        return when (verdict) {
+            is KeyAdmission.WelcomeVerdict.Refused -> {
+                logger.info { "room.welcome.refused from=${sender.value}: ${verdict.reason}" }
+                false
+            }
+            is KeyAdmission.WelcomeVerdict.Accepted -> {
+                lock.withLock {
+                    val persona = verdict.hostPersona
+                    if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)
+                }
+                true
+            }
+        }
+    }
+
     private fun handleWelcome(sender: PeerId, welcome: AdmitMessage.Welcome) {
         // Members a closing burst dropped (#3615): their inboxes are closed once the lock is released.
         val dropped = mutableListOf<DetachedMember>()
@@ -4179,9 +4282,14 @@ internal class SeamRoom(
                 deviceId = welcome.deviceId,
             )
             // The host's assertion, like the key (personas Task 5.2): a malformed id names no persona.
-            val persona = welcome.persona?.let { named ->
-                PersonaId.parse(named).also { parsed ->
-                    if (parsed == null) logger.warn { "room.welcome.persona-malformed peer=${assignedId.value}: the host named a persona id that does not parse; seated as its device" }
+            // The host's own entry carries the persona its signed Welcome proved instead (Task 5.3).
+            val persona = if (assignedId == sender) {
+                provenHostPersonas[sender]
+            } else {
+                welcome.persona?.let { named ->
+                    PersonaId.parse(named).also { parsed ->
+                        if (parsed == null) logger.warn { "room.welcome.persona-malformed peer=${assignedId.value}: the host named a persona id that does not parse; seated as its device" }
+                    }
                 }
             }
             val member = Member(id = assignedId, identity = identity, key = welcome.key, liveness = Liveness.Connected, persona = persona)
