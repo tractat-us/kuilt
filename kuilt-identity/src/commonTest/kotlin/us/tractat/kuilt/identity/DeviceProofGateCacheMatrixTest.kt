@@ -1,0 +1,309 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakeDidKey
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/**
+ * The gate's answer to a device under every state of the host's persona cache, against every kind
+ * of device that knocks (#4070, step 3). The ProVerif models always give the host its cache, and only
+ * know "proven as P" and "refused", so two defects outside that frame passed them: a gate built
+ * without the host's cache, and a failed claim answered as an accept. This matrix runs the real gate
+ * over both dimensions instead.
+ *
+ * The world is one persona P: its first key, which endorsed the device, and a revocation of the
+ * device by that first key. The host states:
+ * - **absent**: a gate built without the host's cache, while the host's own cache holds the
+ *   revocation. Only reachable through [cachelessGates], empty on this head because the one
+ *   constructor requires a [PersonaCache]; `DeviceProofGateConstructionTest` (jvmTest) pins that.
+ * - **cold**: the host has heard nothing of P.
+ * - **warm**: the host admitted a device of P and has not heard the revocation.
+ * - **stale**: the host has also heard the revocation as news, so what the device presents is
+ *   behind what the host holds.
+ * - **evicted**: stale, then a second persona admitted past a bound of 1, which evicts P: warm
+ *   turned back to cold, the revocation forgotten with it.
+ * - **pinned**: evicted's history, but the host issued P a pass first, so P is never evicted and
+ *   the revocation stays.
+ *
+ * What the device presents: P's first key with P's graph; the revoked device withholding the
+ * revocation; the revoked device presenting it; a stranger claiming P with P's graph; the device
+ * claiming no persona.
+ *
+ * The verdict a server acts on is [answer]'s: [DeviceProofGate.verify], then, for a proof that
+ * claims a persona, [DeviceProofGate.judgePersona]. A claim is accepted only as the persona
+ * [PersonaVerdict.Proven] names. That function and [cachelessGates] are all that know this head's API.
+ */
+class DeviceProofGateCacheMatrixTest {
+    @Test
+    fun everyCellAnswersAsTheTableSays() = runTest {
+        val matrix = matrix()
+        assertAll(
+            *matrix.cells.map { cell ->
+                { assertEquals(expected(cell.state, cell.row), cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun aRevocationTheHostHoldsIsNeverWithheldIntoAProof() = runTest {
+        // Whatever the gate itself was built on: the host heard it, so no gate on this host proves P.
+        val withheld = matrix().cells.filter { it.row == Row.RevokedWithholds }
+        val heard = withheld.filter { it.hostHoldsRevocation }
+        assertAll(
+            { assertTrue(heard.map { it.state }.containsAll(listOf(State.Stale, State.Pinned)), "the rig: the host holds it in stale and pinned, held ${heard.map { it.state }}") },
+            *heard.map { cell ->
+                { assertNotEquals(Outcome.AcceptedAs(P), cell.outcome, "${cell.state}: a revoked device withholding its revocation, ${cell.raw}") }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun aFailedClaimIsNeverAnAccept() = runTest {
+        // Not as P, and not as the bare key either: the device asked to be P's, and is not.
+        val failed = matrix().cells.filter { it.row == Row.FailedClaim || it.row == Row.RevokedPresents }
+        assertAll(
+            { assertEquals(2 * (State.entries.size - 1) + 2 * cachelessCount, failed.size, "the rig: every state ran both failing rows") },
+            *failed.map { cell ->
+                { assertEquals(Outcome.Refused, cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun cacheStatesDifferOnlyWhereTheCacheHoldsWhatTheDeviceWithheld() = runTest {
+        val matrix = matrix()
+        val unexplained = matrix.cells.filter { cell ->
+            !cell.gateCacheHoldsWhatTheFrameLacks && cell.outcome != matrix.at(State.Cold, cell.row).outcome
+        }
+        val explained = matrix.cells.filter { it.gateCacheHoldsWhatTheFrameLacks }
+        assertAll(
+            { assertEquals(setOf(State.Stale, State.Pinned), explained.map { it.state }.toSet(), "the rig: the revocation is what stale and pinned hold that a frame lacks") },
+            { assertTrue(explained.any { it.outcome != matrix.at(State.Cold, it.row).outcome }, "the rig: somewhere the cache does change a verdict") },
+            { assertEquals(emptyList(), unexplained.map { "${it.state} × ${it.row}: ${it.raw}" }, "differ from cold with nothing withheld") },
+        )
+    }
+
+    @Test
+    fun aWarmCacheIsNeverLessStrictThanCold() = runTest {
+        val matrix = matrix()
+        val warm = matrix.cells.filter { it.state.warm }
+        val looser = warm.filter { it.outcome != Outcome.Refused && matrix.at(State.Cold, it.row).outcome == Outcome.Refused }
+        assertAll(
+            { assertEquals(setOf(State.Warm, State.Stale, State.Pinned), warm.map { it.state }.toSet(), "the rig: three warm states ran") },
+            { assertEquals(emptyList(), looser.map { "${it.state} × ${it.row}: ${it.raw}" }, "accepted warm, refused cold") },
+        )
+    }
+
+    @Test
+    fun theRigReachesEveryHostState() = runTest {
+        val matrix = matrix()
+        val revocation = matrix.world.revocation.hash
+        fun State.graph(): PersonaGraph? = matrix.caches.getValue(this).graph(P)
+        fun State.holds(): Boolean? = graph()?.statements?.any { it.hash == revocation }
+        assertAll(
+            { assertNull(State.Cold.graph(), "cold holds nothing of P") },
+            { assertEquals(false, State.Warm.holds(), "warm holds P without the revocation") },
+            { assertEquals(true, State.Stale.holds(), "stale holds the revocation") },
+            { assertNull(State.Evicted.graph(), "evicted forgot P") },
+            { assertEquals(1, matrix.caches.getValue(State.Evicted).evictions, "and an eviction did it") },
+            { assertEquals(true, State.Pinned.holds(), "pinned kept the revocation") },
+            { assertNotNull(matrix.caches.getValue(State.Pinned).graph(Q), "past the bound, beside Q") },
+            { assertEquals(0, matrix.caches.getValue(State.Pinned).evictions, "with no eviction") },
+            { assertTrue(matrix.world.graph.none { it is Revocation }, "the withholding frame lacks the revocation") },
+            { assertTrue(matrix.world.whole.any { it.hash == revocation }, "the presenting frame carries it") },
+            { assertEquals(State.entries.size - 1 + cachelessCount, matrix.cells.count { it.row == Row.NoClaim }, "every gate answered") },
+        )
+    }
+
+    /** What the host knows of P when the device knocks. [warm] when the gate's cache holds P. */
+    private enum class State(val warm: Boolean) {
+        Absent(false),
+        Cold(false),
+        Warm(true),
+        Stale(true),
+        Evicted(false),
+        Pinned(true),
+    }
+
+    /** Who knocks, claiming P or not, presenting which of P's statements. */
+    private enum class Row {
+        ValidKey,
+        RevokedWithholds,
+        RevokedPresents,
+        FailedClaim,
+        NoClaim,
+    }
+
+    /** What a server makes of a device: accepted as a persona, or as itself (`null`), or refused. */
+    private sealed interface Outcome {
+        data class AcceptedAs(val persona: PersonaId?) : Outcome
+
+        data object Refused : Outcome
+    }
+
+    /** [outcome], with [raw], the gate's own verdicts, kept for the failure message. */
+    private class Answer(val outcome: Outcome, val raw: String)
+
+    private class Cell(
+        val state: State,
+        val row: Row,
+        val answer: Answer,
+        /** Whether the cache the gate reads holds a statement of P the device's frame lacks. */
+        val gateCacheHoldsWhatTheFrameLacks: Boolean,
+        /** Whether the host's own cache, the one its rooms keep, holds the revocation. */
+        val hostHoldsRevocation: Boolean,
+    ) {
+        val outcome: Outcome get() = answer.outcome
+        val raw: String get() = answer.raw
+    }
+
+    private class Matrix(val world: World, val caches: Map<State, PersonaCache>, val cells: List<Cell>) {
+        fun at(state: State, row: Row): Cell = cells.single { it.state == state && it.row == row }
+    }
+
+    /** P's statements: [graph] is what every device presents, [whole] adds the revocation. */
+    private class World(val inception: Inception, val endorsement: Endorsement, val revocation: Revocation, val q: Inception) {
+        val graph: List<PersonaStatement> get() = listOf(inception, endorsement)
+        val whole: List<PersonaStatement> get() = graph + revocation
+    }
+
+    /** The verdict table: P's first key and a bare key always pass; a withheld revocation passes only where the gate never heard it. */
+    private fun expected(state: State, row: Row): Outcome = when (row) {
+        Row.ValidKey -> Outcome.AcceptedAs(P)
+        Row.RevokedWithholds -> if (state == State.Stale || state == State.Pinned || state == State.Absent) Outcome.Refused else Outcome.AcceptedAs(P)
+        Row.RevokedPresents, Row.FailedClaim -> Outcome.Refused
+        Row.NoClaim -> Outcome.AcceptedAs(null)
+    }
+
+    private suspend fun TestScope.matrix(): Matrix {
+        val server = fakeKeyStore(SERVER)
+        val wall = object : Clock {
+            override fun now(): Instant = Instant.fromEpochMilliseconds(T + testScheduler.currentTime)
+        }
+        val nonces = ProofNonces.create(1.seconds, ProofNonces.DEFAULT_CAPACITY, testScheduler.timeSource, wall)
+        val world = world()
+        val caches = State.entries.filter { it != State.Absent }.associateWith { state ->
+            PersonaCache.inMemory(bound = 1, server.keyScheme).also { prepare(it, state, world) }
+        }
+        val stale = caches.getValue(State.Stale)
+        val gates: List<Triple<State, DeviceProofGate, PersonaCache?>> =
+            caches.map { (state, cache) -> Triple(state, DeviceProofGate(server, RevocationList.inMemory(), cache, setOf(AUDIENCE), nonces, ROOM), cache) } +
+                cachelessGates(server, nonces).map { Triple(State.Absent, it, null) }
+        val cells = gates.flatMap { (state, gate, gateCache) ->
+            Row.entries.map { row ->
+                val frame = frame(row, world)
+                val proof = proof(row, nonces.issue())
+                val lacked = gateCache?.graph(P)?.let { g -> (g.statements + g.held).any { s -> frame.none { it.hash == s.hash } } } ?: false
+                val hostCache = gateCache ?: stale
+                val hostHolds = hostCache.graph(P)?.statements?.any { it.hash == world.revocation.hash } == true
+                Cell(state, row, answer(gate, proof, frame, wall.now().toEpochMilliseconds()), lacked, hostHolds)
+            }
+        }
+        return Matrix(world, caches, cells)
+    }
+
+    /** Brings [cache] to [state], as a host does by admitting devices and hearing news. */
+    private suspend fun prepare(cache: PersonaCache, state: State, world: World) {
+        suspend fun admitP() = assertNotNull(cache.merge(P, world.graph, presenterAdmitted = true), "the rig: P is cached")
+        suspend fun hearRevocation() = assertNotNull(cache.merge(P, listOf(world.revocation), presenterAdmitted = false), "the rig: the news merged")
+        suspend fun admitQ() = assertNotNull(cache.merge(Q, listOf(world.q), presenterAdmitted = true), "the rig: Q is cached")
+        when (state) {
+            State.Absent, State.Cold -> Unit
+            State.Warm -> admitP()
+            State.Stale -> {
+                admitP()
+                hearRevocation()
+            }
+            State.Evicted -> {
+                admitP()
+                hearRevocation()
+                admitQ()
+            }
+            State.Pinned -> {
+                cache.recordPassIssuedTo(P)
+                admitP()
+                hearRevocation()
+                admitQ()
+            }
+        }
+    }
+
+    private suspend fun world(): World {
+        val first = Graphs.key(P_FIRST)
+        val inception = Graphs.incept(P_FIRST)
+        check(inception.persona == P) { "the rig: P is the inception's persona" }
+        val endorsement = Graphs.endorse(P, first, Graphs.device(first, inception), DEVICE_KEY)
+        val revocation = Graphs.revoke(P, first, Graphs.device(first, endorsement), DEVICE_KEY)
+        return World(inception, endorsement, revocation, Graphs.incept(Q_FIRST))
+    }
+
+    private fun frame(row: Row, world: World): List<PersonaStatement> = when (row) {
+        Row.ValidKey, Row.RevokedWithholds, Row.FailedClaim -> world.graph
+        Row.RevokedPresents -> world.whole
+        Row.NoClaim -> emptyList()
+    }
+
+    private suspend fun proof(row: Row, nonce: ByteArray): ByteArray {
+        val signer = when (row) {
+            Row.ValidKey -> Graphs.key(P_FIRST)
+            Row.FailedClaim -> fakeDeviceKey(STRANGER)
+            Row.RevokedWithholds, Row.RevokedPresents, Row.NoClaim -> fakeDeviceKey(DEVICE)
+        }
+        val proof = if (row == Row.NoClaim) DeviceProof.sign(signer, AUDIENCE, RESOURCE, nonce) else DeviceProof.sign(signer, AUDIENCE, RESOURCE, nonce, P)
+        return proof.wire
+    }
+
+    // ---- What knows this head's API. A positive control on another head changes only these. ----
+
+    /** Every public way to build a gate without the host's [PersonaCache]: none, on this head. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun cachelessGates(server: DeviceKeyStore, nonces: ProofNonces): List<DeviceProofGate> = emptyList()
+
+    private val cachelessCount: Int get() = 0
+
+    /** What a server makes of [proof] and the persona statements [frame] sent after it. */
+    private suspend fun answer(gate: DeviceProofGate, proof: ByteArray, frame: List<PersonaStatement>, now: Long): Answer {
+        val verdict = gate.verify(proof, null, RESOURCE, now)
+        if (verdict !is DeviceProofVerdict.Proven) return Answer(Outcome.Refused, "$verdict")
+        if (verdict.claimed == null) return Answer(Outcome.AcceptedAs(null), "$verdict")
+        return when (val judged = gate.judgePersona(verdict, frame, now)) {
+            is PersonaVerdict.Proven -> Answer(Outcome.AcceptedAs(judged.persona), "$verdict then $judged")
+            is PersonaVerdict.Unproven, PersonaVerdict.TooLarge -> Answer(Outcome.Refused, "$verdict then $judged")
+        }
+    }
+
+    private companion object {
+        const val SERVER = 0
+        const val DEVICE = 1
+        const val STRANGER = 2
+        val DEVICE_KEY = fakeDidKey(DEVICE)
+        const val AUDIENCE = "https://boards.example"
+        const val RESOURCE = "/board"
+        const val ROOM = "board-1"
+        const val P_FIRST = 21
+        const val Q_FIRST = 31
+        const val T = 1_700_000_000_000L
+        val P: PersonaId get() = personaOf(P_FIRST)
+        val Q: PersonaId get() = personaOf(Q_FIRST)
+
+        private val ids = HashMap<Int, PersonaId>()
+
+        /** The persona [Graphs.incept] mints for key [first]; filled by [world]. */
+        fun personaOf(first: Int): PersonaId = checkNotNull(ids[first]) { "the rig: persona $first not minted yet" }
+    }
+}
