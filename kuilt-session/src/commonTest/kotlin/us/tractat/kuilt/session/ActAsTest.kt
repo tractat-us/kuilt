@@ -19,9 +19,7 @@ import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
-import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
-import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.ElectionOutcome
@@ -52,11 +50,9 @@ class ActAsTest {
         val provider: () -> ActAs = { reads++; current }
     }
 
-    /** One persona of a fake device, whose key signs and checks on virtual time. */
-    private suspend fun persona(seed: Int): StoredPersona {
-        val scheme = FakeKeyScheme(Random(seed))
-        return PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme).mint(Random(seed))
-    }
+    /** A persona minted on [device], its key kept in that device's store beside the device key. */
+    private suspend fun persona(device: DeviceKeyStore, seed: Int = 1): StoredPersona =
+        PersonaStore.open(InMemoryDurableStore(), device, device.keyScheme).mint(Random(seed))
 
     private fun TestScope.joining(loom: Loom, store: DeviceKeyStore, actAs: CountingActAs) =
         SeamRoomFactory(loom, backgroundScope, clock, store, actAs = actAs.provider, deviceId = { "phone" })
@@ -113,11 +109,11 @@ class ActAsTest {
      */
     @Test
     fun personaRoomSignsWithThePersonasKey() = runTest {
-        val hostPersona = persona(31)
-        val joinerPersona = persona(32)
-        val loom = InMemoryLoom()
         val hostStore = fakeKeyStore(30)
         val joinerStore = fakeKeyStore(33)
+        val hostPersona = persona(hostStore)
+        val joinerPersona = persona(joinerStore)
+        val loom = InMemoryLoom()
         val hosting = SeamHostRoomFactory(loom, backgroundScope, clock, hostStore, actAs = { ActAs.Persona(hostPersona) })
         val joiner = joining(loom, joinerStore, CountingActAs(ActAs.Persona(joinerPersona)))
 
@@ -145,9 +141,10 @@ class ActAsTest {
      */
     @Test
     fun personaRoomKeepsNoPass() = runTest {
-        suspend fun passesKept(actAs: ActAs): Int {
+        suspend fun passesKept(asPersona: Boolean): Int {
             val loom = InMemoryLoom()
             val store = fakeKeyStore(41)
+            val actAs = if (asPersona) ActAs.Persona(persona(store)) else ActAs.Device
             val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(40), actAs = { ActAs.Device })
                 .host(Pattern("pass"), admission = open)
             val joined = joining(loom, store, CountingActAs(actAs)).join(InMemoryTag("pass"), memberName = "Bob")
@@ -160,8 +157,8 @@ class ActAsTest {
             return kept
         }
 
-        val asDevice = passesKept(ActAs.Device)
-        val asPersona = passesKept(ActAs.Persona(persona(42)))
+        val asDevice = passesKept(asPersona = false)
+        val asPersona = passesKept(asPersona = true)
         assertAll(
             { assertEquals(1, asDevice, "rig: the host handed the device a pass, which it kept") },
             { assertEquals(0, asPersona, "a persona room keeps none") },
@@ -174,8 +171,8 @@ class ActAsTest {
      */
     @Test
     fun sampleJoinsAsTheChosenPersonaOrTheDevice() = runTest {
-        val chosen = persona(61)
         val store = fakeKeyStore(62)
+        val chosen = persona(store)
         // A flat InMemoryLoom holds one room, so each room gets a loom of its own.
         val personaLoom = InMemoryLoom()
         val deviceLoom = InMemoryLoom()
@@ -217,7 +214,7 @@ class ActAsTest {
      * Two lobbies on one loom, each made while its provider answers [made]; the providers then switch
      * to [switched] before the election runs, and the elected pair forms its rooms.
      */
-    private suspend fun TestScope.elect(made: List<ActAs>, switched: List<ActAs>): Elected {
+    private suspend fun TestScope.elect(stores: List<DeviceKeyStore>, made: List<ActAs>, switched: List<ActAs>): Elected {
         val loom = InMemoryLoom()
         // `electLobby` weaves `New` on every peer, which a flat InMemoryLoom refuses twice, so the
         // second lobby's loom weaves `Existing` in its place.
@@ -226,8 +223,8 @@ class ActAsTest {
         }
         val choices = made.map { CountingActAs(it) }
         val lobbies = listOf(
-            joining(loom, fakeKeyStore(50), choices[0]).electLobby(Pattern("elect")),
-            joining(joinsExisting, fakeKeyStore(51), choices[1]).electLobby(Pattern("elect")),
+            joining(loom, stores[0], choices[0]).electLobby(Pattern("elect")),
+            joining(joinsExisting, stores[1], choices[1]).electLobby(Pattern("elect")),
         )
         val readsBefore = choices.map { it.reads }
         choices.zip(switched).forEach { (choice, next) -> choice.current = next }
@@ -253,8 +250,10 @@ class ActAsTest {
      */
     @Test
     fun electionFixesTheChoiceBeforeDecidingRole() = runTest {
-        val deviceKeys = listOf(fakeKeyStore(50).deviceKey().id, fakeKeyStore(51).deviceKey().id)
-        val e = elect(made = listOf(ActAs.Device, ActAs.Device), switched = listOf(ActAs.Persona(persona(52)), ActAs.Persona(persona(53))))
+        val stores = listOf(fakeKeyStore(50), fakeKeyStore(51))
+        val deviceKeys = stores.map { it.deviceKey().id }
+        val switched = stores.map { ActAs.Persona(persona(it)) }
+        val e = elect(stores, made = listOf(ActAs.Device, ActAs.Device), switched = switched)
 
         assertAll(
             { assertEquals(listOf(1, 1), e.readsBefore, "each lobby read its provider when it was made") },
@@ -271,9 +270,10 @@ class ActAsTest {
      */
     @Test
     fun electionSpeaksAsThePersonaItWasMadeAs() = runTest {
-        val personas = listOf(persona(54), persona(55))
-        val deviceKeys = listOf(fakeKeyStore(50).deviceKey().id, fakeKeyStore(51).deviceKey().id)
-        val e = elect(made = personas.map { ActAs.Persona(it) }, switched = listOf(ActAs.Device, ActAs.Device))
+        val stores = listOf(fakeKeyStore(50), fakeKeyStore(51))
+        val personas = stores.map { persona(it) }
+        val deviceKeys = stores.map { it.deviceKey().id }
+        val e = elect(stores, made = personas.map { ActAs.Persona(it) }, switched = listOf(ActAs.Device, ActAs.Device))
 
         assertAll(
             { assertEquals(listOf(1, 1), e.readsBefore, "rig: each lobby read its provider when it was made") },
@@ -289,8 +289,8 @@ class ActAsTest {
      */
     @Test
     fun loomRoomHostHostsAsThePersona() = runTest {
-        val hostPersona = persona(71)
         val hostStore = fakeKeyStore(70)
+        val hostPersona = persona(hostStore)
         val loom = InMemoryLoom()
         val host = LoomRoomHost(loom, Pattern("loom-host"), hostStore, actAs = { ActAs.Persona(hostPersona) }, admission = open, clock = clock)
         val hosting = CompletableDeferred<Room>()
@@ -315,8 +315,8 @@ class ActAsTest {
      */
     @Test
     fun joinerAdoptJoinsAsThePersona() = runTest {
-        val joinerPersona = persona(81)
         val joinerStore = fakeKeyStore(82)
+        val joinerPersona = persona(joinerStore)
         val loom = InMemoryLoom()
         val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(80), actAs = { ActAs.Device })
             .host(Pattern("adopt-joiner"), admission = open)

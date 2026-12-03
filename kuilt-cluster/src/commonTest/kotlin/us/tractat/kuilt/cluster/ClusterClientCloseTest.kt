@@ -32,11 +32,10 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
-import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
-import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -453,10 +452,11 @@ class ClusterClientCloseTest {
     @Test
     fun clusterClientCarriesItsActAs(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
-            val scheme = FakeKeyScheme(Random(9))
-            val persona = PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme).mint(Random(9))
+            // The persona is the client device's own: minted on the store its rooms prove keys from.
+            val store = fakeKeyStore(1)
+            val persona = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).mint(Random(9))
             val rig = rig()
-            rig.client(ActAs.Persona(persona))
+            rig.client(ActAs.Persona(persona), store)
             joined()
             val firstKeys = rig.server.roster.value.map { it.key }
 
@@ -520,7 +520,7 @@ class ClusterClientCloseTest {
         private val scope: CoroutineScope,
         private val clock: () -> Instant,
     ) {
-        fun client(actAs: ActAs = ActAs.Device): ClusterClient = scope.client(actAs)
+        fun client(actAs: ActAs = ActAs.Device, store: DeviceKeyStore = fakeKeyStore(1)): ClusterClient = scope.client(actAs, store)
 
         /** A client in a scope of its own, returned with that scope's job so a test can read its children. */
         fun clientInOwnScope(): Pair<ClusterClient, Job> {
@@ -528,13 +528,13 @@ class ClusterClientCloseTest {
             return CoroutineScope(scope.coroutineContext + job).client() to job
         }
 
-        fun CoroutineScope.client(actAs: ActAs = ActAs.Device): ClusterClient = clusterClient(
+        fun CoroutineScope.client(actAs: ActAs = ActAs.Device, store: DeviceKeyStore = fakeKeyStore(1)): ClusterClient = clusterClient(
             loom = loom,
             clusterEndpoints = ClusterEndpoints(listOf(InMemoryTag(SERVER))),
             clientNodeId = CLIENT,
             clusterConfig = CLUSTER_CONFIG,
             raftConfig = RaftConfig(random = Random(0)),
-            deviceKeyStore = fakeKeyStore(1),
+            deviceKeyStore = store,
             actAs = actAs,
             deviceId = { "device-1" },
             clock = clock,

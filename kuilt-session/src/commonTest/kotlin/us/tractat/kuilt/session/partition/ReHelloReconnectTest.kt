@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
@@ -22,7 +23,6 @@ import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
-import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
@@ -237,14 +237,17 @@ class ReHelloReconnectTest {
     }
 
     /** A joiner room that has said its first Hello and been answered nothing yet, acting as [actAs] gives. */
-    private suspend fun TestScope.unadmitted(actAs: () -> ActAs = { ActAs.Device }): Scripted {
+    private suspend fun TestScope.unadmitted(
+        actAs: () -> ActAs = { ActAs.Device },
+        store: DeviceKeyStore = fakeKeyStore(1),
+    ): Scripted {
         val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId, eve))
         val link = FlakyLifecycleSeam(fake, backgroundScope)
         val joiner = SeamRoomFactory(
             loom = InMemoryLoom(),
             scope = backgroundScope,
             clock = virtualClock(),
-            deviceKeyStore = fakeKeyStore(1),
+            deviceKeyStore = store,
             actAs = actAs,
             deviceId = { "device-1" },
             heartbeatConfig = joinerConfig,
@@ -257,8 +260,12 @@ class ReHelloReconnectTest {
     }
 
     /** A joiner room the scripted host has admitted under [FIRST_MEMBERSHIP], alongside [others]. */
-    private suspend fun TestScope.scripted(others: List<PeerId> = emptyList(), actAs: () -> ActAs = { ActAs.Device }): Scripted {
-        val s = unadmitted(actAs)
+    private suspend fun TestScope.scripted(
+        others: List<PeerId> = emptyList(),
+        actAs: () -> ActAs = { ActAs.Device },
+        store: DeviceKeyStore = fakeKeyStore(1),
+    ): Scripted {
+        val s = unadmitted(actAs, store)
         val first = s.broadcastHellos().single()
         s.challenge(first)
         s.welcome(first, FIRST_MEMBERSHIP, others = others)
@@ -284,11 +291,12 @@ class ReHelloReconnectTest {
      */
     @Test
     fun switchingPersonaMidRoomNeverReadmitsTheSeatAsSomeoneElse() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val scheme = FakeKeyScheme(Random(7))
-        val persona = PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme).mint(Random(7))
+        // The persona is this device's own: minted on the store the room proves its key from.
+        val store = fakeKeyStore(1)
+        val persona = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).mint(Random(7))
         var reads = 0
         var current: ActAs = ActAs.Device
-        val s = scripted(actAs = { reads++; current })
+        val s = scripted(actAs = { reads++; current }, store = store)
         val deviceKey = fakeDidKey(1)
         val firstHello = s.broadcastHellos().single()
         current = ActAs.Persona(persona)

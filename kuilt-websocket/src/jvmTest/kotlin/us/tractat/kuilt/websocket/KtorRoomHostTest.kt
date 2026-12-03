@@ -24,8 +24,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
-import us.tractat.kuilt.identity.InMemoryPersonaKeyStore
-import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
@@ -169,7 +167,7 @@ class KtorRoomHostTest {
     fun `a host acting as a persona hosts as its key`() =
         testApplication {
             val hostStore = InMemoryDeviceKeyStore()
-            val persona = PersonaStore.open(InMemoryDurableStore(), InMemoryPersonaKeyStore(), KeyScheme.P256).mint(Random(7))
+            val persona = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme).mint(Random(7))
             val host = KtorRoomHost(
                 application = application,
                 path = serverPath,
