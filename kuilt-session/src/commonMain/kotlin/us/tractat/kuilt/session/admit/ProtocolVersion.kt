@@ -120,7 +120,7 @@ package us.tractat.kuilt.session.admit
  * bytes; the joiner answers with a version-2 `AdmissionProof`, which signs the persona it asks to be
  * admitted as, and shows beside it, in [AdmitMessage.Proof.personaStatements], the statements that
  * make its key one of that persona's keys now. The host admits it as that persona only when they
- * do ([RejectCode.PersonaUnproven]), refuses a list over 256 KiB unread
+ * do ([RejectCode.PersonaUnproven]), refuses a persona's list over 256 KiB unread
  * ([RejectCode.ProofTooLarge]), and names the persona on the member's every Welcome
  * ([AdmitMessage.Welcome.persona]), so every member's roster carries it.
  *
@@ -128,6 +128,11 @@ package us.tractat.kuilt.session.admit
  * since the Hello's target travels unsigned (ProVerif finding F4). It answers a version-1 challenge
  * as before when it joins as its device, and never when it joins as a persona, which a version-1
  * exchange cannot carry.
+ *
+ * So **F4 is not enforced for `ActAs.Device` against an active attacker until version 1 is
+ * dropped.** The Hello's protocol version travels unsigned too: an attacker on the path can rewrite
+ * a v11 device joiner's Hello to say v10, draw a version-1 challenge, which signs no target, and the
+ * joiner answers it. A persona joiner is safe, since it never answers version 1.
  *
  * A v9 or v10 joiner still gets the version-1 challenge it reads, and is admitted as before: the
  * personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30), and its last wire change drops version 1.

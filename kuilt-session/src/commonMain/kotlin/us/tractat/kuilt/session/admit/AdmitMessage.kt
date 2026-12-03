@@ -493,8 +493,10 @@ public sealed interface AdmitMessage {
      * 16 KiB in all, each a signed `us.tractat.kuilt.identity.PersonaStatement`. They ride beside the
      * signed [statement], never inside it, and the list is not signed as a whole: each statement
      * carries its own signature, and the host trusts one only when it verifies and links by hash back
-     * to the persona [statement] names. Empty for a joiner admitted as its device. A host refuses a
-     * list over 256 KiB unread ([RejectCode.ProofTooLarge]). Compared by content, element by element.
+     * to the persona [statement] names. Empty for a joiner admitted as its device. When [statement]
+     * names a persona, a host refuses a list over 256 KiB unread ([RejectCode.ProofTooLarge]); when it
+     * names none, the list is ignored whatever its size, never decoded or checked. Compared by
+     * content, element by element.
      */
     @Serializable
     @SerialName("proof")
