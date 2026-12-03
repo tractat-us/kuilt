@@ -61,9 +61,18 @@ public class SignedNext(layout: ByteArray, public val signature: StatementSignat
  * on the same key, a restored backup) signs too, and then the persona sees a fork and raises an alert
  * rather than losing the key.
  *
- * **The head lives with the key, in one write.** [signNext] stores the statement as [lastSigned] in the
- * same write as the key record, before it returns, so a restore from backup rewinds key and head
- * together or neither, and a crash between signing and keeping cannot strand a `prev` nobody holds.
+ * **The head never rewinds without the key.** [signNext] keeps the statement as [lastSigned] in one
+ * write before it returns, so a crash between signing and keeping cannot strand a `prev` nobody holds.
+ * A store must also make sure nothing brings back an older head while the key stays, because the next
+ * statement would then reuse a seq the persona has already seen. It does that in one of two ways:
+ *
+ * - the head commits in the same write as the key record, so a restore from backup rewinds key and
+ *   head together or neither; or
+ * - the key is made once and never rewritten, and the head is kept where no backup or transfer
+ *   restores it without the key.
+ *
+ * A store that leaves some path open, such as a restore it does not control, names that path in its
+ * own documentation. The persona sees a seq reused there as a fork and raises an alert.
  *
  * A key handed out keeps its [DeviceKey.id] after [PersonaKeyStore.forgetPersonaKey], as a forgotten
  * [DeviceKeyStore]'s key does, but [signNext] refuses from then on.
@@ -89,7 +98,8 @@ public interface PersonaDeviceKey : DeviceKey {
      * 2. calls [compose] with `seq = n + 1` and `prev` that hash (`1` and `null` for the first);
      * 3. signs the layout [compose] returned, as a persona statement;
      * 4. builds the wire form with [wire] and stores it as [lastSigned], with the new seq and the
-     *    layout's hash, in **one** write with the key record;
+     *    layout's hash, in **one** write: the key record's, or the head's own where the key is never
+     *    rewritten (see [PersonaDeviceKey]);
      * 5. returns the layout and the signature.
      *
      * If any step throws, nothing is stored, nothing is returned, and the next call composes at the
@@ -101,8 +111,11 @@ public interface PersonaDeviceKey : DeviceKey {
      * [compose] must put the seq and `prev` it is given into the layout as the statement's dot and
      * `prev`; the store does not read the layout to check.
      *
-     * A [compose] that calls [signNext] on the same handle waits forever: it is waiting for the lock
-     * its own caller holds.
+     * A [compose] must not call [signNext] or [PersonaKeyStore.personaKey] on its own handle. A store
+     * may hold the handle's lock across [compose] for both, and the lock is not re-entrant, so the call
+     * waits forever for the lock its own caller holds. The Android store's `personaKey` takes that lock.
+     * On such a store a `personaKey` read may also wait behind another process's whole [signNext] on
+     * the same handle.
      *
      * @throws IllegalArgumentException when [compose] returns a layout that is not a persona
      *   statement's: this key signs `kuilt/persona` layouts and nothing else.
@@ -138,6 +151,9 @@ public interface PersonaKeyStore {
      * not sign for its name) is **refused**, never replaced: a persona key cannot be minted again under
      * the same name, so a new key would be a different key. The refused record is still listed by
      * [personaKeyHandles], is left as it is, and [forgetPersonaKey] removes it.
+     *
+     * A store may take the handle's lock to read, so this can wait behind a [PersonaDeviceKey.signNext]
+     * on the same handle, and must not be called from that handle's own `compose`.
      *
      * @throws IllegalStateException when the record kept under [handle] fails its read-back, or the
      *   store cannot read it.
