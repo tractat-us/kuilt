@@ -349,20 +349,25 @@ abstract class PersonaStoreLincheckHarness {
     }
 
     /**
-     * The calls made, on a logical clock. Lincheck ignores this class, so it adds no thread switches;
-     * the store calls run between [begin] and [end], outside it, where Lincheck sees them.
+     * The calls made, on a logical clock, and each mint's salt source. The store calls run between
+     * [begin] and [end]. The `ignore` guarantee in [settings] names this class, but Lincheck's trace of
+     * the deep run shows it analysed, so its atomics may add switch points between calls: more
+     * interleavings, none that changes what a call does.
      */
     class History {
         private val clock = AtomicInteger()
-        private val seeds = AtomicInteger(100)
-        private val calls = ConcurrentLinkedQueue<Call>()
+        private val next = AtomicInteger()
 
         /**
-         * A mint's seeded salt source, made here so Lincheck does not trace it: the constructor
-         * discards 64 draws in a loop, which the deep run reported as a livelock. A guarantee on
-         * `kotlin.random` did not reach the constructor.
+         * Made before the invocation: a [Random]'s constructor discards 64 draws in a loop, which
+         * Lincheck's deep run reported as a livelock when a mint made one. Five operations a scenario
+         * at most, so eight is room to spare.
          */
-        fun nextRandom(): Random = Random(seeds.incrementAndGet())
+        private val salts = List(8) { Random(101 + it) }
+        private val calls = ConcurrentLinkedQueue<Call>()
+
+        /** A seeded salt source no other call of this invocation draws from. */
+        fun nextRandom(): Random = salts[next.getAndIncrement()]
 
         fun calls(): List<Call> = calls.sortedBy { it.start }
 
