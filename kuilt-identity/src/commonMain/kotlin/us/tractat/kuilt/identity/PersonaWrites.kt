@@ -9,6 +9,10 @@ import kotlin.random.Random
  * the salt; a fixed one ignores it.
  *
  * The persona commits to the key, blinded under the salt, as a P-256 recovery method.
+ *
+ * A source must give the same key each time it is asked for the same salt. [PersonaStore.mint]
+ * asks again when it retries a mint that threw, and a different key fails the retry with
+ * [UnfinishedMintException].
  */
 public fun interface RecoveryKeySource {
     /** The recovery key for the persona whose inception has [salt], a copy the source may keep. */

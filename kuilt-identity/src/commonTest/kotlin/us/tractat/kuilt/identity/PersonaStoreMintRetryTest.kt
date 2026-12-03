@@ -5,6 +5,7 @@ package us.tractat.kuilt.identity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.test.FakeKeyScheme
@@ -17,6 +18,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -260,6 +262,133 @@ class PersonaStoreMintRetryTest {
         )
     }
 
+    /** A retry waiting on its recovery source while a forget erases its key, as on a passkey prompt. */
+    private suspend fun TestScope.retryRacing(forget: suspend (PersonaStore) -> Unit, forgetFirst: GatedListing? = null) {
+        val listing = forgetFirst ?: GatedListing(keys)
+        val store = open(listing)
+        val prompt = Prompt(recoveryKey())
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mint(Random(1), listOf(prompt)) }
+        val failed = handles().single()
+        val first = incepted(failed)
+        if (forgetFirst != null) forgetFirst.arm()
+        val forgetting = if (forgetFirst != null) async { forget(store) } else null
+        runCurrent()
+        prompt.arm()
+        val retry = async { assertFailsWith<IllegalStateException> { store.mint(Random(2), listOf(prompt)) } }
+        runCurrent()
+        val promptWaited = prompt.waited
+        forgetFirst?.release() ?: forget(store)
+        forgetting?.await()
+        val handlesAfterForget = handles()
+        prompt.release()
+        val refused = retry.await()
+        val personasAfterRetry = store.personas().map { it.id }
+        val fresh = store.mint(Random(3), listOf(prompt))
+        val handlesAfter = handles()
+        val reopened = reopened()
+        assertAll(
+            { assertTrue(promptWaited, "the rig: the retry was waiting on its recovery source") },
+            { assertTrue(forgetFirst == null || forgetFirst.waited, "the rig: the forget had marked the store before the retry read its key") },
+            { assertFalse(failed in handlesAfterForget, "the rig: the forget erased the key") },
+            { assertTrue("forget" in refused.message.orEmpty(), refused.message) },
+            { assertFalse(first in personasAfterRetry, "the retry does not bring back a forgotten persona") },
+            { assertNotEquals(first, fresh.id, "the next mint makes a new one") },
+            { assertEquals(listOf(fresh.key.handle), handlesAfter.filter { it != failed }) },
+            { assertEquals(listOf(fresh.id), reopened) },
+        )
+    }
+
+    @Test
+    fun forgetPersonasDuringARetryRefusesIt() = runTest { retryRacing({ it.forgetPersonas() }) }
+
+    @Test
+    fun forgetAllDuringARetryRefusesIt() = runTest { retryRacing({ it.forgetAll() }) }
+
+    /** The retry reads its key after the forget marked the store, and writes after the forget lifted it. */
+    @Test
+    fun aForgetThatMarkedBeforeTheRetryReadItsKeyStillRefusesIt() = runTest {
+        retryRacing({ it.forgetPersonas() }, forgetFirst = GatedListing(keys))
+    }
+
+    @Test
+    fun forgetPersonasWhileAFreshMintIsUnderWayRefusesIt() = runTest {
+        val gated = GatedSign(keys)
+        val store = open(gated)
+        gated.arm()
+        val minting = async { assertFailsWith<IllegalStateException> { store.mint(Random(1)) } }
+        runCurrent()
+        val signedAndWaiting = gated.waited
+        val made = handles().single()
+        store.forgetPersonas()
+        val handlesAfterForget = handles()
+        gated.release()
+        val refused = minting.await()
+        val personasAfter = store.personas()
+        val fresh = store.mint(Random(2))
+        val handlesAfter = handles()
+        val reopened = reopened()
+        assertAll(
+            { assertTrue(signedAndWaiting, "the rig: the mint had signed its inception and not yet written") },
+            { assertEquals(emptyList(), handlesAfterForget, "the rig: the forget erased its key ${made.value}") },
+            { assertTrue("forget" in refused.message.orEmpty(), refused.message) },
+            { assertEquals(emptyList(), personasAfter, "nothing bound to the erased key") },
+            { assertEquals(listOf(fresh.key.handle), handlesAfter, "the next mint drops the gone key and makes a new one") },
+            { assertEquals(listOf(fresh.id), reopened) },
+        )
+    }
+
+    @Test
+    fun aRetryAfterTheAdoptedPersonaMovedToAnotherKeyReturnsIt() = runTest {
+        val store = open()
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mint(Random(1)) }
+        val failed = handles().single()
+        val adopted = adoptUnfinished(store, failed)
+        val next = keys.newPersonaKey()
+        val graph = store.graph(adopted.id) ?: fail("no graph")
+        val endorsement = (graph.endorse(adopted.key, next.id, next.sealingKey, DeviceRank.Trusted) as? PersonaWrite.Written)?.statement ?: fail("not endorsed")
+        val moved = store.adopt(next, store.merge(adopted.id, listOf(endorsement)).graph) ?: fail("not moved")
+        val retried = store.mint(Random(2))
+        val pendingAfter = store.pending()
+        val handlesAfter = handles().toSet()
+        assertAll(
+            { assertEquals(next.handle, moved.key.handle, "the rig: the persona moved to another key") },
+            { assertEquals(adopted.id, retried.id, "the retry is finished, not refused") },
+            { assertEquals(next.handle, retried.key.handle, "under the persona's current key") },
+            { assertEquals(2, retried.generation) },
+            { assertEquals(emptyList(), pendingAfter) },
+            { assertEquals(setOf(failed, next.handle), handlesAfter, "no new key") },
+        )
+    }
+
+    @Test
+    fun aRetryAfterAForgetOfTheAdoptedPersonaStoppedPartwayMintsAnew() = runTest {
+        val grants = FailingGrants(keys)
+        val store = open(grants)
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mint(Random(1)) }
+        val failed = handles().single()
+        val adopted = adoptUnfinished(store, failed)
+        grants.failNext = true
+        val stopped = assertFailsWith<IllegalStateException> { store.forget(adopted.id) }
+        val fresh = store.mint(Random(2))
+        val again = store.mint(Random(3))
+        assertAll(
+            { assertEquals(FailingGrants.MESSAGE, stopped.message, "the rig: the forget stopped partway") },
+            { assertNotEquals(adopted.id, fresh.id, "the retry drops the persona being forgotten and mints anew") },
+            { assertNotEquals(failed, fresh.key.handle) },
+            { assertNotEquals(fresh.id, again.id, "and the mint after it is not held up") },
+        )
+    }
+
+    /** The app adopts the unfinished key under [handle] as the persona its inception names. */
+    private suspend fun adoptUnfinished(store: PersonaStore, handle: PersonaKeyHandle): StoredPersona {
+        val key = keys.personaKey(handle) ?: fail("no key")
+        val inception = PersonaStatement.decode(key.lastSigned() ?: fail("no head")) as? Inception ?: fail("not an inception")
+        return store.adopt(key, PersonaGraph.of(inception, scheme) ?: fail("does not verify")) ?: fail("not adopted")
+    }
+
     @Test
     fun aRetryThatCannotReadTheKeyKeepsItUnfinished() = runTest {
         val store = open()
@@ -267,14 +396,17 @@ class PersonaStoreMintRetryTest {
         assertFailsWith<IllegalStateException> { store.mint(Random(1)) }
         val failed = handles().single()
         medium.damage(failed)
-        val refused = assertFailsWith<IllegalStateException> { store.mint(Random(2)) }
+        val refused = assertFailsWith<UnreadableMintKeyException> { store.mint(Random(2)) }
+        val again = assertFailsWith<UnreadableMintKeyException> { store.mint(Random(3)) }
         val handlesAfterRefusal = handles()
         val pendingAfterRefusal = store.pending()
-        store.reclaimPending(failed)
-        val fresh = store.mint(Random(3))
+        store.reclaimPending(refused.handle)
+        val fresh = store.mint(Random(4))
         val handlesAfter = handles()
         assertAll(
-            { assertTrue("read-back" in refused.message.orEmpty(), refused.message) },
+            { assertEquals(failed, refused.handle, "the refusal names the key to reclaim") },
+            { assertTrue("read-back" in refused.cause?.message.orEmpty(), "the key store's refusal is the cause: ${refused.cause}") },
+            { assertEquals(failed, again.handle, "and it stays unfinished") },
             { assertEquals(listOf(failed), handlesAfterRefusal, "no second key while the first may hold a persona") },
             { assertEquals(listOf(failed), pendingAfterRefusal) },
             { assertEquals(listOf(fresh.key.handle), handlesAfter, "reclaiming it lets the next mint through") },
@@ -379,6 +511,107 @@ class PersonaStoreMintRetryTest {
 
         companion object {
             const val AFTER = "thrown from outside the store, after the commit"
+        }
+    }
+
+    /** A recovery source whose next ask, once [arm]ed, waits until [release]: a passkey prompt. */
+    private class Prompt(private val key: DidKey) : RecoveryKeySource {
+        private val gate = CompletableDeferred<Unit>()
+        private var armed = false
+        var waited = false
+            private set
+
+        fun arm() {
+            armed = true
+        }
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun keyFor(salt: ByteArray): DidKey {
+            if (armed) {
+                armed = false
+                waited = true
+                gate.await()
+            }
+            return key
+        }
+    }
+
+    /** A key store whose next [personaKeyHandles], once [arm]ed, waits until [release]. */
+    private class GatedListing(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
+        private val gate = CompletableDeferred<Unit>()
+        private var armed = false
+        var waited = false
+            private set
+
+        fun arm() {
+            armed = true
+        }
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
+            if (armed) {
+                armed = false
+                waited = true
+                gate.await()
+            }
+            return inner.personaKeyHandles()
+        }
+    }
+
+    /** A key store whose next new key, once [arm]ed, waits after it signs until [release]. */
+    private class GatedSign(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
+        private val gate = CompletableDeferred<Unit>()
+        private var armed = false
+        var waited = false
+            private set
+
+        fun arm() {
+            armed = true
+        }
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun newPersonaKey(): PersonaDeviceKey {
+            val key = inner.newPersonaKey()
+            val waits = armed.also { armed = false }
+            return object : PersonaDeviceKey by key {
+                override suspend fun signNext(
+                    compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
+                    wire: (layout: ByteArray, signature: StatementSignature) -> ByteArray,
+                ): SignedNext {
+                    val signed = key.signNext(compose, wire)
+                    if (waits) {
+                        waited = true
+                        gate.await()
+                    }
+                    return signed
+                }
+            }
+        }
+    }
+
+    /** A key store whose next [forgetGrants], once [failNext] is set, throws and erases nothing. */
+    private class FailingGrants(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
+        var failNext = false
+
+        override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>) {
+            if (failNext) {
+                failNext = false
+                throw IllegalStateException(MESSAGE)
+            }
+            inner.forgetGrants(persona, keys)
+        }
+
+        companion object {
+            const val MESSAGE = "the test key store refused to forget the passes"
         }
     }
 

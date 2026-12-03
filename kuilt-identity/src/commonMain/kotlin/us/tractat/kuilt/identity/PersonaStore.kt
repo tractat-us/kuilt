@@ -91,6 +91,24 @@ public class UnfinishedMintException internal constructor(
 )
 
 /**
+ * A [PersonaStore.mint] found a mint of its own that threw, and the key that mint made, under
+ * [handle], cannot be read just now: the key store's refusal is the [cause]. Nothing was made or
+ * kept, and that mint stays unfinished, since the key may hold a persona.
+ *
+ * Call [PersonaStore.mint] again once the key store reads the key (a locked device unlocked), or
+ * erase it with [PersonaStore.reclaimPending] and mint again.
+ */
+public class UnreadableMintKeyException internal constructor(
+    /** The key the unfinished mint made, which cannot be read. */
+    public val handle: PersonaKeyHandle,
+    cause: Throwable,
+) : IllegalStateException(
+    "the key of an earlier mint, persona key ${handle.value}, cannot be read, and may hold a persona; " +
+        "mint again once it reads, or reclaimPending it",
+    cause,
+)
+
+/**
  * This device's personas: which persona each of its persona keys belongs to, each persona's graph,
  * the device id it sends as each, and which recovery methods serve which persona.
  *
@@ -161,6 +179,14 @@ public class PersonaStore private constructor(
     private val unfinished = LinkedHashSet<PersonaKeyHandle>()
 
     /**
+     * Bumped when a forget marks the store and again when it lifts its mark, both under [writes]. A
+     * [mint] reads it before it makes or reads its key, and its write refuses if it moved: a forget
+     * that ran meanwhile may have erased that key, and binding an erased key would bring back a
+     * persona the app forgot.
+     */
+    private val forgets = atomic(0L)
+
+    /**
      * A new persona, with a new key on this device as its first key, committing to the recovery
      * method each of [recovery] gives: [incept] on a key from [keys].
      *
@@ -175,34 +201,51 @@ public class PersonaStore private constructor(
      * finished as that persona, when [recovery] commits to what that inception commits to (no recovery
      * method against an inception with none counts): the call returns the persona the first call
      * would have, and the device holds one persona, not two. A process that dies before the retry
-     * leaves the key to [open], which binds it from its inception.
+     * leaves the key to [open], which binds it from its inception. A key the app has since adopted as
+     * that persona's is finished too: the call returns the persona under its current key.
+     *
+     * **A forget that runs while a mint is under way wins.** [forget], [forgetPersonas] and
+     * [forgetAll] may erase the key a mint is working on; the mint then throws, keeps nothing, and the
+     * next mint makes a new key.
      *
      * [random] draws the inception's salt; pass a cryptographically secure source outside a test.
      *
      * @throws UnfinishedMintException when an earlier mint's key holds an inception that does not
      *   commit to [recovery]. Nothing is made, and that mint stays unfinished: mint again with its
      *   recovery, or [reclaimPending] its key.
+     * @throws UnreadableMintKeyException when an earlier mint's key cannot be read. That mint stays
+     *   unfinished: [reclaimPending] its key, or mint again once the key store reads it.
      * @throws IllegalArgumentException as [incept] does.
-     * @throws IllegalStateException as [incept] does, or when this store cannot be written, or an
-     *   earlier mint's key cannot be read (that mint stays unfinished).
+     * @throws IllegalStateException as [incept] does, when this store cannot be written, or when a
+     *   forget ran meanwhile.
      * @sample us.tractat.kuilt.identity.sampleRetryMint
      */
     public suspend fun mint(random: Random, recovery: List<RecoveryKeySource> = emptyList()): StoredPersona {
         val earlier = busyLock.withLock { unfinished.firstOrNull { it !in busy }?.also { unfinished.remove(it); busy.add(it) } }
         if (earlier != null) {
-            holding(earlier, alreadyHeld = true, unfinishedOnThrow = true) { finishMint(earlier, random, recovery) }?.let { return it }
+            val epoch = forgets.value
+            holding(earlier, alreadyHeld = true, unfinishedOnThrow = true) { finishMint(earlier, epoch, random, recovery) }?.let { return it }
         }
+        val epoch = forgets.value
         val key = keys.newPersonaKey()
-        return holding(key.handle, unfinishedOnThrow = true) { inceptOn(key, random, recovery) }
+        return holding(key.handle, unfinishedOnThrow = true) { inceptOn(key, epoch, random, recovery) }
     }
 
     /**
-     * Finishes the mint that threw with [handle]: `null` when its key is gone or signed something
-     * other than an inception, so the caller makes a new one. No lock is held.
+     * Finishes the mint that threw with [handle]: `null` when its key is gone, signed something other
+     * than an inception, or holds a persona this store is forgetting, so the caller makes a new one.
+     * [epoch] is [forgets] before the key was read. No lock is held across a key store call.
      */
-    private suspend fun finishMint(handle: PersonaKeyHandle, random: Random, recovery: List<RecoveryKeySource>): StoredPersona? {
-        val key = keys.personaKey(handle) ?: return null
-        val head = key.lastSigned() ?: return inceptOn(key, random, recovery)
+    private suspend fun finishMint(handle: PersonaKeyHandle, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona? {
+        val key = readUnfinished(handle) { keys.personaKey(handle) } ?: return null
+        if (state.value.ownerOf(handle) != null) {
+            // The app adopted the key since, so the persona is held: done, whatever the key signed after.
+            return change<StoredPersona?> { current ->
+                checkNoForgetSince(epoch)
+                current to current.entries.values.firstOrNull { handle in it.handles }?.let { finished(it, current) }
+            }
+        }
+        val head = readUnfinished(handle) { key.lastSigned() } ?: return inceptOn(key, epoch, random, recovery)
         val inception = PersonaStatement.decode(head) as? Inception
         if (inception == null || inception.firstKey != key.id) {
             logger.warn { "persona key ${handle.value} of a mint that threw signed something other than an inception; it stays pending" }
@@ -211,23 +254,49 @@ public class PersonaStore private constructor(
         if (!commitsTo(inception, recovery)) throw UnfinishedMintException(handle, inception.persona)
         val graph = PersonaGraph.of(inception, scheme)
             ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
-        return change { current ->
+        return change<StoredPersona?> { current ->
+            checkNoForgetSince(epoch)
             val entry = current.entries[graph.persona]
                 ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList()).let { current.with(it, key) to it.stored(key) }
-            // An adopt took the key as this persona's after the mint threw.
-            check(!entry.forgetting) { "persona ${graph.persona.value} is being forgotten" }
-            check(entry.current.handle == handle) { "persona ${graph.persona.value} is held under another key than ${handle.value}" }
-            current to entry.stored(key)
+            current to finished(entry, current)
         }
     }
 
+    /**
+     * What a mint that threw finishes as when its persona, [entry], is held already: the persona under
+     * its current key, or `null` (mint anew) when it is being forgotten or its current key did not
+     * read back. Never a throw, so a held persona cannot hold every later mint up.
+     */
+    private fun finished(entry: Entry, current: State): StoredPersona? {
+        val currentKey = current.keys[entry.current.handle]
+        if (entry.forgetting || currentKey == null) {
+            logger.info { "persona ${entry.persona.value} of a mint that threw is being forgotten or its key cannot be read; minting anew" }
+            return null
+        }
+        return entry.stored(currentKey)
+    }
+
     /** [incept] on [key], and the persona written here: a mint's last two steps. */
-    private suspend fun inceptOn(key: PersonaDeviceKey, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
+    private suspend fun inceptOn(key: PersonaDeviceKey, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
         val graph = incept(key, recovery, random, scheme)
         return change { current ->
+            checkNoForgetSince(epoch)
             val entry = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
             current.with(entry, key) to entry.stored(key)
         }
+    }
+
+    /** Refuses a mint's write when a forget marked or lifted its mark since [epoch]. Under [writes]. */
+    private fun checkNoForgetSince(epoch: Long) {
+        check(forgets.value == epoch) { "a forget ran while this mint was under way and may have erased its key; mint again" }
+    }
+
+    /** [read], with a failure to read the key of a mint that threw named by its [handle]. */
+    private suspend fun <T> readUnfinished(handle: PersonaKeyHandle, read: suspend () -> T): T = try {
+        read()
+    } catch (failure: IllegalStateException) {
+        currentCoroutineContext().ensureActive()
+        throw UnreadableMintKeyException(handle, failure)
     }
 
     /**
@@ -324,6 +393,7 @@ public class PersonaStore private constructor(
     public suspend fun forget(persona: PersonaId) {
         val marked = change { current ->
             val entry = current.entries[persona] ?: return@change current to false
+            forgets.incrementAndGet()
             if (entry.forgetting) current to true else current.with(entry.copy(forgetting = true)) to true
         }
         if (marked) finishForgetting(persona)
@@ -352,12 +422,16 @@ public class PersonaStore private constructor(
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
     public suspend fun forgetAll() {
-        change(whileMarked = true) { current -> if (current.wiping) current to Unit else State.WIPING to Unit }
+        change(whileMarked = true) { current ->
+            forgets.incrementAndGet()
+            if (current.wiping) current to Unit else State.WIPING to Unit
+        }
         keys.forget()
         writes.withLock {
             withContext(NonCancellable) {
                 // Only a wipe still under way: another forgetAll may have finished, and a persona been minted since.
                 if (state.value.wiping) {
+                    forgets.incrementAndGet()
                     // The empty store is what a delete the medium does not commit brings back: it names nothing.
                     store.write(storeKey, State.EMPTY.encode())
                     state.value = State.EMPTY
@@ -389,6 +463,7 @@ public class PersonaStore private constructor(
     public suspend fun forgetPersonas() {
         change(whileMarked = true) { current ->
             check(!current.wiping) { "every persona and the device key are being forgotten; call forgetAll again to finish" }
+            forgets.incrementAndGet()
             current.clearingAll() to Unit
         }
         finishClearing()
@@ -483,7 +558,6 @@ public class PersonaStore private constructor(
         val owner = state.value.ownerOf(handle)
         require(owner == null) { "persona key ${handle.value} is bound to ${owner?.value}; it is not pending" }
         keys.forgetPersonaKey(handle)
-        busyLock.withLock { unfinished.remove(handle) }
     }
 
     override fun toString(): String = "PersonaStore(${state.value.entries.size} personas)"
@@ -501,6 +575,7 @@ public class PersonaStore private constructor(
         keys.forgetGrants(persona, marked.keysOf(persona) + unbound.map { it.id })
         (entry.handles + unbound.map { it.handle }).distinct().forEach { keys.forgetPersonaKey(it) }
         change(whileMarked = true) { current ->
+            forgets.incrementAndGet()
             val now = current.entries[persona]?.takeIf { it.forgetting } ?: return@change current to Unit
             current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null) to Unit
         }
@@ -526,7 +601,10 @@ public class PersonaStore private constructor(
      */
     private suspend fun finishClearing() {
         if (!state.value.clearing) return
-        change(whileMarked = true) { current -> current.clearingAll() to Unit }
+        change(whileMarked = true) { current ->
+            forgets.incrementAndGet()
+            current.clearingAll() to Unit
+        }
         state.value.entries.keys.toList().forEach { finishForgetting(it) }
         val bound = state.value.boundHandles()
         for (handle in keys.personaKeyHandles().filter { it !in bound }) {
@@ -536,6 +614,7 @@ public class PersonaStore private constructor(
             keys.forgetPersonaKey(handle)
         }
         change(whileMarked = true) { current ->
+            forgets.incrementAndGet()
             if (current.clearing && current.entries.isEmpty()) current.cleared() to Unit else current to Unit
         }
     }
