@@ -48,7 +48,7 @@ class JoinDeviceIdTest {
     }
 
     private fun TestScope.factory(loom: Loom, device: Int, id: CountingId) =
-        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(device), deviceId = id.provider)
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(device), actAs = { ActAs.Device }, deviceId = id.provider)
 
     /**
      * The id changes between two joins from one factory, as an account wipe would change it, and the
@@ -62,7 +62,7 @@ class JoinDeviceIdTest {
     fun eachJoinSendsTheIdTheProviderGivesAtThatJoin() = runTest {
         val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "no dispatcher in the test context" }
         val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
-        val hosting = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(0))
+        val hosting = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device })
         val first = hosting.host(Pattern("first"), admission = open)
         val second = hosting.host(Pattern("second"), admission = open)
         val id = CountingId("before-wipe")
@@ -127,6 +127,7 @@ class JoinDeviceIdTest {
             scope = backgroundScope,
             clock = clock,
             roomKey = null,
+            actAs = ActAs.Device,
         )
         val lobbies = mapOf(
             5 to lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 5),
@@ -166,10 +167,11 @@ class JoinDeviceIdTest {
         val ids = mapOf(10 to CountingId("before-wipe"), 11 to CountingId("before-wipe"))
         fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
             seam = seam,
-            factory = SeamRoomFactory(loom, backgroundScope, clock, stores.getValue(device), deviceId = ids.getValue(device).provider),
+            factory = SeamRoomFactory(loom, backgroundScope, clock, stores.getValue(device), actAs = { ActAs.Device }, deviceId = ids.getValue(device).provider),
             scope = backgroundScope,
             clock = clock,
             roomKey = null,
+            actAs = ActAs.Device,
         )
         val lobbies = mapOf(
             10 to lobby(loom.weave(Rendezvous.New(Pattern("wipe"))), device = 10),
@@ -211,7 +213,7 @@ class JoinDeviceIdTest {
     @Test
     fun aHostOnlyFactoryAdmitsJoiners() = runTest {
         val loom = InMemoryLoom()
-        val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(7)).host(Pattern("relay"), memberName = "Relay", admission = open)
+        val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(7), actAs = { ActAs.Device }).host(Pattern("relay"), memberName = "Relay", admission = open)
         val bob = factory(loom, device = 8, CountingId("bob-phone")).join(InMemoryTag("relay"), memberName = "Bob")
         val carol = factory(loom, device = 9, CountingId("carol-phone")).join(InMemoryTag("relay"), memberName = "Carol")
 

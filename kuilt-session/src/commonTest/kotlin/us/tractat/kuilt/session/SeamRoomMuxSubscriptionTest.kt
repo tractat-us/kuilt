@@ -79,7 +79,7 @@ class SeamRoomMuxSubscriptionTest {
             memberName = "Joiner",
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(0L) },
-            device = RoomDevice.of(fakeKeyStore(0)),
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = HeartbeatConfig(),
         )
         try {

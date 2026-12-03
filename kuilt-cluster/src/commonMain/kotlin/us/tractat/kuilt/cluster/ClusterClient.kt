@@ -42,6 +42,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.partition.EndpointSelector
 import us.tractat.kuilt.session.partition.RoundRobinEndpointSelector
@@ -240,6 +241,10 @@ public data class ClusterEndpoints(
  * @param deviceKeyStore This client's device key store. **Required**: see
  *   [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. Every room the reconnect
  *   loop joins, on any endpoint, is this one device, so they all share it.
+ * @param actAs Who this client speaks as, on every join the reconnect loop makes: see
+ *   [us.tractat.kuilt.session.ActAs]. **Required**, and a value rather than a provider: a client is
+ *   one learner for its whole life, so a failover never rejoins as someone else. A device with no
+ *   personas passes `ActAs.Device`.
  * @param deviceId This client's device id, the app's own. **Required**, beside [deviceKeyStore]: every
  *   join the reconnect loop makes sends it, and each server records it as the member's
  *   `MemberIdentity.deviceId`. Read once per join, so a reconnect after the id changed sends the new
@@ -268,6 +273,7 @@ public fun CoroutineScope.clusterClient(
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
     deviceKeyStore: DeviceKeyStore,
+    actAs: ActAs,
     deviceId: () -> String,
     identity: ClientIdentity = ClientIdentity.Auto,
     clock: () -> Instant,
@@ -281,6 +287,7 @@ public fun CoroutineScope.clusterClient(
         clusterConfig = clusterConfig,
         raftConfig = raftConfig,
         deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
         deviceId = deviceId,
         identity = identity,
         clock = clock,
@@ -335,6 +342,7 @@ internal fun buildClusterClient(
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
     deviceKeyStore: DeviceKeyStore,
+    actAs: ActAs,
     deviceId: () -> String,
     identity: ClientIdentity,
     clock: () -> Instant,
@@ -364,7 +372,7 @@ internal fun buildClusterClient(
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // It is the only owner of the room it joined, so every way it can end leaves that room.
     val reconnectLoop = scope.launch {
-        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, deviceId = deviceId)
+        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, actAs = { actAs }, deviceId = deviceId)
         var room: Room? = null
         try {
             while (true) {

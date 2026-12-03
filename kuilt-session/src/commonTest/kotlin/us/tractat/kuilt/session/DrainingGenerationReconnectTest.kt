@@ -263,7 +263,7 @@ class DrainingGenerationReconnectTest {
             memberName = "table-7",
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(0L) },
-            device = RoomDevice.of(fakeKeyStore(0)),
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = config,
             roomId = RoomId("room-1"),
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
@@ -295,7 +295,7 @@ class DrainingGenerationReconnectTest {
             memberName = "client",
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(0L) },
-            device = RoomDevice.of(fakeKeyStore(1)),
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = config,
             roomId = null,
             reweave = {

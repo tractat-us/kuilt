@@ -1,6 +1,6 @@
 # kuilt-primitives — session: personas
 
-Routes for a persona, one person across devices: its name and signed statements, a pass back in for it, its keys, which of its devices still count, writing to it, and the personas this device holds.
+Routes for a persona, one person across devices: its name and signed statements, a pass back in for it, its keys, which of its devices still count, writing to it, the personas this device holds, and joining a room as one.
 The other session routes are in `rejoin.md`, `identity.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
@@ -15,4 +15,5 @@ Rows pair `;`-separated groups in order.
 |proving one of a persona's keys to a host — sending every statement or every revocation, capping its size|`PersonaGraph.proofFor(key, hostHasSeen, budgetBytes)` → `PersonaProof` (a `wireSize` over the budget: the minimal proof alone did not fit, and is never cut)|`session.md#device-identity--return`|
 |checking a pass to or from a persona — a key list per person beside each pass, trusting a sibling device's pass by hand|`GrantTrust(GrantHost.Persona(persona), revocations, cache)` → `verify(grant, GrantPresenter.PersonaKey(key, persona), roomId, now)` (reads the cache at each check); a device host and presenter are `GrantHost.Key`, `GrantPresenter.Key`|`session.md#device-identity--return`|
 |a host's record of other people's personas — a per-person key list, a "seen" cache, an unbounded map of strangers' statements|`PersonaCache.open(store, bound, scheme)` → `merge(persona, statements, presenterAdmitted)`, `recordPassIssuedTo`; then `graph(persona)?.isValid(key)`, `isRetired`|`session.md#device-identity--return`|
+|joining a room as a persona or as the device — a factory per profile, a key swapped in before a join|`ActAs` (`Device`, `Persona(stored)`): required `actAs` on every room factory and host, read once per room; one value on `clusterClient`|`session.md#device-identity--return`|
 |a device's personas — a profile list, a key-per-profile map, an identity with no sign-up, a per-profile device id, a graph saved by hand, deleting a key no profile names|`PersonaStore.open` → `mint` (`StoredPersona.localDeviceId`), `merge` (every write), `adopt` (a key another device endorsed), `graph`; `pending` → `reclaimPending` (the only delete)|`session.md#device-identity--return`|

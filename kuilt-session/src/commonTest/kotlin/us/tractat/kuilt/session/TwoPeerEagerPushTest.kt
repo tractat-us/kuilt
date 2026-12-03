@@ -84,8 +84,8 @@ class TwoPeerEagerPushTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }).host(Pattern("agree"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("agree"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("agree"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("agree"))
             testScheduler.runCurrent()
 
             val virtualTime = MonotonicMillis { testScheduler.currentTime }

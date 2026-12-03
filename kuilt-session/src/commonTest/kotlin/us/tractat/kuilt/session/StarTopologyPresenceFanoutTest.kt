@@ -207,7 +207,7 @@ class StarTopologyPresenceFanoutTest {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             // One factory per device: the host and both joiners each have their own key.
-            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, hostConfig)
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, hostConfig)
 
             val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
@@ -550,12 +550,13 @@ class StarTopologyPresenceFanoutTest {
             backgroundScope,
             clock,
             fakeKeyStore(1),
+            actAs = { ActAs.Device },
             deviceId = { "device-1" },
             hostConfig,
             reconnectControllerFactory = hostReconnectController?.let { build -> { _, _, _ -> build() } },
         )
         // The two joiners are two devices: one factory, and one key, each.
-        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, joinerConfig)
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)

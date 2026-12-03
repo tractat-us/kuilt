@@ -23,6 +23,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -79,7 +80,7 @@ class LearnerDisconnectE2ETest {
      * on `main` before #3127 the learner is never removed, however long the wait.
      */
     private fun disconnectTest(goAway: suspend (CoroutineScope, ClusterClient) -> Unit) = testApplication {
-        val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         coroutineScope {
             val serverScope = CoroutineScope(coroutineContext + Job())
             val cluster = serverScope.serverCluster(
@@ -116,6 +117,7 @@ class LearnerDisconnectE2ETest {
         clusterConfig = ClusterConfig(voters = voters.toSet(), learners = setOf(leavingId)),
         raftConfig = raftCfg,
         deviceKeyStore = InMemoryDeviceKeyStore(),
+        actAs = ActAs.Device,
         deviceId = { "test-device" },
         clock = { Clock.System.now() },
     )

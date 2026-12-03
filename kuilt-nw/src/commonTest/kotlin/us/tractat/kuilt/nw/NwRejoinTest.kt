@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -116,6 +117,7 @@ class NwRejoinTest {
                 backgroundScope,
                 clock,
                 fakeKeyStore(0),
+                actAs = { ActAs.Device },
                 deviceId = { "device-0" },
                 heartbeat,
             )
@@ -125,6 +127,7 @@ class NwRejoinTest {
                     backgroundScope,
                     clock,
                     fakeKeyStore(1),
+                    actAs = { ActAs.Device },
                     deviceId = { "device-1" },
                     heartbeat,
                 )

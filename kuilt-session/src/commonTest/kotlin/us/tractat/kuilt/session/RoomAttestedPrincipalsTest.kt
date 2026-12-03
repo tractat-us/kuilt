@@ -51,12 +51,13 @@ class RoomAttestedPrincipalsTest {
                 backgroundScope,
                 clock = zeroClock,
                 deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             )
             val hostRoom = hostFactory.host(Pattern("room"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L), principal = principal)
-            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), deviceId = { "device-1" })
+            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
             joinerFactory.join(InMemoryTag("room"))
 
             val admitted = hostRoom.roster.first { it.isNotEmpty() }.single()
@@ -72,7 +73,7 @@ class RoomAttestedPrincipalsTest {
     @Test
     fun `a non-roster room reports an empty attested-principals roster`(): TestResult = runTest {
         val mesh = InMemoryLoom()
-        val hostRoom = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(2), deviceId = { "device-2" }).host(Pattern("server"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("server"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         assertTrue(
             hostRoom.attestedPrincipals.value.isEmpty(),
             "a seam with no PrincipalRoster carries an empty attested-principals roster",

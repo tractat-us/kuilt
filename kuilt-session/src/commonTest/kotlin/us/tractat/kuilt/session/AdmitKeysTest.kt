@@ -51,7 +51,7 @@ import kotlin.time.Instant
  */
 class AdmitKeysTest {
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope, store: DeviceKeyStore) =
-        SeamRoomFactory(loom, scope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = store, deviceId = { "test-device" })
+        SeamRoomFactory(loom, scope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = store, actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     @Test
     fun `the host records the key the joiner's hello named`() = runTest {

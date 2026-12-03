@@ -122,8 +122,8 @@ class MembershipEventDropContractTest {
         val loom = InMemoryLoom()
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         // Two devices, two key stores: one shared store would make the host and the joiner one device.
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, config)
-        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), deviceId = { "device-1" }, config)
+        val factory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, config)
+        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, config)
 
         val hostRoom = factory.host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         // Wrap the joiner's live seam so heartbeats can be dropped WITHOUT tearing it: state stays

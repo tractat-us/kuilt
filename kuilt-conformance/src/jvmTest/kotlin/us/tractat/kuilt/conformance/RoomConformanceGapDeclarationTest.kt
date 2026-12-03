@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -67,6 +68,7 @@ class RoomConformanceGapDeclarationTest {
                     scope = scope,
                     clock = clock,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
                     deviceId = { "test-device" },
                     heartbeatConfig = fastHeartbeatConfig,
                 )

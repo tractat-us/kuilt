@@ -63,6 +63,8 @@ public interface RoomHost : AutoCloseable {
  * @param pattern the session [Pattern] (session name) to advertise.
  * @param deviceKeyStore this device's key store, handed to the [SeamHostRoomFactory] the host builds.
  *   Required: see [SeamRoomFactory] for why, and what to pass.
+ * @param actAs who the hosted room speaks as, read once when [start] hosts it: see [ActAs]. Required;
+ *   a device with no personas passes `{ ActAs.Device }`.
  * @param admission decides who the hosted room lets in: see [RoomFactory.host].
  * @param clock time source for partition detection; defaults to wall-clock
  *   [kotlin.time.Clock.System]. Inject a virtual clock in tests.
@@ -72,6 +74,7 @@ public class LoomRoomHost(
     private val loom: Loom,
     private val pattern: Pattern,
     private val deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
     private val admission: HostAdmission,
     private val clock: () -> Instant = { Clock.System.now() },
     private val heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
@@ -90,6 +93,7 @@ public class LoomRoomHost(
                 scope = this,
                 clock = clock,
                 deviceKeyStore = deviceKeyStore,
+                actAs = actAs,
                 heartbeatConfig = heartbeatConfig,
             )
             val room: Room = factory.host(pattern, admission = admission)

@@ -162,10 +162,14 @@ public interface ElectionLobby {
      * The joiner sends this device's id, which the lobby reads once from its
      * [us.tractat.kuilt.session.SeamRoomFactory]'s device-id provider when this is called, and the host
      * records it as the member's [us.tractat.kuilt.session.MemberIdentity.deviceId], exactly as
-     * [us.tractat.kuilt.session.SeamRoomFactory.join] sends it (#3868). The device's key is read at the
-     * same moment, so the room adopted later proves the key that went with that id. A wipe while this
-     * waits — `DeviceKeyStore.forget` and a new id — does not reach the room: it joins as the old device,
-     * which is why a wipe ends every room and lobby on the store first.
+     * [us.tractat.kuilt.session.SeamRoomFactory.join] sends it (#3868). Who the room speaks as, its
+     * [us.tractat.kuilt.session.ActAs], was fixed when the lobby was made, and this call does not read
+     * the factory's provider again. The key for that choice is read here, at the same moment as the id:
+     * the device store's key for [us.tractat.kuilt.session.ActAs.Device], the persona's key on this
+     * device for [us.tractat.kuilt.session.ActAs.Persona]. So the room adopted later proves the key that
+     * went with that id. A wipe while this waits — `DeviceKeyStore.forget` and a new id — does not reach
+     * the room: it joins as the old device, which is why a wipe ends every room and lobby on the store
+     * first.
      *
      * @throws IllegalArgumentException if that id is empty or could not be signed into a key proof (an
      *   unpaired surrogate, or UTF-8 longer than 65 535 bytes), before the election runs.

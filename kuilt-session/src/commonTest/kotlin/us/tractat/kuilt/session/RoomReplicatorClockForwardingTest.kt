@@ -105,7 +105,7 @@ class RoomReplicatorClockForwardingTest {
     private val wallClock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
 
     private fun TestScope.factory(loom: InMemoryLoom, index: Int): SeamRoomFactory =
-        SeamRoomFactory(loom, backgroundScope, wallClock, fakeKeyStore(index), deviceId = { "device-$index" })
+        SeamRoomFactory(loom, backgroundScope, wallClock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" })
 
     private fun TestScope.replicator(room: Room, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         RoomReplicator(

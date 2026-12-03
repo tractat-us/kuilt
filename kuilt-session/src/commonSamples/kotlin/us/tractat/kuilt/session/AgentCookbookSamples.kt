@@ -446,7 +446,7 @@ public suspend fun returnIsAutomaticSample(
     // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
     // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
     // read at every join, so a join after the app minted a new id sends the new one.
-    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, deviceId = deviceId)
+    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
     // The first join and the join after an app kill are the same call. A torn link needs none: keep
     // the room, and on a loom that heals its seam in place it says Hello again by itself.
     return factory.join(tag, memberName = "Ada")
@@ -495,7 +495,7 @@ public suspend fun roomTourSample(
 ) {
     // The store holds this device's key. Every room the factory makes shares it. This device only
     // hosts, so it needs no device id; one that joins builds a SeamRoomFactory, which needs one.
-    val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, deviceKeyStore)
+    val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device })
     val room: Room = factory.host(
         Pattern(sessionName = "alice", maxPeers = 4),
         // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.

@@ -78,7 +78,7 @@ class AdmissionRosterConcurrencyTest {
                     memberName = "host",
                     scope = scope,
                     clock = { Instant.fromEpochMilliseconds(0) },
-                    device = RoomDevice.of(fakeKeyStore(0)),
+                    device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                     heartbeatConfig = HeartbeatConfig(),
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
                 )

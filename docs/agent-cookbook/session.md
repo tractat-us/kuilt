@@ -69,7 +69,7 @@ public suspend fun returnIsAutomaticSample(
     // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
     // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
     // read at every join, so a join after the app minted a new id sends the new one.
-    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, deviceId = deviceId)
+    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
     // The first join and the join after an app kill are the same call. A torn link needs none: keep
     // the room, and on a loom that heals its seam in place it says Hello again by itself.
     return factory.join(tag, memberName = "Ada")
@@ -588,7 +588,7 @@ internal suspend fun sampleDeviceKeyStore() {
 // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
 // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
 // read at every join, so a join after the app minted a new id sends the new one.
-val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, deviceId = deviceId)
+val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
 ```
 
 **Keeping it across launches:** `DeviceKeyStore.platform(appId, …)`, one per platform. Do not hand-roll a key file, a PKCS#8 export or a "device id" saved to preferences. On the desktop JVM it is `DeviceKeyStore.platform("my-app", directory)` (a `FileDeviceKeyStore` over `directory/my-app`): the key is a JWK file only this user can read, read back with a sign-then-verify self-test, and the grants sit beside it. A damaged key file — truncated, edited, or two halves of different keys — is moved aside to `device-key.jwk.refused-<n>` and replaced with a new key and one warning in the log, never a throw, so the app carries on as a new device; `forget()` (below) is how to start again on purpose. A key file that is there but cannot be read — no permission, a link loop, an I/O error — throws `IOException` instead: that is not damage, and replacing it would change the device's identity over a passing fault. Two `platform` calls, or two processes, over one directory are one device. kuilt does not pick the directory: pass one that outlives the app and never travels to another machine, because a copied key makes two machines one device — `%LOCALAPPDATA%` on Windows (never the roaming `%APPDATA%`), `$XDG_STATE_HOME` on Linux, and on macOS `~/Library/Application Support/<app>` (see the macOS trade below).
@@ -1179,6 +1179,32 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
     return nextLaunch.personas().single { it.id == me.id }
+}
+```
+
+**Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. Such a room keeps no pass the host hands it yet, since the store holds one pass per host and would trade the device's for it. The host sees the key alone: a persona proof at admission and the persona's own device id come later.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
+```kotlin
+public suspend fun sampleActAs(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    playingAs: () -> StoredPersona?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+        actAs = { playingAs()?.let { ActAs.Persona(it) } ?: ActAs.Device },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Ada")
 }
 ```
 

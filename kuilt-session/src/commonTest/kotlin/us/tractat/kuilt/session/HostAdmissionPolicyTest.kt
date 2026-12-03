@@ -116,9 +116,9 @@ class HostAdmissionPolicyTest {
     fun aRealJoinerRefusedByThePolicyEndsRejected() = runTest {
         val recorded = Recorded { AdmissionDecision.Reject(RejectCode.Unknown("not-invited")) }
         val loom = InMemoryLoom()
-        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), deviceId = { "device-$HOST_DEVICE" })
+        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), actAs = { ActAs.Device }, deviceId = { "device-$HOST_DEVICE" })
             .host(Pattern("room"), memberName = "Host", admission = recorded.admission)
-        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), deviceId = { "device-1" }).join(InMemoryTag("room"), memberName = "Bob")
+        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("room"), memberName = "Bob")
 
         val failed = joiner.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()
 
@@ -202,10 +202,11 @@ class HostAdmissionPolicyTest {
         // second peer weaves `Existing`.
         fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
             seam = seam,
-            factory = SeamRoomFactory(loom, backgroundScope, clock, stores[device], deviceId = { "test-device" }),
+            factory = SeamRoomFactory(loom, backgroundScope, clock, stores[device], actAs = { ActAs.Device }, deviceId = { "test-device" }),
             scope = backgroundScope,
             clock = clock,
             roomKey = null,
+            actAs = ActAs.Device,
         )
         val lobbies = listOf(
             lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 0),
@@ -375,9 +376,9 @@ class HostAdmissionPolicyTest {
     fun slowPolicyLeavesTheJoinerTimedOut() = runTest {
         val recorded = Recorded { awaitCancellation() }
         val loom = InMemoryLoom()
-        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), deviceId = { "device-$HOST_DEVICE" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
+        val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), actAs = { ActAs.Device }, deviceId = { "device-$HOST_DEVICE" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
             .host(Pattern("room"), memberName = "Host", admission = recorded.admission)
-        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), deviceId = { "device-1" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
+        val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
             .join(InMemoryTag("room"), memberName = "Bob")
 
         val failed = joiner.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()

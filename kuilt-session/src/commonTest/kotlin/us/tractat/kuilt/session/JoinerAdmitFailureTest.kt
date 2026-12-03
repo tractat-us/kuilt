@@ -44,6 +44,7 @@ class JoinerAdmitFailureTest {
         scope,
         clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) },
         deviceKeyStore = fakeKeyStore(nextDevice++),
+        actAs = { ActAs.Device },
         deviceId = { "test-device" },
         admitTimeout = admitTimeout,
     )

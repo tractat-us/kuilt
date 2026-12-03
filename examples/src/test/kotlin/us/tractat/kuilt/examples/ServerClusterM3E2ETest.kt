@@ -29,6 +29,7 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.raftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -135,6 +136,7 @@ class ServerClusterM3E2ETest {
                     serverPeerId = serverPeerId,
                     pattern = roomPattern,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
                 )
 
@@ -185,6 +187,7 @@ class ServerClusterM3E2ETest {
                     loom = clientLoom,
                     scope = clientScope,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
                     deviceId = { "test-device" },
                 )
                     .join(

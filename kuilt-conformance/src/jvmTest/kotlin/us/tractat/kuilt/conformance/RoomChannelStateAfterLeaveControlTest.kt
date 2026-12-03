@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomFactory
 import us.tractat.kuilt.session.SeamRoomFactory
@@ -51,6 +52,7 @@ class RoomChannelStateAfterLeaveControlTest {
                         scope = scope,
                         clock = clock,
                         deviceKeyStore = fakeKeyStore(device),
+                        actAs = { ActAs.Device },
                         deviceId = { "device-$device" },
                         heartbeatConfig = fastHeartbeatConfig,
                     ),

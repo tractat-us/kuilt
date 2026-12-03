@@ -35,7 +35,7 @@ import kotlin.time.Instant
  */
 class UnsignableEntryValueTest {
     private fun TestScope.factory(loom: InMemoryLoom = InMemoryLoom(), store: Int = 0, deviceId: String = "device-$store") =
-        SeamRoomFactory(loom, backgroundScope, { Instant.fromEpochMilliseconds(0) }, fakeKeyStore(store), deviceId = { deviceId })
+        SeamRoomFactory(loom, backgroundScope, { Instant.fromEpochMilliseconds(0) }, fakeKeyStore(store), actAs = { ActAs.Device }, deviceId = { deviceId })
 
     private suspend fun refusal(field: String, block: suspend () -> Any?) {
         val e = assertFailsWith<IllegalArgumentException> { block() }
@@ -114,7 +114,7 @@ class UnsignableEntryValueTest {
                 role = SessionRole.Host,
                 scope = backgroundScope,
                 clock = { Instant.fromEpochMilliseconds(0) },
-                device = RoomDevice.of(fakeKeyStore(0)),
+                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )

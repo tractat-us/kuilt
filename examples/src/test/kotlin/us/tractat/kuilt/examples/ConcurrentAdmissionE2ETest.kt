@@ -26,6 +26,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -85,7 +86,7 @@ class ConcurrentAdmissionE2ETest {
             selfPeerId = PeerId(clientBetaId.value),
         )
 
-        val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
         coroutineScope {
             val serverScope = CoroutineScope(coroutineContext + Job())
@@ -111,6 +112,7 @@ class ConcurrentAdmissionE2ETest {
                 clusterConfig = ClusterConfig(voters = bothVoters, learners = setOf(clientAlphaId)),
                 raftConfig = raftCfg,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = ActAs.Device,
                 deviceId = { "test-device" },
                 clock = { Clock.System.now() },
             )
@@ -121,6 +123,7 @@ class ConcurrentAdmissionE2ETest {
                 clusterConfig = ClusterConfig(voters = bothVoters, learners = setOf(clientBetaId)),
                 raftConfig = raftCfg,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = ActAs.Device,
                 deviceId = { "test-device" },
                 clock = { Clock.System.now() },
             )

@@ -45,8 +45,8 @@ class TransportCloseWindowTest {
     fun `host opens reconnect window on joiner transport close`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             // A joiner that reconnects is the same device, so it reuses joinerDevice.
-            val hostDevice = RoomDevice.of(fakeKeyStore(0))
-            val joinerDevice = RoomDevice.of(fakeKeyStore(1))
+            val hostDevice = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
 
@@ -103,8 +103,8 @@ class TransportCloseWindowTest {
     fun `host reconnect window honors heartbeatConfig reconnectWindow`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             // A joiner that reconnects is the same device, so it reuses joinerDevice.
-            val hostDevice = RoomDevice.of(fakeKeyStore(2))
-            val joinerDevice = RoomDevice.of(fakeKeyStore(3))
+            val hostDevice = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
 
@@ -163,8 +163,8 @@ class TransportCloseWindowTest {
     fun `joiner resumes within the window after transport close`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             // A joiner that reconnects is the same device, so it reuses joinerDevice.
-            val hostDevice = RoomDevice.of(fakeKeyStore(4))
-            val joinerDevice = RoomDevice.of(fakeKeyStore(5))
+            val hostDevice = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(5), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
@@ -248,8 +248,8 @@ class TransportCloseWindowTest {
     fun `reconnect does not re-emit Joined for an already-admitted peer`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             // A joiner that reconnects is the same device, so it reuses joinerDevice.
-            val hostDevice = RoomDevice.of(fakeKeyStore(6))
-            val joinerDevice = RoomDevice.of(fakeKeyStore(7))
+            val hostDevice = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(7), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
@@ -337,8 +337,8 @@ class TransportCloseWindowTest {
     fun `window expires to Left PartitionExpired when no resume`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             // A joiner that reconnects is the same device, so it reuses joinerDevice.
-            val hostDevice = RoomDevice.of(fakeKeyStore(8))
-            val joinerDevice = RoomDevice.of(fakeKeyStore(9))
+            val hostDevice = RoomDevice.of(fakeKeyStore(8), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(9), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }

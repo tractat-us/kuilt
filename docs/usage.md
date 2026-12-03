@@ -109,7 +109,7 @@ or mDNS fabrics in production:
 ```kotlin
 // loom = any Loom; scope owns the room's coroutines; the store holds this device's key, and
 // deviceId gives the app's own id for the device, read at every join.
-val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore, deviceId = { appDeviceId() })
+val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device }, deviceId = { appDeviceId() })
 
 // Host a room (this peer becomes the Host) or join one (becomes a Joiner).
 val room: Room = factory.host(
@@ -541,6 +541,7 @@ val host = KtorRoomHost(
     serverPeerId = PeerId("server-1"),
     pattern = Pattern("cluster-room"),
     deviceKeyStore = serverKeyStore,          // this server's key; each server has its own
+    actAs = { ActAs.Device },                 // each room speaks as this server itself
     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), // who each room lets in
 )
 
@@ -612,6 +613,7 @@ val client: ClusterClient = clientScope.clusterClient(
     ),
     raftConfig = RaftConfig(/* … */),
     deviceKeyStore = clientKeyStore,          // this client's key, shared by every room it rejoins
+    actAs = ActAs.Device,                     // every rejoin speaks as this device itself
     deviceId = { appDeviceId() },             // the app's id for this device, read at every rejoin
     clock = { Clock.System.now() },
 )

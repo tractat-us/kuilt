@@ -258,7 +258,7 @@ internal suspend fun TestScope.relayStar(
     val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
 
     val hostWire = WireTapSeam(fabric.serverLoom.host(Pattern(ROOM)), backgroundScope)
-    val hostRoom = SeamRoomFactory(fabric.serverLoom, hostRoomScope, clock, fakeKeyStore(0), deviceId = { "device-0" }, relayHeartbeat)
+    val hostRoom = SeamRoomFactory(fabric.serverLoom, hostRoomScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat)
         .adopt(hostWire, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))
     val host = observe(hostRoom, hostWire)
 
@@ -268,7 +268,7 @@ internal suspend fun TestScope.relayStar(
         // `adopt` (rather than `join`) so the harness keeps the spoke's own seam handle and can tap
         // it — mirroring LivenessRouteGateTest.star().
         val wire = WireTapSeam(loom.join(InMemoryTag(ROOM)), backgroundScope)
-        val room = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index + 1), deviceId = { "test-device" }, relayHeartbeat)
+        val room = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index + 1), actAs = { ActAs.Device }, deviceId = { "test-device" }, relayHeartbeat)
             .adopt(wire, AdoptRole.Joiner)
         joiners += observe(room, wire)
         // Await THIS spoke's admission before starting the next, so admission order is loop order.
@@ -375,7 +375,7 @@ internal suspend fun TestScope.meshTrio(): MeshTrio {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
     val loom = InMemoryLoom()
     // One factory per device, each with its own key store, so the three rooms are three devices.
-    fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), deviceId = { "device-$index" }, relayHeartbeat)
+    fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, relayHeartbeat)
 
     val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
     val originRoom = device(3).join(InMemoryTag("origin"))

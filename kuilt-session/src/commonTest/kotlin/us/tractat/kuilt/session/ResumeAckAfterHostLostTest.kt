@@ -591,7 +591,7 @@ class ResumeAckAfterHostLostTest {
             },
             heartbeatConfig = config,
             roomId = null,
-            device = RoomDevice.of(fakeKeyStore(0)),
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             reweave = {
                 onReweave()
                 seam.heal()

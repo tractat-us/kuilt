@@ -1,0 +1,83 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+/**
+ * A room acting as the device itself, [ActAs.Device], puts on the wire exactly what every room did
+ * before `ActAs` existed.
+ *
+ * [MAINS_FRAMES] is every frame one host and one joiner sent through an admission on `main` at
+ * `b02809e410`, the commit before `ActAs`, captured with [deviceRoundTripFrames] over eight runs and
+ * masked with [maskRandomBytes]: a `..` is a byte that differed between runs, drawn from the platform's
+ * random source (the nonces, the pass's id, and the signatures over them). Every other byte was the
+ * same in all eight, and must be the same here.
+ */
+class ActAsDeviceWireTest {
+    private val clock = { Instant.fromEpochMilliseconds(1_000L) }
+
+    @Test
+    fun actAsDeviceIsTodaysBehaviour() = runTest {
+        val sent = deviceRoundTripFrames { loom, scope ->
+            SeamHostRoomFactory(loom, scope.backgroundScope, clock, fakeKeyStore(40), actAs = { ActAs.Device }) to
+                SeamRoomFactory(loom, scope.backgroundScope, clock, fakeKeyStore(41), actAs = { ActAs.Device }, deviceId = { "phone-41" })
+        }
+        assertEquals(MAINS_FRAMES.size, sent.size, "the same frames in number: ${sent.joinToString("\n")}")
+        assertAll(
+            *MAINS_FRAMES.zip(sent).mapIndexed { i, (expected, actual) ->
+                {
+                    assertEquals(expected.length, actual.length, "frame $i is the same length")
+                    assertTrue(
+                        expected.indices.all { at -> expected[at] == '.' || expected[at] == actual[at] },
+                        "frame $i matches main's byte for byte outside its random bytes:\n main: $expected\n here: $actual",
+                    )
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    private companion object {
+        val MAINS_FRAMES: List<String> = listOf(
+            "joiner " +
+                "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e09636b657978396469643a6b65793a7a446e6165" +
+                "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
+                "6e65724e6f6e636550................................ffff",
+            "host>peer-2 " +
+                "619f696368616c6c656e6765bf6973746174656d656e7458b4000f6b75696c742f6368616c6c656e676501002102f50d" +
+                "04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0009726f6f6d2d776972650006706565722d" +
+                "310006706565722d320010................................0010......................................" +
+                "................................................................................................" +
+                "..........................ffff",
+            "joiner>peer-1 " +
+                "619f6570726f6f66bf6973746174656d656e7458b000116b75696c742f61646d69742d70726f6f66010009726f6f6d2d" +
+                "77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0006706565722d3100" +
+                "06706565722d32000870686f6e652d34310010................................0000......................" +
+                "................................................................................................" +
+                "..........ffff",
+            "host>peer-2 " +
+                "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d326b646973706c61794e616d6563426f" +
+                "626973657373696f6e496466706565722d32636b657978396469643a6b65793a7a446e61655478666e44345646594c4d" +
+                "634359695a413338784452316b4859336d457474376b6f6b3946525568433937586864657669636549646870686f6e65" +
+                "2d343166726f6f6d496469726f6f6d2d7769726567616e737765727350................................6a6d65" +
+                "6d626572736869707820................................................................656772616e74" +
+                "58c8000b6b75696c742f6772616e7401002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e" +
+                "1977ec00210234708b10c111dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000a01726f6f6d2d7769" +
+                "7265000800000000000003e8000800000000005269a80010................................0000............" +
+                "................................................................................................" +
+                "....................ffff",
+            "host>peer-2 " +
+                "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d316b646973706c61794e616d6565416c" +
+                "6963656973657373696f6e496466706565722d31636b657978396469643a6b65793a7a446e6165677659536961353356" +
+                "506a61796477487067614c6464736255676e5a6a463252774c6e726162706d3739794467616e737765727350........" +
+                "........................ffff",
+        )
+    }
+}

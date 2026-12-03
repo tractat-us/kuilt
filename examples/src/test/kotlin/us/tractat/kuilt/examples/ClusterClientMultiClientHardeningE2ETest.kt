@@ -29,6 +29,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -109,8 +110,8 @@ class ClusterClientMultiClientHardeningE2ETest {
                 selfPeerId = PeerId(clientBetaId.value),
             )
 
-            val hostA = KtorRoomHost(application, pathA, serverPeerIdA, roomPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val hostB = KtorRoomHost(application, pathB, serverPeerIdB, roomPattern, InMemoryDeviceKeyStore(), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostA = KtorRoomHost(application, pathA, serverPeerIdA, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostB = KtorRoomHost(application, pathB, serverPeerIdB, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
 
             // Collect all non-config committed entries from voterC for the dedup audit.
             // Three phases of commands are expected: alpha pre-transfer, beta pre-transfer,
@@ -163,6 +164,7 @@ class ClusterClientMultiClientHardeningE2ETest {
                     clusterConfig = clientConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = ActAs.Device,
                     deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )
@@ -173,6 +175,7 @@ class ClusterClientMultiClientHardeningE2ETest {
                     clusterConfig = clientConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = ActAs.Device,
                     deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )

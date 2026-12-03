@@ -19,14 +19,26 @@ import us.tractat.kuilt.identity.KeyScheme
  * room signs and checks uses it, so one room never mixes two schemes (#3211).
  *
  * [store] is kept for what a room reads from it later: grants.
+ *
+ * [actAs] is who the room speaks as, read once from the factory's provider, and it picks [key]: the
+ * device's own key for [ActAs.Device], the persona's key on this device for [ActAs.Persona]. The room
+ * keeps both for its lifetime, so every resume and readmit signs as the same one.
  */
 internal class RoomDevice private constructor(
     val store: DeviceKeyStore,
     val key: DeviceKey,
     val scheme: KeyScheme,
+    val actAs: ActAs,
 ) {
     internal companion object {
-        /** Reads [store]'s key and scheme; a store that cannot produce its key throws here, to the caller. */
-        suspend fun of(store: DeviceKeyStore): RoomDevice = RoomDevice(store, store.deviceKey(), store.keyScheme)
+        /**
+         * Reads the key [actAs] names and [store]'s scheme; a store that cannot produce the device's key
+         * throws here, to the caller. A persona's key was read when the persona was, so [ActAs.Persona]
+         * reads no key from [store].
+         */
+        suspend fun of(store: DeviceKeyStore, actAs: ActAs): RoomDevice = when (actAs) {
+            ActAs.Device -> RoomDevice(store, store.deviceKey(), store.keyScheme, actAs)
+            is ActAs.Persona -> RoomDevice(store, actAs.persona.key, store.keyScheme, actAs)
+        }
     }
 }

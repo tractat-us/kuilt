@@ -22,6 +22,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -100,6 +101,7 @@ class ClusterClientProductionPathE2ETest {
                 serverPeerId = serverPeerIdA,
                 pattern = roomPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )
 
@@ -139,6 +141,7 @@ class ClusterClientProductionPathE2ETest {
                     clusterConfig = clusterConfig,
                     raftConfig = raftCfg,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = ActAs.Device,
                     deviceId = { "test-device" },
                     clock = { Clock.System.now() },
                 )

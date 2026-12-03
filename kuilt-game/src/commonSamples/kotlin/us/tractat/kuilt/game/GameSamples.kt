@@ -36,6 +36,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -530,7 +531,7 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
 internal fun sampleGameOverRoom(newDevice: () -> DeviceKeyStore) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
     val loom = InMemoryLoom()
     val clock = { Instant.fromEpochMilliseconds(0) }
-    fun factory() = SeamRoomFactory(loom, backgroundScope, clock, newDevice(), deviceId = { "test-device" })
+    fun factory() = SeamRoomFactory(loom, backgroundScope, clock, newDevice(), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // Two peers form one room; the host hands its room to gameOverRoom.
     val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
