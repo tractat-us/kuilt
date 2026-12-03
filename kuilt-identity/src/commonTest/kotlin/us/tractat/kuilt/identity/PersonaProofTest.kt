@@ -42,6 +42,8 @@ class PersonaProofTest {
         var forkCarried = 0
         var seenInvalid = 0
         var notOnThisProof = 0
+        var invalidBesideHeld = 0
+        var heldShowsValid = 0
         for (seed in SEEDS) {
             val world = generate(seed, sequential = seed % 2 == 0)
             val random = Random(seed * 7 + 11)
@@ -73,6 +75,19 @@ class PersonaProofTest {
                         } else if (!graph.isValid(m)) {
                             seenInvalid++
                         }
+                        if (graph.isValid(m)) continue
+                        // A host that saw m holds an endorsement that made it a key. Beside any one of
+                        // them, the proof still shows m invalid (#4047): it never leans on m having
+                        // no endorsement in the proof at all.
+                        val endorsementsOfM = graph.statements.filterIsInstance<Endorsement>().filter { it.key == m && it.hash in graph.counted }
+                        for (e in endorsementsOfM) {
+                            val held = ThiefChains.closureOf(graph, listOf(e))
+                            if (graphOf(world.inception).merge(held, scheme).graph.isValid(m)) heldShowsValid++
+                            val host = graphOf(world.inception).merge(proof.statements + held, scheme).graph
+                            if (host.isValid(m)) fail("seed $seed: beside ${e.hash}, the proof for ${k.value} rebuilds the seen ${m.value} valid")
+                            if (!host.isValid(k)) fail("seed $seed: beside ${e.hash}, the proof for ${k.value} rebuilds it invalid")
+                            invalidBesideHeld++
+                        }
                     }
                     if (rebuilt.held.isNotEmpty()) fail("seed $seed: the proof is not closed under contexts: ${rebuilt.held.map { it.hash }} held")
                     val fork = graph.forks.firstOrNull { it.key in seen }
@@ -96,6 +111,8 @@ class PersonaProofTest {
             // the graph holds valid can rebuild invalid. A seen key the graph holds invalid never
             // rebuilds valid; that is the direction a host relies on.
             { assertTrue(notOnThisProof > 0, "the rig: the proof does not carry every seen key's path, so it is not every statement ($notOnThisProof)") },
+            { assertTrue(invalidBesideHeld > 0, "the rig: seen invalid keys were checked beside what made them keys ($invalidBesideHeld)") },
+            { assertTrue(heldShowsValid > 0, "the rig: on what it held alone, a host would have held some of them valid ($heldShowsValid of $invalidBesideHeld)") },
         )
     }
 
@@ -171,49 +188,188 @@ class PersonaProofTest {
 
     @Test
     fun junkRevocationsDoNotEnterAMinimalProof() = runTest {
-        val inception = incept(1)
-        val p = inception.persona
-        val oa = endorse(p, o, device(o, inception), a.id)
-        // A endorses its junk keys, then O revokes A, having seen only O→A.
-        val junk = (0 until JUNK).map { key(10_000 + it).id }
-        val endorsements = ArrayList<PersonaScopedStatement>()
-        var lastOfA: PersonaScopedStatement? = null
-        for (j in junk) {
-            val e = endorse(p, a, device(a, lastOfA, listOf(oa)), j, DeviceRank.Ordinary)
-            endorsements += e
-            lastOfA = e
-        }
-        val revokeA = revoke(p, o, device(o, oa), a.id)
-        val ob = endorse(p, o, device(o, revokeA), b.id)
-        // A, removed, revokes every junk key from a context that never saw its own revocation.
-        val junkRevocations = ArrayList<PersonaScopedStatement>()
-        for (j in junk) {
-            val r = revoke(p, a, device(a, lastOfA, listOf(oa)), j)
-            junkRevocations += r
-            lastOfA = r
-        }
-        val graph = graphOf(inception).merge(listOf(oa) + endorsements + listOf(revokeA, ob) + junkRevocations, scheme).graph
+        val w = ThiefChains.junkPersona(JUNK)
+        val graph = w.graph
         val minimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = 0)
         val atMinimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = minimal.wireSize)
         val budget = minimal.wireSize + 2_000
         val withNews = graph.proofFor(b.id, setOf(o.id), budgetBytes = budget)
-        val junkHashes = junkRevocations.map { it.hash }.toSet()
-        // The control: a host that has seen one junk key gets that key's revocation.
-        val seenJunk = graph.proofFor(b.id, setOf(o.id, junk.first()), budgetBytes = 0)
-        val hostSeenJunk = graphOf(inception).merge(seenJunk.statements, scheme).graph
+        val junkHashes = w.junkRevocations.map { it.hash }.toSet()
         assertAll(
             { assertEquals(junkHashes, junkHashes.filterTo(HashSet()) { it in graph.counted }, "the rig: every junk revocation counts") },
             { assertFalse(graph.isValid(a.id)) },
             { assertTrue(graph.isValid(b.id)) },
-            { assertEquals(setOf(inception.hash, oa.hash, revokeA.hash, ob.hash), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(setOf(w.inception.hash, w.oa.hash, w.revokeA.hash, w.ob.hash), minimal.statements.map { it.hash }.toSet()) },
             { assertEquals(minimal.statements, atMinimal.statements, "a budget of the minimal proof's size adds nothing") },
             { assertTrue(withNews.wireSize <= budget, "news stays within the budget: ${withNews.wireSize} > $budget") },
             { assertTrue(withNews.statements.size > minimal.statements.size, "the rig: some news fitted") },
             { assertTrue(withNews.statements.containsAll(minimal.statements)) },
-            { assertTrue(junkRevocations.first().hash in seenJunk.statements.map { it.hash }) },
-            { assertFalse(hostSeenJunk.isValid(junk.first()), "the host holds the junk key it has seen invalid, as the graph does") },
-            { assertTrue(hostSeenJunk.isValid(b.id)) },
         )
+    }
+
+    @Test
+    fun aSeenKeyTheFirstKeysReplacementCutsStaysCut() = runTest {
+        // O endorses A and C; A replaces O, keeping only itself (rule 5), so O→C is cut and C is
+        // invalid with no revocation of C anywhere. B is endorsed by the recovery method, so nothing
+        // on B's path is O: only the host's having seen C brings the replacement.
+        val recovery = key(70)
+        val inception = incept(1, recovery = listOf(CommittedKey(recovery.id, SignatureKind.P256, "")))
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val oc = endorse(p, o, device(o, oa), c.id)
+        val replaceO = revoke(p, a, device(a, null, listOf(oa)), o.id, keep = listOf(a.id))
+        val rb = endorse(p, recovery, CausalFields.Recovery(recovery.id, listOf(Graphs.entryOf(inception))), b.id)
+        val graph = graphOf(inception).with(oa, oc, replaceO, rb)
+        val held = ThiefChains.closureOf(graph, listOf(oc))
+        val unseen = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val proof = graph.proofFor(b.id, setOf(c.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val onHeldAlone = graphOf(inception).merge(held, scheme).graph
+        assertAll(
+            { assertTrue(replaceO.hash in graph.counted && !graph.isValid(c.id) && graph.isValid(b.id), "the rig: O is replaced, C is cut, B stands") },
+            { assertTrue(onHeldAlone.isValid(c.id), "the rig: on O→C alone the host holds C valid") },
+            { assertEquals(setOf(inception.hash, rb.hash), unseen.statements.map { it.hash }.toSet(), "the rig: B's own proof is its path alone") },
+            { assertTrue(replaceO in proof.statements, "the replacement that cuts O→C is carried") },
+            { assertFalse(host.isValid(c.id), "beside O→C, the host holds C invalid") },
+            { assertTrue(host.isValid(b.id)) },
+        )
+    }
+
+    @Test
+    fun aRevocationThatKillsNothingIsNoReason() = runTest {
+        // C is invalid because O revoked it after a run of other statements: a costly reason. A,
+        // removed by O, also revoked C, cheaply, from a context that never saw O→C, so A's
+        // revocation stands and kills nothing. The proof takes the costly one that works.
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val revokeA = revoke(p, o, device(o, oa), a.id)
+        val oc = endorse(p, o, device(o, revokeA), c.id)
+        val side = ArrayList<PersonaScopedStatement>()
+        var lastOfO: PersonaScopedStatement = oc
+        for (i in 0 until 4) {
+            lastOfO = endorse(p, o, device(o, lastOfO), key(30 + i).id, DeviceRank.Ordinary)
+            side += lastOfO
+        }
+        val revokeC = revoke(p, o, device(o, lastOfO), c.id)
+        val cheap = revoke(p, a, device(a, null, listOf(oa)), c.id)
+        val graph = graphOf(inception).merge(listOf(oa, revokeA, oc) + side + listOf(revokeC, cheap), scheme).graph
+        val closureSize = { s: PersonaStatement -> ThiefChains.closureOf(graph, listOf(s)).sumOf { it.wire.size } }
+        val held = ThiefChains.closureOf(graph, listOf(oc))
+        val proof = graph.proofFor(o.id, setOf(c.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val withCheap = graphOf(inception).merge(held + ThiefChains.closureOf(graph, listOf(cheap)), scheme).graph
+        assertAll(
+            { assertTrue(cheap.hash in graph.counted && oc.hash in graph.killed() && !graph.isValid(c.id), "the rig: A's revocation stands, and C is invalid") },
+            { assertTrue(closureSize(cheap) < closureSize(revokeC), "the rig: A's revocation is the cheaper") },
+            { assertTrue(withCheap.isValid(c.id), "the rig: A's revocation, beside O→C, leaves C valid: it is no reason") },
+            { assertTrue(revokeC in proof.statements, "the revocation that kills O→C is carried") },
+            { assertFalse(cheap in proof.statements, "the cheaper one that kills nothing is not") },
+            { assertFalse(host.isValid(c.id), "beside O→C, the host holds C invalid") },
+        )
+    }
+
+    @Test
+    fun aKeyOnlyAThiefsRevocationKillsBringsTheThiefsChain() = runTest {
+        // #4068, accepted for phase 1: the size is the thief's to choose, and is reported, not
+        // bounded. What is pinned is that the proof stays correct and the work stays linear in it:
+        // ten decoy revocations of H, each at the end of its own chain, kill nothing and are never
+        // walked.
+        val rows = ArrayList<String>()
+        val sizes = ArrayList<Int>()
+        val failures = ArrayList<String>()
+        var rigs = 0
+        for (chain in listOf(10, 100)) {
+            val w = ThiefChains.residual(chain, decoys = DECOYS, decoyChain = DECOY_CHAIN)
+            val held = ThiefChains.closureOf(w.graph, listOf(w.oh))
+            val onHeldAlone = graphOf(w.inception).merge(held, scheme).graph
+            if (!w.graph.isValid(ThiefChains.h.id) && w.graph.isValid(b.id) && onHeldAlone.isValid(ThiefChains.h.id) &&
+                w.graph.killedBy(w.oh.hash) == listOf(w.tRevokesH.hash) && w.decoys.all { it.hash in w.graph.counted }
+            ) {
+                rigs++
+            }
+            val work = ProofWork()
+            val proof = w.graph.proofFor(b.id, setOf(ThiefChains.h.id), budgetBytes = 0, work)
+            val host = graphOf(w.inception).merge(proof.statements + held, scheme).graph
+            rows += "chain $chain: ${proof.statements.size} statements, ${proof.wireSize} B, ${work.visited} walked"
+            sizes += proof.wireSize
+            if (w.tRevokesH !in proof.statements) failures += "chain $chain: T's revocation of H is not carried"
+            if (host.isValid(ThiefChains.h.id)) failures += "chain $chain: beside O→H, the host holds H valid"
+            if (!host.isValid(b.id)) failures += "chain $chain: the host holds B invalid"
+            if (proof.statements.any { it in w.decoys }) failures += "chain $chain: a decoy is carried"
+            if (work.visited > 2 * proof.statements.size + 10) failures += "chain $chain: ${work.visited} walked for ${proof.statements.size} carried"
+        }
+        println(rows.joinToString("\n"))
+        assertAll(
+            { assertEquals(2, rigs, "the rig: H is invalid only through T's revocation, O→H alone shows it valid, the decoys stand: $rows") },
+            { assertEquals(emptyList(), failures) },
+            { assertTrue(sizes[1] > sizes[0], "the known limit (#4068): the thief's chain sets the size: $rows") },
+        )
+    }
+
+    @Test
+    fun aReasonTheProofAlreadyHoldsCostsNothing() = runTest {
+        // Two revocations kill O→C: O's own, behind a run of O's statements that B's path carries
+        // anyway, and D's, small on its own but not on the path. Counted against what the proof
+        // already holds, O's costs nothing, so it is the reason and D's never rides.
+        val inception = incept(1)
+        val p = inception.persona
+        val d = key(5)
+        val oc = endorse(p, o, device(o, inception), c.id)
+        val od = endorse(p, o, device(o, oc), d.id)
+        var lastOfO: PersonaScopedStatement = od
+        val side = ArrayList<PersonaScopedStatement>()
+        for (i in 0 until 4) {
+            lastOfO = endorse(p, o, device(o, lastOfO), key(30 + i).id, DeviceRank.Ordinary)
+            side += lastOfO
+        }
+        val revokeC = revoke(p, o, device(o, lastOfO), c.id)
+        val ob = endorse(p, o, device(o, revokeC), b.id)
+        val byD = revoke(p, d, device(d, null, listOf(od)), c.id)
+        val graph = graphOf(inception).merge(listOf(oc, od) + side + listOf(revokeC, ob, byD), scheme).graph
+        val closureSize = { s: PersonaStatement -> ThiefChains.closureOf(graph, listOf(s)).sumOf { it.wire.size } }
+        val unseen = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val proof = graph.proofFor(b.id, setOf(c.id), budgetBytes = 0)
+        assertAll(
+            { assertEquals(setOf(revokeC.hash, byD.hash), graph.killedBy(oc.hash).toSet(), "the rig: both revocations kill O→C") },
+            { assertTrue(closureSize(byD) < closureSize(revokeC), "the rig: on its own, D's is the smaller") },
+            { assertTrue(revokeC in unseen.statements, "the rig: B's path carries O's revocation already") },
+            { assertEquals(unseen.statements, proof.statements, "having seen C adds nothing") },
+            { assertFalse(byD in proof.statements, "D's revocation does not ride") },
+        )
+    }
+
+    @Test
+    fun aSignerTwoHopsFromACarrierIsShownToCarryNothing() = runTest {
+        // O endorses A1, A1 endorses A2, A2 endorses J; then O revokes A1. J's signer A2 carries
+        // nothing because A1 carries nothing, which only O's revocation of A1, two hops up, shows.
+        val inception = incept(1)
+        val p = inception.persona
+        val a1 = key(21)
+        val a2 = key(22)
+        val j = key(23)
+        val oa1 = endorse(p, o, device(o, inception), a1.id)
+        val a1a2 = endorse(p, a1, device(a1, null, listOf(oa1)), a2.id)
+        val a2j = endorse(p, a2, device(a2, null, listOf(a1a2)), j.id)
+        val revokeA1 = revoke(p, o, device(o, oa1), a1.id)
+        val graph = graphOf(inception).with(oa1, a1a2, a2j, revokeA1)
+        val held = ThiefChains.closureOf(graph, listOf(a2j))
+        val proof = graph.proofFor(o.id, setOf(j.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val onHeldAlone = graphOf(inception).merge(held, scheme).graph
+        assertAll(
+            { assertTrue(!graph.isValid(j.id) && !graph.isValid(a2.id) && a2j.hash !in graph.killed(), "the rig: J is invalid through its signers alone") },
+            { assertTrue(onHeldAlone.isValid(j.id), "the rig: on A2→J alone the host holds J valid") },
+            { assertTrue(revokeA1 in proof.statements, "O's revocation of A1 is carried") },
+            { assertFalse(host.isValid(j.id), "beside A2→J, the host holds J invalid") },
+            { assertTrue(host.isValid(o.id)) },
+        )
+    }
+
+    /** #4047 at 10 and 100 junk keys; `PersonaProofThiefChainJvmTest` adds the measured 1,000. */
+    @Test
+    fun aThiefsChainLengthDoesNotGrowAnHonestProof() = runTest {
+        ThiefChains.assertChainLengthDoesNotGrowAProof(listOf(10, 100))
     }
 
     @Test
@@ -323,12 +479,20 @@ class PersonaProofTest {
 
     private companion object {
         val SEEDS = 1..60
+
         /**
          * The plan names 1,000. Judging the graph once is the cost: at 1,000 (2,000 statements) the
          * merge took 3.7 s on the JVM and 64 s on `macosArm64` (load 22 to 38), past `runTest`'s
          * minute. What this test checks does not depend on the count; Task 5.0 measures the 1,000.
          */
         const val JUNK = 200
+
+        /**
+         * The residual's decoys: ten revocations that kill nothing, each behind a chain of twenty.
+         * Walking them would cost 220 visits, past the bound at either chain length.
+         */
+        const val DECOYS = 10
+        const val DECOY_CHAIN = 20
 
         /** How many retirements the thief signs: enough to fill any budget a revocation would. */
         const val THIEF_RETIREMENTS = 20

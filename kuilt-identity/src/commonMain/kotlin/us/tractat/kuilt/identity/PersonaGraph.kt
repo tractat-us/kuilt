@@ -58,6 +58,14 @@ public class PersonaGraph private constructor(
      */
     internal fun killed(): Set<StatementHash> = validity.killed
 
+    /**
+     * The revocations that kill [endorsement] (rule 3), in hash order; empty when it is not killed.
+     * Rule 3 reads only the revocation, the endorsement and their contexts, so a host holding one of
+     * these and the endorsement, each with what its context names, holds the endorsement killed
+     * whatever else it holds (P4). Read by a proof; the judgement that gave [validKeys] gave these.
+     */
+    internal fun killedBy(endorsement: StatementHash): List<StatementHash> = validity.killedBy[endorsement].orEmpty()
+
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.map { fork ->
         // Every fork here is two layouts at one dot, both judged. The rules' other kind, a broken

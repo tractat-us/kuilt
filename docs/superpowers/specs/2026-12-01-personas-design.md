@@ -451,10 +451,15 @@ which says "*a new device was added to <persona>*" or "*something odd happened o
 own words.
 
 **Size.** A revoked key can sign many revocations of junk keys it endorsed earlier. What a member
-presents is therefore a **minimal proof** (its own path, and the revocations and retirement that
-touch keys the host has seen) plus prioritised news, never "every revocation". Nothing is chunked
-(Decided 32): news gets 16 KiB and the rest is dropped, and a host refuses a minimal proof over
-256 KiB.
+presents is therefore a **minimal proof** (its own path, a retirement that counts, and for each key
+on that path or that the host has seen which the graph holds invalid, the **cheapest reason** it is
+invalid) plus prioritised news, never "every revocation". A reason breaks each endorsement of the
+key, by a revocation that kills or cuts it or by showing its signer carries nothing, whichever adds
+fewer bytes; a junk key is invalid through its revoked endorser, so a thief's chain behind its own
+junk revocations never rides (#4047). **Accepted for phase 1 (#4068):** a key invalid only through
+a thief's revocation brings the thief's chain, and a revoked thief can manufacture that, so for
+now the thief chooses that proof's size. Nothing is chunked (Decided 32): news gets 16 KiB and the
+rest is dropped, and a host refuses a minimal proof over 256 KiB.
 
 ### Phase 4: amendments, witnesses, and the rule that waits for them
 
@@ -512,10 +517,10 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
     challenge for another room. `Hello.targetRoom` travels unsigned, so today's host-side target
     check guards against accidents, not attackers.
 - **What a joiner presents:** its `PersonaId` and the **minimal proof** of § Persona graph, *Size*:
-  the inception, its own endorsement path, the revocations and retirement that touch keys the host
-  has seen with their signers' paths, closed under contexts, plus prioritised news. It rides as a
-  list of statement wires beside the signed Proof v2, never inside it, under Decided 32's budget,
-  ceiling and trust rule.
+  the inception, its own endorsement path, a retirement that counts, and the cheapest reason each
+  invalid key on that path or that the host has seen is invalid, closed under contexts, plus
+  prioritised news. It rides as a list of statement wires beside the signed Proof v2, never inside
+  it, under Decided 32's budget, ceiling and trust rule.
 - **The host proves its persona without amplifying.** The `Challenge` carries only the host's
   `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
   joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
