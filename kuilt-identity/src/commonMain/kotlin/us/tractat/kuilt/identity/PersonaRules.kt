@@ -159,8 +159,9 @@ internal data class Validity<K, H>(
 
 /**
  * The persona rules: the six rules #3971 adopted (S1), over any key type [K] and hash type [H].
- * Test-only until Task 2.1 moves the engine to `commonMain`; the checker's [SixMutant] switches,
- * which only weaken a rule for a control, stay with the checker then.
+ * One engine, shipped and checked: [PersonaGraph] judges real statements with it, and the model
+ * checker in this module's tests runs the same code. A [SixMutant] only weakens a rule for one of
+ * the checker's controls; shipped code never passes one.
  *
  * **What v1 admits** ([v1Admissible]). An inception with no witness and no grace window, and
  * endorsements, revocations and retirements. The format also carries amendments, abandons, receipts,
@@ -339,12 +340,21 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
 
     fun killed(): Set<H> = judge(readySet).killed
 
+    /**
+     * Whether [key] has authority in the context [authorityContext] gives it: whether an
+     * endorsement or revocation it signs from there stands (rule 1). That context always holds the
+     * inception, so its being non-empty says nothing about authority.
+     */
+    fun writesWithAuthority(key: K, ownPath: Set<H>?): Boolean = hasAuthority(key, judge(kept(key, ownPath)))
+
+    private fun kept(key: K, ownPath: Set<H>?): Set<H> = when (mutant) {
+        SixMutant.HonestWriteFromEverything -> readySet
+        SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
+        else -> union(key, ownPath)
+    }
+
     fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> {
-        val kept = when (mutant) {
-            SixMutant.HonestWriteFromEverything -> readySet
-            SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
-            else -> union(key, ownPath)
-        }
+        val kept = kept(key, ownPath)
         val closed = ready.filter { it in kept && kept.containsAll(down(it)) }
         // One entry per kept statement nothing else kept lies above: usually one per replica, its
         // head, but both sides of a fork or a broken chain when the writer kept both, since the

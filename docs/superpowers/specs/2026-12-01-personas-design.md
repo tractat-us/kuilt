@@ -264,6 +264,10 @@ version byte, `u16`-length-prefixed fields.
   `0x02 · signer · context`. The signer is the proposer, fixed by the layout and covered by the
   hash, so two recovery keys signing one body make two statements. Co-signers sign the layout without advancing their
   own counters.
+- **The first key is never a recovery method.** An inception does not commit its own first key as
+  a recovery method, so the device and recovery roles are disjoint: an inception whose recovery
+  commitments include `Commitment(first key, P-256, "", salt)` is refused when it is made and does
+  not decode ([ruling on #4019](https://github.com/tractat-us/kuilt/pull/4019#issuecomment-7366624529), option a).
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
   later version can give new personas a per-persona setting, such as witnesses and their grace
   window, without a new statement tag. A persona cannot change its inception, so nothing is added

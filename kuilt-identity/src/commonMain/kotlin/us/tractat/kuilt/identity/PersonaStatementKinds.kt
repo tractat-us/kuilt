@@ -28,6 +28,9 @@ public class Endorsement private constructor(
     override val signatures: List<StatementSignature> get() = envelope.signatures
     override val wire: ByteArray get() = envelope.wire()
 
+    /** This statement stored with [signature] alone, which must be its proposer's (ruling B on #3971). */
+    internal fun withOnly(signature: StatementSignature): Endorsement = Endorsement(envelope.withOnly(signature), key, sealingKey, rank)
+
     override fun equals(other: Any?): Boolean = other is Endorsement && envelope == other.envelope
 
     override fun hashCode(): Int = envelope.hashCode()
@@ -109,6 +112,9 @@ public class Revocation internal constructor(
     override val proposer: DidKey get() = envelope.proposer
     override val signatures: List<StatementSignature> get() = envelope.signatures
     override val wire: ByteArray get() = envelope.wire()
+
+    /** This statement stored with [signature] alone, which must be its proposer's (ruling B on #3971). */
+    internal fun withOnly(signature: StatementSignature): Revocation = Revocation(envelope.withOnly(signature), key, keep)
 
     override fun equals(other: Any?): Boolean = other is Revocation && envelope == other.envelope
 
@@ -333,6 +339,9 @@ public class Retirement private constructor(private val envelope: ScopedEnvelope
     override val signatures: List<StatementSignature> get() = envelope.signatures
     override val wire: ByteArray get() = envelope.wire()
 
+    /** This statement stored with [signature] alone, which must be its proposer's (ruling B on #3971). */
+    internal fun withOnly(signature: StatementSignature): Retirement = Retirement(envelope.withOnly(signature))
+
     override fun equals(other: Any?): Boolean = other is Retirement && envelope == other.envelope
 
     override fun hashCode(): Int = envelope.hashCode()
@@ -383,10 +392,13 @@ public class Abandoned private constructor(
 
     /**
      * Whether this gives up [target]: [target] is an [Amendment] of this persona whose hash is
-     * [abandoned] and whose proposer is this statement's. Signatures are not checked here.
+     * [abandoned], whose proposer is this statement's, and which sits earlier on that proposer's
+     * chain (a device-signed amendment at a lower seq), so an abandon never gives up a statement
+     * signed after it. Signatures are not checked here.
      */
     internal fun abandons(target: PersonaStatement): Boolean =
-        target is Amendment && target.hash == abandoned && target.persona == persona && target.proposer == proposer
+        target is Amendment && target.hash == abandoned && target.persona == persona && target.proposer == proposer &&
+            (target.causal as? CausalFields.Device)?.let { it.dot.seq < causal.dot.seq } == true
 
     override fun equals(other: Any?): Boolean = other is Abandoned && envelope == other.envelope
 
@@ -465,6 +477,9 @@ internal class ScopedEnvelope(
     fun wire(): ByteArray = PersonaStatementCodec.wire(layoutBytes, signatures)
 
     fun describe(): String = "signers=${signatures.map { it.signer.value }}"
+
+    /** This envelope with [signatures] instead, through the init check: the proposer must still lead. */
+    fun withOnly(signature: StatementSignature): ScopedEnvelope = ScopedEnvelope(persona, causal, layoutBytes, listOf(signature))
 
     override fun equals(other: Any?): Boolean =
         other is ScopedEnvelope && layoutBytes.contentEquals(other.layoutBytes) && signatures == other.signatures

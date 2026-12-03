@@ -44,7 +44,8 @@ public sealed interface PersonaStatement {
          * followed by a signer list of one or more signatures: an unknown tag or version, a field of
          * the wrong size or out of order, a non-empty reserved field, a dot that is not its
          * proposer's, a device-signed context that does not name exactly the proposer's previous
-         * statement, or a signer list that is cut short, empty, or runs on.
+         * statement, an inception committing its own first key as a recovery method, or a signer
+         * list that is cut short, empty, or runs on.
          *
          * Checks the bytes only. Whether the signatures are good is [verifiedSigners]'s question.
          */
@@ -82,8 +83,12 @@ public sealed interface PersonaScopedStatement : PersonaStatement {
  * It names the persona's first key ([firstKey], always trusted) and its [firstSealingKey], the
  * recovery methods the persona commits to, blinded as [Commitment]s (the list may be empty), and
  * [salt], the [SALT_SIZE] random bytes that blind those commitments and make two personas with the
- * same first key different. It is signed by the first key, at that key's first
- * dot: `(firstKey.replica, 1)`, with no `prev` and an empty context.
+ * same first key different. It is signed by the first key, at that key's first dot:
+ * `(firstKey.replica, 1)`, with no `prev` and an empty context.
+ *
+ * The first key is a device, so it is never one of the persona's recovery methods: an inception
+ * committing it as a P-256 key under [salt] is refused when it is made and does not decode, and
+ * the device and recovery roles stay disjoint.
  *
  * A persona cannot change its inception, so a setting a later version gives new personas goes in
  * the inception's reserved field, which is empty in this version: a statement with anything in it
@@ -118,6 +123,9 @@ public class Inception private constructor(
 ) : PersonaScopedStatement {
     init {
         require(saltBytes.size == SALT_SIZE) { "an inception salt is $SALT_SIZE bytes, not ${saltBytes.size}" }
+        require(!commitsItsFirstKey(firstKey, recoveryCommitments, saltBytes)) {
+            "an inception does not commit its own first key ${firstKey.value} as a recovery method"
+        }
         require(signatures.isNotEmpty()) { "a statement has at least its proposer's signature" }
         require(signatures.first().signer == firstKey) {
             "an inception's dot is its first key's, so its proposer is ${firstKey.value}, not ${signatures.first().signer.value}"
@@ -142,6 +150,14 @@ public class Inception private constructor(
 
     override val wire: ByteArray get() = PersonaStatementCodec.wire(layoutBytes, signatures)
 
+    /**
+     * This inception stored with [signature] alone, which must be its first key's: the form a
+     * persona graph keeps (ruling B on #3971). Built through the init-checked constructor, so a
+     * signature by any other key throws rather than making a malformed statement.
+     */
+    internal fun withOnly(signature: StatementSignature): Inception =
+        Inception(firstKey, firstSealingKey, recoveryCommitments, saltBytes, layoutBytes, listOf(signature))
+
     override fun equals(other: Any?): Boolean =
         other is Inception && layoutBytes.contentEquals(other.layoutBytes) && signatures == other.signatures
 
@@ -158,7 +174,7 @@ public class Inception private constructor(
         internal const val FIELD_COUNT = 9
         private const val FIRST_KEY = 4
         private const val SEALING_KEY = 5
-        private const val RECOVERY = 6
+        internal const val RECOVERY = 6
         private const val SALT = 7
         private const val RESERVED = 8
 
@@ -178,7 +194,9 @@ public class Inception private constructor(
          * [StatementSigner.sign].
          *
          * @throws IllegalArgumentException when [first] returns a signature naming a key other than
-         *   its own: the inception's dot is [first]'s, so its proposer must be too.
+         *   its own: the inception's dot is [first]'s, so its proposer must be too. Also when
+         *   [recoveryKeys] holds [first]'s own key as a P-256 key: the first key is a device, never a
+         *   recovery method.
          * @throws IllegalStateException when this platform's cryptographic provider cannot sign here.
          */
         @IdentityInternalApi
@@ -200,8 +218,9 @@ public class Inception private constructor(
          * [first]'s inception with these commitments and [salt], so a test can pin the layout. The
          * commitments are sorted and their repeats dropped.
          *
-         * @throws IllegalArgumentException when [salt] is not [SALT_SIZE] bytes, or [first] returns a
-         *   signature naming a key other than its own.
+         * @throws IllegalArgumentException when [salt] is not [SALT_SIZE] bytes, [first] returns a
+         *   signature naming a key other than its own, or [recoveryCommitments] holds [first]'s own
+         *   P-256 commitment under [salt].
          */
         internal suspend fun incept(
             first: StatementSigner,
@@ -240,11 +259,20 @@ public class Inception private constructor(
             val recovery = PersonaStatementCodec.commitmentsOrNull(fields[RECOVERY]) ?: return null
             val salt = fields[SALT]
             if (salt.size != SALT_SIZE || fields[RESERVED].isNotEmpty()) return null
+            if (commitsItsFirstKey(firstKey, recovery, salt)) return null
             // The dot belongs to its signer: an inception proposed by any key but its first is not one.
             val signatures = PersonaStatementCodec.signaturesOrNull(wire, layoutSize, PersonaStatementCodec.proposerOf(causal)) ?: return null
             return Inception(firstKey, sealingKey, recovery, salt, layout, signatures)
         }
 
         private fun isStrictlySorted(commitments: List<Commitment>): Boolean = commitments.zipWithNext().all { (a, b) -> a < b }
+
+        /**
+         * Whether [commitments] include [firstKey] itself, committed as a P-256 key under [salt]. An
+         * inception never does: the first key is a device, and a key is a device or a recovery
+         * method, never both (ruling on #4019, option a).
+         */
+        private fun commitsItsFirstKey(firstKey: DidKey, commitments: List<Commitment>, salt: ByteArray): Boolean =
+            Commitment.of(firstKey, salt) in commitments
     }
 }

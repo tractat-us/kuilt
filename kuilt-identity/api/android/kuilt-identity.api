@@ -637,6 +637,40 @@ public abstract interface class us/tractat/kuilt/identity/PersonaDeviceKey : us/
 	public abstract fun signNext (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/PersonaFork {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFirst ()Lus/tractat/kuilt/identity/PersonaScopedStatement;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getSecond ()Lus/tractat/kuilt/identity/PersonaScopedStatement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaGraph {
+	public static final field Companion Lus/tractat/kuilt/identity/PersonaGraph$Companion;
+	public static final field MAX_HELD I
+	public final fun authorityContext-gv087Q4 (Ljava/lang/String;)Ljava/util/List;
+	public final fun getForks ()Ljava/util/List;
+	public final fun getHeld ()Ljava/util/List;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getStatements ()Ljava/util/List;
+	public final fun getValidKeys ()Ljava/util/Map;
+	public final fun hasAuthority-gv087Q4 (Ljava/lang/String;)Z
+	public final fun isRetired ()Z
+	public final fun isValid-gv087Q4 (Ljava/lang/String;)Z
+	public final fun lastOf-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/PersonaScopedStatement;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaGraph$Companion {
+	public final fun of (Lus/tractat/kuilt/identity/Inception;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/PersonaGraphKt {
+	public static final fun endorsementsNotBy (Lus/tractat/kuilt/identity/PersonaMerge;Ljava/util/Set;)Ljava/util/List;
+	public static final fun merge (Lus/tractat/kuilt/identity/PersonaGraph;Ljava/util/Collection;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/identity/PersonaId {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaId$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -662,6 +696,13 @@ public abstract interface class us/tractat/kuilt/identity/PersonaKeyStore {
 	public abstract fun newPersonaKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun personaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/PersonaMerge {
+	public final fun getAdded ()Ljava/util/List;
+	public final fun getGraph ()Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun getNewForks ()Ljava/util/List;
+	public final fun getRefused ()Ljava/util/List;
 }
 
 public abstract interface class us/tractat/kuilt/identity/PersonaScopedStatement : us/tractat/kuilt/identity/PersonaStatement {
