@@ -50,7 +50,7 @@ internal class ExpandedPointCache(
             entries.remove(key)
             entries[key] = point.copyOf()
             while (entries.size > capacity) {
-                entries.remove(entries.keys.first())
+                entries.remove(entries.keys.iterator().next())
                 evictions++
             }
         }
