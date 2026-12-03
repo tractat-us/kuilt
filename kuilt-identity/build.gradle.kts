@@ -197,6 +197,8 @@ kotlin {
             // DeviceProofGateConstructionTest reads the gate's builders through Kotlin reflection,
             // which sees a defaulted parameter and a suspend factory where Java reflection does not.
             implementation(kotlin("reflect"))
+            // PersonaStoreLincheckTest: Lincheck model-checks the store's interleavings on the JVM (#4072).
+            implementation(libs.lincheck)
         }
         // For the WebKit run above, declared whatever the flag so the shared yarn.lock does not
         // change with it. playwright-core downloads no browser on install; its version fixes which
@@ -353,6 +355,8 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
+    // PersonaStore's Lincheck classes at their deep budget (#4072): personaStoreLincheckDeep, below.
+    filter.excludeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
     // DeviceProofGateConstructionTest reads every module's committed ABI dumps for a builder of a
     // device-proof gate. They are inputs here, so a builder added in another module re-runs it
     // rather than being served the cached green of a classpath that never changed.
@@ -384,6 +388,19 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         maxHeapSize = deepHeap.get()
         // The root build's 15-minute hang guard is sized for a module's tests, not for a deep bound.
         timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("50").get().toLong()))
+        testLogging { showStandardStreams = true }
+        outputs.upToDateWhen { false }
+    }
+    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, and the races too slow to
+    // find for jvmTest (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small
+    // to find a race, and the one race Lincheck finds within a few invocations.
+    tasks.register<Test>("personaStoreLincheckDeep") {
+        description = "Model-checks PersonaStore with Lincheck at the deep budget."
+        group = "verification"
+        testClassesDirs = jvmTest.get().testClassesDirs
+        classpath = jvmTest.get().classpath
+        filter.includeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
+        timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("90").get().toLong()))
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }

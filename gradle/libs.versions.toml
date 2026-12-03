@@ -28,6 +28,7 @@ kotlincrypto-macs = "0.8.0"
 kotlincrypto-random = "0.6.0"
 cryptography-kotlin = "0.6.0"
 chicory = "1.7.5"
+lincheck = "4.0"
 vanniktechMavenPublish = "0.37.0"
 otel = "1.68.0"
 # KSP versions ≥2.3.0 are decoupled from the Kotlin version (KSP2 only) — no
@@ -80,6 +81,7 @@ kotlin-logging = { module = "io.github.oshai:kotlin-logging", version.ref = "kot
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 # logback — JVM logging backend for kuilt-multipeer tests and the kuilt-otel-logback appender:
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+lincheck = { module = "org.jetbrains.lincheck:lincheck", version.ref = "lincheck" }
 # slf4j-api — beside kotlin-logging on JVM/Android in every module that logs (kuilt.kmp-library, #3744),
 # and the compile surface for the kuilt-otel-logback install helper (LoggerFactory):
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
