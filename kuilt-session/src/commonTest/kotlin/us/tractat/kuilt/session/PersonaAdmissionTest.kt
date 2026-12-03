@@ -34,7 +34,6 @@ import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
 import us.tractat.kuilt.session.admit.AdmitMessage
-import us.tractat.kuilt.session.admit.AdoptRole
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
@@ -193,10 +192,11 @@ class PersonaAdmissionTest {
         val joined = boardRoom(board, bob, joinerStore, SessionRole.Joiner)
         testScheduler.runCurrent()
         val proof = board.sent(from = bob, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().single()
+        val deviceKey = joinerStore.deviceKey().id
         val admitted = assertNotNull(host.roster.value.singleOrNull(), "rig: the host admitted the joiner")
         val welcome = board.sent(from = KEY_SEAT_HOST, to = bob).filterIsInstance<AdmitMessage.Welcome>().first { it.assignedPeerId == bob.value }
         assertAll(
-            { assertEquals(joinerStore.deviceKey().id, admitted.key, "admitted under the device's key") },
+            { assertEquals(deviceKey, admitted.key, "admitted under the device's key") },
             { assertNull(admitted.persona, "with no persona") },
             { assertNull(welcome.persona, "and its Welcome names none") },
             { assertTrue(proof.personaStatements.isEmpty(), "its proof shows no persona statements") },
