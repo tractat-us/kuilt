@@ -237,8 +237,7 @@ internal class WebCryptoDeviceKeyStore(
         val keys = idbCall<String>("listing the persona keys to forget them") { onSuccess, onError ->
             idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
         }
-        keys.split('
-').filter { it.isNotEmpty() }.forEach { key ->
+        keys.split('\n').filter { it.isNotEmpty() }.forEach { key ->
             idbCall<Unit>("forgetting $key") { onSuccess, onError -> idbDeleteStrictly(database, key, { onSuccess(Unit) }, onError) }
         }
     }

@@ -56,9 +56,8 @@ abstract fun interface us.tractat.kuilt.conformance/ReusedIdRig { // us.tractat.
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
     abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
     abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
-    abstract suspend fun deviceKeyStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.deviceKeyStore|deviceKeyStore(){}[0]
-    abstract suspend fun newStore(): us.tractat.kuilt.identity/PersonaKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
-    abstract suspend fun reopen(): us.tractat.kuilt.identity/PersonaKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
+    abstract suspend fun newStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
+    abstract suspend fun reopen(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
     abstract suspend fun snapshot(): us.tractat.kuilt.conformance/PersonaKeyStoreBackup // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.snapshot|snapshot(){}[0]
 }
 
@@ -636,7 +635,7 @@ abstract class us.tractat.kuilt.conformance/ConnectionSendConformanceSuite { // 
     final fun sendIntoADeadLinkLeavesACancelledCallerCancelled(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.sendIntoADeadLinkLeavesACancelledCallerCancelled|sendIntoADeadLinkLeavesACancelledCallerCancelled(){}[0]
 }
 
-abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite { // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite|null[0]
+abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.<init>|<init>(){}[0]
 
     abstract suspend fun newFixture(): us.tractat.kuilt.conformance/DeviceKeyStoreFixture // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.newFixture|newFixture(){}[0]
@@ -963,9 +962,7 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 }
 
 abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite|null[0]
-    constructor <init>() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.<init>|<init>(){}[0]
-
-    abstract suspend fun newFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newFixture|newFixture(){}[0]
+    abstract suspend fun newPersonaFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newPersonaFixture|newPersonaFixture(){}[0]
 
     // Targets: [apple]
     final fun concurrentSignNextInOneProcessNeverSharesASeq() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]

@@ -182,7 +182,7 @@ public final class us/tractat/kuilt/identity/DeviceKey$Companion {
 	public final fun generate (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public abstract interface class us/tractat/kuilt/identity/DeviceKeyStore {
+public abstract interface class us/tractat/kuilt/identity/DeviceKeyStore : us/tractat/kuilt/identity/PersonaKeyStore {
 	public static final field Companion Lus/tractat/kuilt/identity/DeviceKeyStore$Companion;
 	public abstract fun deviceKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun forget (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -344,7 +344,7 @@ public final class us/tractat/kuilt/identity/Endorsement : us/tractat/kuilt/iden
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/identity/FileDeviceKeyStore : us/tractat/kuilt/identity/DeviceKeyStore, us/tractat/kuilt/identity/PersonaKeyStore {
+public final class us/tractat/kuilt/identity/FileDeviceKeyStore : us/tractat/kuilt/identity/DeviceKeyStore {
 	public fun <init> (Ljava/nio/file/Path;)V
 	public fun deviceKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun forget (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -596,18 +596,14 @@ public abstract interface annotation class us/tractat/kuilt/identity/IdentityInt
 public final class us/tractat/kuilt/identity/InMemoryDeviceKeyStore : us/tractat/kuilt/identity/DeviceKeyStore {
 	public fun <init> ()V
 	public fun <init> (Lus/tractat/kuilt/identity/KeyScheme;)V
+	public fun <init> (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/jvm/functions/Function1;)V
 	public fun deviceKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun forget (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun forgetPersonaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getKeyScheme ()Lus/tractat/kuilt/identity/KeyScheme;
 	public fun grants (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun keepFreshGrant (Lus/tractat/kuilt/identity/Grant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun keepGrant (Lus/tractat/kuilt/identity/Grant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-}
-
-public final class us/tractat/kuilt/identity/InMemoryPersonaKeyStore : us/tractat/kuilt/identity/PersonaKeyStore {
-	public fun <init> ()V
-	public fun <init> (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/jvm/functions/Function1;)V
-	public fun forgetPersonaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun newPersonaKey (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun personaKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
