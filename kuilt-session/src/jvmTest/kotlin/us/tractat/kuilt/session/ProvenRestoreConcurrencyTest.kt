@@ -232,27 +232,33 @@ class ProvenRestoreConcurrencyTest {
                         stage.at("round $round: awaiting the window's close") { rig.snapshot() }
                         rig.controller.recoveredCount.first { it > recoveredBefore }
                         rig.quiesce(stage, round)
-                        // Carol's frames are settled now, and they name the edge the round ends on: a
-                        // readmission sends her bob's Welcome, a restore does not. None of the waits
-                        // above watches the events collector, so read once that edge is in (#4052).
-                        val readmission = rig.framesToCarolNaming(bob).any { it is AdmitMessage.Welcome }
-                        stage.at("round $round: awaiting the round's last edge") { rig.snapshot() }
-                        rig.awaitCollected {
-                            if (readmission) it is MembershipEvent.Joined && it.member.id == bob else it is MembershipEvent.Recovered && it.peerId == bob
-                        }
+                        // Carol's frames are settled now, and they name the edges the room emitted: her
+                        // Welcome for bob is sent with his Joined, her Unpaused with his Recovered (or a
+                        // Resumed, which this arm never allows, so its wait runs out and reds). None
+                        // of the waits above watches the events collector, so read once every edge her
+                        // frames name is in (#4052). Waiting on one alone would miss a late second edge.
+                        val toCarol = rig.framesToCarolNaming(bob).map { it::class.simpleName }
+                        val readmitted = "Welcome" in toCarol
+                        val restored = "Unpaused" in toCarol
+                        stage.at("round $round: awaiting the edges carol was told of") { rig.snapshot() }
+                        if (readmitted) rig.awaitCollected { it is MembershipEvent.Joined && it.member.id == bob }
+                        if (restored) rig.awaitCollected { it is MembershipEvent.Recovered && it.peerId == bob }
 
                         val edges = rig.edgesOf(bob)
-                        val toCarol = rig.framesToCarolNaming(bob).map { it::class.simpleName }
-                        when (edges) {
-                            listOf("Recovered") -> healFirst++
-                            listOf("Left", "Joined") -> releaseFirst++
+                        // Told both, carol saw a restore and a readmission in one round, whatever the
+                        // collector shows.
+                        val bothToCarol = readmitted && restored
+                        when {
+                            bothToCarol -> disallowedEdges++
+                            edges == listOf("Recovered") -> healFirst++
+                            edges == listOf("Left", "Joined") -> releaseFirst++
                             else -> disallowedEdges++
                         }
                         val unpaused = toCarol.indexOf("Unpaused")
                         if (unpaused >= 0 && toCarol.drop(unpaused + 1).contains("Farewell")) unpausedThenFarewell++
                         val seated = rig.room.isAdmitted(bob)
                         if (!seated) notSeated++
-                        val good = edges == listOf("Recovered") || edges == listOf("Left", "Joined")
+                        val good = !bothToCarol && (edges == listOf("Recovered") || edges == listOf("Left", "Joined"))
                         if (!(good && seated) && failures.size < 5) {
                             failures += "round $round edges=$edges toCarol=$toCarol seated=$seated"
                         }
