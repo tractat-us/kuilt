@@ -222,12 +222,16 @@ public final class us/tractat/kuilt/identity/DeviceProof$Companion {
 }
 
 public final class us/tractat/kuilt/identity/DeviceProofGate {
-	public fun <init> (Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/RevocationList;Ljava/util/Set;Lus/tractat/kuilt/identity/ProofNonces;Ljava/lang/String;)V
+	public static final field Companion Lus/tractat/kuilt/identity/DeviceProofGate$Companion;
+	public static final field MAX_PRESENTED_BYTES I
 	public fun <init> (Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/PersonaCache;Ljava/util/Set;Lus/tractat/kuilt/identity/ProofNonces;Ljava/lang/String;)V
 	public final fun issueNonce (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun judgePersona (Lus/tractat/kuilt/identity/DeviceProofVerdict$Proven;Ljava/util/Collection;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
-	public final fun verify ([BLus/tractat/kuilt/identity/Grant;Ljava/lang/String;JLjava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun verify ([BLus/tractat/kuilt/identity/Grant;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/DeviceProofGate$Companion {
 }
 
 public abstract interface class us/tractat/kuilt/identity/DeviceProofVerdict {
@@ -263,9 +267,9 @@ public final class us/tractat/kuilt/identity/DeviceProofVerdict$Overloaded : us/
 
 public final class us/tractat/kuilt/identity/DeviceProofVerdict$Proven : us/tractat/kuilt/identity/DeviceProofVerdict {
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClaimed ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getPass ()Lus/tractat/kuilt/identity/GrantVerdict;
-	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -715,7 +719,10 @@ public final class us/tractat/kuilt/identity/PersonaCache {
 
 public final class us/tractat/kuilt/identity/PersonaCache$Companion {
 	public final fun getDEFAULT_STORE_KEY-V7ECK2g ()Ljava/lang/String;
+	public final fun inMemory (I)Lus/tractat/kuilt/identity/PersonaCache;
 	public final fun inMemory (ILus/tractat/kuilt/identity/KeyScheme;)Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun open-iGmplnY (Lus/tractat/kuilt/store/DurableStore;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun open-iGmplnY$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILjava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun open-rVpY90I (Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun open-rVpY90I$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
@@ -857,6 +864,38 @@ public final class us/tractat/kuilt/identity/PersonaStore$Companion {
 	public final fun getDEFAULT_STORE_KEY-V7ECK2g ()Ljava/lang/String;
 	public final fun open-rVpY90I (Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun open-rVpY90I$default (Lus/tractat/kuilt/identity/PersonaStore$Companion;Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/PersonaVerdict {
+}
+
+public final class us/tractat/kuilt/identity/PersonaVerdict$Proven : us/tractat/kuilt/identity/PersonaVerdict {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPass ()Lus/tractat/kuilt/identity/GrantVerdict;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaVerdict$TooLarge : us/tractat/kuilt/identity/PersonaVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PersonaVerdict$TooLarge;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PersonaVerdict$Unproven : us/tractat/kuilt/identity/PersonaVerdict {
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UjzFoJQ ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy-LkGo-BE (Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaVerdict$Unproven;
+	public static synthetic fun copy-LkGo-BE$default (Lus/tractat/kuilt/identity/PersonaVerdict$Unproven;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/identity/PersonaVerdict$Unproven;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClaimed ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/identity/PersonaWrite {

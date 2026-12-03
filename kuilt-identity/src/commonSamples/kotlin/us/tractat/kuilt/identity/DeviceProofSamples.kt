@@ -23,7 +23,7 @@ internal suspend fun sampleDeviceProofForAPersona(keys: DeviceKeyStore, secureRa
 /** @suppress — sample only */
 internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone: DeviceKeyStore, secureRandom: Random) {
     // The server's gate reads the persona graphs its rooms keep, and never writes them.
-    val personas = PersonaCache.inMemory(bound = 500, server.keyScheme) // PersonaCache.open on a real server
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
     val nonces = ProofNonces.create()
     val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
     val now = 1_700_000_000_000L
@@ -31,10 +31,16 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     val key = phone.newPersonaKey()
     val graph = incept(key, recovery = emptyList(), random = secureRandom)
 
-    // First dial: the server knows nothing of the persona, so the phone presents its graph beside the proof.
+    // First dial. At the upgrade the gate proves the key and spends the nonce; the persona the
+    // proof claims is recorded, not yet judged.
     val first = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
-    val verdict = gate.verify(first.wire, pass = null, resource = "/board", now = now, presented = graph.statements)
-    check(verdict is DeviceProofVerdict.Proven && verdict.persona == graph.persona)
+    val upgraded = gate.verify(first.wire, pass = null, resource = "/board", now = now)
+    check(upgraded is DeviceProofVerdict.Proven && upgraded.claimed == graph.persona)
+
+    // The server knows nothing of the persona, so the phone sends its graph in the first frame, and
+    // the gate judges the claim against it. A claim the graph does not back is Unproven: a refusal.
+    val judged = gate.judgePersona(upgraded, presented = graph.statements, now = now)
+    check(judged is PersonaVerdict.Proven && judged.persona == graph.persona)
 
     // The app admits it, and caches the persona: that is the app's call, never the gate's.
     personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
@@ -42,5 +48,5 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     // Later dials present nothing, and the cache decides, revocations it heard included.
     val later = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
     val again = gate.verify(later.wire, pass = null, resource = "/board", now = now)
-    check(again is DeviceProofVerdict.Proven && again.persona == graph.persona)
+    check(again is DeviceProofVerdict.Proven && gate.judgePersona(again, presented = emptyList(), now = now) is PersonaVerdict.Proven)
 }

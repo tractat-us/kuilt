@@ -31,6 +31,7 @@ import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.test.assertAll
@@ -195,7 +196,7 @@ class KeyedHostedOverlayTest {
                 val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
                 val server = InMemoryDeviceKeyStore()
                 val serverKey = server.deviceKey().id
-                val gate = DeviceProofGate(server, RevocationList.inMemory(), setOf(AUDIENCE), ProofNonces.create(), ROOM)
+                val gate = DeviceProofGate(server, RevocationList.inMemory(), PersonaCache.inMemory(bound = 1), setOf(AUDIENCE), ProofNonces.create(), ROOM)
                 val now = Clock.System.now().toEpochMilliseconds()
                 suspend fun holdingAPass() = InMemoryDeviceKeyStore().also { device ->
                     device.keepGrant(

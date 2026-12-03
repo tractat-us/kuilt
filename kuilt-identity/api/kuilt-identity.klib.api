@@ -162,12 +162,12 @@ sealed interface us.tractat.kuilt.identity/CausalFields { // us.tractat.kuilt.id
 
 sealed interface us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.kuilt.identity/DeviceProofVerdict|null[0]
     final class Proven : us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.kuilt.identity/DeviceProofVerdict.Proven|null[0]
+        final val claimed // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.claimed|{}claimed[0]
+            final fun <get-claimed>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.claimed.<get-claimed>|<get-claimed>(){}[0]
         final val key // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.key|{}key[0]
             final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.key.<get-key>|<get-key>(){}[0]
         final val pass // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.pass|{}pass[0]
             final fun <get-pass>(): us.tractat.kuilt.identity/GrantVerdict? // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.pass.<get-pass>|<get-pass>(){}[0]
-        final val persona // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.persona|{}persona[0]
-            final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.persona.<get-persona>|<get-persona>(){}[0]
 
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.hashCode|hashCode(){}[0]
@@ -480,6 +480,43 @@ sealed interface us.tractat.kuilt.identity/PersonaStatement { // us.tractat.kuil
     }
 }
 
+sealed interface us.tractat.kuilt.identity/PersonaVerdict { // us.tractat.kuilt.identity/PersonaVerdict|null[0]
+    final class Proven : us.tractat.kuilt.identity/PersonaVerdict { // us.tractat.kuilt.identity/PersonaVerdict.Proven|null[0]
+        final val key // us.tractat.kuilt.identity/PersonaVerdict.Proven.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/PersonaVerdict.Proven.key.<get-key>|<get-key>(){}[0]
+        final val pass // us.tractat.kuilt.identity/PersonaVerdict.Proven.pass|{}pass[0]
+            final fun <get-pass>(): us.tractat.kuilt.identity/GrantVerdict? // us.tractat.kuilt.identity/PersonaVerdict.Proven.pass.<get-pass>|<get-pass>(){}[0]
+        final val persona // us.tractat.kuilt.identity/PersonaVerdict.Proven.persona|{}persona[0]
+            final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/PersonaVerdict.Proven.persona.<get-persona>|<get-persona>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaVerdict.Proven.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaVerdict.Proven.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaVerdict.Proven.toString|toString(){}[0]
+    }
+
+    final class Unproven : us.tractat.kuilt.identity/PersonaVerdict { // us.tractat.kuilt.identity/PersonaVerdict.Unproven|null[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaVerdict.Unproven.<init>|<init>(us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId){}[0]
+
+        final val claimed // us.tractat.kuilt.identity/PersonaVerdict.Unproven.claimed|{}claimed[0]
+            final fun <get-claimed>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/PersonaVerdict.Unproven.claimed.<get-claimed>|<get-claimed>(){}[0]
+        final val key // us.tractat.kuilt.identity/PersonaVerdict.Unproven.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/PersonaVerdict.Unproven.key.<get-key>|<get-key>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/PersonaVerdict.Unproven.component1|component1(){}[0]
+        final fun component2(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/PersonaVerdict.Unproven.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.identity/DidKey = ..., us.tractat.kuilt.identity/PersonaId = ...): us.tractat.kuilt.identity/PersonaVerdict.Unproven // us.tractat.kuilt.identity/PersonaVerdict.Unproven.copy|copy(us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaVerdict.Unproven.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaVerdict.Unproven.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaVerdict.Unproven.toString|toString(){}[0]
+    }
+
+    final object TooLarge : us.tractat.kuilt.identity/PersonaVerdict { // us.tractat.kuilt.identity/PersonaVerdict.TooLarge|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.toString|toString(){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/Abandoned : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Abandoned|null[0]
     final val abandoned // us.tractat.kuilt.identity/Abandoned.abandoned|{}abandoned[0]
         final fun <get-abandoned>(): us.tractat.kuilt.identity/StatementHash // us.tractat.kuilt.identity/Abandoned.abandoned.<get-abandoned>|<get-abandoned>(){}[0]
@@ -697,13 +734,17 @@ final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity
 }
 
 final class us.tractat.kuilt.identity/DeviceProofGate { // us.tractat.kuilt.identity/DeviceProofGate|null[0]
-    constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/RevocationList, kotlin.collections/Set<kotlin/String>, us.tractat.kuilt.identity/ProofNonces, kotlin/String) // us.tractat.kuilt.identity/DeviceProofGate.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.RevocationList;kotlin.collections.Set<kotlin.String>;us.tractat.kuilt.identity.ProofNonces;kotlin.String){}[0]
     constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/RevocationList, us.tractat.kuilt.identity/PersonaCache, kotlin.collections/Set<kotlin/String>, us.tractat.kuilt.identity/ProofNonces, kotlin/String) // us.tractat.kuilt.identity/DeviceProofGate.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.RevocationList;us.tractat.kuilt.identity.PersonaCache;kotlin.collections.Set<kotlin.String>;us.tractat.kuilt.identity.ProofNonces;kotlin.String){}[0]
 
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DeviceProofGate.toString|toString(){}[0]
     final suspend fun issueNonce(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProofGate.issueNonce|issueNonce(){}[0]
+    final suspend fun judgePersona(us.tractat.kuilt.identity/DeviceProofVerdict.Proven, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin/Long): us.tractat.kuilt.identity/PersonaVerdict // us.tractat.kuilt.identity/DeviceProofGate.judgePersona|judgePersona(us.tractat.kuilt.identity.DeviceProofVerdict.Proven;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.Long){}[0]
     final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long){}[0]
-    final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/DeviceProofGate.Companion|null[0]
+        final const val MAX_PRESENTED_BYTES // us.tractat.kuilt.identity/DeviceProofGate.Companion.MAX_PRESENTED_BYTES|{}MAX_PRESENTED_BYTES[0]
+            final fun <get-MAX_PRESENTED_BYTES>(): kotlin/Int // us.tractat.kuilt.identity/DeviceProofGate.Companion.MAX_PRESENTED_BYTES.<get-MAX_PRESENTED_BYTES>|<get-MAX_PRESENTED_BYTES>(){}[0]
+    }
 }
 
 final class us.tractat.kuilt.identity/EchoedTarget { // us.tractat.kuilt.identity/EchoedTarget|null[0]
@@ -870,8 +911,10 @@ final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identit
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
             final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
 
+        final fun inMemory(kotlin/Int): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int){}[0]
         final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.KeyScheme){}[0]
         final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.store.StoreKey){}[0]
     }
 }
 

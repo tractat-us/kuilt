@@ -179,11 +179,13 @@ them cannot differ.
 
 **Proving a persona.** A device dialling as one of its personas signs a version 2 proof, which
 names the persona beside the rest, so nobody on the way can move the proof into another persona.
-The name alone proves nothing, since anyone can make a persona that lists a stranger's key. The
-gate takes the server's `PersonaCache` and answers `Proven` with the persona only when that cache's
-graph of it, with any statements the device sent beside the proof merged in, holds the key valid
-now. A revoked key still proves itself, and no persona. The gate reads the cache and never writes
-it; caching a persona once the app admits it is the app's call.
+The name alone proves nothing, since anyone can make a persona that lists a stranger's key. So
+the gate judges it in a second step. At the upgrade, `verify` proves the key and records the
+persona as `Proven.claimed`. When the device's first frame arrives, `judgePersona` answers
+`PersonaVerdict.Proven` only when the server's `PersonaCache` graph of the persona, with the
+statements in that frame merged in, holds the key valid now. Otherwise it answers `Unproven`, a
+refusal, as for a revoked key, and a frame over 256 KiB is `TooLarge`. The gate reads the cache and
+never writes it; caching a persona once the app admits it is the app's call.
 
 ### A persona: one face, on many devices
 

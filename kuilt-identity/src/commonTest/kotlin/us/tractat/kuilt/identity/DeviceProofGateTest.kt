@@ -267,7 +267,7 @@ class DeviceProofGateTest {
             { assertTrue(rig.graphOf(world.b.persona).isValid(DEVICE_KEY), "the rig: the device is valid in B too") },
             { assertEquals(DeviceProofVerdict.BadSignature, verdict, "the persona changed") },
             { assertEquals(1, checks, "the rig: it reached the signature") },
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), control, "the control: the proof as signed, its nonce unspent") },
+            { assertEquals(rig.proven(pass = null, claimed = world.g.persona), control, "the control: the proof as signed, its nonce unspent") },
         )
     }
 
@@ -301,23 +301,38 @@ class DeviceProofGateTest {
                     { assertEquals(DeviceProofVerdict.BadSignature, verdict, "$what changed") },
                 )
             }.toTypedArray(),
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), control, "the control: a proof as signed") },
+            { assertEquals(rig.proven(pass = null, claimed = world.g.persona), control, "the control: a proof as signed") },
+        )
+    }
+
+    @Test
+    fun verifyRecordsTheClaimUnjudged() = runTest {
+        // At the upgrade no graph has arrived: verify proves the key and records the persona the proof
+        // signs, whether or not the key speaks for it, and spends the nonce.
+        val rig = rig()
+        val world = rig.personaWorld()
+        rig.admit(world.a)
+        val asA = rig.verify(rig.proof(persona = world.a.persona))
+        val asItself = rig.verify(rig.proof())
+        assertAll(
+            { assertEquals(false, rig.graphOf(world.a.persona).isValid(DEVICE_KEY), "the rig: A never listed the device") },
+            { assertEquals(rig.proven(pass = null, claimed = world.a.persona), asA, "the claim, unjudged") },
+            { assertEquals(rig.proven(pass = null), asItself, "a device dialling as itself claims none") },
         )
     }
 
     @Test
     fun gateProvesAPersonaWhenTheGraphShowsTheKeyValid() = runTest {
-        // The server holds nothing about G: the device presents G's graph beside its proof.
+        // The server holds nothing about G: the device presents G's graph in the first frame.
         val rig = rig()
         val world = rig.personaWorld()
-        val proven = rig.verify(rig.proof(persona = world.g.persona), presented = world.g.all)
-        val noGraph = rig.verify(rig.proof(persona = world.g.persona))
-        val stranger = rig.verify(rig.proof(persona = world.g.persona, signer = fakeDeviceKey(STRANGER)), presented = world.g.all)
+        val proven = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
+        val noGraph = rig.judge(rig.proof(persona = world.g.persona), emptyList())
+        val stranger = rig.judge(rig.proof(persona = world.g.persona, signer = fakeDeviceKey(STRANGER)), world.g.all)
         assertAll(
-            { assertNull(rig.personas.graph(world.g.persona), "the rig: the server holds nothing about G") },
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), proven, "the device presenting G's graph") },
-            { assertEquals(rig.proven(pass = null), noGraph, "with no graph and none cached, the key alone") },
-            { assertEquals(DeviceProofVerdict.Proven(fakeDidKey(STRANGER), null, null), stranger, "a key G's graph does not hold proves only itself") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), proven, "the device presenting G's graph") },
+            { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona), noGraph, "with no graph and none cached, refused") },
+            { assertEquals(PersonaVerdict.Unproven(fakeDidKey(STRANGER), world.g.persona), stranger, "a key G's graph does not hold is refused") },
             { assertNull(rig.personas.graph(world.g.persona), "and the gate cached nothing it was shown") },
         )
     }
@@ -326,67 +341,114 @@ class DeviceProofGateTest {
     fun gateUsesTheCacheWhenNoGraphFrameArrives() = runTest {
         val rig = rig()
         val world = rig.personaWorld()
-        val beforeCaching = rig.verify(rig.proof(persona = world.g.persona))
+        val beforeCaching = rig.judge(rig.proof(persona = world.g.persona), emptyList())
         rig.admit(world.g)
-        val fromCache = rig.verify(rig.proof(persona = world.g.persona))
+        val fromCache = rig.judge(rig.proof(persona = world.g.persona), emptyList())
         assertAll(
-            { assertEquals(rig.proven(pass = null), beforeCaching, "the control: nothing cached, nothing presented") },
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), fromCache, "G cached, nothing presented") },
+            { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona), beforeCaching, "the control: nothing cached, nothing presented") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), fromCache, "G cached, nothing presented") },
         )
     }
 
     @Test
     fun gateRefusesARevokedPersonaKey() = runTest {
         // G's first key revoked the device, and the server heard it. The device presents G's graph
-        // without the revocation: the cache's revocation still counts.
+        // without the revocation: the cache's revocation still counts, and the claim is refused.
         val rig = rig()
         val world = rig.personaWorld()
         rig.admit(world.g)
-        val before = rig.verify(rig.proof(persona = world.g.persona), presented = world.g.all)
+        val before = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
         rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = true)
         val graph = rig.graphOf(world.g.persona)
-        val after = rig.verify(rig.proof(persona = world.g.persona), presented = world.g.all)
-        val sibling = rig.verify(rig.proof(persona = world.g.persona, signer = world.first), presented = world.g.all)
+        val after = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
+        val sibling = rig.judge(rig.proof(persona = world.g.persona, signer = world.first), world.g.all)
         assertAll(
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), before, "the rig: proven before the revocation") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), before, "the rig: proven before the revocation") },
             { assertTrue(graph.hasAuthority(DEVICE_KEY), "the rig: the device keeps authority in its own context, so only isValid can refuse it") },
             { assertEquals(false, graph.isValid(DEVICE_KEY), "the rig: the revocation counts") },
-            { assertEquals(rig.proven(pass = null), after, "the revoked key proves itself and no persona") },
-            { assertEquals(DeviceProofVerdict.Proven(world.first.id, null, world.g.persona), sibling, "the control: G's first key still proves G") },
+            { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona), after, "the revoked key's claim is refused") },
+            { assertEquals(PersonaVerdict.Proven(world.first.id, world.g.persona, null), sibling, "the control: G's first key still proves G") },
         )
     }
 
     @Test
-    fun aKeyValidOnlyInAnotherPersonaProvesNoPersona() = runTest {
+    fun aRevocationTheDeviceWithholdsIsStillRefused() = runTest {
+        // The server heard G's revocation of the device as news from someone else. The revoked phone
+        // presents everything but that revocation. The cache is what refuses it: a gate on an empty
+        // cache, judging the same frame, proves the phone.
+        val rig = rig()
+        val world = rig.personaWorld()
+        rig.admit(world.g)
+        rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = false)
+        val heard = rig.graphOf(world.g.persona).isValid(DEVICE_KEY)
+        val refused = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
+        val emptyCache = PersonaCache.inMemory(bound = 8, rig.server.keyScheme)
+        val forgetful = DeviceProofGate(rig.server, RevocationList.inMemory(), emptyCache, setOf(AUDIENCE), rig.nonces, ROOM)
+        val proven = assertIs<DeviceProofVerdict.Proven>(forgetful.verify(rig.proof(persona = world.g.persona), null, RESOURCE, rig.now()))
+        val withoutTheCache = forgetful.judgePersona(proven, world.g.all, rig.now())
+        assertAll(
+            { assertEquals(false, heard, "the rig: the cache holds the revocation") },
+            { assertTrue(world.g.all.none { it is Revocation }, "the rig: the phone withholds it") },
+            { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona), refused, "the cached revocation refuses the claim") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), withoutTheCache, "the control: without it, the same frame proves the phone") },
+        )
+    }
+
+    @Test
+    fun aKeyValidOnlyInAnotherPersonaIsRefused() = runTest {
         // D2 (#3990): the device is valid in B, and signs a proof naming A, whose graph never listed it.
         val rig = rig()
         val world = rig.personaWorld()
         rig.admit(world.a)
         rig.admit(world.b)
-        val asA = rig.verify(rig.proof(persona = world.a.persona), presented = world.b.all)
-        val asB = rig.verify(rig.proof(persona = world.b.persona))
+        val asA = rig.judge(rig.proof(persona = world.a.persona), world.b.all)
+        val asB = rig.judge(rig.proof(persona = world.b.persona), emptyList())
         assertAll(
             { assertEquals(false, rig.graphOf(world.a.persona).isValid(DEVICE_KEY), "the rig: A never listed the device") },
-            { assertEquals(rig.proven(pass = null), asA, "naming A, with B's graph beside it") },
-            { assertEquals(rig.proven(pass = null, persona = world.b.persona), asB, "the control: naming B") },
+            { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.a.persona), asA, "naming A, with B's graph beside it") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.b.persona, null), asB, "the control: naming B") },
+        )
+    }
+
+    @Test
+    fun presentedStatementsPastTheCeilingAreTooLargeAndUnread() = runTest {
+        // Copies of G's inception pad the frame to the ceiling and one copy past it.
+        val rig = rig()
+        val world = rig.personaWorld()
+        val inception = world.g.inception
+        val copies = (DeviceProofGate.MAX_PRESENTED_BYTES - world.g.endorsement.wire.size) / inception.wire.size
+        val atCeiling = List(copies) { inception } + world.g.endorsement
+        val pastIt = atCeiling + inception
+        val under = rig.judge(rig.proof(persona = world.g.persona), atCeiling)
+        val checksBefore = rig.proofChecks
+        val proven = assertIs<DeviceProofVerdict.Proven>(rig.verify(rig.proof(persona = world.g.persona)))
+        val over = rig.gate.judgePersona(proven, pastIt, rig.now())
+        val read = rig.proofChecks - checksBefore
+        assertAll(
+            { assertTrue(atCeiling.sumOf { it.wire.size } <= DeviceProofGate.MAX_PRESENTED_BYTES, "the rig: at or under the ceiling") },
+            { assertTrue(pastIt.sumOf { it.wire.size } > DeviceProofGate.MAX_PRESENTED_BYTES, "the rig: past it") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), under, "the control: at the ceiling, judged") },
+            { assertEquals(PersonaVerdict.TooLarge, over, "past the ceiling") },
+            { assertEquals(1, read, "past the ceiling, only the proof's own signature was checked: no statement was read") },
         )
     }
 
     @Test
     fun v1DeviceProofStillAccepted() = runTest {
         // A version 1 proof as every build since device proofs writes it, encoded here by hand, not by
-        // DeviceProof.sign. The device is valid in G and the server holds G: a v1 proof names no
-        // persona, so it proves the key alone.
+        // DeviceProof.sign. The device is valid in G and the server holds G: a v1 proof claims no
+        // persona, so it proves the key alone, and there is no persona to judge.
         val rig = rig()
         val world = rig.personaWorld()
         rig.admit(world.g)
         val fields = listOf(DEVICE_KEY.compressedPoint(), AUDIENCE.encodeToByteArray(), RESOURCE.encodeToByteArray(), rig.nonces.issue(), byteArrayOf())
         val v1 = StatementCodec.signed(fakeDeviceKey(DEVICE), Layout.encode(TAG, 1, fields))
         val verdict = rig.verify(v1, rig.pass())
-        assertAll(
-            { assertEquals(1, v1[VERSION_OFFSET].toInt(), "the rig: a version 1 layout") },
-            { assertEquals(rig.proven(GrantVerdict.Valid), verdict, "proven, with its pass, as itself") },
-        )
+        assertEquals(1, v1[VERSION_OFFSET].toInt(), "the rig: a version 1 layout")
+        assertEquals(rig.proven(GrantVerdict.Valid), verdict, "proven, with its pass, as itself")
+        assertFailsWith<IllegalArgumentException>("no claim to judge") {
+            rig.gate.judgePersona(assertIs<DeviceProofVerdict.Proven>(verdict), world.g.all, rig.now())
+        }
     }
 
     @Test
@@ -402,32 +464,22 @@ class DeviceProofGateTest {
             rig.now(),
             rig.now() + 1.hours.inWholeMilliseconds,
         )
-        val asPersona = rig.verify(rig.proof(persona = world.g.persona), pass)
+        val atUpgrade = rig.verify(rig.proof(persona = world.g.persona), pass)
+        val judged = rig.gate.judgePersona(assertIs<DeviceProofVerdict.Proven>(atUpgrade), emptyList(), rig.now())
         val asItself = rig.verify(rig.proof(), pass)
         assertAll(
-            { assertEquals(rig.proven(GrantVerdict.Valid, persona = world.g.persona), asPersona, "proving G") },
+            { assertEquals(rig.proven(GrantVerdict.WrongSubject, claimed = world.g.persona), atUpgrade, "at the upgrade, judged for the key alone") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, GrantVerdict.Valid), judged, "once G is proven") },
             { assertEquals(rig.proven(GrantVerdict.WrongSubject), asItself, "the control: the same device dialling as itself") },
-        )
-    }
-
-    @Test
-    fun aGateKnowingNoPersonaProvesOneOnlyFromWhatIsPresented() = runTest {
-        val rig = rig()
-        val world = rig.personaWorld()
-        val gate = DeviceProofGate(rig.server, RevocationList.inMemory(), setOf(AUDIENCE), rig.nonces, ROOM)
-        val presented = gate.verify(rig.proof(persona = world.g.persona), null, RESOURCE, rig.now(), world.g.all)
-        val bare = gate.verify(rig.proof(persona = world.g.persona), null, RESOURCE, rig.now())
-        assertAll(
-            { assertEquals(rig.proven(pass = null, persona = world.g.persona), presented, "G's graph presented") },
-            { assertEquals(rig.proven(pass = null), bare, "nothing presented") },
         )
     }
 
     @Test
     fun aGateOnNoAudienceIsRefused() = runTest {
         val nonces = ProofNonces.create(TTL, ProofNonces.DEFAULT_CAPACITY, testScheduler.timeSource, VirtualWall(this))
+        val server = fakeKeyStore(SERVER)
         assertFailsWith<IllegalArgumentException> {
-            DeviceProofGate(fakeKeyStore(SERVER), RevocationList.inMemory(), emptySet(), nonces, ROOM)
+            DeviceProofGate(server, RevocationList.inMemory(), PersonaCache.inMemory(bound = 1, server.keyScheme), emptySet(), nonces, ROOM)
         }
     }
 
@@ -473,8 +525,11 @@ class DeviceProofGateTest {
             return proof.wire
         }
 
-        suspend fun verify(proof: ByteArray, pass: Grant? = null, presented: Collection<PersonaStatement> = emptyList()): DeviceProofVerdict =
-            gate.verify(proof, pass, RESOURCE, now(), presented)
+        suspend fun verify(proof: ByteArray, pass: Grant? = null): DeviceProofVerdict = gate.verify(proof, pass, RESOURCE, now())
+
+        /** [proof] verified, which must prove its key, then its persona judged on [presented]. */
+        suspend fun judge(proof: ByteArray, presented: Collection<PersonaStatement>): PersonaVerdict =
+            gate.judgePersona(assertIs<DeviceProofVerdict.Proven>(verify(proof), "the rig: the key is proven"), presented, now())
 
         /** Caches [persona] as a server does once it admitted one of its devices. */
         suspend fun admit(persona: Persona) {
@@ -504,8 +559,8 @@ class DeviceProofGateTest {
             notAfter: Long = issuedAt + 1.hours.inWholeMilliseconds,
         ): Grant = Grant.issue(issuer ?: server.deviceKey(), subject, scope, issuedAt, notAfter)
 
-        /** What the gate answers for the device's good proof with a pass verdict of [pass], proving [persona]. */
-        fun proven(pass: GrantVerdict?, persona: PersonaId? = null): DeviceProofVerdict = DeviceProofVerdict.Proven(DEVICE_KEY, pass, persona)
+        /** What the gate answers for the device's good proof with a pass verdict of [pass], claiming [claimed]. */
+        fun proven(pass: GrantVerdict?, claimed: PersonaId? = null): DeviceProofVerdict = DeviceProofVerdict.Proven(DEVICE_KEY, pass, claimed, null)
     }
 
     /** The wall clock, read off the test scheduler's virtual time, so it moves with the nonces' time source. */

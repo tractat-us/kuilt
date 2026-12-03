@@ -808,16 +808,18 @@ internal suspend fun sampleProofNonces() {
 }
 ```
 
-**The server's check, in one call:** `DeviceProofGate`. Do not hand-roll the sequence of `DeviceProof.decode`, an origin check, `ProofNonces.check`, `isSignedBySubject`, `spend` and `GrantTrust.verify`: the order is the security. Build one gate per server from its own `DeviceKeyStore` (never a bare host key: the store's key is the one issuer it trusts), the `RevocationList` its rooms use, the origins it answers on as `https://host[:port]` (configured, never read from `Host`), the `ProofNonces` its nonce route issues from, and the `roomId` a `GrantScope.Room` pass must name. `verify(proof, pass, resource, now)` takes the proof's wire bytes, the decoded pass or `null`, the request path, and the wall clock in epoch ms, which only the pass check reads. It answers the first failure, in order: `Malformed`, `WrongAudience`, `UnknownNonce`, `ExpiredNonce`, `BadSignature`, then the spend's `Replayed`, `ExpiredNonce` or `Overloaded`. Nothing before the signature touches the spent set, so a garbage signature from someone who saw the nonce cannot burn it. A good proof is `DeviceProofVerdict.Proven(key, pass, persona)`, with `pass` the `GrantVerdict`, or `null` when none came, and `persona` `null` unless the proof named one the key speaks for (below). **Proven is not known:** a revoked, expired, foreign or absent pass still proves the key, and only `pass == GrantVerdict.Valid` means the server knows the device; treat the rest as newcomers. Only the gate can build a `Proven`. In a test, build the gate on `fakeKeyStore` (`:kuilt-identity-test`) and the nonces on the test scheduler's `timeSource`, and it runs on virtual time on wasmJs too.
+**The server's check, in one call:** `DeviceProofGate`. Do not hand-roll the sequence of `DeviceProof.decode`, an origin check, `ProofNonces.check`, `isSignedBySubject`, `spend` and `GrantTrust.verify`: the order is the security. Build one gate per server from its own `DeviceKeyStore` (never a bare host key: the store's key is the one issuer it trusts), the `RevocationList` and `PersonaCache` its rooms use (`PersonaCache.inMemory(bound)` or `PersonaCache.open(store, bound)`), the origins it answers on as `https://host[:port]` (configured, never read from `Host`), the `ProofNonces` its nonce route issues from, and the `roomId` a `GrantScope.Room` pass must name. `verify(proof, pass, resource, now)` takes the proof's wire bytes, the decoded pass or `null`, the request path, and the wall clock in epoch ms, which only the pass check reads. It answers the first failure, in order: `Malformed`, `WrongAudience`, `UnknownNonce`, `ExpiredNonce`, `BadSignature`, then the spend's `Replayed`, `ExpiredNonce` or `Overloaded`. Nothing before the signature touches the spent set, so a garbage signature from someone who saw the nonce cannot burn it. A good proof is `DeviceProofVerdict.Proven(key, pass, claimed)`, with `pass` the `GrantVerdict` for the key, or `null` when none came, and `claimed` the persona the proof names, unjudged (below). **Proven is not known:** a revoked, expired, foreign or absent pass still proves the key, and only `pass == GrantVerdict.Valid` means the server knows the device; treat the rest as newcomers. Only the gate can build a `Proven`. In a test, build the gate on `fakeKeyStore` (`:kuilt-identity-test`) and the nonces on the test scheduler's `timeSource`, and it runs on virtual time on wasmJs too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceProofGate -->
 ```kotlin
 internal suspend fun sampleDeviceProofGate() {
-    // The server, made once at start-up: its own key store, its rooms' revocations, the origins it
-    // answers on, the nonces its nonce route serves, and the room a pass must cover here.
+    // The server, made once at start-up: its own key store, its rooms' revocations and persona
+    // graphs, the origins it answers on, the nonces its nonce route serves, and the room a pass must
+    // cover here.
     val server = InMemoryDeviceKeyStore() // a real server keeps its key with DeviceKeyStore.platform
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
     val nonces = ProofNonces.create()
-    val gate = DeviceProofGate(server, RevocationList.inMemory(), setOf("https://boards.example"), nonces, roomId = "board-1")
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
     val now = 1_700_000_000_000L // epoch ms, from your clock: read only to check a pass
 
     // A device the server let in once, holding the pass it was given.
@@ -841,13 +843,13 @@ internal suspend fun sampleDeviceProofGate() {
 }
 ```
 
-**Proving a persona to a server, before any room:** `DeviceProof.sign(key, audience, resource, nonce, persona)` and `DeviceProofGate(store, revocations, personas, audiences, nonces, roomId)`. Do not put a persona id in the query beside a device proof, and do not trust the id a device names: an endorsement carries no signature from the key it endorses, so anyone can make a persona that lists a stranger's key. The five-argument `sign` writes a version 2 proof that signs the persona with the subject, audience, path and nonce, so nobody on the way can move it into another persona (the four-argument `sign` still writes version 1, which servers not yet upgraded read). The URL carries the proof and the pass alone, about 800 of a request line's 4,096 bytes; the persona's graph goes in the first frame after the upgrade, or comes from the server's cache. Give the gate the `PersonaCache` your rooms keep, and pass what the device sent as `verify(proof, pass, resource, now, presented)`. After the spend, the gate merges `presented` over the cache's graph of that persona and answers `Proven.persona` only when the graph holds the key `isValid` now, never `hasAuthority`; otherwise `persona` is `null` and the key is proven alone, as a revoked key's is. The gate never writes the cache: once the app admits the device, it merges the statements itself, and later dials present nothing. A pass to a persona is judged against the cache alone, so it is good only for a persona the server holds.
+**Proving a persona to a server, before any room:** `DeviceProof.sign(key, audience, resource, nonce, persona)` and `DeviceProofGate(store, revocations, personas, audiences, nonces, roomId)`. Do not put a persona id in the query beside a device proof, and do not trust the id a device names: an endorsement carries no signature from the key it endorses, so anyone can make a persona that lists a stranger's key. The five-argument `sign` writes a version 2 proof that signs the persona with the subject, audience, path and nonce, so nobody on the way can move it into another persona (the four-argument `sign` still writes version 1, which servers not yet upgraded read). The URL carries the proof and the pass alone, about 800 of a request line's 4,096 bytes; the persona's graph goes in the first frame after the upgrade, or comes from the server's cache. Judging takes two steps, because the graph arrives after the nonce is spent. At the upgrade, `verify` proves the key, spends the nonce and records the persona as `Proven.claimed`, unjudged. When the first frame arrives, `judgePersona(proven, presented, now)` merges `presented` over the cache's graph of that persona and answers `PersonaVerdict.Proven` only when the graph holds the key `isValid` now, never `hasAuthority`. Otherwise it answers `Unproven(key, claimed)`, a refusal, distinct from a device that dialled as itself (`claimed == null`). A revocation in the cache counts whether or not the device presents it. Statements past `DeviceProofGate.MAX_PRESENTED_BYTES` (256 KiB) are `TooLarge`, refused unread. The gate never writes the cache: once the app admits the device, it merges the statements itself, and later dials present nothing. A pass to a persona is judged in `PersonaVerdict.Proven.pass`, against the cache alone, so it is good only for a persona the server holds.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DeviceProofSamples.kt#samplePersonaDeviceProofGate -->
 ```kotlin
 internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone: DeviceKeyStore, secureRandom: Random) {
     // The server's gate reads the persona graphs its rooms keep, and never writes them.
-    val personas = PersonaCache.inMemory(bound = 500, server.keyScheme) // PersonaCache.open on a real server
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
     val nonces = ProofNonces.create()
     val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
     val now = 1_700_000_000_000L
@@ -855,10 +857,16 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     val key = phone.newPersonaKey()
     val graph = incept(key, recovery = emptyList(), random = secureRandom)
 
-    // First dial: the server knows nothing of the persona, so the phone presents its graph beside the proof.
+    // First dial. At the upgrade the gate proves the key and spends the nonce; the persona the
+    // proof claims is recorded, not yet judged.
     val first = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
-    val verdict = gate.verify(first.wire, pass = null, resource = "/board", now = now, presented = graph.statements)
-    check(verdict is DeviceProofVerdict.Proven && verdict.persona == graph.persona)
+    val upgraded = gate.verify(first.wire, pass = null, resource = "/board", now = now)
+    check(upgraded is DeviceProofVerdict.Proven && upgraded.claimed == graph.persona)
+
+    // The server knows nothing of the persona, so the phone sends its graph in the first frame, and
+    // the gate judges the claim against it. A claim the graph does not back is Unproven: a refusal.
+    val judged = gate.judgePersona(upgraded, presented = graph.statements, now = now)
+    check(judged is PersonaVerdict.Proven && judged.persona == graph.persona)
 
     // The app admits it, and caches the persona: that is the app's call, never the gate's.
     personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
@@ -866,7 +874,7 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     // Later dials present nothing, and the cache decides, revocations it heard included.
     val later = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
     val again = gate.verify(later.wire, pass = null, resource = "/board", now = now)
-    check(again is DeviceProofVerdict.Proven && again.persona == graph.persona)
+    check(again is DeviceProofVerdict.Proven && gate.judgePersona(again, presented = emptyList(), now = now) is PersonaVerdict.Proven)
 }
 ```
 
