@@ -284,6 +284,13 @@ class PausedFanOutOrderConcurrencyTest {
             release.countDown()
             stage.at("latecomer's Welcome reaches the bystander (lane drained)", ::snapshot)
             admit(LATECOMER) { bystanderFrames.value.any { it.isWelcomeOf(LATECOMER) } }
+            // The admission above was read off the wire, and [events] is filled by a collector on the
+            // pool that can lag it (#4052). The collector takes events in order, so once the
+            // latecomer's Joined is in, so is every edge of the member's the room emitted before it.
+            stage.at("latecomer's Joined reaches the events collector", ::snapshot)
+            withTimeoutOrNull(EXCHANGE_GRACE) {
+                events.first { events -> events.any { it is MembershipEvent.Joined && it.member.id == LATECOMER } }
+            }
             val naming = bystanderFrames.value.filter { it.names(MEMBER) }
             val edges = events.value.filter { it.peerId() == MEMBER }.map { it::class.simpleName }
             println("paused-fanout-order restore: whileParked=$whileParked asked=${policy.asked.get()} edges=$edges frames naming member=$naming")
