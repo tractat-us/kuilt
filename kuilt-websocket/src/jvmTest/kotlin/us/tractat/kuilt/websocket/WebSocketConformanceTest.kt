@@ -5,6 +5,7 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -19,6 +20,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -65,6 +67,9 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
     /** What the next handshake red needs to name its listener (#3754); rendered only on a failed dial. */
     private val forensics = HandshakeForensics(serverPath)
 
+    /** The connections [server] accepted, which [injectMidSessionDeath] severs itself (#4087). */
+    private lateinit var accepted: AcceptedChannels
+
     @BeforeTest
     fun setUp() {
         // Bind 0 and read the port back from the *live* connector. Probing a free port with a
@@ -73,7 +78,17 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
         // in that window (`BindException: Address already in use` — #1590). Binding 0 has no window.
         // Bound to loopback, not the wildcard, so no other process can take this port's loopback
         // dials (#3754; see LOOPBACK_HOST).
-        server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) {
+        val accepted = AcceptedChannels().also { this.accepted = it }
+        server = embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    port = 0
+                    host = LOOPBACK_HOST
+                }
+                channelPipelineConfig = { accepted.record(this) }
+            },
+        ) {
             forensics.install(this)
             // BOTH looms take the observer, not just the client one. The suite's
             // `wovenSeamCapabilityIsHonest` reads the **host** seam — which is this server loom's —
@@ -141,17 +156,37 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
     )
 
     /**
-     * Inject a mid-session transport death by abruptly stopping the Netty server under the live
-     * session — the underlying WebSocket connection drops for both the server seam (host) and the
-     * client seam (joiner), without either calling `close()`. Per-test server (fresh in [setUp]),
-     * so this only affects this test; [tearDown]'s stop is idempotent.
+     * Inject a mid-session transport death by cutting the server's end of the live connection and
+     * then stopping the Netty server — the underlying WebSocket connection drops for both the server
+     * seam (host) and the client seam (joiner), without either calling `close()`. Per-test server
+     * (fresh in [setUp]), so this only affects this test; [tearDown]'s stop is idempotent.
+     *
+     * **The rig severs the connection itself rather than trusting `stop()` (#4087).** `stop(0, 500)`
+     * alone sometimes left the accepted socket open after every event loop had terminated: the client
+     * never saw end-of-stream, stayed `Woven`, and the suite hung to `runTest`'s 30 s backstop with
+     * nothing naming why (the shape of #3784's CIO hang). [AcceptedChannels.sever] closes it through
+     * its live event loop first; [AcceptedChannels.requireAllClosed] fails at once, with the Netty,
+     * JDK socket and seam states, if anything accepted is still open after `stop()` returns. The two
+     * `check`s make the injection prove it is the thing observed (#1442, #2640): both seams live
+     * before, and exactly the pair's one connection cut.
      */
     override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
+        check(host.state.value !is SeamState.Torn && joiner.state.value !is SeamState.Torn) {
+            "mid-session-death rig precondition: both seams must be live before the connection is cut, " +
+                "or the obligation would pass on a tear this rig did not cause; got " +
+                "host=${host.state.value}, joiner=${joiner.state.value}"
+        }
+        val severed = accepted.sever()
+        check(severed == 1) {
+            "mid-session-death rig: severed $severed accepted connections, but the pair rides exactly one; " +
+                "host=${host.state.value}, joiner=${joiner.state.value}"
+        }
         server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+        accepted.requireAllClosed { "host=${host.state.value}, joiner=${joiner.state.value}" }
         return true
     }
 
-    /** Proven: this harness drops the transport by stopping the server, so no gap. */
+    /** Proven: this harness cuts the transport and stops the server, so no gap. */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /**

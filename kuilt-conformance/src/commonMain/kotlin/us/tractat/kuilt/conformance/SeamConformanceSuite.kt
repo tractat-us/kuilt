@@ -2550,8 +2550,8 @@ public abstract class SeamConformanceSuite {
             // to sit inside `withTimeout(5.seconds)`, which is VIRTUAL time here: once this coroutine
             // parks and nothing else is queued, the scheduler jumps the clock to the bound. A real-IO
             // harness delivers the death on the wall clock — `WebSocketConformanceTest`'s client seam
-            // tears only when its reader thread sees the socket close, a few ms after the server's
-            // `stop` returns — so the bound fired in ~16 ms of real time on a fabric that was working
+            // tears only when its reader thread sees the socket close, a few ms after the rig cuts
+            // the accepted connection (#4087) — so the bound fired in ~16 ms of real time on a fabric that was working
             // fine, whenever the client had not torn before the wait began. That race moved with JIT
             // warmth and load, which made it look like test ordering.
             // `MidSessionDeathWallClockRigTest` forces the losing side, and reds if a bound returns on the
