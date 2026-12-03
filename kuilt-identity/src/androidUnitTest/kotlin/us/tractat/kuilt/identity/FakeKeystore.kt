@@ -132,6 +132,15 @@ internal class FakeKeystore : KeystoreBackend {
         held.remove(alias)
     }
 
+    override fun aliases(): List<String> {
+        loadFault?.let { throw it() }
+        return held.keys.toList().also { onAliases() }
+    }
+
+    /** Called on the caller's thread each time [aliases] has listed, before it returns. */
+    @Volatile
+    var onAliases: () -> Unit = {}
+
     fun holds(alias: String): Boolean = held.containsKey(alias)
 
     /** How many aliases hold an entry now. */

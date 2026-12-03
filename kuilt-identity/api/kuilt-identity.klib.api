@@ -58,7 +58,7 @@ abstract interface us.tractat.kuilt.identity/DeviceKey { // us.tractat.kuilt.ide
     }
 }
 
-abstract interface us.tractat.kuilt.identity/DeviceKeyStore { // us.tractat.kuilt.identity/DeviceKeyStore|null[0]
+abstract interface us.tractat.kuilt.identity/DeviceKeyStore : us.tractat.kuilt.identity/PersonaKeyStore { // us.tractat.kuilt.identity/DeviceKeyStore|null[0]
     open val keyScheme // us.tractat.kuilt.identity/DeviceKeyStore.keyScheme|{}keyScheme[0]
         open fun <get-keyScheme>(): us.tractat.kuilt.identity/KeyScheme // us.tractat.kuilt.identity/DeviceKeyStore.keyScheme.<get-keyScheme>|<get-keyScheme>(){}[0]
 
@@ -798,26 +798,21 @@ final class us.tractat.kuilt.identity/GrantTrust { // us.tractat.kuilt.identity/
 final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.identity/DeviceKeyStore { // us.tractat.kuilt.identity/InMemoryDeviceKeyStore|null[0]
     constructor <init>() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(){}[0]
     constructor <init>(us.tractat.kuilt.identity/KeyScheme) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme){}[0]
+    constructor <init>(us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>){}[0]
 
     final val keyScheme // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keyScheme|{}keyScheme[0]
         final fun <get-keyScheme>(): us.tractat.kuilt.identity/KeyScheme // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keyScheme.<get-keyScheme>|<get-keyScheme>(){}[0]
 
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.toString|toString(){}[0]
     final suspend fun deviceKey(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.deviceKey|deviceKey(){}[0]
     final suspend fun forget() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forget|forget(){}[0]
+    final suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     final suspend fun grants(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.grants|grants(){}[0]
     final suspend fun keepFreshGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keepFreshGrant|keepFreshGrant(us.tractat.kuilt.identity.Grant){}[0]
     final suspend fun keepGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keepGrant|keepGrant(us.tractat.kuilt.identity.Grant){}[0]
-}
-
-final class us.tractat.kuilt.identity/InMemoryPersonaKeyStore : us.tractat.kuilt.identity/PersonaKeyStore { // us.tractat.kuilt.identity/InMemoryPersonaKeyStore|null[0]
-    constructor <init>() // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.<init>|<init>(){}[0]
-    constructor <init>(us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>) // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.toString|toString(){}[0]
-    final suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
-    final suspend fun newPersonaKey(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.newPersonaKey|newPersonaKey(){}[0]
-    final suspend fun personaKey(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.identity/PersonaDeviceKey? // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.personaKey|personaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
-    final suspend fun personaKeyHandles(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/InMemoryPersonaKeyStore.personaKeyHandles|personaKeyHandles(){}[0]
+    final suspend fun newPersonaKey(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.newPersonaKey|newPersonaKey(){}[0]
+    final suspend fun personaKey(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.identity/PersonaDeviceKey? // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.personaKey|personaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    final suspend fun personaKeyHandles(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.personaKeyHandles|personaKeyHandles(){}[0]
 }
 
 final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Inception|null[0]
@@ -981,7 +976,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
             final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
 
-        final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.identity/PersonaKeyStore, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaStore // us.tractat.kuilt.identity/PersonaStore.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.identity.PersonaKeyStore;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaStore // us.tractat.kuilt.identity/PersonaStore.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
     }
 }
 

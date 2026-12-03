@@ -208,8 +208,8 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
 
-      # The iOS Keychain store's two TCKs against the REAL Keychain: the DeviceKeyStore suite (#3310)
-      # and the PersonaKeyStore suite (#3933). Every other run of them, the PR build's included, goes
+      # The iOS Keychain store's TCK against the REAL Keychain: the DeviceKeyStore suite (#3310), which
+      # runs the persona keys' properties (#3933) too. Every other run of them, the PR build's included, goes
       # through a fake Keychain, because the default simulator spawn has no Keychain (-25291). This
       # one links a second test binary with keychain-access-groups and spawns it into a simulator
       # booted here; without the entitlement a booted simulator answers -34018, and every row goes
@@ -246,8 +246,7 @@ jobs:
             exit 1
           fi
           SKIPPED=$(cat "$DIR"/*.xml | sed -n 's/.*<testsuite [^>]*skipped="\([0-9]*\)".*/\1/p' | awk '{t+=$1} END {print t+0}')
-          for SUITE in us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest \
-                       us.tractat.kuilt.identity.RealKeychainPersonaKeyStoreConformanceTest; do
+          for SUITE in us.tractat.kuilt.identity.RealKeychainDeviceKeyStoreConformanceTest; do
             ROWS=$(grep -oh "<testcase [^>]*classname=\"[^\"]*$SUITE\"" "$DIR"/*.xml | wc -l | tr -d ' ')
             echo "Real-Keychain run: $SUITE rows=$ROWS skipped=$SKIPPED" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$ROWS" -eq 0 ] || [ "$SKIPPED" -ne 0 ]; then

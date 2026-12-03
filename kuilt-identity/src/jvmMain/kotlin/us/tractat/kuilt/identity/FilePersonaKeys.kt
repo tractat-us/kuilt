@@ -66,7 +66,7 @@ internal class FilePersonaKeys(
     private val ownerOnly: () -> Array<FileAttribute<*>>,
     private val beforeRename: () -> Unit,
     private val beforeDirectoryForce: () -> Unit,
-) : PersonaKeyStore {
+) : PersonaKeyRecords {
     private val directory: Path = directory.toAbsolutePath()
 
     /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
@@ -144,6 +144,24 @@ internal class FilePersonaKeys(
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = exclusively(handle) {
         deleteLeftovers(handle)
         Files.deleteIfExists(keyFile(handle))
+        settle()
+    }
+
+    /**
+     * Deletes, each under its handle's lock, every persona key file and every temporary file a crash
+     * left for one, whether or not its key file is there, and forces the directory once. A listing that
+     * fails throws. The lock files stay, as [forgetPersonaKey] leaves them.
+     */
+    override suspend fun forgetEveryPersonaKey() {
+        val handles = Files.newDirectoryStream(directory, "$PREFIX*").use { files ->
+            files.mapNotNull { ANY_HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
+        }.toSortedSet().map(::PersonaKeyHandle)
+        handles.forEach { handle ->
+            exclusively(handle) {
+                deleteLeftovers(handle)
+                Files.deleteIfExists(keyFile(handle))
+            }
+        }
         settle()
     }
 
@@ -311,6 +329,9 @@ internal class FilePersonaKeys(
         private const val TEMP_SUFFIX = ".tmp"
 
         private val HANDLE_FILE = Regex("${Regex.escape(PREFIX)}([0-9a-f]{32})${Regex.escape(SUFFIX)}")
+
+        /** A key file or a temporary file left for one, never a lock file: what a forget of every key deletes. */
+        private val ANY_HANDLE_FILE = Regex("${Regex.escape(PREFIX)}([0-9a-f]{32})${Regex.escape(SUFFIX)}(?:\\..*${Regex.escape(TEMP_SUFFIX)})?")
 
         private val ON_WINDOWS = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 

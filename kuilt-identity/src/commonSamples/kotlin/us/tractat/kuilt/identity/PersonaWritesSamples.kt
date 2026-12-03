@@ -3,7 +3,7 @@ package us.tractat.kuilt.identity
 import kotlin.random.Random
 
 /** @suppress — sample only */
-internal suspend fun samplePersonaWrites(keys: PersonaKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
     val phone = keys.newPersonaKey()
     var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)

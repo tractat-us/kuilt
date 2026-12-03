@@ -10,9 +10,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
-import us.tractat.kuilt.identity.InMemoryPersonaKeyStore
 import us.tractat.kuilt.identity.KeyScheme
-import us.tractat.kuilt.identity.PersonaKeyStore
 import us.tractat.kuilt.identity.PersonaSealingKey
 import kotlin.random.Random
 
@@ -142,14 +140,15 @@ public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme = FakeKeyScheme(Random
 /**
  * [fakeKeyStore]'s store: the key is [FakeKeyScheme.generateFixed]'s until a [forget], and a
  * [FakeKeyScheme.generate] draw after one, made once under [mutex] as
- * [InMemoryDeviceKeyStore] makes its own, and the grants and the scheme are [grantsKept]'s. That inner
- * store's own key is never asked for, so its `Random` is never drawn from.
+ * [InMemoryDeviceKeyStore] makes its own, and the grants, the persona keys and the scheme are
+ * [grantsKept]'s. That inner store's own key is never asked for, so its `Random` is drawn from only
+ * when a test makes a persona key: two draws, the signing key's and the sealing key's.
  */
 @OptIn(TestOnlyKeyScheme::class)
 private class FakeDeviceKeyStore(
     private val index: Int,
     private val scheme: FakeKeyScheme,
-    private val grantsKept: DeviceKeyStore = InMemoryDeviceKeyStore(scheme),
+    private val grantsKept: DeviceKeyStore = fakePersonaKeyStore(scheme),
 ) : DeviceKeyStore by grantsKept {
     private val mutex = Mutex()
     private var key: DeviceKey? = null
@@ -171,9 +170,11 @@ private class FakeDeviceKeyStore(
 }
 
 /**
- * A [PersonaKeyStore] whose persona keys are [scheme]'s: a fake device's persona keys, which sign and
- * check without waiting on the platform's provider, so a persona test on wasmJs stays on virtual time.
- * It keeps keys and heads in memory, by the same rules as [InMemoryPersonaKeyStore], which it is.
+ * A [DeviceKeyStore] whose keys are [scheme]'s, persona keys included: a fake device's persona keys,
+ * which sign and check without waiting on the platform's provider, so a persona test on wasmJs stays on
+ * virtual time. It keeps keys, heads and grants in memory, by the same rules as [InMemoryDeviceKeyStore],
+ * which it is. Its device key is a [FakeKeyScheme.generate] draw too; [fakeKeyStore] is the store whose
+ * device key is a fixed one.
  *
  * Each new key is a [FakeKeyScheme.generate] draw, and so is its sealing key: the sealing key's point
  * is a second draw's, so it is never the signing key's. Both draws run [scheme]'s `before` hook with
@@ -183,8 +184,8 @@ private class FakeDeviceKeyStore(
  *   [fakeKeyStore]: pass a scheme on a seeded `Random`.
  */
 @TestOnlyKeyScheme
-public fun fakePersonaKeyStore(scheme: FakeKeyScheme): PersonaKeyStore =
-    InMemoryPersonaKeyStore(scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
+public fun fakePersonaKeyStore(scheme: FakeKeyScheme): DeviceKeyStore =
+    InMemoryDeviceKeyStore(scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
 
 /**
  * The fixed fake key numbered [index], made without suspending: the same key in every run and on every

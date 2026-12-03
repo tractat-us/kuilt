@@ -9,6 +9,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.FileChannelDurableStore
 import us.tractat.kuilt.store.StoreKey
 import java.io.File
@@ -63,6 +64,9 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
 class AndroidKeystoreDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    /** The persona keys' properties, over [AndroidKeystorePersonaKeyStoreTest.Rig.fixture]. */
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = AndroidKeystorePersonaKeyStoreTest.Rig().fixture()
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"

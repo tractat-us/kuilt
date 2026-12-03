@@ -199,7 +199,15 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
      * Every handle with a key file in the directory, sorted. A listing that fails throws rather than
      * answering empty, which would read as "no keys here".
      */
-    fun personaHandles(): List<PersonaKeyHandle> {
+    fun personaHandles(): List<PersonaKeyHandle> = listPersona(PERSONA_FILE)
+
+    /**
+     * Every handle with a key file or a temporary file a crash left for one, sorted: what a forget of
+     * every key erases. A listing that fails throws.
+     */
+    fun personaHandlesWithLeftovers(): List<PersonaKeyHandle> = listPersona(PERSONA_FILE_OR_LEFTOVER)
+
+    private fun listPersona(pattern: Regex): List<PersonaKeyHandle> {
         val names = memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = error.ptr)
@@ -208,7 +216,8 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
                 )
         }
         return names.filterIsInstance<String>()
-            .mapNotNull { PERSONA_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }
+            .distinct()
             .sorted()
             .map(::PersonaKeyHandle)
     }
@@ -336,6 +345,9 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
         private const val TEMP_SUFFIX = ".tmp"
 
         private val PERSONA_FILE = Regex("${Regex.escape(PERSONA_PREFIX)}([0-9a-f]{32})${Regex.escape(PERSONA_SUFFIX)}")
+
+        private val PERSONA_FILE_OR_LEFTOVER =
+            Regex("${Regex.escape(PERSONA_PREFIX)}([0-9a-f]{32})${Regex.escape(PERSONA_SUFFIX)}(?:\\..*${Regex.escape(TEMP_SUFFIX)})?")
 
         private val registryLock = reentrantLock()
 

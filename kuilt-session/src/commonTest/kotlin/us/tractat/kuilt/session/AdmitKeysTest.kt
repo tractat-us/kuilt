@@ -18,6 +18,8 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaKeyStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -159,9 +161,13 @@ class AdmitKeysTest {
     /**
      * A store that answers its first [answers] [deviceKey] reads and throws on every later one. Its key
      * is a fake device key on the fake scheme, so the room signs and checks the key-proving exchange
-     * (#3211) without ever waiting on a platform provider.
+     * (#3211) without ever waiting on a platform provider. No test here makes a persona key, so those
+     * are an in-memory store's, never asked for.
      */
-    private class KeyStore(val key: DeviceKey, val answers: Int = Int.MAX_VALUE) : DeviceKeyStore {
+    private class KeyStore(
+        val key: DeviceKey,
+        val answers: Int = Int.MAX_VALUE,
+    ) : DeviceKeyStore, PersonaKeyStore by InMemoryDeviceKeyStore() {
         @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
         override val keyScheme: us.tractat.kuilt.identity.KeyScheme = FakeKeyScheme(Random(0))
 

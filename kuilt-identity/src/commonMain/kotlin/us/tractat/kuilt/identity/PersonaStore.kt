@@ -45,8 +45,8 @@ public class StoredPersona internal constructor(
  * This device's personas: which persona each of its persona keys belongs to, each persona's graph,
  * and the device id it sends as each.
  *
- * A [PersonaKeyStore] keeps the keys under random handles and knows nothing of personas. This store
- * maps handles to personas and keeps each persona's [PersonaGraph], in a [DurableStore]. [mint] makes
+ * The device's [DeviceKeyStore] keeps the persona keys under random handles and knows nothing of
+ * personas. This store maps handles to personas and keeps each persona's [PersonaGraph], in a [DurableStore]. [mint] makes
  * a new persona, [adopt] takes a key another device endorsed, [merge] takes in statements, and
  * [graph] reads them back.
  *
@@ -77,7 +77,7 @@ public class StoredPersona internal constructor(
 public class PersonaStore private constructor(
     private val store: DurableStore,
     private val storeKey: StoreKey,
-    private val keys: PersonaKeyStore,
+    private val keys: DeviceKeyStore,
     private val scheme: KeyScheme,
     initial: State,
 ) {
@@ -303,12 +303,12 @@ public class PersonaStore private constructor(
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
          *   their statements do not check out in [scheme]. They are left as they are: opening a damaged
          *   store as empty would lose every persona on the device.
-         * @throws Exception whatever [DurableStore.read] or [PersonaKeyStore.personaKeyHandles]
+         * @throws Exception whatever [DurableStore.read] or [DeviceKeyStore.personaKeyHandles]
          *   throws, unchanged.
          */
         public suspend fun open(
             store: DurableStore,
-            keys: PersonaKeyStore,
+            keys: DeviceKeyStore,
             scheme: KeyScheme,
             key: StoreKey = DEFAULT_STORE_KEY,
         ): PersonaStore {
@@ -354,7 +354,7 @@ public class PersonaStore private constructor(
     /** [open]'s catch-up with the key store, over the entries it read. */
     private class Opening(
         private val entries: LinkedHashMap<PersonaId, Entry>,
-        private val keys: PersonaKeyStore,
+        private val keys: DeviceKeyStore,
         private val scheme: KeyScheme,
     ) {
         private val readable = HashMap<PersonaKeyHandle, PersonaDeviceKey>()

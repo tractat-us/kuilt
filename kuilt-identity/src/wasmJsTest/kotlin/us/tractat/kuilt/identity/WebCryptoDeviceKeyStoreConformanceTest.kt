@@ -9,6 +9,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey
+import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.IndexedDbDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -45,6 +46,9 @@ import kotlin.random.Random
  * `:kuilt-store`'s own suite's question (#3143).
  */
 class WebCryptoDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    /** The persona keys' properties, over [WebCryptoPersonaKeyStoreTest.Fixture], which says what its hooks do. */
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = WebCryptoPersonaKeyStoreTest.Fixture(freshDatabase())
+
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         val database = freshDatabase()
         val grants = FaultingGrantMedium(IndexedDbGrantMedium(database))

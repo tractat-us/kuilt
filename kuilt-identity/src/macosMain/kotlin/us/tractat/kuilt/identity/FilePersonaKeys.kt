@@ -48,7 +48,7 @@ internal class FilePersonaKeys(
     private val medium: FileKeyMedium,
     private val beforeRename: () -> Unit,
     private val directoryFlushFault: () -> Int?,
-) : PersonaKeyStore {
+) : PersonaKeyRecords {
 
     override suspend fun newPersonaKey(): PersonaDeviceKey {
         val signing = SoftwareDeviceKey.generate()
@@ -106,6 +106,16 @@ internal class FilePersonaKeys(
     /** Deletes, under the handle's lock, any temporary file a crash left for it and its key file. Never reads the file. */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit =
         medium.exclusivelyFor(handle) { medium.erasePersona(handle, directoryFlushFault) }
+
+    /**
+     * Erases, each under its handle's lock, every key file and every temporary file a crash left for
+     * one, whether or not its key file is there. A listing that fails throws.
+     */
+    override suspend fun forgetEveryPersonaKey() {
+        medium.personaHandlesWithLeftovers().forEach { handle ->
+            medium.exclusivelyFor(handle) { medium.erasePersona(handle, directoryFlushFault) }
+        }
+    }
 
     override fun toString(): String = "FilePersonaKeys(${medium.directory})"
 

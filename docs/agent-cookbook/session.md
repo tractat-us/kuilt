@@ -642,13 +642,30 @@ internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeySto
 }
 ```
 
-**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap.
+**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write and damage one key.
 
 <!-- verbatim from kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/InMemoryDeviceKeyStoreConformanceTest.kt#InMemoryDeviceKeyStoreConformanceTest -->
 ```kotlin
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
         DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
+        private val medium = InMemoryDeviceKeyStore.Medium()
+
+        override suspend fun newStore(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun reopen(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun snapshot(): PersonaKeyStoreBackup {
+            val records = medium.snapshot()
+            return PersonaKeyStoreBackup { medium.restore(records) }
+        }
+
+        override fun failNextWrite() = medium.failNextWrite()
+
+        override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+    }
 }
 ```
 
@@ -1034,14 +1051,14 @@ internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolea
 }
 ```
 
-**A persona's key, and the chain it signs:** `PersonaKeyStore`. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in one write before it returns. A crash or a failed write keeps nothing, and a restore never rewinds the head without the key: either the head is written with the key record, or the key is never rewritten and the head is kept where no backup restores it alone (each store's KDoc says which, and any path it leaves open). Test a store of your own with `PersonaKeyStoreConformanceSuite`.
+**A persona's key, and the chain it signs:** `PersonaKeyStore`, which every `DeviceKeyStore` is. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in one write before it returns. A crash or a failed write keeps nothing, and a restore never rewinds the head without the key: either the head is written with the key record, or the key is never rewritten and the head is kept where no backup restores it alone (each store's KDoc says which, and any path it leaves open). `DeviceKeyStore.forget()` erases every persona key with the device key. Test a store of your own with `DeviceKeyStoreConformanceSuite`, which runs the persona properties too, over the fixture its `newPersonaFixture()` returns.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaKeySamples.kt#samplePersonaKeyStore -->
 ```kotlin
 internal suspend fun samplePersonaKeyStore() {
-    // One persona key per persona, under a random local handle. An app uses a platform store;
-    // this one forgets with the process.
-    val store: PersonaKeyStore = InMemoryPersonaKeyStore()
+    // Every DeviceKeyStore keeps one persona key per persona, under a random local handle. An app
+    // uses a platform store; this one forgets with the process.
+    val store: DeviceKeyStore = InMemoryDeviceKeyStore()
     val key = store.newPersonaKey()
     check(key.lastSigned() == null)
 
@@ -1061,6 +1078,11 @@ internal suspend fun samplePersonaKeyStore() {
     // Forgetting the handle erases the key and its head.
     store.forgetPersonaKey(key.handle)
     check(store.personaKey(key.handle) == null && store.personaKeyHandles().isEmpty())
+
+    // Forgetting the device erases every persona key with the device key and its grants.
+    store.newPersonaKey()
+    store.forget()
+    check(store.personaKeyHandles().isEmpty())
 }
 ```
 
@@ -1089,7 +1111,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
-internal suspend fun samplePersonaWrites(keys: PersonaKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
     val phone = keys.newPersonaKey()
     var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
@@ -1137,7 +1159,7 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
-internal suspend fun samplePersonaStore(durable: DurableStore, keys: PersonaKeyStore, secureRandom: Random): StoredPersona {
+internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
     // One store per device: which persona each key is for, and each persona's graph.
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
 

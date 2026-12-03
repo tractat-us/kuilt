@@ -1,7 +1,8 @@
 package us.tractat.kuilt.identity
 
 /**
- * Where a device keeps its own [DeviceKey] and the [Grant]s that let it back into rooms.
+ * Where a device keeps its own [DeviceKey], the [Grant]s that let it back into rooms, and its persona
+ * keys.
  *
  * A device is recognised when it comes back only if it comes back with the *same* key, so the key
  * has to outlive the app: a closed and reopened app, a restarted phone. That is this store's whole
@@ -14,12 +15,18 @@ package us.tractat.kuilt.identity
  * what tells one store from another. [InMemoryDeviceKeyStore] keeps both only as long as the
  * process lives, which suits tests and an app that has chosen not to be recognised.
  *
+ * Every store is also a [PersonaKeyStore]: it keeps one key per persona this device holds, each under
+ * a random [PersonaKeyHandle] with its chain head beside it, in the same place it keeps the device key.
+ * The persona keys never touch the device key or its grants, and [forget] erases them with the rest.
+ *
  * Every implementation must be safe to call from many coroutines at once, on a multi-threaded
- * dispatcher: concurrent first calls to [deviceKey] agree on one key.
+ * dispatcher: concurrent first calls to [deviceKey] agree on one key. Subclass
+ * `DeviceKeyStoreConformanceSuite` from `:kuilt-conformance` to check one; it runs the persona keys'
+ * properties too.
  *
  * @sample us.tractat.kuilt.identity.sampleDeviceKeyStore
  */
-public interface DeviceKeyStore {
+public interface DeviceKeyStore : PersonaKeyStore {
     /** This device's key: created on first call, the same on every call after. */
     public suspend fun deviceKey(): DeviceKey
 
@@ -65,9 +72,10 @@ public interface DeviceKeyStore {
     public suspend fun keepFreshGrant(grant: Grant): Unit = keepGrant(grant)
 
     /**
-     * Erases this device's key and every grant it holds, so the device is a stranger again: the next
-     * [deviceKey] makes a new key, with a new [DidKey], and [grants] answers none. For a person who
-     * deletes their account, or an app that wants its device unrecognisable from here on.
+     * Erases this device's key, every grant it holds and every persona key with its head, so the device
+     * is a stranger again: the next [deviceKey] makes a new key, with a new [DidKey], [grants] answers
+     * none, and [personaKeyHandles] lists none. For a person who deletes their account, or an app that
+     * wants its device unrecognisable from here on.
      *
      * **Durable.** It returns only once the erase is committed, the same promise
      * [us.tractat.kuilt.store.DurableStore.write] makes for a write: a crash after it returns does not
@@ -78,6 +86,12 @@ public interface DeviceKeyStore {
      * also erases what it set aside, such as a refused key it kept for a person to put back by hand. A
      * platform store erases the grants before the key, so a wipe cut short leaves the old key with fewer
      * grants, never a new key beside a grant naming the old one.
+     *
+     * Every persona key goes too, a damaged record and anything a crash left behind for one included:
+     * the erase never reads a record, so one it could not read cannot survive it. A persona key handed
+     * out before keeps its [DeviceKey.id], as the device key does, but its next
+     * [PersonaDeviceKey.signNext] throws. A persona key made by a call racing the forget may be made
+     * after the erase and kept; the forget is serialised with [deviceKey], not with [newPersonaKey].
      *
      * **Idempotent.** Forgetting a store that holds nothing, or forgetting twice, does nothing more and
      * does not throw, so a wipe cut short by a kill can simply run again. A failure the medium reports

@@ -102,7 +102,7 @@ public final class us/tractat/kuilt/conformance/DepartureFixture$NoLeaveSignal :
 	public fun toString ()Ljava/lang/String;
 }
 
-public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuite {
+public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuite : us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
 	public fun <init> ()V
 	public final fun aClearedKeyStartsAsANewDevice ()V
 	public final fun aCorruptKeyIsReplacedNotFatal ()V
@@ -453,7 +453,6 @@ public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBack
 }
 
 public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
-	public fun <init> ()V
 	public final fun concurrentSignNextInOneProcessNeverSharesASeq ()V
 	public final fun damagedKeyRecordIsRefusedListedKeptAndForgettable ()V
 	public final fun deviceKeyIsUntouchedByPersonaKeys ()V
@@ -462,8 +461,8 @@ public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSui
 	public final fun forgettingOneHandleLeavesTheOthers ()V
 	public final fun headAndKeyRestoreTogether ()V
 	public final fun keyReadsBackAfterReopenAndSignsForTheSameName ()V
-	protected abstract fun newFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun newKeyHasAFreshRandomHandle ()V
+	protected abstract fun newPersonaFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun sealingKeyIsDistinctFromTheSigningKey ()V
 	public final fun signNextRefusesALayoutThatIsNotAPersonaStatement ()V
 	public final fun signNextTakesConsecutiveSeqAndChainsPrev ()V
@@ -471,7 +470,6 @@ public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSui
 
 public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreFixture {
 	public abstract fun damageKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun deviceKeyStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun failNextWrite ()V
 	public abstract fun newStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun reopen (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

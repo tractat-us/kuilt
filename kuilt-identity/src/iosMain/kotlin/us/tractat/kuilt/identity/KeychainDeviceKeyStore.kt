@@ -129,6 +129,7 @@ internal fun keychainDeviceKeyStore(
     val service = KEYCHAIN_SERVICE_PREFIX + appId
     val grantsDirectory = identityDirectory(applicationSupport, appId)
     protectUntilFirstUnlock(grantsDirectory)
+    val personaKeys = KeychainPersonaKeys(service, keychain)
     val device = AppleDeviceKeyStore(
         medium = KeychainKeyMedium(service, keychain),
         grantStore = NSFileManagerDurableStore(grantsDirectory),
@@ -136,8 +137,9 @@ internal fun keychainDeviceKeyStore(
         mediumId = "keychain:$service",
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
+        personaKeys = personaKeys,
     )
-    return KeychainKeyStore(device, KeychainPersonaKeys(service, keychain))
+    return KeychainKeyStore(device, personaKeys)
 }
 
 /**
@@ -150,14 +152,12 @@ internal fun keychainDeviceKeyStore(
  * lock across processes: an app extension sharing the access group can sign the same seq, and the
  * persona then sees a fork.
  *
- * [DeviceKeyStore.forget] erases the device key and its grants, and leaves the persona keys as they
- * are. `DeviceKeyStore.platform(appId)` is still typed as a [DeviceKeyStore] only, so no public API
- * reaches the persona keys yet.
+ * [DeviceKeyStore.forget] erases the persona keys' items with the device key's and the grants.
  */
 internal class KeychainKeyStore(
     device: AppleDeviceKeyStore,
     private val personaKeys: KeychainPersonaKeys,
-) : DeviceKeyStore by device, PersonaKeyStore by personaKeys {
+) : DeviceKeyStore by device {
     override fun toString(): String = "KeychainKeyStore($personaKeys)"
 }
 

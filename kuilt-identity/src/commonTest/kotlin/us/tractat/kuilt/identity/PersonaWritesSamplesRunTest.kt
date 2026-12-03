@@ -15,7 +15,7 @@ import kotlin.test.assertFalse
 class PersonaWritesSamplesRunTest {
     @Test
     fun personaWritesSampleRuns() = runTest {
-        val keys = InMemoryPersonaKeyStore()
+        val keys = InMemoryDeviceKeyStore()
         val graph = samplePersonaWrites(keys, Random(3928), recoveryKey = DeviceKey.generate().id)
         assertAll(
             { assertEquals(1, graph.validKeys.size) },

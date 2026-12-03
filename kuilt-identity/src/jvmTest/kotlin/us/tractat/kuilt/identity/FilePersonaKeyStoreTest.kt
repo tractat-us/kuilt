@@ -17,7 +17,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
-import us.tractat.kuilt.conformance.PersonaKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -47,51 +46,73 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * [FileDeviceKeyStore]'s persona keys against the whole [PersonaKeyStoreConformanceSuite], over a
- * fresh temp directory per fixture, plus what only a file store has: a key file read back with a
- * self-test, and a lock that holds across stores and across processes.
- *
- * The fixture's hooks:
+ * The persona half of [FileDeviceKeyStoreConformanceTest]'s fixture, over a fresh temp directory:
  * - **reopen:** a brand-new [FileDeviceKeyStore] over the directory, sharing no memory with the last;
  * - **backup:** every file in the directory but the lock files, copied, and put back by deleting the
  *   rest and writing the copies;
  * - **failed write:** the store's own hook throws once, after the new file is written and forced and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
- * - **damaged key:** the key file truncated to half its length, so it no longer parses;
- * - **device key store:** a new [FileDeviceKeyStore] over the same directory on every call, since a
- *   store caches the device key it read and would hide damage to it.
+ * - **damaged key:** the key file truncated to half its length, so it no longer parses.
  */
-class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
-    override suspend fun newFixture(): PersonaKeyStoreFixture {
-        val directory = createTempDirectory("kuilt-persona-key")
-        val failNext = AtomicBoolean(false)
-        fun open() = FileDeviceKeyStore(directory, beforeKeyIsMade = {}, beforePersonaKeyRename = {
-            if (failNext.getAndSet(false)) throw IOException("rig: the disk is full")
-        })
-        return object : PersonaKeyStoreFixture {
-            override suspend fun newStore(): PersonaKeyStore = open()
+internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
+    val directory = createTempDirectory("kuilt-persona-key")
+    val failNext = AtomicBoolean(false)
+    fun open() = FileDeviceKeyStore(directory, beforeKeyIsMade = {}, beforePersonaKeyRename = {
+        if (failNext.getAndSet(false)) throw IOException("rig: the disk is full")
+    })
+    return object : PersonaKeyStoreFixture {
+        override suspend fun newStore(): DeviceKeyStore = open()
 
-            override suspend fun reopen(): PersonaKeyStore = open()
+        override suspend fun reopen(): DeviceKeyStore = open()
 
-            override suspend fun snapshot(): PersonaKeyStoreBackup {
-                val files = backedUp(directory).associate { it.fileName.toString() to it.readBytes() }
-                return PersonaKeyStoreBackup {
-                    backedUp(directory).forEach(Files::delete)
-                    files.forEach { (name, bytes) -> directory.resolve(name).writeBytes(bytes) }
-                }
+        override suspend fun snapshot(): PersonaKeyStoreBackup {
+            val files = backedUp(directory).associate { it.fileName.toString() to it.readBytes() }
+            return PersonaKeyStoreBackup {
+                backedUp(directory).forEach(Files::delete)
+                files.forEach { (name, bytes) -> directory.resolve(name).writeBytes(bytes) }
             }
-
-            override fun failNextWrite() = failNext.set(true)
-
-            /** The key file truncated to half its length, so it is no longer JSON: a crash mid-copy, say. */
-            override suspend fun damageKey(handle: PersonaKeyHandle) {
-                val file = keyFile(directory, handle)
-                check(Files.exists(file, NOFOLLOW_LINKS)) { "rig: no key file under $handle to damage" }
-                file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
-            }
-
-            override suspend fun deviceKeyStore(): DeviceKeyStore = open()
         }
+
+        override fun failNextWrite() = failNext.set(true)
+
+        /** The key file truncated to half its length, so it is no longer JSON: a crash mid-copy, say. */
+        override suspend fun damageKey(handle: PersonaKeyHandle) {
+            val file = keyFile(directory, handle)
+            check(Files.exists(file, NOFOLLOW_LINKS)) { "rig: no key file under $handle to damage" }
+            file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
+        }
+    }
+}
+
+/**
+ * [FileDeviceKeyStore]'s persona keys: what only a file store has, beyond the persona half of the
+ * conformance suite that [FileDeviceKeyStoreConformanceTest] runs over [filePersonaKeyFixture]. A key
+ * file read back with a self-test, a lock that holds across stores and across processes, a directory
+ * force that fails after the commit, and a forget that sweeps what a crash left.
+ */
+class FilePersonaKeyStoreTest {
+    /**
+     * A forget erases every key file and every temporary file a crash left for a key, one whose key
+     * file was never renamed into place included. Only lock files are left, which hold nothing.
+     */
+    @Test
+    fun forgetSweepsTheTemporaryFilesACrashLeft(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val store = FileDeviceKeyStore(directory)
+        val kept = store.newPersonaKey()
+        val orphan = PersonaKeyHandle("ab".repeat(16))
+        val leftover = directory.resolve("${FilePersonaKeys.PREFIX}${orphan.value}${FilePersonaKeys.SUFFIX}.123.tmp")
+        leftover.writeBytes(byteArrayOf(1, 2, 3))
+        val before = Files.exists(leftover, NOFOLLOW_LINKS) && Files.exists(keyFile(directory, kept.handle), NOFOLLOW_LINKS)
+
+        store.forget()
+        val left = Files.newDirectoryStream(directory, "${FilePersonaKeys.PREFIX}*").use { files -> files.map { it.fileName.toString() } }
+
+        assertAll(
+            { assertTrue(before, "precondition: a key file and a crash's temporary file were there") },
+            { assertTrue(left.all { it.endsWith(FilePersonaKeys.LOCK_SUFFIX) }, "only lock files are left: $left") },
+            { assertTrue(left.isNotEmpty(), "precondition: the listing saw the directory") },
+        )
     }
 
     /**
@@ -359,7 +380,7 @@ class FilePersonaKeyStoreConformanceTest : PersonaKeyStoreConformanceSuite() {
 }
 
 /**
- * The other process in [FilePersonaKeyStoreConformanceTest.twoProcessesOnOneKeySerialiseSignNext]:
+ * The other process in [FilePersonaKeyStoreTest.twoProcessesOnOneKeySerialiseSignNext]:
  * opens a [FileDeviceKeyStore] over `args[0]`, signs the next statement of the key under handle
  * `args[1]`, and stops inside `compose` (printing `COMPOSING <seq> <layout hex>`, after [PROTOCOL]) until a line arrives
  * on stdin; prints `SIGNED` once `signNext` returns.

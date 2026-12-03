@@ -78,6 +78,7 @@ internal fun macosFileKeyStore(
     personaDirectoryFlushFault: () -> Int? = { null },
 ): MacosFileKeyStore {
     val medium = FileKeyMedium(directory)
+    val personaKeys = FilePersonaKeys(medium, beforePersonaKeyRename, personaDirectoryFlushFault)
     val device = AppleDeviceKeyStore(
         medium = medium,
         grantStore = NSFileManagerDurableStore(medium.directory),
@@ -85,8 +86,9 @@ internal fun macosFileKeyStore(
         mediumId = "file:${medium.directory}",
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
+        personaKeys = personaKeys,
     )
-    return MacosFileKeyStore(device, FilePersonaKeys(medium, beforePersonaKeyRename, personaDirectoryFlushFault))
+    return MacosFileKeyStore(device, personaKeys)
 }
 
 /**
@@ -114,13 +116,12 @@ internal fun macosFileKeyStore(
  * seq, the two statements share a dot, and the persona sees a fork and raises an alert; it keeps the key
  * and loses nothing.
  *
- * [DeviceKeyStore.forget] erases the device key and its grants, and leaves the persona keys as they
- * are. `DeviceKeyStore.platform(appId)` is still typed as a [DeviceKeyStore] only, so no public API
- * reaches the persona keys yet.
+ * [DeviceKeyStore.forget] erases every persona key file, and any temporary file a crash left for one,
+ * with the device key and the grants.
  */
 internal class MacosFileKeyStore(
     device: AppleDeviceKeyStore,
     private val personaKeys: FilePersonaKeys,
-) : DeviceKeyStore by device, PersonaKeyStore by personaKeys {
+) : DeviceKeyStore by device {
     override fun toString(): String = "MacosFileKeyStore($personaKeys)"
 }
