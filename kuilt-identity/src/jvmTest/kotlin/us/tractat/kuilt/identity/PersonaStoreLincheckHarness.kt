@@ -64,6 +64,7 @@ abstract class PersonaStoreLincheckHarness {
     private val history = History()
     private val prompts = AtomicInteger()
     private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RECOVERY }
+    private val probe = Tally.probe()
 
     private val store: PersonaStore
     private val a: StoredPersona
@@ -75,7 +76,6 @@ abstract class PersonaStoreLincheckHarness {
     private val keysOfA: Set<DidKey>
 
     init {
-        Tally.invoked()
         store = runNow { PersonaStore.open(durable, keys, scheme) }
         a = runNow { store.mint(Random(1)) }
         b = runNow { store.mint(Random(2)) }
@@ -163,7 +163,7 @@ abstract class PersonaStoreLincheckHarness {
     /** The four invariants, after a scenario. Subclasses annotate an override with `@Validate`. */
     open fun checkInvariants(): Unit = runNow {
         val calls = history.calls()
-        Tally.validated(calls, prompts.get())
+        probe.validated(calls, prompts.get())
         val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY)
         val liveHandles = medium.handles().toSet()
         val reopened = reopenedCopy(bytes)
@@ -288,29 +288,38 @@ abstract class PersonaStoreLincheckHarness {
     }
 
     /**
-     * What the run explored, counted where Lincheck cannot roll it back. Lincheck restores the static
-     * state an analysed invocation wrote, so a counter bumped from [checkInvariants] reads zero after
-     * a green run; Lincheck ignores this object, so its writes are not tracked and stay.
+     * What one invocation's validation saw. Lincheck restores, after each invocation, the static state
+     * the invocation wrote, so a static counter bumped from [checkInvariants] reads zero after a green
+     * run. A probe is made in the constructor, which Lincheck runs outside the invocation, and the
+     * validation reaches it through the test instance rather than through a static, so its writes stay.
      */
-    object Tally {
-        val invocations = AtomicInteger()
-        val validations = AtomicInteger()
-        val prompts = AtomicInteger()
-        val calls = List(Op.entries.size) { AtomicInteger() }
-
-        fun invoked() {
-            invocations.incrementAndGet()
-        }
+    class Probe {
+        @Volatile var validations = 0
+        @Volatile var prompts = 0
+        @Volatile var calls: List<Op> = emptyList()
 
         fun validated(made: List<Call>, promptsSeen: Int) {
-            validations.incrementAndGet()
-            made.forEach { calls[it.op.ordinal].incrementAndGet() }
-            prompts.addAndGet(promptsSeen)
+            validations++
+            prompts = promptsSeen
+            calls = made.map { it.op }
         }
+    }
 
-        fun reset() {
-            (listOf(invocations, validations, prompts) + calls).forEach { it.set(0) }
-        }
+    /** Every [Probe] of the current run, one per test instance Lincheck made. */
+    object Tally {
+        private val probes = ConcurrentLinkedQueue<Probe>()
+
+        fun probe(): Probe = Probe().also { probes += it }
+
+        fun reset() = probes.clear()
+
+        fun instances(): Int = probes.size
+
+        fun validations(): Int = probes.sumOf { it.validations }
+
+        fun prompts(): Int = probes.sumOf { it.prompts }
+
+        fun calls(): Map<Op, Int> = Op.entries.associateWith { op -> probes.sumOf { probe -> probe.calls.count { it == op } } }
     }
 
     companion object {
@@ -330,16 +339,16 @@ abstract class PersonaStoreLincheckHarness {
         ) {
             Tally.reset()
             Lincheck.runConcurrentTest(settings(randomScenarios, invocations, custom), test)
-            val ran = Op.entries.zip(Tally.calls.map { it.get() }).toMap()
+            val ran = Tally.calls()
+            val validations = Tally.validations()
             println(
-                "${test.simpleName}: ${Tally.invocations.get()} invocations, ${Tally.validations.get()} validations, " +
-                    "${Tally.prompts.get()} passkey prompts; calls per operation $ran",
+                "${test.simpleName}: ${Tally.instances()} test instances, $validations validations, " +
+                    "${Tally.prompts()} passkey prompts; calls per operation $ran",
             )
             val scenarios = randomScenarios + custom.size
-            val validations = Tally.validations.get()
             assertTrue(validations >= scenarios, "rig: the invariants were checked $validations times for $scenarios scenarios")
             assertTrue(expected.all { (ran[it] ?: 0) > 0 }, "rig: every operation in $expected ran at least once: $ran")
-            if (Op.MINT in expected) assertTrue(Tally.prompts.get() > 0, "rig: a mint reached its passkey prompt")
+            if (Op.MINT in expected) assertTrue(Tally.prompts() > 0, "rig: a mint reached its passkey prompt")
         }
 
         private fun settings(randomScenarios: Int, invocations: Int, custom: List<DSLScenarioBuilder.() -> Unit>) = LincheckSettings {

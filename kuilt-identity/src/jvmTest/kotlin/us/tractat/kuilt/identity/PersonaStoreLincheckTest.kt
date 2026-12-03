@@ -46,6 +46,7 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::adoptIntoB) } } },
             { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::adoptIntoA) } } },
             { parallel { thread { actor(::mint) }; thread { actor(::forgetA) } } },
+            { parallel { thread { actor(::reclaimSpare); actor(::pending) }; thread { actor(::mergeIntoA); actor(::personas) } } },
         ),
     )
 
@@ -91,6 +92,7 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
             { parallel { thread { actor(::forgetAll) }; thread { actor(::forgetAll) } } },
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetAll) } } },
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetA) } } },
+            { parallel { thread { actor(::forgetAll); actor(::pending) }; thread { actor(::reclaimSpare); actor(::personas) } } },
         ),
     )
 
