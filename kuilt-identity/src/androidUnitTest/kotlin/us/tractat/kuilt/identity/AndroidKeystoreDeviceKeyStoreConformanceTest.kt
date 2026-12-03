@@ -27,13 +27,10 @@ import java.util.UUID
  *
  * **Why only 33 and later.** That is where a Keystore failure says whose it is, so the suite's two
  * damage properties hold as written: damage is replaced at once, and a Keystore failing right now is
- * refused. Below 33 neither holds as the suite states it, by design or by platform:
- * - every failure there is of unknown cause and replaces the key only after an hour of failures
- *   (Decided 29), not at once, so `aCorruptKeyIsReplacedNotFatal` would red;
- *   `AndroidKeystoreDeviceKeyStoreTest` covers the hour instead;
- * - on Android 11 and earlier `getKey` answers "no key" when the Keystore fails, so there is no state a
- *   `makeKeyUnreadable` hook could rig that the store can see. That is a platform gap the store cannot
- *   close, and claiming either arm for it would be false.
+ * refused. On Android 12 (31 and 32) the first does not hold as the suite states it, by design: every
+ * failure there is of unknown cause and replaces the key only after an hour of failures (Decided 29),
+ * not at once, so `aCorruptKeyIsReplacedNotFatal` would red. `AndroidKeystoreDeviceKeyStoreTest`
+ * covers the hour instead.
  *
  * **What this covers, and what it does not.** It runs the store's own logic over a fake of the Keystore,
  * because a JVM unit test has no `AndroidKeyStore` provider and Robolectric does not shadow one. The
@@ -90,10 +87,7 @@ class AndroidKeystoreDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSu
                 KeyWriteInterruption.AtomicMedium(
                     "A crash while the Keystore makes a key can leave nothing beside the held key, because the " +
                         "Keystore holds one entry per alias and the store writes only when it holds no usable key. " +
-                        "On Android 12 and later a key and its certificate are stored in one transaction. On " +
-                        "Android 11 and earlier they are stored separately, and a crash can leave a key without " +
-                        "its certificate, but only under the alias itself, where no held key can be; " +
-                        "AndroidKeystoreDeviceKeyStoreTest covers that residue directly.",
+                        "From Android 12, kuilt's minSdk, a key and its certificate are stored in one transaction.",
                 )
             },
             corruptGrants = {

@@ -2,7 +2,6 @@ package us.tractat.kuilt.identity
 
 import android.content.Context
 import android.os.Build
-import androidx.annotation.RequiresApi
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -62,15 +61,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
 
  * Unlike the desktop file store, a replaced key cannot be kept aside: the Keystore will not copy a key.
  *
- * ## A key that was made here
+ * ## No key is a first launch
  *
- * On Android 11 and earlier `getKey` answers "no key" when the Keystore fails, the same answer as a
- * first launch. So once the store has made a key and read it back, it writes a small marker beside the
- * grants, and there a "no key" with the marker present is a failure of unknown cause, not a reason to
- * make a new key. On Android 12 and later "no key" means only that, and a key is made at once whatever the
- * marker says. The marker lives where the grants do, so it is cleared with the app's data and never
- * restored to another phone, just as the key is not. It is written after the key, and a launch that reads
- * the key writes it if it is missing, so a crash between the two costs nothing.
+ * `getKey` answers "no key" only when the Keystore holds none: from Android 12, kuilt's `minSdk`,
+ * keystore2 answers `null` for `KEY_NOT_FOUND` and throws for every other failure ([KeystoreBackend]).
+ * So "no key" is a first launch, or a key deleted by someone else, and a key is made at once.
  *
  * ## Several stores over one key
  *
@@ -116,7 +111,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * `signNext`, and a `compose` that calls [personaKey] or `signNext` on its own handle waits forever.
  *
  * @param alias the Keystore alias the key is kept under.
- * @param directory where the grants, the failing-since time, the marker and the lock file live.
+ * @param directory where the grants, the failing-since time and the lock file live.
  * @param backend the Keystore itself; a seam only so the store can be tested off a device.
  * @param sdkInt the Android version, which decides how much a Keystore failure can say ([judge]).
  * @param now the time in epoch milliseconds, read when a failure of unknown cause starts or continues.
@@ -175,18 +170,17 @@ internal class AndroidKeystoreDeviceKeyStore(
     /**
      * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
      * leave, then every persona key ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file
-     * and every Keystore alias a persona key was made under), then the key-made marker and the
-     * failing-since time, then the Keystore entry; then drops the key this store read. The marker goes before the key for the reason [replace] gives: a cut
-     * short wipe leaves a key the next launch reads and re-marks, never a marker with no key, which
-     * below Android 12 would make the next launches wait out an hour before making one. `deleteEntry`
-     * on an alias the Keystore does not hold is not a failure there, so a second forget passes.
+     * and every Keystore alias a persona key was made under), then the failing-since time and the
+     * marker an earlier kuilt wrote ([LEGACY_KEY_MADE]), then the Keystore entry; then drops the key this
+     * store read. `deleteEntry` on an alias the Keystore does not hold is not a failure there, so a second
+     * forget passes.
      */
     override suspend fun forget(): Unit = exclusively {
         store.delete(GRANTS)
         File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
         personaKeys.forgetEveryPersonaKey()
-        store.delete(KEY_MADE)
         store.delete(FAILING_SINCE)
+        store.delete(LEGACY_KEY_MADE)
         backend.delete(alias)
         key = null
     }
@@ -222,31 +216,17 @@ internal class AndroidKeystoreDeviceKeyStore(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             return afterFailure(KeystoreFailure.Thrown("loading the key", e))
-        } ?: return noKey()
+        } ?: return make()
         val publicKey = backend.getCertificatePublicKey(alias) ?: return afterFailure(KeystoreFailure.NoCertificate)
         return when (val read = readBack(publicKey, signer, selfTestVerifier)) {
             is KeystoreRead.Usable -> {
                 forgetFailingSince()
-                markKeyMade() // Heals a launch that crashed between making the key and marking it.
                 read.key
             }
             is KeystoreRead.Refused -> replace(read.reason, cause = null)
             is KeystoreRead.Failed -> afterFailure(read.failure)
         }
     }
-
-    /**
-     * `getKey` answered "no key". On Android 12 and later that is `KEY_NOT_FOUND` and nothing else, so it
-     * is a first launch, or a key deleted by someone else: make one. On Android 11 and earlier it is also
-     * how a Keystore that did not answer looks, so where this store has made a key before — its marker
-     * is beside the grants — it is a failure of unknown cause, not a first launch.
-     */
-    private suspend fun noKey(): DeviceKey =
-        if (sdkInt <= LAST_API_WHERE_GET_KEY_HIDES_FAILURE && store.read(KEY_MADE) != null) {
-            afterFailure(KeystoreFailure.NoKeyThoughOneWasMade)
-        } else {
-            make()
-        }
 
     /** Decided 29: replace, keep, or wait — see [judge]. Returns only by replacing; otherwise throws. */
     private suspend fun afterFailure(failure: KeystoreFailure): DeviceKey {
@@ -274,9 +254,6 @@ internal class AndroidKeystoreDeviceKeyStore(
                 "It is deleted and replaced with a new key, so this device is a new device to every room it " +
                 "returns to."
         }
-        // The marker goes first: a crash before the key is deleted leaves a key that the next launch reads
-        // and re-marks, and a crash after it leaves no key and no marker, which is a first launch.
-        store.delete(KEY_MADE)
         backend.delete(alias)
         forgetFailingSince()
         return make()
@@ -288,13 +265,7 @@ internal class AndroidKeystoreDeviceKeyStore(
         val signer = backend.getKey(alias)
         val publicKey = backend.getCertificatePublicKey(alias)
         val read = if (signer != null && publicKey != null) readBack(publicKey, signer, selfTestVerifier) else null
-        if (read is KeystoreRead.Usable) {
-            // After the key is made and read back, never before: a crash before this line leaves a key with
-            // no marker, which the next launch reads and marks, rather than a marker with no key, which on
-            // Android 11 and earlier would make the next launches wait out an hour before making a key at all.
-            markKeyMade()
-            return read.key
-        }
+        if (read is KeystoreRead.Usable) return read.key
         throw IllegalStateException(
             "kuilt-identity: the Android Keystore made a key under \"$alias\" and could not read it back: " +
                 when (read) {
@@ -317,10 +288,6 @@ internal class AndroidKeystoreDeviceKeyStore(
         if (held != null && held <= at) return held
         store.write(FAILING_SINCE, ByteBuffer.allocate(Long.SIZE_BYTES).putLong(at).array())
         return at
-    }
-
-    private suspend fun markKeyMade() {
-        if (store.read(KEY_MADE) == null) store.write(KEY_MADE, byteArrayOf(1))
     }
 
     private suspend fun forgetFailingSince() {
@@ -357,17 +324,11 @@ internal class AndroidKeystoreDeviceKeyStore(
         val FAILING_SINCE: StoreKey = StoreKey("keystore-failing-since")
 
         /**
-         * The [StoreKey] of the marker that says this store has made a key ([noKey]). Beside the grants in
-         * the no-backup directory, so it goes wherever the key goes: cleared with the app's data, never
-         * restored to another phone.
+         * The [StoreKey] of the "a key was made here" marker kuilt wrote while it ran on Android 11 and
+         * earlier, where `getKey` answers "no key" when the Keystore fails (#3985). Nothing reads it now;
+         * [forget] deletes it, so a store an earlier kuilt wrote leaves nothing behind.
          */
-        val KEY_MADE: StoreKey = StoreKey("device-key-made")
-
-        /**
-         * The last Android version whose `getKey` answers `null` when the Keystore fails. keystore2, from
-         * Android 12 (API 31), answers `null` only for `KEY_NOT_FOUND`.
-         */
-        const val LAST_API_WHERE_GET_KEY_HIDES_FAILURE: Int = 30
+        val LEGACY_KEY_MADE: StoreKey = StoreKey("device-key-made")
 
         /** One mutex per alias for the life of the process; a handful of entries. */
         private val ALIAS_MUTEXES = ConcurrentHashMap<String, Mutex>()
@@ -475,8 +436,6 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * throws and keeps it until the Keystore has been failing for an hour with no good read in between;
  * then the key is replaced.
  *
- * Requires Android 8.0 (API 26): the grants are kept through `java.nio.file`.
- *
  * No Keystore call is made until the first [DeviceKeyStore.deviceKey]; that call, and every grant
  * call, does disk and Keystore work on the caller's dispatcher.
  *
@@ -484,12 +443,8 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * @param context any context of the app; only its no-backup directory is read.
  * @throws IllegalArgumentException when [appId] is not one such segment.
  */
-@RequiresApi(MIN_API)
 public fun DeviceKeyStore.Companion.platform(appId: String, context: Context): DeviceKeyStore =
     platformStore(appId, context.noBackupFilesDir, AndroidKeystoreBackend, Build.VERSION.SDK_INT, System::currentTimeMillis)
-
-/** The lowest Android version the store runs on: its grants store uses `java.nio.file`. */
-private const val MIN_API = 26
 
 /** [platform] over [noBackupDir], [backend], [sdkInt] and [now]: the test's way in, with a fake Keystore. */
 internal fun platformStore(appId: String, noBackupDir: File, backend: KeystoreBackend, sdkInt: Int, now: () -> Long): DeviceKeyStore {

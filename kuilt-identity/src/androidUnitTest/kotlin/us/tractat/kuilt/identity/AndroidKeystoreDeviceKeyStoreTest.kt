@@ -228,12 +228,11 @@ class AndroidKeystoreDeviceKeyStoreTest {
             thrown(UnrecoverableKeyException("no cause")),
             thrown(ProviderException("no cause")),
             KeystoreFailure.NoCertificate,
-            KeystoreFailure.NoKeyThoughOneWasMade,
         )
-        val verdicts = listOf(26, 30, 32).flatMap { sdk -> failures.map { judge(it, sdk) } }
+        val verdicts = listOf(31, 32).flatMap { sdk -> failures.map { judge(it, sdk) } }
         assertAll(
             { assertTrue(verdicts.all { it is FailureVerdict.Unknown }, "every failure is of unknown cause below 33: $verdicts") },
-            { assertIs<FailureVerdict.Replace>(judge(thrown(KeyPermanentlyInvalidatedException()), 26), "permanent invalidation replaces at once") },
+            { assertIs<FailureVerdict.Replace>(judge(thrown(KeyPermanentlyInvalidatedException()), 31), "permanent invalidation replaces at once") },
         )
     }
 
@@ -242,7 +241,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** A run of failures of unknown cause shorter than an hour throws and keeps the key. */
     @Test
     fun aRunUnderAnHourKeepsTheKey() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
         val first = failureOf { rig.launch().deviceKey() }
@@ -262,7 +261,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** A failure of unknown cause once the run is an hour old replaces the key. */
     @Test
     fun aRunAnHourOldReplacesTheKey() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
         failureOf { rig.launch().deviceKey() }
@@ -279,7 +278,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** A successful read clears the run, so the hour is counted from the first failure after it. */
     @Test
     fun aSuccessfulReadClearsTheRun() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         val fault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
         rig.keystore.loadFault = fault
@@ -307,7 +306,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** Failures from different processes — different store instances — are one run: the hour is the Keystore's, not a process's. */
     @Test
     fun failuresFromDifferentProcessesShareOneRun() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
         val ui = rig.launch()
@@ -329,7 +328,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** A run that started in the future — the clock moved back — is read as starting now. */
     @Test
     fun aRunStartedInTheFutureIsReadAsNow() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         rig.plantFailingSince(T + HOUR * 10)
         rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
@@ -425,13 +424,12 @@ class AndroidKeystoreDeviceKeyStoreTest {
     }
 
     /**
-     * Android 11 and earlier store a key and its certificate separately, so a crash between them leaves a
-     * key with no certificate under the alias. A failing certificate read looks the same, so it waits the
-     * hour like any failure of unknown cause, and then is replaced.
+     * A key whose certificate does not come back is a failure of unknown cause on every version: it waits
+     * the hour, and a certificate that is still missing then is replaced with the key.
      */
     @Test
-    fun belowAndroid12AHalfMadeKeyIsReplacedAfterAnHour() = runTest {
-        val rig = Rig(sdk = 30)
+    fun aKeyWithoutItsCertificateIsReplacedAfterAnHour() = runTest {
+        val rig = Rig(sdk = 31)
         rig.keystore.plant(rig.alias, null, FakeKeystore.newPair().private)
         val early = failureOf { rig.launch().deviceKey() }
         val madeEarly = rig.keystore.generated
@@ -468,119 +466,70 @@ class AndroidKeystoreDeviceKeyStoreTest {
         )
     }
 
-    // ── The made-here marker (Android 11 and earlier) ────────────────────────
+    // ── No key ───────────────────────────────────────────────────────────────
 
-    /**
-     * On Android 11 and earlier `getKey` answers "no key" when the Keystore fails. Where this store has
-     * made a key, that is a failure of unknown cause, not a first launch; the outage ending brings the
-     * same key back.
-     */
+    /** No key is a first launch, on every version: the key is made at once. */
     @Test
-    fun onAndroid11NoKeyWhereOneWasMadeIsAFailureNotAFirstLaunch() = runTest {
-        val rig = Rig(sdk = 30)
-        val held = rig.launch().deviceKey().id
-        val marked = rig.marked()
-        rig.keystore.legacyOutage = true
-        val failure = failureOf { rig.launch().deviceKey() }
-        val since = rig.failingSince()
-        rig.keystore.legacyOutage = false
-        val after = rig.launch().deviceKey().id
-        assertAll(
-            { assertTrue(marked, "precondition: making the key marked it") },
-            { assertTrue(failure is IllegalStateException, "a launch in the outage throws: $failure") },
-            { assertEquals(T, since, "and starts a run") },
-            { assertEquals(1, rig.keystore.generated, "no key is made") },
-            { assertEquals(held, after, "and the key is the same key once the Keystore answers") },
-        )
-    }
-
-    /** "No key" with the marker for an hour replaces the key, as any failure of unknown cause does. */
-    @Test
-    fun onAndroid11NoKeyForAnHourReplacesIt() = runTest {
-        val rig = Rig(sdk = 30)
-        val held = rig.launch().deviceKey().id
-        rig.keystore.legacyOutage = true
-        failureOf { rig.launch().deviceKey() }
-        rig.clock += HOUR
-        val replaced = rig.launch(clearOutageBeforeMaking = true).deviceKey().id
-        val marked = rig.marked()
-        assertAll(
-            { assertNotEquals(held, replaced, "an hour later a new key is made") },
-            { assertTrue(marked, "and marked") },
-        )
-    }
-
-    /** No marker and no key is a first launch, on every version: the key is made at once. */
-    @Test
-    fun noKeyAndNoMarkerIsAFirstLaunch() = runTest {
-        val made = listOf(26, 30, 33).map { sdk ->
+    fun noKeyIsAFirstLaunch() = runTest {
+        val made = listOf(31, 33).map { sdk ->
             val rig = Rig(sdk)
-            val before = rig.marked()
+            val before = rig.keystore.holds(rig.alias)
             rig.launch().deviceKey()
-            !before && rig.keystore.generated == 1 && rig.marked()
+            !before && rig.keystore.generated == 1 && rig.failingSince() == null
         }
-        assertEquals(listOf(true, true, true), made, "made at once and marked, at API 26, 30 and 33")
+        assertEquals(listOf(true, true), made, "made at once, with no run started, at API 31 and 33")
     }
 
     /**
-     * On Android 12 and later "no key" means `KEY_NOT_FOUND` and nothing else, so a key deleted from under
-     * the store is made again at once, marker or not.
+     * From Android 12 `getKey` answers "no key" for `KEY_NOT_FOUND` and nothing else, so a key deleted from
+     * under the store is made again at once. The marker an earlier kuilt wrote, when "no key" could be a
+     * Keystore that did not answer, changes nothing.
      */
     @Test
-    fun onAndroid12NoKeyIsMadeAtOnceWhateverTheMarker() = runTest {
+    fun aKeyDeletedFromUnderTheStoreIsMadeAgainAtOnce() = runTest {
         val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         rig.keystore.delete(rig.alias)
-        val marked = rig.marked()
+        rig.plantLegacyMarker()
+        val gone = !rig.keystore.holds(rig.alias)
+        val marked = rig.legacyMarked()
         val again = rig.launch().deviceKey().id
         val since = rig.failingSince()
         assertAll(
-            { assertTrue(marked, "precondition: the marker is there") },
+            { assertTrue(gone, "precondition: the key is gone from the Keystore") },
+            { assertTrue(marked, "precondition: the old marker is there") },
             { assertNotEquals(held, again, "a new key is made at once") },
+            { assertEquals(2, rig.keystore.generated, "one new key") },
             { assertNull(since, "and no run is started") },
         )
     }
 
-    /**
-     * The marker is written after the key, never before: a key that fails to be made leaves no marker,
-     * so the next launch makes one at once rather than waiting out a "missing" key that never existed.
-     */
+    /** A key that fails to be made is made at the next launch, at once. */
     @Test
-    fun aKeyThatFailedToBeMadeLeavesNoMarker() = runTest {
-        val rig = Rig(sdk = 30)
+    fun aKeyThatFailedToBeMadeIsMadeAtTheNextLaunch() = runTest {
+        val rig = Rig(sdk = 31)
         rig.keystore.generateFault = { ProviderException("test: generation failed") }
         val failure = failureOf { rig.launch().deviceKey() }
-        val markedAfterFailure = rig.marked()
         val made = failureOf { rig.launch().deviceKey() }
         assertAll(
             { assertNotNull(failure, "precondition: the first launch failed to make a key") },
-            { assertFalse(markedAfterFailure, "and left no marker") },
             { assertNull(made, "so the next launch makes one at once: $made") },
             { assertEquals(1, rig.keystore.generated, "one key") },
         )
     }
 
-    /**
-     * A key with no marker beside it — a crash between making it and marking it — is marked by the next
-     * launch that reads it, so a later outage is a failure rather than a first launch.
-     */
+    /** `forget` deletes the marker an earlier kuilt wrote, so a forgotten store leaves none of it behind. */
     @Test
-    fun aLaunchThatReadsAnUnmarkedKeyMarksIt() = runTest {
-        val rig = Rig(sdk = 30)
-        val pair = FakeKeystore.newPair()
-        rig.keystore.plant(rig.alias, pair.public, pair.private)
-        val unmarkedBefore = !rig.marked()
-        val held = rig.launch().deviceKey().id
-        val markedAfter = rig.marked()
-        rig.keystore.legacyOutage = true
-        val failure = failureOf { rig.launch().deviceKey() }
-        val planted = independentNameOf(pair.public)
+    fun forgetDeletesTheLegacyMarker() = runTest {
+        val rig = Rig(sdk = 31)
+        rig.launch().deviceKey()
+        rig.plantLegacyMarker()
+        val before = rig.legacyMarked()
+        rig.launch().forget()
+        val after = rig.legacyMarked()
         assertAll(
-            { assertTrue(unmarkedBefore, "precondition: no marker") },
-            { assertEquals(planted, held, "the planted key is read") },
-            { assertTrue(markedAfter, "and marked") },
-            { assertTrue(failure is IllegalStateException, "so an outage after throws rather than making a key: $failure") },
-            { assertEquals(0, rig.keystore.generated, "no key is made") },
+            { assertTrue(before, "precondition: the old marker is there") },
+            { assertFalse(after, "forget deletes it") },
         )
     }
 
@@ -621,7 +570,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
      */
     @Test
     fun verifyFaultsAnHourApartKeepTheKeyBelowAndroid13() = runTest {
-        val rig = Rig(sdk = 30)
+        val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
         val verifier = FaultingVerifier(faults = 2)
 
@@ -675,14 +624,14 @@ class AndroidKeystoreDeviceKeyStoreTest {
     /** `KeyPermanentlyInvalidatedException` replaces the key at once, on every version. */
     @Test
     fun aPermanentlyInvalidatedKeyIsReplacedAtOnceOnEveryVersion() = runTest {
-        val replaced = listOf(26, 30, 33).map { sdk ->
+        val replaced = listOf(31, 33).map { sdk ->
             val rig = Rig(sdk)
             val held = rig.launch().deviceKey().id
             rig.keystore.damage(rig.alias) { KeyPermanentlyInvalidatedException() }
             val replacement = rig.launch().deviceKey().id
             replacement != held && rig.keystore.generated == 2
         }
-        assertEquals(listOf(true, true, true), replaced, "replaced on the first launch after, at API 26, 30 and 33")
+        assertEquals(listOf(true, true), replaced, "replaced on the first launch after, at API 31 and 33")
     }
 
     /** A certificate on another curve is not this device's key: it is replaced, with one warning naming the alias. */
@@ -794,19 +743,22 @@ class AndroidKeystoreDeviceKeyStoreTest {
          */
         fun launch(
             clearFaultAfterJudging: Boolean = false,
-            clearOutageBeforeMaking: Boolean = false,
             clearSignFaultAfterJudging: Boolean = false,
             verifier: SelfTestVerifier = SelfTestVerifier.Provider,
         ): DeviceKeyStore =
             AndroidKeystoreDeviceKeyStore(alias, directory, keystore, sdk, { clock }, verifier) {
                 if (clearFaultAfterJudging) keystore.loadFault = null
-                if (clearOutageBeforeMaking) keystore.legacyOutage = false
                 if (clearSignFaultAfterJudging) keystore.signFault = null
             }
 
-        /** Whether the made-here marker is beside the grants. */
-        suspend fun marked(): Boolean =
-            FileChannelDurableStore(directory).read(AndroidKeystoreDeviceKeyStore.KEY_MADE) != null
+        /** Whether the marker an earlier kuilt wrote is beside the grants. */
+        suspend fun legacyMarked(): Boolean =
+            FileChannelDurableStore(directory).read(AndroidKeystoreDeviceKeyStore.LEGACY_KEY_MADE) != null
+
+        /** Writes the marker as an earlier kuilt did, once it had made a key. */
+        suspend fun plantLegacyMarker() {
+            FileChannelDurableStore(directory).write(AndroidKeystoreDeviceKeyStore.LEGACY_KEY_MADE, byteArrayOf(1))
+        }
 
         /** The start of the current run of failures on disk, or `null` when none is running. */
         suspend fun failingSince(): Long? =

@@ -29,10 +29,11 @@ import javax.crypto.KeyAgreement
  *   invalidated, rethrown with no cause, and an EC key with no certificate, also no cause. **A stopped
  *   keystore2 is none of these**: measured on Android 14, `getKey` throws a bare `NullPointerException`
  *   (the service lookup returned `null`), with no `KeyStoreException` anywhere in it. A key blob it
- *   cannot decrypt is not seen here at all; it loads, and fails only when it signs. **On Android 11 and
- *   earlier it returns `null` when the Keystore fails too**: it first asks a yes/no "is it there?",
- *   which answers "no" on an error. Measured on Android 11: a stopped daemon answers `null`. No JCA call
- *   there tells an absent key from a Keystore that did not answer.
+ *   cannot decrypt is not seen here at all; it loads, and fails only when it signs. So `null` means no
+ *   key, and the store makes one at once. That holds from Android 12, kuilt's `minSdk`: on Android 11
+ *   and earlier `getKey` first asked a yes/no "is it there?" that answers "no" on an error (measured: a
+ *   stopped daemon answered `null`), so no JCA call there told an absent key from a Keystore that did
+ *   not answer.
  * - [getCertificatePublicKey] is `KeyStore.getCertificate(alias)?.publicKey`, which returns `null` both
  *   when there is no certificate and when the Keystore fails: keystore2 catches every
  *   `android.security.KeyStoreException` and returns `null`. So a `null` here never proves the
