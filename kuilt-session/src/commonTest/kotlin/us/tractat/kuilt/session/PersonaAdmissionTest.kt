@@ -370,6 +370,39 @@ class PersonaAdmissionTest {
         host.room.leave()
     }
 
+    /**
+     * A seat admitted as a persona is restored only to a proof of that persona. Bob holds a seat as P
+     * and drops; his key comes back under his own id, and then under a new one, with version-2 proofs
+     * that claim no persona. Each is judged as a device, and each is refused, since a restore keeps the
+     * seat's persona and P never vouched for a device. The control is the same key under Bob's id
+     * claiming P, which is restored as P.
+     */
+    @Test
+    fun aPersonaSeatIsNotRestoredToAProofClaimingNoPersona() = runTest {
+        val (personas, stored) = mint(fakeKeyStore(41))
+        val statements = proofOf(personas, stored)
+        val host = rawHost(joiners = setOf(bob, CAROL, BOB_AGAIN))
+        host.knockAsPersona(bob, stored.key, claimed = stored.id, statements = statements, nonce = 1)
+        host.admit(CAROL, fakeDeviceKey(43), nonce = 2)
+        assertEquals(stored.id, host.member(bob)?.persona, "rig: Bob's seat was admitted as the persona")
+        host.partition(bob, alive = setOf(CAROL))
+
+        host.knockAsPersona(bob, stored.key, claimed = null, statements = emptyList(), nonce = 3)
+        host.knockAsPersona(BOB_AGAIN, stored.key, claimed = null, statements = emptyList(), nonce = 4)
+        val refusedUnderItsId = host.rejectsTo(bob).map { it.code }
+        val stillHeld = host.member(bob)
+        host.knockAsPersona(bob, stored.key, claimed = stored.id, statements = statements, nonce = 5)
+        assertAll(
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), refusedUnderItsId, "under its own id, a proof of no persona is refused") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(BOB_AGAIN).map { it.code }, "and under a new id") },
+            { assertIs<Liveness.Partitioned>(stillHeld?.liveness, "the seat stayed held, not restored") },
+            { assertNull(host.member(BOB_AGAIN), "nor taken over") },
+            { assertEquals(Liveness.Connected, host.member(bob)?.liveness, "control: a proof of the persona restores the seat") },
+            { assertEquals(stored.id, host.member(bob)?.persona, "control: as the persona") },
+        )
+        host.room.leave()
+    }
+
     // ── An older joiner, replayed ─────────────────────────────────────────────
 
     /**
@@ -445,7 +478,7 @@ class PersonaAdmissionTest {
      * A hand-built persona joiner at [from]: says Hello under [device]'s key, then answers the challenge
      * with a version-2 proof signed by [device] that claims [claimed], showing [statements] beside it.
      */
-    private suspend fun RawHost.knockAsPersona(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, nonce: Byte) {
+    private suspend fun RawHost.knockAsPersona(from: PeerId, device: DeviceKey, claimed: PersonaId?, statements: List<ByteArray>, nonce: Byte) {
         say(from, hello(from.value, device.id, nonce))
         val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
         assertEquals(2, challenge.version, "rig: a v11 Hello is challenged with version 2")
@@ -495,6 +528,7 @@ class PersonaAdmissionTest {
 
     private companion object {
         val CAROL = PeerId("carol")
+        val BOB_AGAIN = PeerId("bob-again")
 
         /** The Hello a device joiner of the build before this one sent: `ActAsDeviceWireTest`'s capture, protocol 10. */
         const val RECORDED_HELLO: String =
