@@ -66,19 +66,23 @@ and check at startup that it is not running with a test key.
 ## Underneath
 
 P-256 ECDH, HKDF-SHA-256 and AES-256-GCM, the combination every target's platform cryptography
-supports.
+supports. The primitives come from [cryptography-kotlin](https://github.com/whyoleg/cryptography-kotlin),
+which wraps each platform's own implementation: JCA on JVM and Android, CryptoKit on Apple, WebCrypto
+in the browser. This module only composes them. The byte format is in `SealedBox`'s API docs.
 
 **The format is versioned, so a stronger box can be added without breaking an old one.** Someone
 who records sealed boxes today might open them years from now, once a large enough quantum computer
 exists. The defence is a hybrid box that pairs P-256 with a post-quantum algorithm, and the day it
 arrives must be an addition, not a migration. So a box's first byte is its version (`0x01` today),
-and a public key's first byte names its algorithm (`0x04`, P-256, which SEC 1's point form already
-starts with). A later algorithm gets new first bytes and lengths of its own; every box and key
-written today still reads. A version or algorithm this build does not know is refused with its own
-reason, `SealedBoxException.Reason.UNSUPPORTED_VERSION` or
-`SealKeyException.Reason.UNSUPPORTED_ALGORITHM`, never as a wrong length. That is also why sizes are
-read off the key, with `SealPublicKey.encodedSize` and `SealedBox.overhead(recipient)`: the old
-`ENCODED_SIZE` and `OVERHEAD` constants are deprecated, because a constant is copied into the
-caller's code when it compiles and would keep version 1's number forever. The primitives come from [cryptography-kotlin](https://github.com/whyoleg/cryptography-kotlin),
-which wraps each platform's own implementation: JCA on JVM and Android, CryptoKit on Apple, WebCrypto
-in the browser. This module only composes them. The byte format is in `SealedBox`'s API docs.
+and a public key's first byte names its algorithm (`0x04`, P-256, the byte SEC 1 already starts an
+uncompressed point with). A later algorithm gets new first bytes and lengths of its own; every box
+and key written today still reads. No later tag reuses a byte that starts a point form: `0x02` and
+`0x03` (SEC 1's compressed points) are reserved for compressed P-256, and `0x00` (SEC 1's point at
+infinity) and `0x06` and `0x07` (ANSI X9.62's "hybrid" point forms, a name unrelated to a hybrid
+post-quantum box) can never start a key, so a key starting with one is `MALFORMED`. A version or
+algorithm this build does not know is refused with its own reason,
+`SealedBoxException.Reason.UNSUPPORTED_VERSION` or `SealKeyException.Reason.UNSUPPORTED_ALGORITHM`,
+never as a wrong length. That is also why sizes are read off the key, with `SealPublicKey.encodedSize` and
+`SealedBox.overhead(recipient)`: the old `ENCODED_SIZE` and `OVERHEAD` constants are deprecated,
+because a constant is copied into the caller's code when it compiles and would keep version 1's
+number forever.

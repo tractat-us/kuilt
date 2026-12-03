@@ -65,6 +65,29 @@ class SealFormatVersionTest {
     }
 
     @Test
+    fun thePointFormBytesKeepTheirReasonsAtEveryLength() = runTest {
+        // The bytes that start a point form other than P-256's 0x04 are never a later algorithm's
+        // tag: 0x02/0x03 are reserved for compressed P-256, and 0x00/0x06/0x07 can never start a
+        // key. A later build that assigns one of them as a tag reds here. The lengths are the
+        // compressed, uncompressed and a P-384-sized point, so no reason can come from the length.
+        val expected = mapOf(
+            0x00.toByte() to SealKeyException.Reason.MALFORMED,
+            0x02.toByte() to SealKeyException.Reason.UNSUPPORTED_ALGORITHM,
+            0x03.toByte() to SealKeyException.Reason.UNSUPPORTED_ALGORITHM,
+            0x06.toByte() to SealKeyException.Reason.MALFORMED,
+            0x07.toByte() to SealKeyException.Reason.MALFORMED,
+        )
+        val cases = expected.keys.flatMap { tag -> listOf(33, 65, 97).map { length -> tag to length } }
+        val actual = cases.associateWith { (tag, length) ->
+            keyFailure(byteArrayOf(tag) + ByteArray(length - 1) { 7 }).reason
+        }
+        assertAll(
+            { assertEquals(15, actual.size, "every byte at every length was tried") },
+            { assertEquals(cases.associateWith { (tag, _) -> expected.getValue(tag) }, actual) },
+        )
+    }
+
+    @Test
     fun aBrokenP256KeyIsMalformed() = runTest {
         val p256 = SealPrivateKey.generate().publicKey.encoded()
         val offCurve = ByteArray(65).also { it[0] = 0x04; it[64] = 7 }
@@ -87,8 +110,13 @@ class SealFormatVersionTest {
         assertIs<IllegalArgumentException>(failure)
     }
 
+    /**
+     * The sizes the API reports agree with what [SealedBox.seal] writes. It does not show the
+     * overhead is computed from the key: a hard-coded 94 passes too, and with one algorithm that is
+     * correct. The literal sizes are pinned by `SealedBoxKnownAnswerTest`.
+     */
     @Test
-    fun aKeysEncodedSizeAndABoxsOverheadComeFromTheKey() = runTest {
+    fun theReportedSizesMatchWhatSealWrites() = runTest {
         val key = SealPrivateKey.generate().publicKey
         val sealed = SealedBox.seal(key, ByteArray(5), associatedData)
         assertAll(

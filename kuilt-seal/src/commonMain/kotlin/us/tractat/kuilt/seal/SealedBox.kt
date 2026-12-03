@@ -62,11 +62,11 @@ public object SealedBox {
     /**
      * Bytes a version-1 box adds to its plaintext: version, ephemeral key, nonce and tag. A `const`
      * is copied into a caller's code when it compiles, so this stays 94 in that code whatever box a
-     * later build seals. Ask [overhead] for the key in hand instead.
+     * later build seals. Call [overhead] with the recipient's public key instead.
      */
     @Deprecated(
-        "A version-1 box's overhead, fixed into the caller at compile time. Use overhead(recipient).",
-        ReplaceWith("SealedBox.overhead(recipient)"),
+        "A version-1 box's overhead, fixed into the caller at compile time. " +
+            "Call SealedBox.overhead with the recipient's public key instead.",
     )
     public const val OVERHEAD: Int = V1_OVERHEAD
 
@@ -75,10 +75,12 @@ public object SealedBox {
      * `plaintext.size + overhead(recipient)` bytes. To size a box you will open, pass the private
      * key's [SealPrivateKey.publicKey].
      *
-     * Every key this build reads is P-256 and seals as version 1: the version byte, an ephemeral key
-     * the size of the recipient's, a nonce and a tag, 94 bytes in all.
+     * A P-256 key seals as version 1, which adds 94 bytes: the version byte, a P-256 ephemeral key,
+     * a nonce and a tag. Every key this build reads is P-256.
      */
-    public fun overhead(recipient: SealPublicKey): Int = VERSION_SIZE + recipient.encodedSize + NONCE_SIZE + TAG_SIZE
+    public fun overhead(recipient: SealPublicKey): Int = when (recipient.algorithm) {
+        SealKeyAlgorithm.P256 -> V1_OVERHEAD
+    }
 
     /**
      * Seals [plaintext] to [recipient], binding [associatedData] (which is authenticated, not

@@ -23,10 +23,17 @@ import dev.whyoleg.cryptography.serialization.asn1.modules.PrivateKeyInfo
  * `0x04`, so today's keys carry their tag without a byte added: `0x04` means P-256, 65 bytes in
  * all, and will never mean anything else. The format is versioned this way so that a later
  * algorithm, such as a hybrid post-quantum key, is an addition rather than a migration: it gets a
- * first byte of its own and a length of its own, and every key written today still reads. No later
- * tag reuses a byte SEC 1 gives a point form (`0x00`, `0x02`, `0x03`, `0x04`, `0x06`, `0x07`).
- * [decode] reads the tag before it measures, so a key for an algorithm this build does not know is
- * refused as [SealKeyException.Reason.UNSUPPORTED_ALGORITHM], never as a wrong length.
+ * first byte of its own and a length of its own, and every key written today still reads.
+ *
+ * No later tag reuses a byte that starts an elliptic-curve point form. SEC 1 v2 defines `0x00` (the
+ * point at infinity), `0x02` and `0x03` (compressed) and `0x04` (uncompressed); ANSI X9.62 adds
+ * `0x06` and `0x07`, its "hybrid" point forms, a name unrelated to a hybrid post-quantum box.
+ * `0x02` and `0x03` are reserved for compressed P-256, which a later build may read, so [decode]
+ * refuses them as [SealKeyException.Reason.UNSUPPORTED_ALGORITHM]. `0x00`, `0x06` and `0x07` can
+ * never start a key, so a buffer starting with one, such as a zero-filled one, is
+ * [SealKeyException.Reason.MALFORMED]. Any other byte but `0x04` is a tag this build does not know,
+ * and [decode] reads it before it measures, so a key for a later algorithm is refused as
+ * [SealKeyException.Reason.UNSUPPORTED_ALGORITHM], never as a wrong length.
  *
  * Size a buffer from the key in hand, with [encodedSize] and [SealedBox.overhead], rather than from
  * a constant: a constant is copied into the caller's code when it compiles.
@@ -41,6 +48,9 @@ public class SealPublicKey private constructor(
     /** Length of [encoded]: 65 for a P-256 key, and whatever a later algorithm's key is for that one. */
     public val encodedSize: Int get() = bytes.size
 
+    /** The key's algorithm. Every key this build can hold is P-256; a later key type sets its own. */
+    internal val algorithm: SealKeyAlgorithm get() = SealKeyAlgorithm.P256
+
     override fun equals(other: Any?): Boolean = other is SealPublicKey && bytes.contentEquals(other.bytes)
 
     override fun hashCode(): Int = bytes.contentHashCode()
@@ -51,11 +61,14 @@ public class SealPublicKey private constructor(
         /**
          * Length of a P-256 key's [encoded] form: one tag byte and two 32-byte coordinates. A `const`
          * is copied into a caller's code when it compiles, so this stays 65 in that code whatever
-         * key a later build hands it. Read [encodedSize] off the key instead.
+         * key a later build hands it. A length check before [decode] is the usual use: delete it,
+         * since [decode] refuses a wrong length with a typed [SealKeyException]. After decoding,
+         * read [encodedSize] off the key.
          */
         @Deprecated(
-            "A P-256 key's size, fixed into the caller at compile time. Read encodedSize off the key.",
-            ReplaceWith("key.encodedSize"),
+            "A P-256 key's size, fixed into the caller at compile time. Delete a length check made before " +
+                "SealPublicKey.decode, which refuses a wrong length with a typed SealKeyException; " +
+                "after decoding, read encodedSize off the key.",
         )
         public const val ENCODED_SIZE: Int = P256_ENCODED_SIZE
 
@@ -65,8 +78,9 @@ public class SealPublicKey private constructor(
          * Reads a key from its [encoded] form. Throws [SealKeyException] (an
          * [IllegalArgumentException]) when the bytes are not a key: with
          * [SealKeyException.Reason.UNSUPPORTED_ALGORITHM] when the first byte names no algorithm this
-         * build reads, and [SealKeyException.Reason.MALFORMED] when it names P-256 but the bytes are
-         * not a point on P-256 in uncompressed form. Throws [IllegalStateException] when the
+         * build reads, and [SealKeyException.Reason.MALFORMED] when the bytes are empty, start with a
+         * byte no key can start with, or name P-256 but are not a point on P-256 in uncompressed
+         * form. Throws [IllegalStateException] when the
          * platform provider cannot run at all.
          *
          * The JDK provider's decoder does not check that a point lies on the curve; its key
@@ -91,6 +105,9 @@ public class SealPublicKey private constructor(
         internal suspend fun decodeForAgreement(algorithms: Algorithms, encoded: ByteArray): ECDH.PublicKey {
             // The tag before the length: a key for a later algorithm is unknown, not mis-sized.
             val tag = encoded.firstOrNull() ?: throw SealKeyException(SealKeyException.Reason.MALFORMED, "no bytes")
+            if (tag in NEVER_A_TAG) {
+                throw SealKeyException(SealKeyException.Reason.MALFORMED, "no key starts 0x${tag.toHexString()}")
+            }
             if (tag != P256_TAG) {
                 throw SealKeyException(SealKeyException.Reason.UNSUPPORTED_ALGORITHM, "first byte 0x${tag.toHexString()}")
             }
@@ -115,8 +132,18 @@ public class SealPublicKey private constructor(
             }
             return SealPublicKey(key, bytes)
         }
+
+        /** Point forms no key starts with: infinity (SEC 1) and ANSI X9.62's two "hybrid" forms. */
+        private val NEVER_A_TAG = byteArrayOf(0x00, 0x06, 0x07)
     }
 }
+
+/**
+ * The algorithms a [SealPublicKey] can be. Internal and switched on without an `else`, so adding an
+ * algorithm fails to compile until every size and format decision is made for it, such as
+ * [SealedBox.overhead].
+ */
+internal enum class SealKeyAlgorithm { P256 }
 
 /** The first byte of a P-256 [SealPublicKey]: SEC 1's uncompressed-point tag, which names P-256 here. */
 internal const val P256_TAG: Byte = 0x04
