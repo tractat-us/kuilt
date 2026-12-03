@@ -99,6 +99,8 @@ jobs:
   # Always runs (except on draft PRs). Emits docs-only=true when every changed
   # path is a doc (*.md, docs/**, Writerside/** — the Writerside guide source,
   # incl. its non-.md .tree/.cfg/.list files — or the generated llms.txt index).
+  # The exception is a non-.md file under docs/superpowers/formal/: the formal
+  # models are gates, not prose, so changing one is never docs-only.
   # Cheap: hosted runner, no JDK, no Gradle.
   detect:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -116,7 +118,8 @@ jobs:
         id: classify
         # Emits THREE orthogonal flags:
         #   docs-only    — every changed path is doc-class (*.md / docs/** / Writerside/**
-        #                  / llms.txt); the heavy KMP build is skipped.
+        #                  / llms.txt, but not a non-.md file under docs/superpowers/formal/);
+        #                  the heavy KMP build and the Alloy job are skipped.
         #   dokka-inputs — any changed path is a Dokka INPUT (**/module.md, **/*.kt,
         #                  **/commonSamples/**); the fast Dokka module-doc check runs.
         #   spike-inputs — any changed path is `:spike` Gradle-compiled source
@@ -172,6 +175,13 @@ jobs:
             # every PR, docs-only or not.
             if ! { [[ "$file" == *.md ]] || [[ "$file" == docs/* ]] || [[ "$file" == Writerside/* ]] \
               || [[ "$file" == llms.txt ]]; }; then
+              DOCS_ONLY=false
+            fi
+            # The formal models under docs/superpowers/formal/ live in docs/ but are gates,
+            # not prose: personas.als and personas.expected are what alloy-personas checks,
+            # and that job is skipped on a docs-only PR. So any non-.md file there makes the
+            # change not docs-only. Its README.md is prose and stays doc-class.
+            if [[ "$file" == docs/superpowers/formal/* ]] && [[ "$file" != *.md ]]; then
               DOCS_ONLY=false
             fi
             # dokka-inputs trips on any module.md, any Kotlin source, or a doc sample.
@@ -816,18 +826,23 @@ jobs:
   # Runs every command in the Alloy model of the persona rules
   # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
   # personas.expected beside it, on a timeout, and when any of the four positive controls the
-  # script pins is missing or not SAT (#4002). The model is the gate for a change to the persona
-  # rules, and such a change can be a spec-only edit, which is docs-class; so this job, like
-  # doc-citations, has no docs-only guard and no path filter, and ci-required requires its
-  # success on every run. A full solve takes about 4 minutes on this runner (214 s wall on #4003,
-  # 4 commands at a time; the two `P3P10_six*` checks take ~210 s each, the rest under 30 s). It
-  # runs on its own runner in parallel with the build, so it adds nothing to a code PR's critical
-  # path; a path filter or a cache skip would buy nothing worth its complexity. The 480 s
+  # script pins is missing or not SAT (#4002). It carries the build jobs' docs-only guard, per the
+  # 2026-12-03 ruling that a docs PR should run no checks. The model and its expected verdicts live
+  # under docs/, but detect does not count a non-.md file under docs/superpowers/formal/ as
+  # doc-class, so a change to personas.als or personas.expected is never docs-only and always runs
+  # this job. The trade-off: a spec-only `.md` edit to the persona rules no longer runs the model,
+  # so a rule change written into the spec alone merges without it; whoever changes the rules
+  # changes the model in the same PR. ci-required accepts `skipped` only on a docs-only run and
+  # requires success on every other. A full solve takes about 4 minutes on this runner (214 s wall
+  # on #4003, 4 commands at a time; the two `P3P10_six*` checks take ~210 s each, the rest under
+  # 30 s). It runs on its own runner in parallel with the build, so it adds nothing to a code PR's
+  # critical path; a path filter or a cache skip would buy nothing worth its complexity. The 480 s
   # per-command timeout gives the slowest command over 2x headroom and still fits inside the
   # job's 10 min. A sibling job rather than a doc-citations step, because it needs only the JDK
   # the runner already has.
   alloy-personas:
     needs: detect
+    if: needs.detect.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1366,7 +1381,7 @@ jobs:
   # draft FAILURE on the same sha. The split is the load-bearing #1132 fix and
   # stays; only the green park is reverted.
   #
-  # detect/build-jvm/build-native/dokka/capability-probes still carry their own
+  # detect/build-jvm/build-native/dokka/capability-probes/alloy-personas carry their own
   # draft/docs-only/dokka-inputs guards (cheap jobs don't burn a runner on every draft
   # push). Only ci-required runs unconditionally, so the gate is always in a definite
   # pass/fail state.
@@ -1380,15 +1395,20 @@ jobs:
   #   Dokka gate (orthogonal) —
   #     (c) dokka-inputs=true  → dokka=success, OR
   #     (d) dokka-inputs=false → dokka was skipped (or success).
-  #   Doc-citation and Alloy gates (orthogonal; both jobs always run) —
-  #     doc-citations=success AND alloy-personas=success.
+  #   Doc-citation gate (orthogonal; the job always runs) —
+  #     doc-citations=success.
   #   Spike gate (orthogonal) —
   #     (e) spike-inputs=true  → spike-compile=success, OR
   #     (f) spike-inputs=false → spike-compile was skipped (or success).
-  #   Deterministic-probe gate — same docs-only guard as the build gate, so judged by
-  #   the same rule and evaluated in the same two loops —
-  #     (g) docs-only=true  → capability-probes was skipped (or success), OR
-  #     (h) docs-only=false → capability-probes=success.
+  #   Deterministic-probe and Alloy gates — capability-probes and alloy-personas carry
+  #   the same docs-only guard as the build gate, so they are judged by the same rule and
+  #   evaluated in the same two loops —
+  #     (g) docs-only=true  → capability-probes and alloy-personas were skipped (or
+  #         success), OR
+  #     (h) docs-only=false → capability-probes=success AND alloy-personas=success.
+  #   A non-.md file under docs/superpowers/formal/ makes a change not docs-only, so a
+  #   change to the persona model or its expected verdicts always lands in (h). A
+  #   spec-only .md edit to the persona rules is docs-only and lands in (g).
   #
   # The two probe jobs are treated DIFFERENTLY and that asymmetry is #1768's option 2:
   #   - capability-probes IS in `needs:` and in clauses (g)/(h) — its probes are
@@ -1409,6 +1429,8 @@ jobs:
   #     never-compiled-harness gap (#1796).
   #   - capability-probes skipped/failed on a non-docs change → fails → closes the
   #     regressed-race-merges-green gap (#1768).
+  #   - alloy-personas skipped/failed on a non-docs change → fails, so a persona-model
+  #     change cannot merge without the model's verdicts (#4002).
   ci-required:
     needs: [detect, build-jvm, build-native, test-result-parity, dokka, doc-citations, alloy-personas, spike-compile, capability-probes]
     if: always()
@@ -1485,13 +1507,6 @@ jobs:
             echo "::error::Doc-citation verification did not succeed (result: $DOC_CITATIONS). skipped is not accepted."; exit 1
           fi
 
-          # Alloy gate — ORTHOGONAL to docs-only, for the doc-citation gate's reason: a persona
-          # rule change can be a spec-only, docs-class edit, and the model is its gate (#4002).
-          # The job always runs, so skipped is never acceptable here.
-          if [ "$ALLOY" != "success" ]; then
-            echo "::error::The persona rules' Alloy model did not give every expected verdict (result: $ALLOY). skipped is not accepted."; exit 1
-          fi
-
           # Spike gate — ORTHOGONAL to docs-only, same shape as the Dokka gate: the
           # spike-compile job is guarded on its own detect flag (spike-inputs), not on
           # docs-only, so it must be judged against that flag. A change touching :spike
@@ -1509,32 +1524,36 @@ jobs:
             fi
           fi
 
-          # capability-probes carries the SAME docs-only guard as the heavy jobs
-          # (if: docs-only != 'true'), so it is judged by the same rule and rides
-          # in both loops below rather than getting a bespoke clause: skipped is
-          # correct on the docs-only path, and success is mandatory otherwise.
+          # capability-probes and alloy-personas carry the SAME docs-only guard as
+          # the heavy jobs (if: docs-only != 'true'), so they are judged by the same
+          # rule and ride in both loops below rather than getting a bespoke clause:
+          # skipped is correct on the docs-only path, and success is mandatory
+          # otherwise. A change to the persona model (personas.als / personas.expected)
+          # is never docs-only, because detect does not count a non-.md file under
+          # docs/superpowers/formal/ as doc-class; a spec-only .md edit to the persona
+          # rules is docs-only and no longer runs the model.
           # Its non-blocking sibling concurrency-probes is absent here by design
           # — it is not even in `needs:` (#1158 / #1768; see both job headers).
           if [ "$DOCS_ONLY" = "true" ]; then
             # Docs-only path: the heavy jobs must have been skipped (not run).
             # If any somehow ran and failed, that's still a failure.
-            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES"; do
+            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES" "alloy-personas:$ALLOY"; do
               name="${pair%%:*}"; result="${pair#*:}"
               if [ "$result" != "skipped" ] && [ "$result" != "success" ]; then
                 echo "::error::docs-only=true but $name had unexpected result: $result."; exit 1
               fi
             done
-            echo "Docs-only change — build and capability probes correctly skipped. Gate green."
+            echo "Docs-only change — build, capability probes and Alloy model correctly skipped. Gate green."
           else
             # Code-change path: every heavy job MUST have run and succeeded.
             # skipped here means a job was bypassed without a legitimate
             # docs-only classification — the exact race condition being closed.
             # Treat skipped the same as failure.
-            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES"; do
+            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES" "alloy-personas:$ALLOY"; do
               name="${pair%%:*}"; result="${pair#*:}"
               if [ "$result" != "success" ]; then
                 echo "::error::Non-docs change requires a passing $name (result: $result). skipped is not accepted."; exit 1
               fi
             done
-            echo "build-jvm, build-native, test-result-parity and capability-probes all succeeded. Gate green."
+            echo "build-jvm, build-native, test-result-parity, capability-probes and alloy-personas all succeeded. Gate green."
           fi

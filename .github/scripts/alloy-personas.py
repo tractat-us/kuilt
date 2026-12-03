@@ -29,7 +29,9 @@ Usage:
     python3 .github/scripts/alloy-personas.py --write-expected  # regenerate the file
     python3 .github/scripts/alloy-personas.py --only P5_six,P8_deviceRetires
 
-The `alloy-personas` job in ci.yml runs it on every PR; a full solve takes about
+The `alloy-personas` job in ci.yml runs it on every PR that is not docs-only. A
+change to personas.als or personas.expected is never docs-only, but a spec-only
+`.md` edit to the persona rules is, and does not run the model. A full solve takes about
 4 minutes there (214 s on #4003, the two `P3P10_six*` checks being the slow ones)
 and about 70 s on a 16-core laptop.
 
