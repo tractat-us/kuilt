@@ -1214,6 +1214,23 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 }
 ```
 
+**A mint that threw is finished by the next one:** call `mint` again, and do not check for or dedupe the persona yourself. A mint can throw after its key signed the persona's first statement, when the store's last write fails. The store remembers that key while it is open, and the next `mint` finishes that persona on it, so the device ends with one persona, not two. That holds when the retry passes the same recovery sources, judged by the commitments they make under the first statement's salt. Otherwise it throws `UnfinishedMintException`, naming the key and the persona: mint with the first call's recovery, or `reclaimPending(handle)` and mint anew. A process that dies first leaves the key to the next `open`, which binds it.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetryMint -->
+```kotlin
+internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
+    // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    return try {
+        personas.mint(secureRandom, recovery)
+    } catch (unfinished: UnfinishedMintException) {
+        // An earlier mint signed a persona with other recovery methods and failed to keep it.
+        // Mint again with that call's recovery to finish it, or erase its key and mint anew.
+        personas.reclaimPending(unfinished.handle)
+        personas.mint(secureRandom, recovery)
+    }
+}
+```
+
 **Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, credentialId)` notes on this device which recovery method serves which persona; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->

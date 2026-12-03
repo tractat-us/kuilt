@@ -180,6 +180,7 @@ class PersonaStoreMintRetryTest {
         val a = async { store.mint(Random(2)) }
         runCurrent()
         val waited = gated.waited
+        val pendingWhileFinishing = store.pending()
         val b = async { store.mint(Random(3)) }
         runCurrent()
         gated.release()
@@ -189,11 +190,33 @@ class PersonaStoreMintRetryTest {
         val reopened = reopened()
         assertAll(
             { assertTrue(waited, "the rig: the first retry was inside its key read when the second started") },
+            { assertEquals(emptyList(), pendingWhileFinishing, "a key a retry is finishing is busy, not pending") },
             { assertEquals(first, minted[0].id, "the first retry finishes the first persona") },
             { assertNotEquals(first, minted[1].id, "the second, finding it taken, mints its own") },
             { assertEquals(setOf(failed, minted[1].key.handle), handlesAfter, "two calls, two keys") },
             { assertEquals(emptyList(), pendingAfter) },
             { assertEquals(minted.map { it.id }.toSet(), reopened.toSet()) },
+        )
+    }
+
+    @Test
+    fun aRetryAfterTheAppAdoptedTheKeyReturnsThatPersona() = runTest {
+        val store = open()
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mint(Random(1)) }
+        val failed = handles().single()
+        val key = keys.personaKey(failed) ?: fail("no key")
+        val inception = PersonaStatement.decode(key.lastSigned() ?: fail("no head")) as? Inception ?: fail("not an inception")
+        val adopted = store.adopt(key, PersonaGraph.of(inception, scheme) ?: fail("does not verify")) ?: fail("not adopted")
+        val retried = store.mint(Random(2))
+        val handlesAfter = handles()
+        val reopened = reopened()
+        assertAll(
+            { assertEquals(inception.persona, adopted.id, "the rig: adopt bound the key as its persona") },
+            { assertEquals(adopted.id, retried.id) },
+            { assertEquals(adopted.localDeviceId, retried.localDeviceId, "the persona as held, not made again") },
+            { assertEquals(listOf(failed), handlesAfter) },
+            { assertEquals(listOf(adopted.id), reopened) },
         )
     }
 
