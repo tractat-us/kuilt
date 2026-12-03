@@ -189,7 +189,11 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
                             try {
                                 reservedThroughTurn.set(false)
                                 val outcome = a.awaitReserve(g1, 1L)
-                                tally.count(throughTurn = reservedThroughTurn.get(), duringFirstHold = firstHoldOpen.get())
+                                tally.count(
+                                    throughTurn = reservedThroughTurn.get(),
+                                    duringFirstHold = firstHoldOpen.get(),
+                                    insideTheLock = quilterLock.isHeldByCurrentThread,
+                                )
                                 val id = (outcome as ReserveOutcome.Reserved).id
                                 reserved.incrementAndGet()
                                 yield()
@@ -260,17 +264,20 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
     /**
      * How one waiter reserved, through `arrive`'s fast path or a woken `takeTurn`, split by whether
      * the first hold was still open when the reservation returned; and when the waiter started and
-     * finished. Written only by its own waiter's coroutine, and read after the join.
+     * finished. [insideTheLock] counts reservations returned on a thread inside A's replicator lock,
+     * which the contract forbids. Written only by its own waiter's coroutine, and read after the join.
      */
     private class WaiterTally {
         var fast = 0
         var fastDuringFirstHold = 0
         var turn = 0
         var turnDuringFirstHold = 0
+        var insideTheLock = 0
         var started = 0L
         var finished = 0L
 
-        fun count(throughTurn: Boolean, duringFirstHold: Boolean) {
+        fun count(throughTurn: Boolean, duringFirstHold: Boolean, insideTheLock: Boolean) {
+            if (insideTheLock) this.insideTheLock++
             when {
                 throughTurn && duringFirstHold -> turnDuringFirstHold++
                 throughTurn -> turn++
@@ -307,7 +314,8 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
         }
         val waiterLines = tallies.withIndex().joinToString("") { (index, t) ->
             "\n    waiter $index: fast path ${t.fast + t.fastDuringFirstHold} (${t.fastDuringFirstHold} in the first hold), " +
-                "takeTurn ${t.turn + t.turnDuringFirstHold} (${t.turnDuringFirstHold} in the first hold); " +
+                "takeTurn ${t.turn + t.turnDuringFirstHold} (${t.turnDuringFirstHold} in the first hold), " +
+                "${t.insideTheLock} inside A's replicator lock; " +
                 "started ${offset(t.started)}, finished ${offset(t.finished)}, from the first hold"
         }
         return "\n  evidence (#4074): released=$released gaveUp=$gaveUp fed=$fed holds=$holdCount" +
