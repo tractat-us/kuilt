@@ -71,6 +71,26 @@ public class RecordedRecovery internal constructor(
 }
 
 /**
+ * A [PersonaStore.mint] found a mint of its own that failed after its key signed the inception of
+ * [persona], under [handle], and the recovery methods asked for this time are not the ones that
+ * inception commits to. Nothing was made or kept.
+ *
+ * Either call [PersonaStore.mint] again with the recovery sources the first call had, which finishes
+ * [persona], or erase the key with [PersonaStore.reclaimPending] and mint again.
+ *
+ * @sample us.tractat.kuilt.identity.sampleRetryMint
+ */
+public class UnfinishedMintException internal constructor(
+    /** The key the unfinished mint made, which holds [persona]'s inception. */
+    public val handle: PersonaKeyHandle,
+    /** The persona that mint incepted and this store does not hold yet. */
+    public val persona: PersonaId,
+) : IllegalStateException(
+    "an earlier mint of persona ${persona.value} under persona key ${handle.value} failed after the key signed its inception, " +
+        "and these recovery methods are not the ones it commits to; mint again with the first call's, or reclaimPending the key",
+)
+
+/**
  * This device's personas: which persona each of its persona keys belongs to, each persona's graph,
  * the device id it sends as each, and which recovery methods serve which persona.
  *
