@@ -6,9 +6,14 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
+import us.tractat.kuilt.identity.Inception
+import us.tractat.kuilt.identity.PersonaSealingKey
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.asStatementSigner
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.test.assertAll
@@ -121,6 +126,30 @@ class DepartedMembersTest {
             { assertNull(departed.pass(key, now = 200), "the revoked key's record is dropped") },
             { assertEquals(1, departed.size(now = 200), "and only it: another key's record stays") },
             { assertNull(departed.take(key, now = 200), "with the id it held") },
+        )
+    }
+
+    /**
+     * #3943: a pass to a persona is kept as a pass to a key is, until it runs out or its persona is
+     * revoked. Revoking the departed device's key alone leaves it: that cutoff is the key's.
+     */
+    @Test
+    fun aPersonaPassIsKeptUntilItsPersonaIsRevoked() = runTest {
+        val revocations = RevocationList.inMemory()
+        val departed = DepartedMembers(revocations)
+        val persona = Inception.create(fakeDeviceKey(5).asStatementSigner(), PersonaSealingKey(fakeDidKey(6).compressedPoint()), recoveryKeys = emptyList()).persona
+        val toPersona = Grant.issue(
+            fakeDeviceKey(0), GrantAuthority.Key(fakeDidKey(0)), GrantSubject.Persona(persona), GrantScope.Room("room"), issuedAt = 0, notAfter = Grant.NO_EXPIRY,
+        )
+        departed.record(key, PeerId("one"), toPersona, now = 100)
+        val recorded = departed.pass(key, now = 200)
+        revocations.revoke(key, notBefore = 1)
+        val afterKeyRevoked = departed.pass(key, now = 200)
+        revocations.revoke(GrantSubject.Persona(persona), notBefore = 1)
+        assertAll(
+            { assertEquals(toPersona, recorded, "recorded like any good pass") },
+            { assertEquals(toPersona, afterKeyRevoked, "a key's cutoff is not its persona's") },
+            { assertNull(departed.pass(key, now = 200), "dropped once its persona is revoked") },
         )
     }
 
