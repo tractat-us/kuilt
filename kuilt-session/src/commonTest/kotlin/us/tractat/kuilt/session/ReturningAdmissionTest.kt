@@ -13,7 +13,9 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.RevocationList
@@ -311,19 +313,19 @@ class ReturningAdmissionTest {
 
         assertAll(
             { assertEquals(2, held.size, "rig: Bob holds both passes: $held") },
-            { assertTrue(held.all { it.issuer == thisHostsKey.id }, "rig: both are this host's") },
+            { assertTrue(held.all { it.issuer == GrantAuthority.Key(thisHostsKey.id) }, "rig: both are this host's") },
             { assertTrue(held.all { it.coversRoom(KEY_SEAT_ROOM.value) }, "rig: both are good in this room") },
             { assertEquals(bobKey.id, presented.current, "rig: Bob's current key is device 1's") },
             {
                 assertEquals(
-                    listOf(bobsOldKey.id, bobKey.id),
+                    listOf(GrantSubject.Key(bobsOldKey.id), GrantSubject.Key(bobKey.id)),
                     held.map { it.subject },
                     "rig: one pass names Bob's old key, the other his current key",
                 )
             },
             {
                 assertEquals(
-                    listOf(bobKey.id),
+                    listOf(GrantSubject.Key(bobKey.id)),
                     presented.proof.grants.map { assertNotNull(Grant.decode(it)).subject },
                     "Bob presents only the pass naming the key his proof is signed by",
                 )
@@ -342,9 +344,9 @@ class ReturningAdmissionTest {
 
         assertAll(
             { assertEquals(1, held.size, "rig: Bob holds one pass: $held") },
-            { assertEquals(thisHostsKey.id, held.single().issuer, "rig: it is this host's") },
+            { assertEquals(GrantAuthority.Key(thisHostsKey.id), held.single().issuer, "rig: it is this host's") },
             { assertTrue(held.single().coversRoom(KEY_SEAT_ROOM.value), "rig: it is good in this room") },
-            { assertEquals(bobsOldKey.id, held.single().subject, "rig: it names Bob's old key") },
+            { assertEquals(GrantSubject.Key(bobsOldKey.id), held.single().subject, "rig: it names Bob's old key") },
             { assertEquals(bobKey.id, presented.current, "rig: Bob's current key is another") },
             { assertTrue(presented.proof.grants.isEmpty(), "Bob presents no pass naming a key he no longer signs with") },
         )
@@ -413,7 +415,7 @@ class ReturningAdmissionTest {
         host.admit(bob, bobKey, nonce = 2, grants = otherRooms + runOut + anotherDevices + anotherHosts + good)
 
         assertAll(
-            { assertTrue(anotherHosts.none { it.issuer == host.hostKey } && anotherHostSigned, "rig: four genuine passes, from another host") },
+            { assertTrue(anotherHosts.none { it.issuer == GrantAuthority.Key(host.hostKey) } && anotherHostSigned, "rig: four genuine passes, from another host") },
             { assertEquals(1, counted.asked.size, "the good pass is found behind twelve that cannot apply") },
             { assertEquals(ReturnKind.Returning, host.directWelcomesTo(bob).last().returnKind) },
             {
@@ -480,7 +482,7 @@ class ReturningAdmissionTest {
             { assertEquals(6, forged.map { it.id.toList() }.toSet().size, "rig: six distinct passes") },
             {
                 assertTrue(
-                    forged.all { it.issuer == host.hostKey && it.subject == bobKey.id && it.scope == GrantScope.Room(KEY_SEAT_ROOM.value) && it.notAfter > now },
+                    forged.all { it.issuer == GrantAuthority.Key(host.hostKey) && it.subject == GrantSubject.Key(bobKey.id) && it.scope == GrantScope.Room(KEY_SEAT_ROOM.value) && it.notAfter > now },
                     "rig: no field rules any of them out, so each would cost a check",
                 )
             },
@@ -1038,7 +1040,7 @@ class ReturningAdmissionTest {
         serverB.admit(bob, bobKey, nonce = 2, grants = listOf(passFromA))
 
         assertAll(
-            { assertEquals(serverA.hostKey, passFromA.issuer, "rig: the pass is server A's") },
+            { assertEquals(GrantAuthority.Key(serverA.hostKey), passFromA.issuer, "rig: the pass is server A's") },
             { assertTrue(serverA.hostKey != serverB.hostKey, "rig: the servers' keys differ") },
             { assertEquals(listOf(bobKey.id), counted.keys(), "server B vets Bob") },
             { assertNull(serverB.directWelcomesTo(bob).single().returnKind, "an ordinary admission, not marked") },

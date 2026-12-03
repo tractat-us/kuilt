@@ -9,7 +9,9 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -255,7 +257,7 @@ class DeviceProofDialerTest {
 
         assertAll(
             { assertEquals(setOf(currentKeys, oldKeys), held.toSet(), "rig: the store holds both passes") },
-            { assertTrue(held.all { it.issuer == host.id && it.covers(ROOM) }, "rig: both are the named issuer's, for this room") },
+            { assertTrue(held.all { it.issuer == GrantAuthority.Key(host.id) && it.covers(ROOM) }, "rig: both are the named issuer's, for this room") },
             { assertTrue(oldKeys.issuedAt > currentKeys.issuedAt, "rig: the old key's pass is the newer") },
             { assertEquals(current, proofIn(context).subject, "the proof is signed by the current key") },
             { assertEquals(currentKeys, passIn(context), "the pass presented names the same key") },
@@ -275,8 +277,8 @@ class DeviceProofDialerTest {
 
         assertAll(
             { assertEquals(listOf(oldKeys), held, "rig: the store holds the old key's pass") },
-            { assertTrue(oldKeys.issuer == host.id && oldKeys.covers(ROOM), "rig: it is the named issuer's, for this room") },
-            { assertNotEquals(current, oldKeys.subject, "rig: it names a key other than the current one") },
+            { assertTrue(oldKeys.issuer == GrantAuthority.Key(host.id) && oldKeys.covers(ROOM), "rig: it is the named issuer's, for this room") },
+            { assertNotEquals(GrantSubject.Key(current), oldKeys.subject, "rig: it names a key other than the current one") },
             { assertEquals(current, proofIn(context).subject, "the proof is signed by the current key") },
             { assertNull(context.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "and no pass rides beside it") },
         )

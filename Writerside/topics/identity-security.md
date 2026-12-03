@@ -132,9 +132,17 @@ signature stays valid.
 |---|---|---|---|
 | Challenge | `kuilt/challenge` v1 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce |
 | Admission proof | `kuilt/admit-proof` v1 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty) |
-| Grant, the pass | `kuilt/grant` v1 | The host | issuer key, subject key, scope, issued at, not after, 16-byte grant id, parent grant id (reserved, empty) |
+| Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent grant id (reserved, empty) |
 | Device proof | `kuilt/device-proof` v1 | The device | subject key, audience, resource, server nonce, channel binding (reserved, empty) |
 | App signature | `app/<context>` v1 | The device, for your app | the message, as given |
+
+A pass from one key to another is written as `kuilt/grant` v1, with a bare
+key as its issuer and its subject, so a build from before personas still reads
+it. A pass that names a persona, as its subject or its issuer, is written as
+v2. There each of the two fields opens with a byte saying which kind it is: a
+key, or a persona named by its inception hash. A pass in a persona's name is
+signed by one of that persona's device keys, and names that key beside the
+persona. Both versions are read.
 
 Three things keep them apart:
 
@@ -161,8 +169,8 @@ through its nonce, so ECDSA signature malleability buys an attacker nothing.
 - **Each layout is exactly its documented bytes.**
 
   `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `layoutIsTheDocumentedBytes`
-  · `GrantTest`: `layoutIsTheDocumentedBytesForARoomScope`,
-  `layoutIsTheDocumentedBytesForAnyRoomOfIssuer`
+  · `GrantTest`: `layoutIsTheDocumentedBytesForAKeyIssuingToAKey`,
+  `layoutIsTheDocumentedBytesForAPersonaIssuingToAPersona`
   · `LayoutTest`: `encodesTheDocumentedBytes`
 
 - **No statement decodes as another.**
@@ -182,7 +190,7 @@ through its nonce, so ECDSA signature malleability buys an attacker nothing.
 - **A reserved field that is not empty does not decode.**
 
   `AdmissionProofTest`, `DeviceProofTest`: `nonEmptyChannelBindingDoesNotDecode`
-  · `GrantTest`: `nonEmptyParentDoesNotDecode`
+  · `GrantTest`: `parentSlotMustBeEmpty`
 
 - **Malformed input is refused without a throw.**
 

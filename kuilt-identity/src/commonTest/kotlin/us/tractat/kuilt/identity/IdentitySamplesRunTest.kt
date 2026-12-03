@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
  * cannot drift from code that runs. Their `check`s are the assertions: a real name parses, a
  * well-formed name for an off-curve point is refused, and a key's signature verifies under its own
  * name and no other, a grant round-trips under its issuer's signature until one byte changes, and a
+ * persona's pass to a persona round-trips naming both, and a
  * key store returns one key and keeps the newest grant per host and scope, and forgets both, and a host's trust
  * answers each defect with its own verdict and lets a fresh pass in after a revocation, and a
  * revocation kept in a store is still there when the host reopens it, and a device proof round-trips
@@ -28,6 +29,9 @@ class IdentitySamplesRunTest {
 
     @Test
     fun issueGrantSampleRuns(): TestResult = runTest { sampleIssueGrant() }
+
+    @Test
+    fun issuePersonaGrantSampleRuns(): TestResult = runTest { sampleIssuePersonaGrant() }
 
     @Test
     fun deviceKeyStoreSampleRuns(): TestResult = runTest { sampleDeviceKeyStore() }

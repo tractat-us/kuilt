@@ -137,7 +137,7 @@ public class FileDeviceKeyStore internal constructor(
 
     override suspend fun deviceKey(): DeviceKey = key ?: exclusively { key ?: readOrMake().also { key = it } }
 
-    override suspend fun grants(): List<Grant> = exclusively { readGrants() }
+    override suspend fun grants(): List<Grant> = exclusively { readGrants().grants }
 
     /**
      * Deletes, under the lock, the grants record and the temporary copy a crash in its write can leave,
@@ -178,7 +178,7 @@ public class FileDeviceKeyStore internal constructor(
     private suspend fun keep(grant: Grant, fresh: Boolean): Unit = exclusively {
         val current = readGrants()
         val next = current.keeping(grant, fresh)
-        if (next !== current) grantStore.write(GRANTS, StoredGrants.encode(next))
+        if (next !== current) grantStore.write(GRANTS, next.encode())
     }
 
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock {
@@ -262,9 +262,9 @@ public class FileDeviceKeyStore internal constructor(
             emptyArray()
         }
 
-    private suspend fun readGrants(): List<Grant> {
-        val record = grantStore.read(GRANTS) ?: return emptyList()
-        return StoredGrants.decode(record) ?: emptyList<Grant>().also {
+    private suspend fun readGrants(): StoredGrants.Record {
+        val record = grantStore.read(GRANTS) ?: return StoredGrants.EMPTY
+        return StoredGrants.decode(record) ?: StoredGrants.EMPTY.also {
             if (!warnedAboutGrants) {
                 warnedAboutGrants = true
                 logger.warn {

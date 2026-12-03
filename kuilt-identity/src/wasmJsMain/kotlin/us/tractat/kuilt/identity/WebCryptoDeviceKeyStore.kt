@@ -138,7 +138,7 @@ internal class WebCryptoDeviceKeyStore(
 
     override suspend fun deviceKey(): DeviceKey = key ?: exclusively { key ?: readOrMake().also { key = it } }
 
-    override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it) } }
+    override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it).grants } }
 
     /**
      * Deletes, under the in-page mutex and the Web Lock, the grants record and then the key pair, each
@@ -163,7 +163,7 @@ internal class WebCryptoDeviceKeyStore(
         grantMedium.use { grants ->
             val current = readGrants(grants)
             val next = current.keeping(grant, fresh)
-            if (next !== current) grants.write(GRANTS, StoredGrants.encode(next))
+            if (next !== current) grants.write(GRANTS, next.encode())
         }
     }
 
@@ -355,9 +355,9 @@ internal class WebCryptoDeviceKeyStore(
         return WebCryptoDeviceKey(id, privateKeyOf(pair))
     }
 
-    private suspend fun readGrants(grants: DurableStore): List<Grant> {
-        val record = grants.read(GRANTS) ?: return emptyList()
-        return StoredGrants.decode(record) ?: emptyList<Grant>().also {
+    private suspend fun readGrants(grants: DurableStore): StoredGrants.Record {
+        val record = grants.read(GRANTS) ?: return StoredGrants.EMPTY
+        return StoredGrants.decode(record) ?: StoredGrants.EMPTY.also {
             if (!warnedAboutGrants) {
                 warnedAboutGrants = true
                 logger.warn {

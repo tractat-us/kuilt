@@ -5,16 +5,79 @@ package us.tractat.kuilt.identity
  * each grant's [Grant.wire] as a 4-byte big-endian length and its bytes.
  *
  * Shared by every store that keeps its grants on disk, so they cannot disagree about the record.
- * Grants are not secret, so the record is plain. Reading it is strict: a wrong version, a length that
- * runs past the end, a grant that does not decode, or bytes left over make the whole record
- * unreadable, and a store then drops it rather than keep part of a record it cannot trust.
+ * Grants are not secret, so the record is plain.
+ *
+ * **The frame is strict; a pass inside it need not be readable.** A wrong record version, a length
+ * that runs past the end, bytes left over, or an element that does not open with a whole
+ * `kuilt/grant` header make the whole record unreadable, and a store then drops it rather than keep
+ * part of a record it cannot trust. An element that is framed and opens with a `kuilt/grant` header
+ * but that [Grant.decode] refuses is a pass this build cannot read: a later version, or a later arm
+ * in one, written by a newer build of the same app. It is skipped, not fatal, so one such pass does
+ * not cost the device every other pass it holds. This rule has to be in the build that ships first,
+ * because that is the build that meets the newer pass after a rollback.
+ *
+ * A skipped pass is still carried: [Record.keeping] keeps its bytes, so a store that adds a pass to
+ * the record writes the skipped ones back as they were, and the newer build finds them again.
  */
 internal object StoredGrants {
     private const val VERSION: Byte = 1
     private const val LENGTH_BYTES = 4
+    private const val GRANT_TAG = "kuilt/grant"
 
-    fun encode(grants: List<Grant>): ByteArray {
-        val wires = grants.map { it.wire }
+    /**
+     * The passes in one record: [grants], the ones this build reads, and the bytes of the ones it
+     * cannot, kept so that writing the record back does not lose them.
+     */
+    class Record internal constructor(
+        /** The passes this build reads, in the order the record holds them. */
+        val grants: List<Grant>,
+        private val unread: List<ByteArray>,
+    ) {
+        /** How many passes the record holds that this build cannot read. */
+        val unreadCount: Int get() = unread.size
+
+        /**
+         * This record with [grant] kept by [List.keeping]'s rule, or this same record when that rule
+         * leaves the grants as they were. The passes this build cannot read are carried unchanged.
+         */
+        fun keeping(grant: Grant, fresh: Boolean): Record {
+            val next = grants.keeping(grant, fresh)
+            return if (next === grants) this else Record(next, unread)
+        }
+
+        /** The record's bytes: the readable passes, then the unread ones, each framed as [encode] frames it. */
+        fun encode(): ByteArray = frame(grants.map { it.wire } + unread)
+    }
+
+    /** A record holding nothing: what a store reads when it has no record, or one it cannot trust. */
+    val EMPTY: Record = Record(emptyList(), emptyList())
+
+    fun encode(grants: List<Grant>): ByteArray = frame(grants.map { it.wire })
+
+    /** The passes in [record], or `null` when its frame is not one [encode] wrote. */
+    fun decode(record: ByteArray): Record? {
+        if (record.isEmpty() || record[0] != VERSION) return null
+        val grants = mutableListOf<Grant>()
+        val unread = mutableListOf<ByteArray>()
+        var at = 1
+        while (at < record.size) {
+            if (record.size - at < LENGTH_BYTES) return null
+            var length = 0L
+            for (i in 0 until LENGTH_BYTES) length = (length shl 8) or (record[at + i].toLong() and 0xFF)
+            at += LENGTH_BYTES
+            if (length > record.size - at) return null
+            val wire = record.copyOfRange(at, at + length.toInt())
+            if (Layout.tagOrNull(wire) != GRANT_TAG) return null
+            when (val grant = Grant.decode(wire)) {
+                null -> unread += wire
+                else -> grants += grant
+            }
+            at += length.toInt()
+        }
+        return Record(grants, unread)
+    }
+
+    private fun frame(wires: List<ByteArray>): ByteArray {
         val out = ByteArray(1 + wires.sumOf { LENGTH_BYTES + it.size })
         out[0] = VERSION
         var at = 1
@@ -25,22 +88,5 @@ internal object StoredGrants {
             at += wire.size
         }
         return out
-    }
-
-    /** The grants in [record], or `null` when it is not a record [encode] wrote. */
-    fun decode(record: ByteArray): List<Grant>? {
-        if (record.isEmpty() || record[0] != VERSION) return null
-        val grants = mutableListOf<Grant>()
-        var at = 1
-        while (at < record.size) {
-            if (record.size - at < LENGTH_BYTES) return null
-            var length = 0L
-            for (i in 0 until LENGTH_BYTES) length = (length shl 8) or (record[at + i].toLong() and 0xFF)
-            at += LENGTH_BYTES
-            if (length > record.size - at) return null
-            grants += Grant.decode(record.copyOfRange(at, at + length.toInt())) ?: return null
-            at += length.toInt()
-        }
-        return grants
     }
 }

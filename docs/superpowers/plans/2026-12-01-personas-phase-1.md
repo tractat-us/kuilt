@@ -124,7 +124,7 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
   A restore rewinds key and head together. Each store takes a cross-process lock where its platform has one: a JVM `FileChannel.lock`, macOS `flock`, wasmJs `navigator.locks`. Where it has none (iOS Keychain, Android), it says so in KDoc. A fork that escapes the lock is an alert under Decided 28, not a loss.
 - **Orphan handles are marked pending, never deleted on absence** (spec § Storage). On `open`, a handle whose stored last statement names a persona this store knows is re-bound. Any other unmapped handle is `pending`. Pending handles are reclaimed only by an explicit `PersonaStore.reclaimPending(handle)` the app calls after its own check.
 - **Expected refusals are results, not throws:** `PersonaWrite.Refused(reason)`.
-- **`Grant.decode` reads v1 and v2; `issue` writes v2 only**, so a device that upgrades keeps the passes it stored.
+- **`Grant.decode` reads v1 and v2; `issue` writes v1 for a key-to-key pass and v2 only when a persona is the subject or issuer** (ruling on #4020, replacing "v2 only"), so a device that upgrades keeps the passes it stored, and a rolled-back host or a device not yet upgraded still reads every key-to-key pass. `StoredGrants` skips a stored pass it cannot decode rather than dropping the whole record.
 - **v2 statements land beside v1 (5.1, 7.1), and v1 stays readable for `ActAs.Device` until 10.1 (Decided 30).** No PR in between removes a v1 path, so whole-project `jvmTest` never goes red on a removal.
 - **`PersonaCache` mirrors `RevocationList`:** `PersonaCache.inMemory(bound)` and `PersonaCache.open(store, bound)`.
 - **The acting-as choice is a sealed `ActAs`** (`Device`, `Persona`, and `Ephemeral` from 8.1). Every room factory takes it as `actAs: () -> ActAs`, read at each join, host and election, and a room keeps it for life (spec § Rooms).
@@ -1022,9 +1022,9 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
 ### Task 4.1: Grant v2
 
 **Files:**
-- Modify: `Grant.kt`.
+- Modify: `Grant.kt`, `StoredGrants.kt`.
 - Create: `GrantSubject.kt`, `GrantAuthority.kt`.
-- Test: `GrantTest.kt`.
+- Test: `GrantTest.kt`, `StoredKeyAndGrantsTest.kt`.
 - Migrate every caller in `:kuilt-identity`, `:kuilt-session` and `:kuilt-websocket`.
 
 **Depends on:** 0.2, 1.1.
@@ -1039,15 +1039,18 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
   - `Key(signer)`
   - `Persona(persona, signer)`
 - `Grant.issuer: GrantAuthority`, `Grant.subject: GrantSubject`.
-- `Grant.issue(issuer: StatementSigner, authority, subject, scope, issuedAt, notAfter)`.
+- `Grant.issue(issuer: DeviceKey, authority, subject, scope, issuedAt, notAfter)`. *Deviation, accepted on #4020:* a `DeviceKey`, not a `StatementSigner`, since `asStatementSigner()` refuses any layout outside `kuilt/persona*` and a passkey signature does not fit a grant's 64-byte wire. A `PersonaDeviceKey` is a `DeviceKey`.
+- `issue` writes v1 when authority and subject are both `Key`, and v2 otherwise.
+- `StoredGrants.decode` skips a framed element with a `kuilt/grant` header that `Grant.decode` refuses, and carries its bytes through the next `keep`; framing damage still drops the record.
 - `kuilt/grant` v2 has its parent slot reserved, and it must be empty.
 
 - [ ] **Step 1: Write the failing tests.**
-  - Golden v2 vectors for all four subject/authority pairs.
+  - Golden vectors for all four subject/authority pairs: v1 for key to key, v2 for the three with a persona, plus a decode-only key-to-key v2 vector.
   - `v1GrantStillDecodesAsKeyToKey`.
-  - `issueWritesV2Only`.
+  - `keyToKeyIsWrittenAsV1`, `aPersonaArmIsWrittenAsV2`.
   - `parentSlotMustBeEmpty`.
-  - `noExpiryGrantToAPersonaSubjectIsCutOffByRevocation` (`notAfter = NO_EXPIRY`, then `RevocationList`).
+  - `noExpiryGrantToAPersonaSubjectRoundTrips`, the format half. *Deviation, accepted on #4020:* the revocation half (`…IsCutOffByRevocation`) moves to 4.2/4.3, since `RevocationList` revokes only keys until 4.2 and `GrantTrust` checks persona subjects only from 4.3.
+  - `aGrantThisBuildCannotReadIsSkippedAndTheRestRead`, red on the build before it.
 
   **Phase-3 constraint on the layout:** the parent slot is a variable-length framed field, so it can later hold a delegation that has no expiry and is cut off through the `RevocationList`. The subject names a key or persona, never the device that holds the key, so a host can hold an agent's key on its behalf. Neither is built here; the freeze must not preclude them.
 - [ ] **Step 2:** Run. Expected: FAIL.
