@@ -7,8 +7,8 @@ import java.security.UnrecoverableKeyException
 import kotlin.time.Duration.Companion.hours
 
 /**
- * Something that stopped the store reading its key: an exception from loading or signing, a
- * certificate that did not come back for a key that did, or no key where one was made.
+ * Something that stopped the store reading its key: an exception from loading or signing, or a
+ * certificate that did not come back for a key that did.
  */
 internal sealed interface KeystoreFailure {
     /** What the warning says it was, in words that carry no key material. */
@@ -29,16 +29,6 @@ internal sealed interface KeystoreFailure {
      */
     object NoCertificate : KeystoreFailure {
         override val description: String = "the key came back and its certificate did not"
-        override val cause: Throwable? = null
-    }
-
-    /**
-     * `getKey` answered "no key" where this store has made one (its marker is beside the grants). On
-     * Android 11 and earlier that is how a Keystore that did not answer looks, so it is never proof the
-     * key is gone.
-     */
-    object NoKeyThoughOneWasMade : KeystoreFailure {
-        override val description: String = "the Keystore answered no key, though one was made here"
         override val cause: Throwable? = null
     }
 }

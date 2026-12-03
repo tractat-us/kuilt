@@ -175,8 +175,9 @@ accepted by him, or are review corrections he has not yet seen (marked *revised*
     current run of failures; any successful read clears it. No launch is counted, so processes and
     process churn don't matter. On API 30 and earlier `getKey` answers null on an outage, so a "key
     was made" marker beside the grants turns null-with-marker into a failure of unknown cause rather
-    than a first launch. The Android store requires API 26 (`@RequiresApi(26)` on `platform`; its
-    grants store uses `java.nio.file`). A replaced key is a new device returning through ordinary
+    than a first launch. **Amended (#3985):** at kuilt's `minSdk` 31 that path is gone, along with
+    the marker: keystore2 answers null only for `KEY_NOT_FOUND`, so "no key" is a first launch. The
+    Android store runs from API 31, and `platform` carries no `@RequiresApi`. A replaced key is a new device returning through ordinary
     admission. **Amended a third time (Iain, 2026-11-27, #3761: "Why would we keep damaged metadata
     around — we should replace it"):** `isSystemError()` no longer keeps. A system error is a failure
     of unknown cause, kept for the hour and then replaced, because a corrupt blob-metadata row answers

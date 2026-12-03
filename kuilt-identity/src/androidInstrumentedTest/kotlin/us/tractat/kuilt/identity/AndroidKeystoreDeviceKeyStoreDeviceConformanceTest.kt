@@ -42,8 +42,7 @@ import kotlin.test.AfterTest
  * - **interrupted write** (`AtomicMedium`): as the unit-test subclass gives it;
  * - **corrupt grants** and **unreadable grants:** the grants file, as the unit-test subclass rigs it;
  * - **unreadable key** (`Rigged`): the Keystore daemon stopped. Needs root, so it runs on an emulator's
- *   `google_apis` image and is skipped on a retail phone. On Android 11 and earlier the store sees "no
- *   key" there, and this property is the check on its made-here marker.
+ *   `google_apis` image and is skipped on a retail phone.
  *
  * The persona keys' properties run over [androidKeystorePersonaKeyFixture], at every Android version:
  * the assumption below is the device key's damage properties', not theirs.
@@ -66,9 +65,7 @@ class AndroidKeystoreDeviceKeyStoreDeviceConformanceTest : DeviceKeyStoreConform
 
     override suspend fun newFixture(): DeviceKeyStoreFixture {
         // As the unit-test subclass, for the reason it gives: below 33 every failure is of unknown cause
-        // and waits out an hour, and on Android 11 and earlier a cleared key under the store's marker is
-        // a failure too, so the suite's damage properties do not hold as it states them. Measured on an
-        // Android 11 emulator, the cleared-key and interrupted-write rows red for exactly that reason.
+        // and waits out an hour, so the suite's damage properties do not hold as it states them.
         // KeystoreFaultDeviceTest covers those versions.
         assumeTrue("the suite's damage properties hold as written from Android 13 (API 33)", Build.VERSION.SDK_INT >= KEYSTORE_EXCEPTION_API)
         val alias = "kuilt-identity-device-test-${UUID.randomUUID()}".also(aliases::add)

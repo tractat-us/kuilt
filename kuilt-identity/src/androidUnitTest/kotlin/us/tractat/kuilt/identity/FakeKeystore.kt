@@ -25,8 +25,6 @@ import javax.crypto.KeyAgreement
  *   a certificate read that failed after the key read did not.
  * - **[signFault]** is thrown by every signature, as a Keystore failing mid-operation; [damage] makes one
  *   alias's signatures throw for good, as a damaged key does.
- * - **[legacyOutage]** makes [getKey] and [getCertificatePublicKey] answer `null`, as Android 11 and
- *   earlier do when the Keystore fails: their "is it there?" check answers "no" on an error.
  * - **[generateFault]** is thrown once by the next [generate] or [generateSealing], before anything is
  *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
  *
@@ -62,9 +60,6 @@ internal class FakeKeystore : KeystoreBackend {
     var signFault: (() -> Exception)? = null
 
     @Volatile
-    var legacyOutage: Boolean = false
-
-    @Volatile
     var generateFault: (() -> Exception)? = null
 
     /** How many times [generate] ran. */
@@ -74,7 +69,6 @@ internal class FakeKeystore : KeystoreBackend {
 
     override fun getKey(alias: String): KeystoreSigner? {
         loadFault?.let { throw it() }
-        if (legacyOutage) return null
         val entry = held[alias] ?: return null
         val key = entry.privateKey ?: return null
         return KeystoreSigner { message ->
@@ -90,7 +84,7 @@ internal class FakeKeystore : KeystoreBackend {
     }
 
     override fun getCertificatePublicKey(alias: String): PublicKey? =
-        if (loadFault != null || certificateLost || legacyOutage) null else held[alias]?.publicKey
+        if (loadFault != null || certificateLost) null else held[alias]?.publicKey
 
     override fun generate(alias: String) {
         generateFault?.let { fault ->
@@ -114,7 +108,6 @@ internal class FakeKeystore : KeystoreBackend {
 
     override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
         loadFault?.let { throw it() }
-        if (legacyOutage) return null
         val entry = held[alias] ?: return null
         val key = entry.privateKey ?: return null
         signFault?.let { throw it() }
