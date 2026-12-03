@@ -75,7 +75,7 @@ abstract class PersonaStoreLincheckHarness {
     private val keysOfA: Set<DidKey>
 
     init {
-        INVOCATIONS.incrementAndGet()
+        Tally.invoked()
         store = runNow { PersonaStore.open(durable, keys, scheme) }
         a = runNow { store.mint(Random(1)) }
         b = runNow { store.mint(Random(2)) }
@@ -162,10 +162,8 @@ abstract class PersonaStoreLincheckHarness {
 
     /** The four invariants, after a scenario. Subclasses annotate an override with `@Validate`. */
     open fun checkInvariants(): Unit = runNow {
-        VALIDATIONS.incrementAndGet()
         val calls = history.calls()
-        calls.forEach { OPS_RUN[it.op.ordinal].incrementAndGet() }
-        PROMPTS.addAndGet(prompts.get())
+        Tally.validated(calls, prompts.get())
         val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY)
         val liveHandles = medium.handles().toSet()
         val reopened = reopenedCopy(bytes)
@@ -289,11 +287,33 @@ abstract class PersonaStoreLincheckHarness {
         }
     }
 
+    /**
+     * What the run explored, counted where Lincheck cannot roll it back. Lincheck restores the static
+     * state an analysed invocation wrote, so a counter bumped from [checkInvariants] reads zero after
+     * a green run; Lincheck ignores this object, so its writes are not tracked and stay.
+     */
+    object Tally {
+        val invocations = AtomicInteger()
+        val validations = AtomicInteger()
+        val prompts = AtomicInteger()
+        val calls = List(Op.entries.size) { AtomicInteger() }
+
+        fun invoked() {
+            invocations.incrementAndGet()
+        }
+
+        fun validated(made: List<Call>, promptsSeen: Int) {
+            validations.incrementAndGet()
+            made.forEach { calls[it.op.ordinal].incrementAndGet() }
+            prompts.addAndGet(promptsSeen)
+        }
+
+        fun reset() {
+            (listOf(invocations, validations, prompts) + calls).forEach { it.set(0) }
+        }
+    }
+
     companion object {
-        val INVOCATIONS = AtomicInteger()
-        val VALIDATIONS = AtomicInteger()
-        val PROMPTS = AtomicInteger()
-        val OPS_RUN = List(Op.entries.size) { AtomicInteger() }
         private val RECOVERY: DidKey = fakeDidKey(4072)
 
         /**
@@ -308,18 +328,18 @@ abstract class PersonaStoreLincheckHarness {
             invocations: Int,
             custom: List<DSLScenarioBuilder.() -> Unit> = emptyList(),
         ) {
-            listOf(INVOCATIONS, VALIDATIONS, PROMPTS).forEach { it.set(0) }
-            OPS_RUN.forEach { it.set(0) }
+            Tally.reset()
             Lincheck.runConcurrentTest(settings(randomScenarios, invocations, custom), test)
-            val ran = Op.entries.zip(OPS_RUN.map { it.get() }).toMap()
+            val ran = Op.entries.zip(Tally.calls.map { it.get() }).toMap()
             println(
-                "${test.simpleName}: ${INVOCATIONS.get()} invocations, ${VALIDATIONS.get()} validations, " +
-                    "${PROMPTS.get()} passkey prompts; calls per operation $ran",
+                "${test.simpleName}: ${Tally.invocations.get()} invocations, ${Tally.validations.get()} validations, " +
+                    "${Tally.prompts.get()} passkey prompts; calls per operation $ran",
             )
             val scenarios = randomScenarios + custom.size
-            assertTrue(VALIDATIONS.get() >= scenarios, "rig: the invariants were checked ${VALIDATIONS.get()} times for $scenarios scenarios")
+            val validations = Tally.validations.get()
+            assertTrue(validations >= scenarios, "rig: the invariants were checked $validations times for $scenarios scenarios")
             assertTrue(expected.all { (ran[it] ?: 0) > 0 }, "rig: every operation in $expected ran at least once: $ran")
-            if (Op.MINT in expected) assertTrue(PROMPTS.get() > 0, "rig: a mint reached its passkey prompt")
+            if (Op.MINT in expected) assertTrue(Tally.prompts.get() > 0, "rig: a mint reached its passkey prompt")
         }
 
         private fun settings(randomScenarios: Int, invocations: Int, custom: List<DSLScenarioBuilder.() -> Unit>) = LincheckSettings {
@@ -340,7 +360,7 @@ abstract class PersonaStoreLincheckHarness {
                 // livelock bound.
                 addGuarantee(forClasses { it in PURE || PURE_PREFIXES.any(it::startsWith) }.allMethods().treatAsAtomic())
                 // Bookkeeping, and the platform random behind handles and device ids.
-                addGuarantee(forClasses { it == History::class.java.name || it.startsWith(RANDOM_PREFIX) }.allMethods().ignore())
+                addGuarantee(forClasses { it in BOOKKEEPING || it.startsWith(RANDOM_PREFIX) }.allMethods().ignore())
             }
         }
 
@@ -373,6 +393,7 @@ abstract class PersonaStoreLincheckHarness {
             "us.tractat.kuilt.identity.test.",
             "org.kotlincrypto.",
         )
+        private val BOOKKEEPING = setOf(History::class.java.name, Tally::class.java.name)
         private const val RANDOM_PREFIX = "dev.whyoleg.cryptography.random."
 
         /** Runs [block], which must finish without suspending: every store here is uncontended when it runs. */

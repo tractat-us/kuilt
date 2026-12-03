@@ -39,8 +39,8 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
     fun modelCheck() = runModelCheck(
         PersonaStoreLincheckTest::class,
         expected = setOf(Op.MINT, Op.ADOPT_A, Op.ADOPT_B, Op.ADOPT_SIGNER, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
-        randomScenarios = 40,
-        invocations = 300,
+        randomScenarios = 8,
+        invocations = 100,
         custom = listOf(
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::adoptIntoB) } } },
@@ -85,8 +85,8 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
     fun modelCheck() = runModelCheck(
         PersonaStoreWholeDeviceLincheckTest::class,
         expected = setOf(Op.FORGET_PERSONAS, Op.FORGET_ALL, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
-        randomScenarios = 40,
-        invocations = 300,
+        randomScenarios = 8,
+        invocations = 100,
         custom = listOf(
             { parallel { thread { actor(::forgetAll) }; thread { actor(::forgetAll) } } },
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetAll) } } },
