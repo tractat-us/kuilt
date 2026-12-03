@@ -141,13 +141,23 @@ class PersonaStoreForgetTest {
         y.recordRecovery(minted.id, method())
         val other = y.mint(Random(2))
         val before = keys.personaKeyHandles().toSet()
+        val host = scheme.generate()
+        suspend fun pass(subject: GrantSubject) =
+            Grant.issue(host, GrantAuthority.Key(host.id), subject, GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY)
+        val naming = listOf(pass(GrantSubject.Persona(minted.id)), pass(GrantSubject.Key(y1.id)), pass(GrantSubject.Key(y2.id)))
+        val notNaming = listOf(pass(GrantSubject.Persona(other.id)), pass(GrantSubject.Key(keys.deviceKey().id)))
+        (naming + notNaming).forEach { keys.keepGrant(it) }
+        val grantsBefore = keys.grants().toSet()
 
         y.forget(minted.id)
 
         val reopened = open()
         val bytes = durable.peek() ?: fail("nothing stored")
         val after = keys.personaKeyHandles()
+        val grantsAfter = keys.grants().toSet()
         assertAll(
+            { assertEquals((naming + notNaming).toSet(), grantsBefore, "rig: every pass was kept") },
+            { assertEquals(notNaming.toSet(), grantsAfter, "the passes naming it or either key are gone, and only those") },
             { assertEquals(2, second.generation, "rig: two generations") },
             { assertEquals(setOf(y1.handle, y2.handle, other.key.handle), before, "rig: both generations' keys were kept") },
             { assertEquals(listOf(other.key.handle), after, "both keys and heads are gone, the other persona's stays") },
