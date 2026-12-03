@@ -210,7 +210,9 @@ class DeviceProofGateCacheMatrixTest {
             Row.entries.map { row ->
                 val frame = frame(row, world)
                 val proof = proof(row, world.p, nonces.issue())
-                val lacked = gateCache?.graph(world.p)?.let { g -> (g.statements + g.held).any { s -> frame.none { it.hash == s.hash } } } ?: false
+                // A proof that claims no persona has no frame to withhold from: nothing of P is judged.
+                val lacked = row != Row.NoClaim &&
+                    gateCache?.graph(world.p)?.let { g -> (g.statements + g.held).any { s -> frame.none { it.hash == s.hash } } } == true
                 val hostCache = gateCache ?: stale
                 val hostHolds = hostCache.graph(world.p)?.statements?.any { it.hash == world.revocation.hash } == true
                 Cell(state, row, answer(gate, proof, frame, wall.now().toEpochMilliseconds()), lacked, hostHolds)
