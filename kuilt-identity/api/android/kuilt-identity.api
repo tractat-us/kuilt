@@ -630,6 +630,21 @@ public final class us/tractat/kuilt/identity/NonceSpend$Spent : us/tractat/kuilt
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/PersonaCache {
+	public static final field Companion Lus/tractat/kuilt/identity/PersonaCache$Companion;
+	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun isRetired (Lus/tractat/kuilt/identity/PersonaId;)Z
+	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordPassIssuedTo (Lus/tractat/kuilt/identity/PersonaId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/PersonaCache$Companion {
+	public final fun getDEFAULT_STORE_KEY-V7ECK2g ()Ljava/lang/String;
+	public final fun inMemory (ILus/tractat/kuilt/identity/KeyScheme;)Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun open-rVpY90I (Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun open-rVpY90I$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/identity/PersonaDeviceKey : us/tractat/kuilt/identity/DeviceKey {
 	public abstract fun getHandle ()Lus/tractat/kuilt/identity/PersonaKeyHandle;
 	public abstract fun getSealingKey ()Lus/tractat/kuilt/identity/PersonaSealingKey;

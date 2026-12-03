@@ -1,0 +1,340 @@
+package us.tractat.kuilt.identity
+
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import us.tractat.kuilt.store.DurableStore
+import us.tractat.kuilt.store.StoreKey
+
+/**
+ * What a host knows about other people's personas: one [PersonaGraph] per persona, kept within a
+ * bound, so it can tell whether a device still speaks for the persona it says it does.
+ *
+ * A friend joins your room as a persona from her phone, and later from her laptop. Each device brings
+ * the persona's statements with it. The host merges them here, so when her phone is lost and her
+ * laptop revokes it, the host hears the revocation once and refuses the phone from then on, whichever
+ * device carried the news.
+ *
+ * **Who gets space.** A persona is cached only once the host has admitted a device presenting it
+ * (`presenterAdmitted` on [merge]) or issued it a pass ([recordPassIssuedTo]). Anyone can mint a
+ * persona, so a flood of throwaway inceptions from joiners the host refuses buys nothing. Only an
+ * admitted presenter's statements are merged in full. From anyone else, a pass holder's presenter
+ * included, only the revocations and retirements that stand are merged, with the statements they
+ * name: news travels with anyone, and junk travels with nobody.
+ *
+ * **The bound.** At most `bound` personas are kept that the host neither issued a pass to nor saw
+ * retire. Past it, the one least recently admitted is evicted. Two kinds of entry are never evicted
+ * and are kept beyond the bound (spec § *Rooms*):
+ * - a persona the host issued a pass to, so a revocation it heard for that persona is never
+ *   forgotten while the pass may still be presented;
+ * - a retired persona's **tombstone**: the retirement and the statements it stands on, which
+ *   replaces the rest of that persona's graph. Nothing grows on a tombstone.
+ *
+ * Both grow without limit by design: a host that deletes many boards keeps one tombstone each.
+ *
+ * **Asking about a device.** [graph]`(persona)?.`[isValid][PersonaGraph.isValid]`(key)` says whether
+ * a key speaks for a persona now; it is empty once the persona retires. Do not ask
+ * [PersonaGraph.hasAuthority]: that is a writer's question, and a revoked device keeps authority in
+ * its own context, which is how a revoked owner revokes the thief back.
+ *
+ * Two ways to hold one, as with [RevocationList]. [inMemory] forgets everything with the process,
+ * and writes nothing anywhere. [open] keeps the whole cache in a [DurableStore], so a restarted host
+ * still knows the revocations, passes and tombstones it heard.
+ *
+ * Safe under a multi-threaded dispatcher: one lock guards the cache's state and nothing suspends
+ * while it is held, and one [Mutex] serialises every change with its write, so concurrent merges
+ * lose nothing and the store never ends on an older snapshot than one already written. That also
+ * means merges run one at a time, signature checks included. On a cache from [open] a change is
+ * written first and only then seen by readers, so this process never answers from a state its store
+ * does not hold, and a change whose write failed is made again, in full, by a retry.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaCache
+ */
+public class PersonaCache private constructor(
+    private val bound: Int,
+    private val scheme: KeyScheme,
+    private val keeping: Keeping,
+    initialEntries: List<PersonaGraph>,
+    initialIssued: Set<PersonaId>,
+) {
+    private val lock = reentrantLock()
+
+    /** What readers see. Replaced whole, never changed in place. Guarded by [lock]. */
+    private var state: State
+
+    /** Held across a change and its write, so changes reach the store in the order they were made. */
+    private val changes = Mutex()
+
+    init {
+        require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
+        state = State(LinkedHashMap(initialEntries.associateBy { it.persona }), initialIssued.toSet(), evicted = 0)
+    }
+
+    internal val evictions: Int get() = lock.withLock { state.evicted }
+
+    /** The cached personas, least recently admitted first. */
+    internal fun personas(): List<PersonaId> = lock.withLock { state.entries.keys.toList() }
+
+    /**
+     * Merges [statements] about [persona] into the cache, and returns what changed, or `null` when
+     * nothing about [persona] is cached and may not be.
+     *
+     * Statements about any other persona are [refused][PersonaMerge.refused] and cache nothing, so a
+     * bundle carrying a stranger's inception beside the presenter's cannot win the stranger space.
+     *
+     * [presenterAdmitted] is whether the host admitted the device presenting [statements], and
+     * nothing else: pass `false` for a joiner being refused, even one whose persona holds a pass.
+     * - `true`: every statement is merged, the persona is cached if it was not (its inception must be
+     *   among [statements]), and it becomes the most recently admitted.
+     * - `false`: only the revocations and retirements among [statements] that stand are merged, with
+     *   the statements they name; the rest is refused. Nothing is cached that was not, unless the
+     *   host issued [persona] a pass ([recordPassIssuedTo]): then its entry is started from the
+     *   inception among [statements], with that news alone. A refused presenter's merge writes only
+     *   when it changed something.
+     *
+     * When a retirement counts, the persona's entry becomes its tombstone, which this returns as
+     * [PersonaMerge.graph]; a merge into a tombstone stores nothing.
+     *
+     * On a cache from [open], returns only once the whole cache, this change included, is written to
+     * its store, and the change is seen by [graph] only once its write returns. If the write throws,
+     * so does this, the cache answers as before, and what the store holds is unknown; calling again
+     * makes the same change and writes it again. The write runs to its end even when the caller is
+     * cancelled.
+     *
+     * @throws IllegalStateException when the cache's [KeyScheme] cannot run on this platform at all,
+     *   which is not a verdict on any signature.
+     */
+    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, presenterAdmitted: Boolean): PersonaMerge? = changes.withLock {
+        val (own, foreign) = statements.partition { (it as? PersonaScopedStatement)?.persona == persona }
+        val now = lock.withLock { state }
+        val current = now.entries[persona]
+        // Two questions, kept apart: who may create or pin an entry, and whose statements merge in full.
+        val mayHold = presenterAdmitted || persona in now.issued
+        val merge = when {
+            current != null && current.isRetired -> PersonaMerge(current, emptyList(), own, emptyList(), 0)
+            current != null && presenterAdmitted -> current.merge(own, scheme)
+            current != null -> mergeNews(current, own, persona)
+            !mayHold -> return@withLock null
+            else -> start(own, persona, full = presenterAdmitted) ?: return@withLock null
+        }
+        val stored = if (merge.graph.isRetired && merge.graph !== current) tombstoneOf(merge.graph) else merge.graph
+        val changed = current == null || !current.sameContentAs(stored)
+        val entries = LinkedHashMap(now.entries)
+        if (presenterAdmitted) entries.remove(persona)
+        entries[persona] = stored
+        val evictedNow = evictOverBound(entries, now.issued)
+        if (changed || evictedNow > 0 || presenterAdmitted) commit(State(entries, now.issued, now.evicted + evictedNow))
+        PersonaMerge(stored, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
+    }
+
+    /** The graph cached for [persona], or `null` when none is. */
+    public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { state.entries[persona] }
+
+    /**
+     * Records that the host issued [persona] a pass, so its entry is never evicted, and a refused
+     * joiner's news about it is kept even before any device of it was admitted here. A refused
+     * joiner's other statements still merge nowhere. The host keeps no passes ([RevocationList]
+     * keeps only cutoffs), so this set of ids is what the never-evict rule reads. It only grows.
+     *
+     * On a cache from [open], returns once the set is written, and a write that throws leaves the
+     * pass unrecorded, so calling again records and writes it, as [merge] does.
+     */
+    public suspend fun recordPassIssuedTo(persona: PersonaId) {
+        changes.withLock {
+            val now = lock.withLock { state }
+            if (persona !in now.issued) commit(State(now.entries, now.issued + persona, now.evicted))
+        }
+    }
+
+    /** Whether the cached graph for [persona] is retired: its tombstone is here. `false` when none is cached. */
+    public fun isRetired(persona: PersonaId): Boolean = graph(persona)?.isRetired == true
+
+    /**
+     * A new entry for [persona], from the inception among [statements], with the rest merged in when
+     * [full], or only the news [mergeNews] keeps when not.
+     */
+    private suspend fun start(statements: Collection<PersonaStatement>, persona: PersonaId, full: Boolean): PersonaMerge? {
+        val inceptions = statements.filterIsInstance<Inception>().filter { it.persona == persona }
+        val empty = inceptions.firstNotNullOfOrNull { PersonaGraph.of(it, scheme) } ?: return null
+        val merge = if (full) empty.merge(statements, scheme) else mergeNews(empty, statements, persona)
+        val inception = empty.statements.single()
+        val added = (merge.added + inception).sortedBy { it.hash }
+        // The inception is stored, so it is never reported refused, even when no news named it.
+        val refused = merge.refused.filter { it.hash != inception.hash }
+        return PersonaMerge(merge.graph, added, refused, merge.newForks, merge.discardedCoSignatures)
+    }
+
+    /**
+     * [current] with the revocations and retirements among [statements] that stand, each with the
+     * statements its context names from [statements]. What does not stand is refused, as is every
+     * other statement: a refused joiner's news, never its junk.
+     */
+    private suspend fun mergeNews(current: PersonaGraph, statements: Collection<PersonaStatement>, persona: PersonaId): PersonaMerge {
+        val own = statements.ofPersona(persona)
+        val offered = closure(own.filter { it is Revocation || it is Retirement }, own)
+        val tentative = current.merge(offered, scheme)
+        val counted = tentative.graph.counted
+        val standing = tentative.added.filter { (it is Revocation || it is Retirement) && it.hash in counted }
+        val kept = closure(standing, offered).map { it.hash }.toSet()
+        val merge = if (kept == offered.map { it.hash }.toSet()) tentative else current.merge(offered.filter { it.hash in kept }, scheme)
+        val refused = statements.filter { it !is PersonaScopedStatement || it.hash !in kept }
+        return PersonaMerge(merge.graph, merge.added, refused, merge.newForks, merge.discardedCoSignatures)
+    }
+
+    /**
+     * The tombstone of [graph], a retired persona: its inception, the retirement that counts with the
+     * smallest hash, and every statement that retirement names, directly or through what it names.
+     * A retirement stands in its own context, so the tombstone is retired too; should it somehow not
+     * be, the whole graph is kept rather than forgetting the retirement.
+     */
+    private suspend fun tombstoneOf(graph: PersonaGraph): PersonaGraph {
+        val counted = graph.counted
+        val retirement = graph.statements.filter { it is Retirement && it.hash in counted }.minByOrNull { it.hash } ?: return graph
+        val inception = graph.statements.filterIsInstance<Inception>().single()
+        val path = closure(listOf(retirement), graph.statements)
+        val tomb = PersonaGraph.of(inception, scheme)?.merge(path, scheme)?.graph ?: return graph
+        return if (tomb.isRetired) tomb else graph
+    }
+
+    /**
+     * Drops from [entries] the least recently admitted that are neither in [issued] nor retired until
+     * at most [bound] remain. How many it dropped.
+     */
+    private fun evictOverBound(entries: LinkedHashMap<PersonaId, PersonaGraph>, issued: Set<PersonaId>): Int {
+        val evictable = entries.entries.filter { (persona, graph) -> persona !in issued && !graph.isRetired }.map { it.key }
+        val excess = evictable.size - bound
+        if (excess <= 0) return 0
+        evictable.take(excess).forEach { entries.remove(it) }
+        return excess
+    }
+
+    /**
+     * Makes [next] the cache: on a store, writes it first and only then lets readers see it, so a
+     * write that throws leaves the cache as it was and a retry makes the whole change again.
+     */
+    private suspend fun commit(next: State) {
+        when (keeping) {
+            Keeping.InMemory -> lock.withLock { state = next }
+            // Shielded, so cancelling a change cannot release `changes` while its write is still in
+            // flight, which would let the next change's newer snapshot be overwritten by this one,
+            // and so a write that returned is always seen: memory never lags what the store holds.
+            is Keeping.InStore -> withContext(NonCancellable) {
+                keeping.store.write(keeping.key, snapshot(next))
+                lock.withLock { state = next }
+            }
+        }
+    }
+
+    /** [state] as [PersonaCacheLayout] writes it: each entry's inception first. */
+    private fun snapshot(state: State): ByteArray = PersonaCacheLayout.encode(
+        state.issued,
+        state.entries.values.map { graph ->
+            val (inception, rest) = graph.statements.partition { it is Inception }
+            (inception + rest + graph.held).map { it.wire }
+        },
+    )
+
+    /** One whole state of the cache. Never changed once built; a change builds the next one. */
+    private class State(
+        /** Every cached graph, least recently admitted first. */
+        val entries: LinkedHashMap<PersonaId, PersonaGraph>,
+        /** The personas the host issued a pass to. */
+        val issued: Set<PersonaId>,
+        /** How many entries the bound has evicted, for the tests that prove it fired. */
+        val evicted: Int,
+    )
+
+    /** Where a cache is kept beyond its own memory. */
+    private sealed interface Keeping {
+        data object InMemory : Keeping
+
+        class InStore(val store: DurableStore, val key: StoreKey) : Keeping
+    }
+
+    public companion object {
+        /** The key [open] keeps the cache under unless told otherwise. */
+        public val DEFAULT_STORE_KEY: StoreKey = StoreKey("kuilt.identity.persona-cache")
+
+        /**
+         * An empty cache held in memory, keeping at most [bound] personas beyond the ones it never
+         * evicts, checking signatures in [scheme]. It forgets everything when the process ends and
+         * writes nothing anywhere.
+         *
+         * @throws IllegalArgumentException when [bound] is less than 1.
+         */
+        public fun inMemory(bound: Int, scheme: KeyScheme): PersonaCache =
+            PersonaCache(bound, scheme, Keeping.InMemory, emptyList(), emptySet())
+
+        /**
+         * The cache kept in [store] under [key], with every persona it held when the host last wrote
+         * it, each statement's signature checked again in [scheme]. Each change writes the whole cache
+         * back before returning. Open one cache per store key per process.
+         *
+         * Nothing under [key] opens an empty cache. That is also what a lost store looks like, and it
+         * forgets every revocation and tombstone the host heard.
+         *
+         * @throws IllegalArgumentException when [bound] is less than 1.
+         * @throws IllegalStateException naming [key] when the bytes there are not a persona cache, or
+         *   name a statement that no longer checks out in [scheme]. Opening a damaged cache as empty
+         *   would forget every revocation without a word, so it does not; the bytes are left as they are.
+         * @throws Exception whatever [DurableStore.read] throws, unchanged.
+         */
+        public suspend fun open(store: DurableStore, bound: Int, scheme: KeyScheme, key: StoreKey = DEFAULT_STORE_KEY): PersonaCache {
+            require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
+            val bytes = store.read(key) ?: return PersonaCache(bound, scheme, Keeping.InStore(store, key), emptyList(), emptySet())
+            fun damaged(why: String): Nothing = throw IllegalStateException(
+                "the ${bytes.size} bytes under store key \"${key.name}\" are not a persona cache ($why); " +
+                    "refusing to open it as empty, which would forget every revocation and tombstone it holds",
+            )
+            val (issued, wires) = PersonaCacheLayout.decode(bytes) ?: damaged("unreadable layout")
+            val graphs = wires.map { entry ->
+                val statements = entry.map { PersonaStatement.decode(it) ?: damaged("a statement does not decode") }
+                val inception = statements.firstOrNull() as? Inception ?: damaged("an entry does not start with its inception")
+                val graph = PersonaGraph.of(inception, scheme) ?: damaged("an inception no longer checks out")
+                val merged = graph.merge(statements.drop(1), scheme)
+                if (merged.refused.isNotEmpty()) damaged("a stored statement no longer checks out")
+                merged.graph
+            }
+            if (graphs.map { it.persona }.toSet().size != graphs.size) damaged("a persona is stored twice")
+            return PersonaCache(bound, scheme, Keeping.InStore(store, key), graphs, issued)
+        }
+    }
+}
+
+/** The statements among [this] about [persona]. */
+private fun Collection<PersonaStatement>.ofPersona(persona: PersonaId): List<PersonaScopedStatement> =
+    mapNotNull { (it as? PersonaScopedStatement)?.takeIf { s -> s.persona == persona } }
+
+/**
+ * [seeds] and every statement in [available] they name, by context or `prev`, directly or through
+ * what they name, each copy of a named hash included.
+ */
+private fun closure(seeds: Collection<PersonaStatement>, available: Collection<PersonaStatement>): List<PersonaStatement> {
+    val byHash = available.groupBy { it.hash }
+    val wanted = LinkedHashSet<StatementHash>()
+    val queue = ArrayDeque(seeds.mapNotNull { it as? PersonaScopedStatement })
+    val out = ArrayList<PersonaStatement>()
+    out += seeds
+    seeds.forEach { wanted += it.hash }
+    while (queue.isNotEmpty()) {
+        val s = queue.removeFirst()
+        val causal = s.causal
+        val named = causal.context.map { it.hash } + listOfNotNull((causal as? CausalFields.Device)?.prev)
+        for (hash in named) {
+            if (!wanted.add(hash)) continue
+            val copies = byHash[hash].orEmpty()
+            out += copies
+            copies.firstNotNullOfOrNull { it as? PersonaScopedStatement }?.let(queue::addLast)
+        }
+    }
+    return out
+}
+
+/** Whether [this] and [other] store the same bytes: the same statements and held statements. */
+private fun PersonaGraph.sameContentAs(other: PersonaGraph): Boolean {
+    fun wires(g: PersonaGraph) = (g.statements + g.held).map { it.wire.toHexString() }
+    return wires(this) == wires(other)
+}
