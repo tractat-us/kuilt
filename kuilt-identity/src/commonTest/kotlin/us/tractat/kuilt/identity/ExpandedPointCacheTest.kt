@@ -73,13 +73,18 @@ class ExpandedPointCacheTest {
     fun aCallersWritesDoNotReachTheCache() {
         val cache = ExpandedPointCache(capacity = 4, compute = ::expandPoint)
         val key = GENERATOR.hexToByteArray()
-        val first = assertNotNull(cache.expand(key), "the generator expands")
-        first.fill(0)
+        // A miss hands back what it computed and a hit what it stored, so each is written to in turn.
+        val miss = assertNotNull(cache.expand(key), "the generator expands")
+        miss.fill(0)
         key.fill(0)
-        val second = cache.expand(GENERATOR.hexToByteArray())
+        val hit = assertNotNull(cache.expand(GENERATOR.hexToByteArray()), "the generator is held")
+        val hitAsServed = hit.toHexString()
+        hit.fill(0)
+        val third = cache.expand(GENERATOR.hexToByteArray())
         assertAll(
-            { assertEquals(1L, cache.stats().hits, "precondition: the second call was a hit") },
-            { assertEquals(GENERATOR_UNCOMPRESSED, second?.toHexString(), "the hit is the point, not the caller's zeros") },
+            { assertEquals(2L, cache.stats().hits, "precondition: the second and third calls were hits") },
+            { assertEquals(GENERATOR_UNCOMPRESSED, hitAsServed, "a write to the miss's answer or the key did not reach the cache") },
+            { assertEquals(GENERATOR_UNCOMPRESSED, third?.toHexString(), "nor did a write to the hit's answer") },
         )
     }
 
