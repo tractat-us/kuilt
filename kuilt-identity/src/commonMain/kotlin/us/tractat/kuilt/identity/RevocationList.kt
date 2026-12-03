@@ -28,8 +28,8 @@ import us.tractat.kuilt.store.StoreKey
  * Revoking stops a return on an old pass; it does not remove a device that is in the room now. That is
  * the app's separate call.
  *
- * One entry per subject, a key or a persona: its cutoff, `notBefore`. A grant with `issuedAt < notBefore` is revoked,
- * and one issued exactly at the cutoff is not. The host keeps no grants, only these cutoffs, so
+ * One entry per subject, a key or a persona: its cutoff, `notBefore`. A grant with
+ * `issuedAt < notBefore` is revoked, and one issued exactly at the cutoff is not. The host keeps no grants, only these cutoffs, so
  * choosing the cutoff is the caller's job: see [revoke].
  *
  * A cutoff only ever moves later: [revoke] keeps the larger of the old and new cutoffs, so a replayed
