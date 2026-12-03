@@ -36,6 +36,10 @@ public sealed interface ActAs {
      * A host today sees that key as it sees any device key, and nothing on the wire names the
      * persona. A room acting as a persona keeps no pass a host hands it, because the device store
      * keeps one pass per issuer and scope, and a persona's pass there would replace the device's own.
+     *
+     * The room still sends the factory's `deviceId` with that key, the same id the device sends as
+     * itself. So until a persona room sends an id of its own, a host can link the persona's key to
+     * this device.
      */
     public class Persona(public val persona: StoredPersona) : ActAs {
         override fun toString(): String = "ActAs.Persona(${persona.id.value})"

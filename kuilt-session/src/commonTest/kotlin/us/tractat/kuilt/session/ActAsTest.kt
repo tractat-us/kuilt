@@ -2,8 +2,10 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -13,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
@@ -29,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -197,28 +201,36 @@ class ActAsTest {
         asPersonaHost.leave()
     }
 
+    /** What an election between two lobbies came to, read off both rooms. */
+    private class Elected(
+        val readsBefore: List<Int>,
+        val readsAfter: List<Int>,
+        /** The key the host admitted the member under, and the member's own index. */
+        val admitted: DidKey,
+        val memberIndex: Int,
+        /** The key the member sees the host under, and the host's own index. */
+        val hostSeen: DidKey,
+        val hostIndex: Int,
+    )
+
     /**
-     * The lobby reads the provider when it is made, before the election decides who hosts. Both
-     * providers switch to a persona after that and before the election runs, and both rooms still speak
-     * as the devices they were when their lobbies were made.
+     * Two lobbies on one loom, each made while its provider answers [made]; the providers then switch
+     * to [switched] before the election runs, and the elected pair forms its rooms.
      */
-    @Test
-    fun electionFixesTheChoiceBeforeDecidingRole() = runTest {
+    private suspend fun TestScope.elect(made: List<ActAs>, switched: List<ActAs>): Elected {
         val loom = InMemoryLoom()
         // `electLobby` weaves `New` on every peer, which a flat InMemoryLoom refuses twice, so the
         // second lobby's loom weaves `Existing` in its place.
         val joinsExisting = object : Loom {
             override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag("elect")))
         }
-        val stores = listOf(fakeKeyStore(50), fakeKeyStore(51))
-        val choices = listOf(CountingActAs(ActAs.Device), CountingActAs(ActAs.Device))
+        val choices = made.map { CountingActAs(it) }
         val lobbies = listOf(
-            joining(loom, stores[0], choices[0]).electLobby(Pattern("elect")),
-            joining(joinsExisting, stores[1], choices[1]).electLobby(Pattern("elect")),
+            joining(loom, fakeKeyStore(50), choices[0]).electLobby(Pattern("elect")),
+            joining(joinsExisting, fakeKeyStore(51), choices[1]).electLobby(Pattern("elect")),
         )
-        val readsBeforeElection = choices.map { it.reads }
-        choices[0].current = ActAs.Persona(persona(52))
-        choices[1].current = ActAs.Persona(persona(53))
+        val readsBefore = choices.map { it.reads }
+        choices.zip(switched).forEach { (choice, next) -> choice.current = next }
 
         val elected = lobbies[0].host.first { lobbies[0].peers.value.size == 2 }
         lobbies[1].host.first { lobbies[1].peers.value.size == 2 }
@@ -227,18 +239,98 @@ class ActAsTest {
         val memberOutcome = async { lobbies[memberIndex].awaitRoom(memberName = "Bob") }
         val hostRoom = lobbies[hostIndex].start(memberName = "Alice", admission = open)
         val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
-        val admitted = hostRoom.roster.first { it.size == 1 }.single()
-        val hostSeen = memberRoom.roster.first { it.size == 1 }.single()
-        val memberDeviceKey = stores[memberIndex].deviceKey().id
-        val hostDeviceKey = stores[hostIndex].deviceKey().id
-
-        assertAll(
-            { assertEquals(listOf(1, 1), readsBeforeElection, "each lobby read its provider when it was made") },
-            { assertEquals(listOf(1, 1), choices.map { it.reads }, "and neither start nor awaitRoom read it again") },
-            { assertEquals(memberDeviceKey, admitted.key, "the member joined as the device it was") },
-            { assertEquals(hostDeviceKey, hostSeen.key, "the host hosted as the device it was") },
-        )
+        val admitted = hostRoom.roster.first { it.size == 1 }.single().key
+        val hostSeen = memberRoom.roster.first { it.size == 1 }.single().key
         memberRoom.leave()
         hostRoom.leave()
+        return Elected(readsBefore, choices.map { it.reads }, admitted, memberIndex, hostSeen, hostIndex)
+    }
+
+    /**
+     * The lobby reads the provider when it is made, before the election decides who hosts. Both
+     * providers switch to a persona after that and before the election runs, and both rooms still speak
+     * as the devices they were when their lobbies were made.
+     */
+    @Test
+    fun electionFixesTheChoiceBeforeDecidingRole() = runTest {
+        val deviceKeys = listOf(fakeKeyStore(50).deviceKey().id, fakeKeyStore(51).deviceKey().id)
+        val e = elect(made = listOf(ActAs.Device, ActAs.Device), switched = listOf(ActAs.Persona(persona(52)), ActAs.Persona(persona(53))))
+
+        assertAll(
+            { assertEquals(listOf(1, 1), e.readsBefore, "each lobby read its provider when it was made") },
+            { assertEquals(listOf(1, 1), e.readsAfter, "and neither start nor awaitRoom read it again") },
+            { assertEquals(deviceKeys[e.memberIndex], e.admitted, "the member joined as the device it was") },
+            { assertEquals(deviceKeys[e.hostIndex], e.hostSeen, "the host hosted as the device it was") },
+        )
+    }
+
+    /**
+     * The other way round: lobbies made as personas speak as those personas whichever side the election
+     * puts them on, though both providers answer the device by the time it runs. The host proves its
+     * persona's key and the member joins under its own.
+     */
+    @Test
+    fun electionSpeaksAsThePersonaItWasMadeAs() = runTest {
+        val personas = listOf(persona(54), persona(55))
+        val deviceKeys = listOf(fakeKeyStore(50).deviceKey().id, fakeKeyStore(51).deviceKey().id)
+        val e = elect(made = personas.map { ActAs.Persona(it) }, switched = listOf(ActAs.Device, ActAs.Device))
+
+        assertAll(
+            { assertEquals(listOf(1, 1), e.readsBefore, "rig: each lobby read its provider when it was made") },
+            { assertTrue(personas.none { it.key.id in deviceKeys }, "rig: neither persona's key is a device's") },
+            { assertEquals(personas[e.memberIndex].key.id, e.admitted, "the member joined as its persona") },
+            { assertEquals(personas[e.hostIndex].key.id, e.hostSeen, "the host hosted as its persona") },
+        )
+    }
+
+    /**
+     * A [LoomRoomHost] made to act as a persona hosts as it: a joiner sees the persona's key, not the
+     * host's device key. `NwRoomHost` and `MultipeerRoomHost` hand their provider to this host.
+     */
+    @Test
+    fun loomRoomHostHostsAsThePersona() = runTest {
+        val hostPersona = persona(71)
+        val hostStore = fakeKeyStore(70)
+        val loom = InMemoryLoom()
+        val host = LoomRoomHost(loom, Pattern("loom-host"), hostStore, actAs = { ActAs.Persona(hostPersona) }, admission = open, clock = clock)
+        val hosting = CompletableDeferred<Room>()
+        val hostJob = backgroundScope.launch { host.start { hosting.complete(it) } }
+        hosting.await()
+
+        val joined = joining(loom, fakeKeyStore(72), CountingActAs(ActAs.Device)).join(InMemoryTag("loom-host"), memberName = "Bob")
+        val hostSeen = joined.roster.first { it.size == 1 }.single().key
+        val hostDeviceKey = hostStore.deviceKey().id
+
+        assertAll(
+            { assertNotEquals(hostDeviceKey, hostPersona.key.id, "rig: the persona's key is not the host's device key") },
+            { assertEquals(hostPersona.key.id, hostSeen, "the joiner sees the host's persona key") },
+        )
+        joined.leave()
+        hostJob.cancel()
+    }
+
+    /**
+     * A joiner that adopts a seam it wove itself, rather than joining through the factory, joins as the
+     * persona its provider names: the host admits the persona's key.
+     */
+    @Test
+    fun joinerAdoptJoinsAsThePersona() = runTest {
+        val joinerPersona = persona(81)
+        val joinerStore = fakeKeyStore(82)
+        val loom = InMemoryLoom()
+        val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(80), actAs = { ActAs.Device })
+            .host(Pattern("adopt-joiner"), admission = open)
+        val adopter = joining(loom, joinerStore, CountingActAs(ActAs.Persona(joinerPersona)))
+
+        val adopted = adopter.adopt(loom.weave(Rendezvous.Existing(InMemoryTag("adopt-joiner"))), AdoptRole.Joiner)
+        val admitted = host.roster.first { it.size == 1 }.single().key
+        val joinerDeviceKey = joinerStore.deviceKey().id
+
+        assertAll(
+            { assertNotEquals(joinerDeviceKey, joinerPersona.key.id, "rig: the persona's key is not the device's") },
+            { assertEquals(joinerPersona.key.id, admitted, "the host admitted the adopting joiner's persona key") },
+        )
+        adopted.leave()
+        host.leave()
     }
 }

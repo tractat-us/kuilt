@@ -3,10 +3,14 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -20,19 +24,27 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.InMemoryPersonaKeyStore
+import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.PrincipalAttested
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -145,6 +157,47 @@ class KtorRoomHostTest {
                 val seam = withTimeout(5_000) { seamDeferred.await() }
                 assertEquals(Principal("device-9"), (seam as? PrincipalAttested)?.principal)
                 clientLink.await().close(CloseReason.Normal)
+            }
+        }
+
+    /**
+     * A host made to act as a persona hosts every room it accepts as that persona: the client that joins
+     * sees the persona's key, and not the key in the host's device store.
+     */
+    @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
+    @Test
+    fun `a host acting as a persona hosts as its key`() =
+        testApplication {
+            val hostStore = InMemoryDeviceKeyStore()
+            val persona = PersonaStore.open(InMemoryDurableStore(), InMemoryPersonaKeyStore(), KeyScheme.P256).mint(Random(7))
+            val host = KtorRoomHost(
+                application = application,
+                path = serverPath,
+                serverPeerId = serverPeerId,
+                pattern = serverPattern,
+                deviceKeyStore = hostStore,
+                actAs = { ActAs.Persona(persona) },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            )
+            val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
+            val advertisement = WebSocketAdvertisement(url = "ws://localhost$serverPath", serverPeerId = serverPeerId, sessionName = "client")
+
+            coroutineScope {
+                val hostJob = launch { host.start { awaitCancellation() } }
+                val clientScope = CoroutineScope(coroutineContext + Job())
+                val joined = withTimeout(10_000) {
+                    SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
+                        .join(advertisement)
+                }
+                val hostSeen = withTimeout(10_000) { joined.roster.first { it.isNotEmpty() } }.single().key
+                val hostDeviceKey = hostStore.deviceKey().id
+                assertAll(
+                    { assertNotEquals(hostDeviceKey, persona.key.id, "rig: the persona's key is not the host's device key") },
+                    { assertEquals(persona.key.id, hostSeen, "the client sees the host's persona key") },
+                )
+                joined.leave()
+                clientScope.cancel()
+                hostJob.cancel()
             }
         }
 
