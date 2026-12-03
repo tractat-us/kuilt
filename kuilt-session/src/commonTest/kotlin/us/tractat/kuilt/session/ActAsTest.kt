@@ -135,37 +135,6 @@ class ActAsTest {
     }
 
     /**
-     * A room acting as a persona keeps no pass its host hands it: the store keeps one per issuer and
-     * scope, so a pass naming the persona's key would replace the one naming the device's. The control
-     * is the same join as the device, which keeps the pass, so the host really handed one over.
-     */
-    @Test
-    fun personaRoomKeepsNoPass() = runTest {
-        suspend fun passesKept(asPersona: Boolean): Int {
-            val loom = InMemoryLoom()
-            val store = fakeKeyStore(41)
-            val actAs = if (asPersona) ActAs.Persona(persona(store)) else ActAs.Device
-            val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(40), actAs = { ActAs.Device })
-                .host(Pattern("pass"), admission = open)
-            val joined = joining(loom, store, CountingActAs(actAs)).join(InMemoryTag("pass"), memberName = "Bob")
-            host.roster.first { it.size == 1 }
-            joined.roster.first { it.size == 1 }
-            testScheduler.advanceUntilIdle()
-            val kept = store.grants().size
-            joined.leave()
-            host.leave()
-            return kept
-        }
-
-        val asDevice = passesKept(asPersona = false)
-        val asPersona = passesKept(asPersona = true)
-        assertAll(
-            { assertEquals(1, asDevice, "rig: the host handed the device a pass, which it kept") },
-            { assertEquals(0, asPersona, "a persona room keeps none") },
-        )
-    }
-
-    /**
      * [sampleActAs] joins as the persona the app's setting names, and as the device when it names none:
      * two joins from the sample, one each way, to two rooms of one host.
      */

@@ -12,6 +12,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -264,6 +265,32 @@ class DeviceProofDialerTest {
         )
     }
 
+    /**
+     * A device keeps its personas' passes beside its own, one per issuer, scope and subject (personas
+     * Task 3.9), so the named issuer can hold a pass to the device and a newer one to a persona, both
+     * for this room. The dialer proves the device's own key, so it presents the device's pass, never
+     * the persona's: beside the device's proof, that would tell the server the persona is this device.
+     * A dialer that proves a persona's key is Task 7.2's.
+     */
+    @Test
+    fun dialerOffersNoPersonasPass(): TestResult = runTest {
+        val store = fakeKeyStore(DEVICE)
+        val device = store.deviceKey().id
+        val persona = GrantSubject.Persona(checkNotNull(PersonaId.parse(PERSONA)))
+        val devices = Grant.issue(host, device, GrantScope.Room(ROOM), issuedAt = 10, notAfter = Grant.NO_EXPIRY)
+        val personas = Grant.issue(host, GrantAuthority.Key(host.id), persona, GrantScope.Room(ROOM), issuedAt = 20, notAfter = Grant.NO_EXPIRY)
+        store.keepGrant(devices)
+        store.keepGrant(personas)
+        val held = store.grants().toSet()
+
+        val presented = passIn(DeviceProofDialer(store, host.id, ROOM, someNonce).dialContext(BOARD_URL))
+
+        assertAll(
+            { assertEquals(setOf(devices, personas), held, "rig: the store holds the device's pass and the newer persona's, one issuer, one room") },
+            { assertEquals(devices, presented, "the device's pass is presented") },
+        )
+    }
+
     /** The same with only the old key's pass held: the dial carries the proof alone. */
     @Test
     fun aPassNamingAKeyTheDeviceNoLongerHoldsIsNotPresented(): TestResult = runTest {
@@ -307,6 +334,7 @@ class DeviceProofDialerTest {
         const val OLD_DEVICE = 5
         const val ROOM = "board-1"
         const val BOARD_URL = "wss://boards.example/board"
+        const val PERSONA = "persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"
 
         val someNonce: suspend (String) -> ByteArray = { byteArrayOf(1, 2, 3) }
     }

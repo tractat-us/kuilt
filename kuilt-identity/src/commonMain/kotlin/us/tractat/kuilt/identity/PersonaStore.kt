@@ -129,13 +129,22 @@ public class PersonaStore private constructor(
      * Takes [statements] into [persona]'s graph, as [PersonaGraph.merge] does, and keeps the result
      * before returning it. Merge what a write to the persona returns here, and what other devices send.
      *
+     * When the persona is retired after the merge, every pass naming it or one of its keys is erased
+     * from the key store ([DeviceKeyStore.forgetGrants]), since a retirement voids them all. The erase follows the write
+     * here, so a crash between the two leaves the passes until the next [open], which erases them.
+     *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException when [scheme][KeyScheme] cannot run, or this store cannot be written.
+     * @throws Exception whatever [DeviceKeyStore.forgetGrants] throws, unchanged, after the merge is kept.
      */
-    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>): PersonaMerge = change { current ->
-        val entry = requireNotNull(current.entries[persona]) { "this device does not hold persona ${persona.value}" }
-        val merged = entry.graph.merge(statements, scheme)
-        current.with(entry.withGraph(merged.graph)) to merged
+    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>): PersonaMerge {
+        val merged = change { current ->
+            val entry = requireNotNull(current.entries[persona]) { "this device does not hold persona ${persona.value}" }
+            val merged = entry.graph.merge(statements, scheme)
+            current.with(entry.withGraph(merged.graph)) to merged
+        }
+        if (merged.graph.isRetired) keys.forgetGrants(persona, state.value.keysOf(persona))
+        return merged
     }
 
     /**
@@ -283,6 +292,23 @@ public class PersonaStore private constructor(
 
         fun boundHandles(): Set<PersonaKeyHandle> = entries.values.flatMap { it.handles }.toSet()
 
+        /**
+         * Every device key [persona] has had: the first key and each key endorsed, as its graph holds
+         * them (held statements included), with this device's keys for it that read back. The keys a
+         * retired persona's passes can name ([DeviceKeyStore.forgetGrants]). Empty for a persona not held.
+         */
+        fun keysOf(persona: PersonaId): Set<DidKey> {
+            val entry = entries[persona] ?: return emptySet()
+            val named = (entry.graph.statements + entry.graph.held).mapNotNull {
+                when (it) {
+                    is Inception -> it.firstKey
+                    is Endorsement -> it.key
+                    else -> null
+                }
+            }
+            return (named + entry.handles.mapNotNull { keys[it]?.id }).toSet()
+        }
+
         fun encode(): ByteArray = PersonaStoreLayout.encode(entries.values.map { it.record() })
     }
 
@@ -298,13 +324,15 @@ public class PersonaStore private constructor(
          * into its persona's graph, and a key no persona names is bound when its last statement is an
          * inception it signed (a new persona) or a statement it signed about a persona held here
          * (another of that persona's keys). Every other such key is [pending]. A key that does not read
-         * back is left as it is: one damaged record hides only its own persona.
+         * back is left as it is: one damaged record hides only its own persona. Every pass naming a
+         * retired persona or one of its keys is erased from [keys] ([DeviceKeyStore.forgetGrants]), finishing a [merge] a
+         * crash cut short.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
          *   their statements do not check out in [scheme]. They are left as they are: opening a damaged
          *   store as empty would lose every persona on the device.
-         * @throws Exception whatever [DurableStore.read] or [DeviceKeyStore.personaKeyHandles]
-         *   throws, unchanged.
+         * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles] or
+         *   [DeviceKeyStore.forgetGrants] throws, unchanged.
          */
         public suspend fun open(
             store: DurableStore,
@@ -335,6 +363,8 @@ public class PersonaStore private constructor(
             if (bytes == null && state.entries.isEmpty()) return PersonaStore(store, key, keys, scheme, state)
             val encoded = state.encode()
             if (bytes == null || !encoded.contentEquals(bytes)) store.write(key, encoded)
+            // A merge that retired a persona erases its passes after its write; finish one a crash cut short.
+            state.entries.values.filter { it.graph.isRetired }.forEach { keys.forgetGrants(it.persona, state.keysOf(it.persona)) }
             return PersonaStore(store, key, keys, scheme, state)
         }
 

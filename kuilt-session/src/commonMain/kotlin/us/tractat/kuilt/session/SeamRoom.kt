@@ -62,6 +62,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionRequest
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -3654,8 +3655,10 @@ internal class SeamRoom(
      * **The cheap fields first.** A pass that does not decode, or whose issuer, subject, scope or end
      * already rules it out, is set aside before any signature is checked. Only what is left costs a
      * signature check, and at most [MAX_PRESENTED_PASSES] are made, since anyone sent a challenge may
-     * send a Proof. An honest joiner presents two at most ([passesFrom]), and the cap never reaches
-     * either; a Proof crowded with passes for other rooms still has its good pass found.
+     * send a Proof. An honest joiner presents four at most ([passesFrom]), two naming its key and, in a
+     * persona room, two naming its persona, and only those naming the key survive the cheap fields
+     * here, so the cap never reaches them; a Proof crowded with passes for other rooms still has its
+     * good pass found.
      *
      * **A check that throws is the host's failure** ([PassCheck.CheckFailed]): the platform's
      * provider could not run, which says nothing of the pass. The caller refuses the joiner with a
@@ -3732,21 +3735,28 @@ internal class SeamRoom(
      * **Joiner only.** The passes this device holds that could let it into [roomId], the room the
      * challenge from [issuer] named (#3222): what its Proof presents. Only [issuer]'s, since a pass is
      * good with no host but the one that issued it (Decided 11), and only those for [roomId] or for
-     * every room of [issuer]'s. The store keeps one per issuer and scope (Decided 21), so that is two
-     * at most, however many rooms this device has played with the host. Whether either is good here
-     * and now — revoked, run out — is the host's to decide.
+     * every room of [issuer]'s. The store keeps one per issuer, scope and subject (Decided 21, personas
+     * Task 3.9), so that is two per subject presented, however many rooms this device has played with
+     * the host. Whether any is good here and now — revoked, run out — is the host's to decide.
      *
-     * **Only those naming [signer]**, the key the Proof beside them is signed by (#3872). A store can
-     * still hold a pass naming the key it had before: one kept across a key replacement, or written by
-     * a room still ending after [DeviceKeyStore.forget]. Presented beside the new key's proof, it would
-     * tell the host the two keys are one device. [signer] is this room's [RoomDevice.key], the one key
+     * **Only those naming who this room acts as.** The store holds the device's passes and each of
+     * its personas' side by side, and presenting two of them together would tell the host they are
+     * one device. So a room presents a pass naming [signer], the key the Proof beside them is signed
+     * by, and, when it acts as a persona ([ActAs.Persona]), one naming that persona; never another
+     * persona's, nor the device's own in a persona room. A pass naming [signer] alone also keeps a
+     * key the store held before out (#3872): one kept across a key replacement, or written by a room
+     * still ending after [DeviceKeyStore.forget]. [signer] is this room's [RoomDevice.key], the one key
      * the room ever signs with, so the proof and the passes cannot name two keys.
      *
      * A store that cannot be read presents nothing: the device is then vetted as a newcomer, not left
      * unanswered, and the failure is logged.
      */
+    /** The persona this room acts as, or `null` when it acts as the device itself. */
+    private fun actingPersona(): PersonaId? = (device.actAs as? ActAs.Persona)?.persona?.id
+
     private suspend fun passesFrom(issuer: DidKey, roomId: String, signer: DidKey): List<ByteArray> = try {
-        device.store.grants().filter { it.issuer == GrantAuthority.Key(issuer) && it.subject == GrantSubject.Key(signer) && it.coversRoom(roomId) }.map { it.wire }
+        val named = setOfNotNull(GrantSubject.Key(signer), actingPersona()?.let { GrantSubject.Persona(it) })
+        device.store.grants().filter { it.issuer == GrantAuthority.Key(issuer) && it.subject in named && it.coversRoom(roomId) }.map { it.wire }
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "room.pass.read-failed" }
@@ -3897,15 +3907,12 @@ internal class SeamRoom(
      * A throw from the check or the store is logged here: on Kotlin/Native an escape from this
      * launched coroutine aborts the process.
      *
-     * A room acting as a persona ([ActAs.Persona]) keeps none: the store keeps one pass per issuer and
-     * scope, whoever it names, so a pass naming the persona's key would replace the one naming the
-     * device's own, and the device would come back to that host as a stranger.
+     * A room acting as a persona ([ActAs.Persona]) keeps the pass naming the persona's key beside the
+     * device's own: the store keeps one per issuer, scope and subject, so neither displaces the other
+     * (personas Task 3.9), and each room presents only the passes naming who it acts as ([passesFrom]).
+     * A host issues a pass to the key it proved today; one naming the persona itself is Task 5.4's.
      */
     private suspend fun keepPass(pass: IssuedPass) {
-        if (device.actAs is ActAs.Persona) {
-            logger.debug { "room.grant.not-kept from=${pass.sender.value}: this room acts as a persona" }
-            return
-        }
         val grant = Grant.decode(pass.wire)
         val fault = when {
             grant == null -> "it does not decode"

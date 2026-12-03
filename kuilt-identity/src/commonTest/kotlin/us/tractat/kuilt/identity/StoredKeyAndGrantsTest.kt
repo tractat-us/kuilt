@@ -267,6 +267,29 @@ class StoredKeyAndGrantsTest {
         )
     }
 
+    /**
+     * Two personas' passes from one host into one room sit side by side in the record, and survive the
+     * round trip, rather than the second replacing the first: the record keeps the newest pass per
+     * issuer, scope and subject. A newer pass to the same persona still replaces its own.
+     */
+    @Test
+    fun twoPersonasPassesFromOneHostDoNotOverwrite() = runTest {
+        val host = DeviceKey.generate()
+        suspend fun pass(persona: PersonaId, at: Long) = Grant.issue(
+            host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), GrantScope.Room("A"), at, at + HOUR,
+        )
+        val work = pass(WORK, T)
+        val home = pass(HOME, T + 1)
+        val workRenewed = pass(WORK, T + 2)
+        val kept = StoredGrants.EMPTY.keeping(work, fresh = false).keeping(home, fresh = false)
+        val reread = assertNotNull(StoredGrants.decode(kept.encode()))
+        val renewed = reread.keeping(workRenewed, fresh = false)
+        assertAll(
+            { assertEquals(listOf(work, home), reread.grants, "both personas' passes are kept and read back") },
+            { assertEquals(listOf(workRenewed, home), renewed.grants, "a newer pass to one persona replaces only its own") },
+        )
+    }
+
     /** A v2 grant whose subject arm, `0x03`, is one this build does not know: bytes only a newer build writes. */
     private fun futureV2Arm(host: DeviceKey): ByteArray {
         val fields = listOf(
@@ -289,5 +312,7 @@ class StoredKeyAndGrantsTest {
         const val T = 1_700_000_000_000L
         const val HOUR = 3_600_000L
         val MESSAGE = "signed by a read-back key".encodeToByteArray()
+        val WORK = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0x11 }))
+        val HOME = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0x22 }))
     }
 }

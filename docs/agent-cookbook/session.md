@@ -642,6 +642,30 @@ internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeySto
 }
 ```
 
+**Passes for the device and each of its personas:** `DeviceKeyStore.keepGrant`, `grants()` and `forgetGrants(persona, keys)`. You want one host to let back in both the device and the persona it plays as, and you are reaching for a pass map per profile, or a second store per persona. One store holds them all: it keeps the newest pass per issuer, scope and subject, so a persona's pass never replaces the device's, and two personas' passes never replace each other. A pass issued in a persona's name is kept under the persona, whichever of its devices signed it, so a newer one from a sibling device renews it. A room presents only the passes naming who it acts as (`ActAs`), and a `DeviceProofDialer` only the device's. When a persona is retired its passes are void: `PersonaStore.merge` calls `forgetGrants(persona, keys)` as it takes the retirement in, with every key the persona has had, dropping every pass to or from the persona or one of those keys, and `forget()` still erases every pass there is.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#samplePassesPerPersona -->
+```kotlin
+internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId, personasKey: DidKey) {
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    val room = GrantScope.Room("table-7")
+
+    // One host lets the device back in, the persona, and the persona's key on this device, which is
+    // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
+    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
+    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = now + 3_600_000)
+    listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
+    check(store.grants().size == 3)
+
+    // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
+    // takes in the retirement, naming every key the persona has had; this is the call it makes.
+    store.forgetGrants(persona, keys = setOf(personasKey))
+    check(store.grants() == listOf(devicesPass))
+}
+```
+
 **Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write and damage one key.
 
 <!-- verbatim from kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/InMemoryDeviceKeyStoreConformanceTest.kt#InMemoryDeviceKeyStoreConformanceTest -->
@@ -1182,7 +1206,7 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 }
 ```
 
-**Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. Such a room keeps no pass the host hands it yet, since the store holds one pass per host and would trade the device's for it. The host sees the key alone: a persona proof at admission and the persona's own device id come later.
+**Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. Such a room keeps the pass the host hands it beside the device's own, since the store holds one pass per host, scope and subject, and it presents only the passes naming the persona or its key. The host sees the key alone: a persona proof at admission and the persona's own device id come later.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
 ```kotlin

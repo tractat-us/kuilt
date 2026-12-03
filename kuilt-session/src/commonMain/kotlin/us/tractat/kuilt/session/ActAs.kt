@@ -34,8 +34,9 @@ public sealed interface ActAs {
      * [StoredPersona.key], instead of the device's own.
      *
      * A host today sees that key as it sees any device key, and nothing on the wire names the
-     * persona. A room acting as a persona keeps no pass a host hands it, because the device store
-     * keeps one pass per issuer and scope, and a persona's pass there would replace the device's own.
+     * persona. A room acting as a persona keeps the pass a host hands it beside the device's own, since
+     * the device store keeps one per issuer, scope and subject, and it presents only the passes naming
+     * the persona or its key, never the device's or another persona's.
      *
      * The room still sends the factory's `deviceId` with that key, the same id the device sends as
      * itself. So until a persona room sends an id of its own, a host can link the persona's key to
