@@ -329,10 +329,11 @@ class RevocationListPersistenceTest {
         val store = InMemoryDurableStore()
         store.write(key, withUnknown)
         val failure = assertFailsWith<IllegalStateException> { RevocationList.open(store, key) }
+        val left = store.read(key)
         assertAll(
             { assertEquals(CUTOFF, control, "rig: the same list without the unknown entry opens") },
             { assertContains(failure.message.orEmpty(), key.name, message = "the refusal names the key") },
-            { assertContentEquals(withUnknown, store.read(key), "the later build's bytes are left as they were") },
+            { assertContentEquals(withUnknown, left, "the later build's bytes are left as they were") },
         )
     }
 
