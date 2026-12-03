@@ -44,10 +44,11 @@ class PersonaStoreForgetFileTest {
 
         store.forget(p.id)
 
+        val left = keys().personaKeyHandles()
         assertAll(
             { assertTrue(Files.notExists(leftover), "the forgotten persona's leftover is gone") },
             { assertTrue(Files.exists(othersLeftover), "control: the other persona's leftover is not this forget's to sweep") },
-            { assertEquals(listOf(other.key.handle), keys().personaKeyHandles()) },
+            { assertEquals(listOf(other.key.handle), left) },
         )
     }
 
@@ -77,6 +78,7 @@ class PersonaStoreForgetFileTest {
         store.forgetAll()
 
         val files = Files.walk(directory).use { walk -> walk.filter { it.isRegularFile() }.toList() }
+        val reopened = open().personas()
         assertAll(
             { assertTrue(namedBefore.isNotEmpty(), "rig: the files named the personas before") },
             { assertEquals(emptyList(), filesHolding(needles), "no file holds a persona's bytes") },
@@ -85,7 +87,7 @@ class PersonaStoreForgetFileTest {
                 val named = files.filter { f -> handles.any { it in f.name } }
                 assertTrue(named.all { it.name.endsWith(".lock") && it.readBytes().isEmpty() }, "only empty lock files carry a handle: $named")
             },
-            { assertEquals(emptyList(), open().personas()) },
+            { assertEquals(emptyList(), reopened) },
         )
     }
 

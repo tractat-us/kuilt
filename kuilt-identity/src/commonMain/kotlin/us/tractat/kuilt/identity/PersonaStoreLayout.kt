@@ -4,8 +4,11 @@ package us.tractat.kuilt.identity
  * The bytes a [PersonaStore] keeps in its [DurableStore][us.tractat.kuilt.store.DurableStore]: what
  * a restarted device reads back, so a format every later version must read.
  *
- * The ASCII magic `KPS`, a version byte (`0x01`), a 4-byte big-endian record count, then one record
- * per persona, sorted by persona id:
+ * Version 2, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x02`), a flags byte, a
+ * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
+ * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id. The
+ * flags byte is `0x00`, or `0x01` while a [PersonaStore.forgetAll] is under way, when both counts are
+ * 0 ([wiping]). Each record:
  *
  * | Field | Bytes |
  * |---|---|
@@ -15,6 +18,15 @@ package us.tractat.kuilt.identity
  * | former handles | a 4-byte count, then 32 ASCII characters each, sorted, no repeats |
  * | judged statements | a 4-byte count, then each wire form after its 4-byte length, sorted by hash |
  * | held statements | a 4-byte count, then each wire form after its 4-byte length, in arrival order |
+ * | state | `0x00` held, `0x01` being forgotten ([PersonaStore.forget]) |
+ * | recovery index | a 4-byte count, then per method its 33-byte compressed point and its credential id |
+ *
+ * A credential id is `0x00` for none, or `0x01`, a 4-byte length from 1 to [MAX_CREDENTIAL_ID], and
+ * the bytes. Methods are sorted by `did:key`, with no repeats. A tombstone is its statements, written
+ * as judged statements are: exactly one inception, sorted by hash.
+ *
+ * Version 1, which the first build of [PersonaStore] wrote, has no flags byte, no state, no recovery
+ * index and no tombstones; [decode] reads it as a store with none.
  *
  * The persona's id is not stored: it is the hash of the one inception among the judged statements.
  *
@@ -24,11 +36,22 @@ package us.tractat.kuilt.identity
  */
 internal object PersonaStoreLayout {
     private val MAGIC = byteArrayOf('K'.code.toByte(), 'P'.code.toByte(), 'S'.code.toByte())
-    private const val VERSION: Byte = 0x01
+    private const val VERSION_1: Byte = 0x01
+    private const val VERSION: Byte = 0x02
+    private const val NO_FLAGS: Byte = 0x00
+    private const val FLAG_WIPING: Byte = 0x01
+    private const val HELD: Byte = 0x00
+    private const val FORGETTING: Byte = 0x01
+    private const val ABSENT: Byte = 0x00
+    private const val PRESENT: Byte = 0x01
     private const val HEX_SIZE = 32
+    private const val POINT_SIZE = 33
     private const val U32_SIZE = 4
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFF
+
+    /** The longest credential id a recovery method keeps: WebAuthn's own bound. */
+    const val MAX_CREDENTIAL_ID: Int = 1023
 
     /** One persona as stored. [judged] is in hash order and holds exactly one [Inception]. */
     class Record(
@@ -38,14 +61,32 @@ internal object PersonaStoreLayout {
         val former: List<PersonaKeyHandle>,
         val judged: List<PersonaScopedStatement>,
         val held: List<PersonaScopedStatement>,
+        val forgetting: Boolean,
+        val recovery: List<RecordedRecovery>,
     ) {
         val persona: PersonaId get() = judged.filterIsInstance<Inception>().single().persona
     }
 
-    fun encode(records: List<Record>): ByteArray {
+    /** A retired persona this device forgot: its tombstone's statements, exactly one an [Inception]. */
+    class Tombstone(val statements: List<PersonaScopedStatement>) {
+        val persona: PersonaId get() = statements.filterIsInstance<Inception>().single().persona
+    }
+
+    /** A whole store: its records and tombstones, or neither while [wiping]. */
+    class Decoded(val records: List<Record>, val tombstones: List<Tombstone>, val wiping: Boolean)
+
+    /** The bytes of a store a [PersonaStore.forgetAll] is under way on. They name no persona. */
+    fun wiping(): ByteArray = Output().apply {
+        bytes(MAGIC)
+        bytes(byteArrayOf(VERSION, FLAG_WIPING))
+        u32(0)
+        u32(0)
+    }.toByteArray()
+
+    fun encode(records: List<Record>, tombstones: List<Tombstone>): ByteArray {
         val out = Output()
         out.bytes(MAGIC)
-        out.bytes(byteArrayOf(VERSION))
+        out.bytes(byteArrayOf(VERSION, NO_FLAGS))
         out.u32(records.size)
         for (record in records.sortedBy { it.persona.value }) {
             out.ascii(record.localDeviceId)
@@ -56,30 +97,67 @@ internal object PersonaStoreLayout {
             former.forEach { out.ascii(it.value) }
             out.statements(record.judged.sortedBy { it.hash })
             out.statements(record.held)
+            out.bytes(byteArrayOf(if (record.forgetting) FORGETTING else HELD))
+            val recovery = record.recovery.sortedBy { it.method.value }
+            out.u32(recovery.size)
+            for (r in recovery) {
+                out.bytes(r.method.compressedPoint())
+                val id = r.credentialId
+                if (id == null) {
+                    out.bytes(byteArrayOf(ABSENT))
+                } else {
+                    out.bytes(byteArrayOf(PRESENT))
+                    out.u32(id.size)
+                    out.bytes(id)
+                }
+            }
         }
+        out.u32(tombstones.size)
+        for (tombstone in tombstones.sortedBy { it.persona.value }) out.statements(tombstone.statements.sortedBy { it.hash })
         return out.toByteArray()
     }
 
-    fun decode(bytes: ByteArray): List<Record>? {
+    fun decode(bytes: ByteArray): Decoded? {
         val input = Input(bytes)
         if (!input.take(MAGIC.size).contentEquals(MAGIC)) return null
-        if (input.take(1).singleOrNull() != VERSION) return null
+        val v2 = when (input.take(1).singleOrNull()) {
+            VERSION -> true
+            VERSION_1 -> false
+            else -> return null
+        }
+        val flags = if (v2) input.take(1).singleOrNull() ?: return null else NO_FLAGS
+        if (flags != NO_FLAGS && flags != FLAG_WIPING) return null
         val count = input.u32() ?: return null
         val records = ArrayList<Record>()
         val handles = HashSet<PersonaKeyHandle>()
         var previous: PersonaId? = null
         repeat(count) {
-            val record = input.record() ?: return null
+            val record = input.record(v2) ?: return null
             val persona = record.persona
             if (previous != null && persona.value <= requireNotNull(previous).value) return null
             previous = persona
             for (handle in record.former + record.current) if (!handles.add(handle)) return null
             records += record
         }
-        return if (input.atEnd) records else null
+        val tombstones = ArrayList<Tombstone>()
+        if (v2) {
+            val tombstoneCount = input.u32() ?: return null
+            var previousTombstone: PersonaId? = null
+            repeat(tombstoneCount) {
+                val tombstone = Tombstone(input.judged() ?: return null)
+                val persona = tombstone.persona
+                if (previousTombstone != null && persona.value <= requireNotNull(previousTombstone).value) return null
+                if (records.any { it.persona == persona }) return null
+                previousTombstone = persona
+                tombstones += tombstone
+            }
+        }
+        val wiping = flags == FLAG_WIPING
+        if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty())) return null
+        return if (input.atEnd) Decoded(records, tombstones, wiping) else null
     }
 
-    private fun Input.record(): Record? {
+    private fun Input.record(v2: Boolean): Record? {
         val localDeviceId = hex() ?: return null
         val current = hex()?.let(::PersonaKeyHandle) ?: return null
         val generation = u32() ?: return null
@@ -88,13 +166,52 @@ internal object PersonaStoreLayout {
         val former = ArrayList<PersonaKeyHandle>()
         repeat(formerCount) { former += PersonaKeyHandle(hex() ?: return null) }
         if (former.zipWithNext().any { (a, b) -> a.value >= b.value }) return null
+        val judged = judged() ?: return null
+        val persona = judged.filterIsInstance<Inception>().single().persona
+        val held = statements() ?: return null
+        if (held.any { it.persona != persona }) return null
+        if (held.map { it.hash }.toSet().size != held.size || held.any { h -> judged.any { it.hash == h.hash } }) return null
+        if (!v2) return Record(localDeviceId, current, generation, former, judged, held, forgetting = false, recovery = emptyList())
+        val forgetting = when (take(1).singleOrNull()) {
+            HELD -> false
+            FORGETTING -> true
+            else -> return null
+        }
+        val recovery = recovery() ?: return null
+        return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery)
+    }
+
+    /** Statements in hash order, exactly one of them an [Inception], all about its persona; or `null`. */
+    private fun Input.judged(): List<PersonaScopedStatement>? {
         val judged = statements() ?: return null
         if (judged.zipWithNext().any { (a, b) -> a.hash >= b.hash }) return null
         val inception = judged.filterIsInstance<Inception>().singleOrNull() ?: return null
-        val held = statements() ?: return null
-        if ((judged + held).any { it.persona != inception.persona }) return null
-        if (held.map { it.hash }.toSet().size != held.size || held.any { h -> judged.any { it.hash == h.hash } }) return null
-        return Record(localDeviceId, current, generation, former, judged, held)
+        return judged.takeIf { all -> all.all { it.persona == inception.persona } }
+    }
+
+    private fun Input.recovery(): List<RecordedRecovery>? {
+        val count = u32() ?: return null
+        val out = ArrayList<RecordedRecovery>()
+        repeat(count) {
+            if (remaining < POINT_SIZE) return null
+            val method = try {
+                DidKey.ofCompressedPoint(take(POINT_SIZE))
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            val credentialId = when (take(1).singleOrNull()) {
+                ABSENT -> null
+                PRESENT -> {
+                    val size = u32() ?: return null
+                    if (size !in 1..MAX_CREDENTIAL_ID || size > remaining) return null
+                    take(size)
+                }
+                else -> return null
+            }
+            out += RecordedRecovery(method, credentialId)
+        }
+        if (out.zipWithNext().any { (a, b) -> a.method.value >= b.method.value }) return null
+        return out
     }
 
     private fun Input.statements(): List<PersonaScopedStatement>? {

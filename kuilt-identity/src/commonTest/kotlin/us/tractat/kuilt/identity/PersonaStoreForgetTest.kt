@@ -73,9 +73,10 @@ class PersonaStoreForgetTest {
         val m = method()
         store.recordRecovery(a.id, m, byteArrayOf(1))
         store.recordRecovery(a.id, m, byteArrayOf(2))
+        val read = open().recoveryMethods(a.id)
         assertAll(
-            { assertEquals(1, open().recoveryMethods(a.id).size) },
-            { assertContentEquals(byteArrayOf(2), open().recoveryMethods(a.id).single().credentialId) },
+            { assertEquals(1, read.size) },
+            { assertContentEquals(byteArrayOf(2), read.single().credentialId) },
         )
     }
 
@@ -85,11 +86,13 @@ class PersonaStoreForgetTest {
         val a = store.mint(Random(1))
         val stranger = PersonaStore.open(InMemoryDurableStore(), keysOver(), scheme).mint(Random(9)).id
         val m = method()
+        assertFailsWith<IllegalArgumentException>("a persona not held") { store.recordRecovery(stranger, m) }
+        assertFailsWith<IllegalArgumentException>("an empty credential id") { store.recordRecovery(a.id, m, ByteArray(0)) }
+        assertFailsWith<IllegalArgumentException>("a credential id past 1023 bytes") { store.recordRecovery(a.id, m, ByteArray(1024)) }
+        store.recordRecovery(a.id, m, ByteArray(1023))
         assertAll(
-            { assertFailsWith<IllegalArgumentException> { store.recordRecovery(stranger, m) } },
-            { assertFailsWith<IllegalArgumentException> { store.recordRecovery(a.id, m, ByteArray(0)) } },
-            { assertFailsWith<IllegalArgumentException> { store.recordRecovery(a.id, m, ByteArray(1024)) } },
-            { assertEquals(emptyList(), store.recoveryMethods(a.id), "nothing was recorded") },
+            { assertEquals(listOf(m), store.recoveryMethods(a.id).map { it.method }, "control: 1023 bytes is kept") },
+            { assertEquals(1023, store.recoveryMethods(a.id).single().credentialId?.size) },
         )
     }
 
@@ -105,10 +108,11 @@ class PersonaStoreForgetTest {
         store.recordRecovery(a.id, m, credential)
         val graphAfter = assertNotNull(store.graph(a.id))
         val wires = graphAfter.statements.map { it.wire }
+        val headAfter = a.key.lastSigned()
         assertAll(
             { assertEquals(listOf(m), store.recoveryMethods(a.id).map { it.method }, "rig: the method is recorded") },
             { assertEquals(graphBefore.statements.map { it.hash }, graphAfter.statements.map { it.hash }, "no statement was added") },
-            { assertContentEquals(headBefore, a.key.lastSigned(), "the key signed nothing") },
+            { assertContentEquals(headBefore, headAfter, "the key signed nothing") },
             { assertEquals(signsBefore, keys.signs, "nothing was signed at all") },
             { assertTrue(wires.none { containsBytes(it, m.compressedPoint()) }, "the method's key is in no statement") },
             { assertTrue(wires.none { containsBytes(it, credential) }, "nor its credential id") },
@@ -142,10 +146,11 @@ class PersonaStoreForgetTest {
 
         val reopened = open()
         val bytes = durable.peek() ?: fail("nothing stored")
+        val after = keys.personaKeyHandles()
         assertAll(
             { assertEquals(2, second.generation, "rig: two generations") },
             { assertEquals(setOf(y1.handle, y2.handle, other.key.handle), before, "rig: both generations' keys were kept") },
-            { assertEquals(listOf(other.key.handle), keys.personaKeyHandles(), "both keys and heads are gone, the other persona's stays") },
+            { assertEquals(listOf(other.key.handle), after, "both keys and heads are gone, the other persona's stays") },
             { assertNull(y.graph(minted.id)) },
             { assertEquals(listOf(other.id), y.personas().map { it.id }) },
             { assertEquals(emptyList(), y.recoveryMethods(minted.id)) },
@@ -172,13 +177,14 @@ class PersonaStoreForgetTest {
 
         val reopened = open()
         val tombstone = assertNotNull(reopened.tombstone(p.id))
+        val handles = keys.personaKeyHandles()
         assertAll(
             { assertTrue(tombstone.isRetired, "the tombstone is retired") },
             { assertTrue(tombstone.statements.any { it.hash == retirement.hash }, "and holds the retirement") },
             { assertTrue(assertNotNull(store.tombstone(p.id)).isRetired, "the store that forgot has it too") },
             { assertNull(reopened.graph(p.id), "the graph is gone") },
             { assertEquals(emptyList(), reopened.personas()) },
-            { assertEquals(emptyList(), keys.personaKeyHandles(), "the key is gone") },
+            { assertEquals(emptyList(), handles, "the key is gone") },
             { assertEquals(emptyList(), reopened.recoveryMethods(p.id), "and the index") },
         )
     }
@@ -201,9 +207,10 @@ class PersonaStoreForgetTest {
 
         y.forget(minted.id)
 
+        val grantsAfter = keys.grants()
         assertAll(
             { assertEquals(signsBefore, keys.signs, "no statement was signed") },
-            { assertEquals(grantsBefore, keys.grants(), "no pass was kept") },
+            { assertEquals(grantsBefore, grantsAfter, "no pass was kept") },
             { assertEquals(xBefore, assertNotNull(x.graph(minted.id)).statements.map { it.hash }, "the other device's graph is as it was") },
             { assertFalse(assertNotNull(x.graph(minted.id)).isRetired, "the persona is not retired") },
             { assertNull(y.tombstone(minted.id), "and leaves no tombstone here") },
@@ -223,9 +230,10 @@ class PersonaStoreForgetTest {
 
         store.forget(p.id)
 
+        val after = keys.personaKeyHandles()
         assertAll(
             { assertEquals(setOf(stray.handle, unrelated.handle), pendingBefore, "rig: both were pending") },
-            { assertEquals(listOf(unrelated.handle), keys.personaKeyHandles(), "the key that signed for it is gone, the other stays") },
+            { assertEquals(listOf(unrelated.handle), after, "the key that signed for it is gone, the other stays") },
         )
     }
 
@@ -256,19 +264,22 @@ class PersonaStoreForgetTest {
 
         assertFailsWith<IllegalStateException> { store.forget(p.id) }
         val afterFailure = Triple(store.personas().map { it.id }, keys.personaKeyHandles(), durable.peek())
+        val reopenedBeforeRetry = open().recoveryMethods(p.id).size
         store.forget(p.id)
+        val afterRetry = keys.personaKeyHandles()
+        val reopenedAfterRetry = open().graph(p.id)
 
         assertAll(
             { assertEquals(1, durable.failures, "rig: the write failed") },
             { assertEquals(listOf(p.id), afterFailure.first, "the persona is still held") },
             { assertEquals(listOf(p.key.handle), afterFailure.second, "its key is still kept") },
             { assertContentEquals(bytesBefore, afterFailure.third, "the store is as it was") },
-            { assertEquals(1, open().recoveryMethods(p.id).size, "rig: a reopen before the retry would still see it") },
+            { assertEquals(1, reopenedBeforeRetry, "a reopen before the retry still sees it whole") },
         )
         assertAll(
             { assertEquals(emptyList(), store.personas(), "the retry forgets it") },
-            { assertEquals(emptyList(), keys.personaKeyHandles()) },
-            { assertNull(open().graph(p.id)) },
+            { assertEquals(emptyList(), afterRetry) },
+            { assertNull(reopenedAfterRetry) },
         )
     }
 
@@ -290,16 +301,18 @@ class PersonaStoreForgetTest {
         val afterCrash = Triple(store.personas().map { it.id }, keys.personaKeyHandles().toSet(), keys.grants())
 
         val reopened = open()
+        val afterReopen = keys.personaKeyHandles()
+        val bytes = durable.peek() ?: fail("nothing stored")
 
         assertAll(
             { assertEquals(Rigged.MESSAGE, crash?.message, "rig: the erase failed midway") },
             { assertEquals(setOf(p.key.handle, other.key.handle), afterCrash.second, "rig: so the key was still kept") },
             { assertEquals(emptyList(), afterCrash.third, "rig: after its passes went") },
             { assertEquals(listOf(other.id), afterCrash.first, "the persona is already gone from the store that forgot") },
-            { assertEquals(listOf(other.key.handle), keys.personaKeyHandles(), "the reopen erases the key") },
+            { assertEquals(listOf(other.key.handle), afterReopen, "the reopen erases the key") },
             { assertEquals(listOf(other.id), reopened.personas().map { it.id }) },
             { assertNull(reopened.graph(p.id)) },
-            { assertFalse(containsBytes(durable.peek() ?: fail("nothing stored"), p.localDeviceId.encodeToByteArray()), "and the record") },
+            { assertFalse(containsBytes(bytes, p.localDeviceId.encodeToByteArray()), "and the record") },
         )
     }
 
@@ -321,21 +334,25 @@ class PersonaStoreForgetTest {
 
         store.forgetAll()
 
+        val stored = durable.read(PersonaStore.DEFAULT_STORE_KEY)
+        val handles = keys.personaKeyHandles()
+        val grants = keys.grants()
         val reopened = open()
+        val pending = reopened.pending()
         assertAll(
             { assertNotNull(before.first, "rig: a tombstone was kept") },
             { assertEquals(1, before.second, "rig: a key was pending") },
             { assertEquals(1, before.third, "rig: a pass issued in a persona's name was kept") },
-            { assertNull(durable.read(PersonaStore.DEFAULT_STORE_KEY), "the durable store holds no entry") },
-            { assertEquals(emptyList(), keys.personaKeyHandles(), "nor the key store a persona key") },
-            { assertEquals(emptyList(), keys.grants(), "nor a pass") },
+            { assertNull(stored, "the durable store holds no entry") },
+            { assertEquals(emptyList(), handles, "nor the key store a persona key") },
+            { assertEquals(emptyList(), grants, "nor a pass") },
             { assertNull(medium.key, "nor the device key") },
             { assertEquals(emptyList(), store.personas()) },
             { assertNull(store.tombstone(b.id)) },
             { assertEquals(emptyList(), store.recoveryMethods(a.id)) },
             { assertEquals(emptyList(), reopened.personas()) },
             { assertNull(reopened.tombstone(b.id)) },
-            { assertEquals(emptyList(), reopened.pending()) },
+            { assertEquals(emptyList(), pending) },
         )
     }
 
@@ -349,13 +366,15 @@ class PersonaStoreForgetTest {
         val afterCrash = Triple(keys.personaKeyHandles(), durable.peek(), runCatchingIse { store.mint(Random(2)) })
 
         val reopened = open()
+        val handles = keys.personaKeyHandles()
+        val stored = durable.read(PersonaStore.DEFAULT_STORE_KEY)
         assertAll(
             { assertEquals(Rigged.MESSAGE, crash?.message, "rig: the key store's forget failed") },
             { assertEquals(listOf(a.key.handle), afterCrash.first, "rig: so the key was still kept") },
             { assertFalse(containsBytes(afterCrash.second ?: fail("nothing stored"), a.localDeviceId.encodeToByteArray()), "the mark names no persona") },
             { assertTrue("forgetAll" in afterCrash.third?.message.orEmpty(), "and every other change refuses while it stands") },
-            { assertEquals(emptyList(), keys.personaKeyHandles(), "the reopen erases the key") },
-            { assertNull(durable.read(PersonaStore.DEFAULT_STORE_KEY), "and the store") },
+            { assertEquals(emptyList(), handles, "the reopen erases the key") },
+            { assertNull(stored, "and the store") },
             { assertEquals(emptyList(), reopened.personas()) },
         )
     }
@@ -369,11 +388,13 @@ class PersonaStoreForgetTest {
 
         assertFailsWith<IllegalStateException> { store.forgetAll() }
 
+        val handles = keys.personaKeyHandles()
+        val bytesAfter = durable.peek()
         assertAll(
             { assertEquals(1, durable.failures, "rig: the write failed") },
             { assertEquals(listOf(a.id), store.personas().map { it.id }) },
-            { assertEquals(listOf(a.key.handle), keys.personaKeyHandles()) },
-            { assertContentEquals(bytesBefore, durable.peek()) },
+            { assertEquals(listOf(a.key.handle), handles) },
+            { assertContentEquals(bytesBefore, bytesAfter) },
         )
     }
 
@@ -396,12 +417,15 @@ class PersonaStoreForgetTest {
 
         val reopened = open()
         val restoredKey = assertNotNull(keys.personaKey(restored))
+        val pending = reopened.pending()
+        val boundAtOpen = reopened.graph(p.id)
+        val adopted = reopened.adopt(restoredKey, beforeRetirement)
         assertAll(
             { assertTrue(assertNotNull(reopened.tombstone(p.id)).isRetired, "rig: the tombstone is kept") },
             { assertEquals(p.key.id, restoredKey.id, "rig: the restored key is the persona's own") },
-            { assertEquals(listOf(restored), reopened.pending(), "the key stays pending") },
-            { assertNull(reopened.graph(p.id), "and binds to nothing") },
-            { assertNull(reopened.adopt(restoredKey, beforeRetirement), "nor can a graph from before the retirement adopt it") },
+            { assertEquals(listOf(restored), pending, "the key stays pending") },
+            { assertNull(boundAtOpen, "and binds to nothing at the open") },
+            { assertNull(adopted, "nor can a graph from before the retirement adopt it") },
             { assertNull(reopened.graph(p.id), "which leaves the persona forgotten") },
         )
     }
@@ -413,11 +437,12 @@ class PersonaStoreForgetTest {
         val v1 = versionOne(p, assertNotNull(store.graph(p.id)))
         val old = InMemoryDurableStore().also { it.write(PersonaStore.DEFAULT_STORE_KEY, v1) }
         val reopened = PersonaStore.open(old, keys, scheme)
+        val rewritten = assertNotNull(old.read(PersonaStore.DEFAULT_STORE_KEY))
         assertAll(
             { assertEquals(listOf(p.id), reopened.personas().map { it.id }) },
             { assertEquals(p.localDeviceId, reopened.personas().single().localDeviceId) },
             { assertEquals(emptyList(), reopened.recoveryMethods(p.id)) },
-            { assertEquals(2.toByte(), assertNotNull(old.read(PersonaStore.DEFAULT_STORE_KEY))[3], "written back as version 2") },
+            { assertEquals(2.toByte(), rewritten[3], "written back as version 2") },
         )
     }
 

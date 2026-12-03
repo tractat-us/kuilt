@@ -120,7 +120,7 @@ public class PersonaCache private constructor(
             !mayHold -> return@withLock null
             else -> start(own, persona, full = presenterAdmitted) ?: return@withLock null
         }
-        val stored = if (merge.graph.isRetired && merge.graph !== current) tombstoneOf(merge.graph) else merge.graph
+        val stored = if (merge.graph.isRetired && merge.graph !== current) merge.graph.tombstone(scheme) else merge.graph
         val changed = current == null || !current.sameContentAs(stored)
         val entries = LinkedHashMap(now.entries)
         if (presenterAdmitted) entries.remove(persona)
@@ -182,21 +182,6 @@ public class PersonaCache private constructor(
         val merge = if (kept == offered.map { it.hash }.toSet()) tentative else current.merge(offered.filter { it.hash in kept }, scheme)
         val refused = statements.filter { it !is PersonaScopedStatement || it.hash !in kept }
         return PersonaMerge(merge.graph, merge.added, refused, merge.newForks, merge.discardedCoSignatures)
-    }
-
-    /**
-     * The tombstone of [graph], a retired persona: its inception, the retirement that counts with the
-     * smallest hash, and every statement that retirement names, directly or through what it names.
-     * A retirement stands in its own context, so the tombstone is retired too; should it somehow not
-     * be, the whole graph is kept rather than forgetting the retirement.
-     */
-    private suspend fun tombstoneOf(graph: PersonaGraph): PersonaGraph {
-        val counted = graph.counted
-        val retirement = graph.statements.filter { it is Retirement && it.hash in counted }.minByOrNull { it.hash } ?: return graph
-        val inception = graph.statements.filterIsInstance<Inception>().single()
-        val path = closure(listOf(retirement), graph.statements)
-        val tomb = PersonaGraph.of(inception, scheme)?.merge(path, scheme)?.graph ?: return graph
-        return if (tomb.isRetired) tomb else graph
     }
 
     /**
@@ -312,7 +297,7 @@ private fun Collection<PersonaStatement>.ofPersona(persona: PersonaId): List<Per
  * [seeds] and every statement in [available] they name, by context or `prev`, directly or through
  * what they name, each copy of a named hash included.
  */
-private fun closure(seeds: Collection<PersonaStatement>, available: Collection<PersonaStatement>): List<PersonaStatement> {
+internal fun closure(seeds: Collection<PersonaStatement>, available: Collection<PersonaStatement>): List<PersonaStatement> {
     val byHash = available.groupBy { it.hash }
     val wanted = LinkedHashSet<StatementHash>()
     val queue = ArrayDeque(seeds.mapNotNull { it as? PersonaScopedStatement })
@@ -337,4 +322,21 @@ private fun closure(seeds: Collection<PersonaStatement>, available: Collection<P
 private fun PersonaGraph.sameContentAs(other: PersonaGraph): Boolean {
     fun wires(g: PersonaGraph) = (g.statements + g.held).map { it.wire.toHexString() }
     return wires(this) == wires(other)
+}
+
+/**
+ * The tombstone of this graph, a retired persona's: its inception, the retirement that counts with the
+ * smallest hash, and every statement that retirement names, directly or through what it names. It is
+ * what a host's [PersonaCache] keeps of a retired persona and what a [PersonaStore] keeps once a
+ * retired persona is forgotten. A retirement stands in its own context, so the tombstone is retired
+ * too; should it somehow not be, the whole graph is kept rather than forgetting the retirement. This
+ * graph itself when it is not retired.
+ */
+internal suspend fun PersonaGraph.tombstone(scheme: KeyScheme): PersonaGraph {
+    val counted = counted
+    val retirement = statements.filter { it is Retirement && it.hash in counted }.minByOrNull { it.hash } ?: return this
+    val inception = statements.filterIsInstance<Inception>().single()
+    val path = closure(listOf(retirement), statements)
+    val tomb = PersonaGraph.of(inception, scheme)?.merge(path, scheme)?.graph ?: return this
+    return if (tomb.isRetired) tomb else this
 }
