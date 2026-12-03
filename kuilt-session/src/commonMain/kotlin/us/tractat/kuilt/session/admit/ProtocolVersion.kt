@@ -164,7 +164,18 @@ package us.tractat.kuilt.session.admit
  * is all it reads. A v12 joiner never meets a v11 host: that host refuses a Hello declaring 12 with
  * [RejectCode.ProtocolMismatch]. A joiner's Hello is unsigned, so an attacker on the path can rewrite
  * a v12 Hello to say 11 and draw an unsigned `Welcome`; the v12 joiner refuses it after its version-2
- * challenge, so the rewrite costs the join, not the check.
+ * challenge, so that rewrite costs the join, not the check.
+ *
+ * A rewrite to 9 or 10 is another matter. It draws a version-1 challenge, which a device joiner
+ * answers, and a version-1 exchange keeps the unsigned `Welcome` (Decided 30), which that joiner
+ * accepts. So **F3 is not enforced for `ActAs.Device` against an active attacker until version 1 is
+ * dropped**, as F4 is not (see Version 11 above). A persona joiner is safe, since it never answers
+ * version 1.
+ *
+ * A signed `Welcome` admits once: the joiner takes it only against the challenge that answered its
+ * latest Hello, only when it signs the nonce it answers, and only the first time, so one recorded from
+ * an earlier exchange cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
+ * refuses the joiner with [RejectCode.HostFailed] before it seats it.
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.

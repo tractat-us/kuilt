@@ -367,14 +367,22 @@ internal object KeyAdmission {
      * The joiner's check of the direct [welcome] answering its latest Hello, against [challenge], the
      * challenge from that `Welcome`'s sender it answered ([ChallengeAnswer.Answer.challenge]):
      *
-     * - **Version 1.** A host older than protocol 11 signs no `Welcome` (spec Decided 30), so a
-     *   version-1 exchange is [WelcomeVerdict.Accepted] as it was, naming no host persona.
+     * - **Version 1.** A host challenges with version 1 only a Hello that declared protocol 9 or 10,
+     *   so a current joiner meets one only before 12, or when an attacker rewrote its Hello downward.
+     *   Either way the exchange is [WelcomeVerdict.Accepted] unsigned, as it was, naming no host
+     *   persona (spec Decided 30): **F3 is not enforced for `ActAs.Device` against an active attacker
+     *   until version 1 is dropped.** A persona joiner never answers version 1 ([answerChallenge]), so
+     *   it never reaches this arm.
      * - **Version 2.** The `Welcome` must carry a [HostWelcome] (ProVerif finding F3) that decodes,
      *   names the exchange the challenge did — its room, its host key and persona, both nonces — and
-     *   this joiner as [joiner] and [joinerPersona], and is signed by the challenge's key. That is
-     *   checked first, and only then are the host's statements read: when the challenge named a host
-     *   persona, [judgeStatements] must find the challenge key valid in it now. A host acting as its
-     *   device shows none, and anything beside its `Welcome` is not read.
+     *   this joiner as [joiner] and [joinerPersona], is signed by the challenge's key, and signs the
+     *   very Hello nonce the `Welcome` answers ([AdmitMessage.Welcome.answers]), which travels
+     *   unsigned beside it. That is checked first, and only then are the host's statements read: when
+     *   the challenge named a host persona, [judgeStatements] must find the challenge key valid in it
+     *   now. A host acting as its device shows none, and anything beside its `Welcome` is not read.
+     *
+     * The caller ties [challenge] to the joiner's latest Hello, and takes one `Welcome` per Hello, so
+     * a signed `Welcome` from an earlier exchange cannot be replayed under a later Hello's nonce.
      *
      * A refused `Welcome` admits nothing and ends nothing: anyone who can put a frame on the link could
      * send one, so the joiner keeps waiting, and the real host's `Welcome`, or the admit deadline, ends
@@ -399,6 +407,7 @@ internal object KeyAdmission {
             signed.joinerKey != joiner -> "it admits another key"
             signed.joinerPersona != joinerPersona -> "it admits another persona"
             !signed.joinerNonce.contentEquals(challenge.joinerNonce) -> "it answers another Hello"
+            !signed.joinerNonce.contentEquals(welcome.answers) -> "it answers another Hello than it signs"
             !signed.hostNonce.contentEquals(challenge.hostNonce) -> "it names another challenge"
             else -> null
         }
