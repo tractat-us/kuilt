@@ -409,7 +409,7 @@ class PersonaAdmissionTest {
     // ── An older joiner, replayed ─────────────────────────────────────────────
 
     /**
-     * A device joiner of the build before this one (protocol 10), and of the one before that (9), is
+     * A device joiner of protocol 10, and of protocol 9, is
      * admitted by this host: its Hello is replayed byte for byte from a recording of that build, the
      * host challenges it with version 1, the only one it reads, and the proof it answers with is the
      * version-1 proof that build signs, matched byte for byte against the same recording.
