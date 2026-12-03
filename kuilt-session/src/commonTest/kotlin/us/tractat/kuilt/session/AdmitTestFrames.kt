@@ -104,11 +104,23 @@ internal suspend fun handProof(
     deviceId: String? = null,
 ): AdmitMessage.Proof {
     val decoded = checkNotNull(Challenge.decode(challenge.statement)) { "not a challenge" }
-    val proof = AdmissionProof.sign(
-        device, decoded.roomId, decoded.hostKey, hostPeerId.value, decoded.joinerPeerId, deviceId, decoded.hostNonce,
-    )
-    return AdmitMessage.Proof(proof.wire)
+    return AdmitMessage.Proof(signAnswer(decoded, device, hostPeerId, deviceId).wire)
 }
+
+/**
+ * The proof [device] signs to answer [challenge] from [hostPeerId] as a joiner admitted as its device:
+ * version 1 for a version-1 challenge and version 2, naming no persona of its own, for a version-2
+ * one, as a current joiner answers (personas Task 5.2). A host refuses a proof whose version is not
+ * its challenge's.
+ */
+internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPeerId: PeerId, deviceId: String?): AdmissionProof =
+    if (challenge.version == 1) {
+        AdmissionProof.sign(device, challenge.roomId, challenge.hostKey, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce)
+    } else {
+        AdmissionProof.signV2(
+            device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
+        )
+    }
 
 /**
  * A hand-built joiner on [this] raw seam says [hello] and answers the host's challenge, which is what

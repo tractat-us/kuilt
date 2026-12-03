@@ -1,6 +1,7 @@
 package us.tractat.kuilt.session.test
 
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
@@ -50,6 +51,8 @@ public annotation class AdmissionTestApi
  * @param deviceId The app's own device id, or `null` when the joiner sent none.
  * @param principal Who the newcomer's link was authenticated as, or `null` for a link nothing
  *   authenticated, which is what a room hands the policy when the fabric attests nothing.
+ * @param persona The persona the newcomer proved [key] valid for, or `null` for a newcomer admitted as
+ *   its device. No statement is checked here either.
  * @sample us.tractat.kuilt.session.test.admissionPolicyTestSample
  */
 @AdmissionTestApi
@@ -58,4 +61,5 @@ public fun admissionRequest(
     displayName: String,
     deviceId: String? = null,
     principal: Principal? = null,
-): AdmissionRequest = AdmissionRequest(key, displayName, deviceId, principal)
+    persona: PersonaId? = null,
+): AdmissionRequest = AdmissionRequest(key, displayName, deviceId, principal, persona)

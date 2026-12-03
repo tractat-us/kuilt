@@ -106,7 +106,7 @@ class KeyAdmissionTest {
 
     private fun FakeSeam.rejectsTo(peer: PeerId): List<AdmitMessage.Reject> = sentTo(peer).filterIsInstance<AdmitMessage.Reject>()
 
-    /** The proof [joiner] signs to answer [challenge], with any field overridden. */
+    /** The proof [joiner] signs to answer [challenge], in its version, with any field overridden. */
     private suspend fun proof(
         challenge: Challenge,
         joiner: DeviceKey,
@@ -116,7 +116,11 @@ class KeyAdmissionTest {
         deviceId: String? = null,
         roomId: String = challenge.roomId,
     ): AdmitMessage.Proof = AdmitMessage.Proof(
-        AdmissionProof.sign(joiner, roomId, hostKey, hostPeerId, joinerPeerId, deviceId, challenge.hostNonce).wire,
+        if (challenge.version == 1) {
+            AdmissionProof.sign(joiner, roomId, hostKey, hostPeerId, joinerPeerId, deviceId, challenge.hostNonce)
+        } else {
+            AdmissionProof.signV2(joiner, null, roomId, hostKey, challenge.hostPersona, hostPeerId, joinerPeerId, deviceId, challenge.hostNonce)
+        }.wire,
     )
 
     @Test
