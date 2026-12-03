@@ -130,8 +130,8 @@ signature stays valid.
 
 | Statement | Tag | Signed by | Fields, in order |
 |---|---|---|---|
-| Challenge | `kuilt/challenge` v1 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce |
-| Admission proof | `kuilt/admit-proof` v1 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty) |
+| Challenge | `kuilt/challenge` v1 or v2 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce; at v2 then host persona, and the room the joiner's Hello asked for |
+| Admission proof | `kuilt/admit-proof` v1 or v2 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty); at v2 then joiner persona, host persona |
 | Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent grant id (reserved, empty) |
 | Device proof | `kuilt/device-proof` v1 | The device | subject key, audience, resource, server nonce, channel binding (reserved, empty) |
 | App signature | `app/<context>` v1 | The device, for your app | the message, as given |
