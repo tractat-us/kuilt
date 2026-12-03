@@ -45,8 +45,10 @@ public sealed interface GrantScope {
  * with the same [id] and the same terms can both verify and still be unequal. To deduplicate grants,
  * key on [id] and [issuer], never on `==`.
  *
- * [issue] writes version `2` of the layout. [decode] reads version `2`, and the version `1` grants
- * issued before it, so a device that upgrades keeps the passes it stored. After the `kuilt/grant` tag
+ * [issue] writes version `1` of the layout for a key issuing to a key, and version `2` only when a
+ * persona is the issuer or the subject. A build from before personas reads only version `1`, so a pass
+ * between keys stays readable to a host rolled back to one, and to a device that has not upgraded yet.
+ * [decode] reads both, and also a key-to-key pass written as version `2`. After the `kuilt/grant` tag
  * and version `2`:
  *
  * | Field | Bytes |
@@ -129,7 +131,8 @@ public class Grant private constructor(
          * [issuer]'s grant, in the name of [authority], letting [subject] back into [scope] from
          * [issuedAt] until [notAfter], with a fresh random [id] from the platform's cryptographically
          * secure source. [issuer] signs it, so its key must be [authority]'s
-         * [signer][GrantAuthority.signer].
+         * [signer][GrantAuthority.signer]. A key issuing to a key is written as version `1`, which
+         * builds from before personas read; a persona on either side is written as version `2`.
          *
          * @throws IllegalArgumentException when [issuer]'s key is not [authority]'s signer, [notAfter]
          *   is not after [issuedAt], or a [GrantScope.Room] id holds an unpaired surrogate or is longer
@@ -174,19 +177,12 @@ public class Grant private constructor(
             require(issuer.id == authority.signer) {
                 "the key that signs a grant must be its authority's signer: ${issuer.id.value} is not ${authority.signer.value}"
             }
-            val layout = Layout.encode(
-                TAG,
-                VERSION,
-                listOf(
-                    authority.encode(),
-                    subject.encode(),
-                    scope.encode(),
-                    StatementCodec.time(issuedAt),
-                    StatementCodec.time(notAfter),
-                    id,
-                    NO_PARENT,
-                ),
-            )
+            val terms = listOf(scope.encode(), StatementCodec.time(issuedAt), StatementCodec.time(notAfter), id, NO_PARENT)
+            val layout = if (authority is GrantAuthority.Key && subject is GrantSubject.Key) {
+                Layout.encode(TAG, VERSION_1, listOf(StatementCodec.key(authority.signer), StatementCodec.key(subject.key)) + terms)
+            } else {
+                Layout.encode(TAG, VERSION, listOf(authority.encode(), subject.encode()) + terms)
+            }
             return Grant(authority, subject, scope, issuedAt, notAfter, id.copyOf(), StatementCodec.signed(issuer, layout))
         }
 
@@ -226,10 +222,13 @@ public class Grant private constructor(
 
         private const val TAG = "kuilt/grant"
 
-        /** The version [issue] writes. */
+        /** The version [issue] writes when a persona is the issuer or the subject. */
         private const val VERSION = 2
 
-        /** The version before personas: a key issuing to a key. [decode] still reads it. */
+        /**
+         * The version before personas: a key issuing to a key. [issue] still writes it for a key-to-key
+         * pass, which every build can read, and [decode] reads it.
+         */
         private const val VERSION_1 = 1
         private const val FIELD_COUNT = 7
         private const val SCOPE_ROOM: Byte = 0x01

@@ -20,19 +20,44 @@ import kotlin.test.assertTrue
 class GrantTest {
     @Test
     fun layoutIsTheDocumentedBytesForAKeyIssuingToAKey() = runTest {
+        // Written as v1, which every build reads: bare points for issuer and subject.
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Key(SUBJECT), GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
         val expected = (
             "000b" + "6b75696c742f6772616e74" + // tag length, "kuilt/grant"
-                "02" + // version
-                "0022" + "01" + EVEN_POINT + // issuer: a key, then its 33-byte compressed point
-                "0022" + "01" + ODD_POINT + // subject: a key, then its point
+                "01" + // version
+                "0021" + EVEN_POINT + // issuer: the key's 33-byte compressed point
+                "0021" + ODD_POINT + // subject: the key's point
                 "0007" + "01" + "726f6f6d2d37" + // scope: Room, then "room-7" as UTF-8
                 "0008" + "0000018bcfe56800" + // issuedAt, 1 700 000 000 000 ms
                 "0008" + "0000018bd01c5680" + // notAfter, one hour later
                 "0010" + "000102030405060708090a0b0c0d0e0f" + // grant id
                 "0000" // parent grant: empty
             ).hexToByteArray()
-        assertLayout(grant, expected)
+        assertLayout(grant, expected, version = 1)
+    }
+
+    @Test
+    fun aKeyToKeyGrantWrittenAsV2StillDecodes() {
+        // No build writes this today, but the v2 layout can carry it, so decode reads it as a key to a key.
+        val v2 = (
+            "000b" + "6b75696c742f6772616e74" +
+                "02" + // version 2
+                "0022" + "01" + EVEN_POINT + // issuer: a key, then its 33-byte compressed point
+                "0022" + "01" + ODD_POINT + // subject: a key, then its point
+                "0007" + "01" + "726f6f6d2d37" +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "0000018bd01c5680" +
+                "0010" + "000102030405060708090a0b0c0d0e0f" +
+                "0000"
+            ).hexToByteArray()
+        val decoded = assertNotNull(Grant.decode(v2 + FixedKey.SIGNATURE), "the documented key-to-key v2 bytes decode")
+        assertAll(
+            { assertEquals(GrantAuthority.Key(ISSUER), decoded.issuer, "issued by a key") },
+            { assertEquals(GrantSubject.Key(SUBJECT), decoded.subject, "to a key") },
+            { assertEquals(GrantScope.Room("room-7"), decoded.scope) },
+            { assertEquals(NOT_AFTER, decoded.notAfter) },
+            { assertContentEquals(v2 + FixedKey.SIGNATURE, decoded.wire, "the v2 wire is kept as it came, not rewritten as v1") },
+        )
     }
 
     @Test
@@ -124,11 +149,28 @@ class GrantTest {
     }
 
     @Test
-    fun issueWritesV2Only() = runTest {
+    fun keyToKeyIsWrittenAsV1() = runTest {
         val host = DeviceKey.generate()
         val issued = listOf(
             "the key-to-key overload" to Grant.issue(host, SUBJECT, GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
             "key to key" to Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
+        )
+        // What a build from before personas reads: the v1 layout and nothing else.
+        val readByAnOlderBuild = issued.map { (_, grant) -> Layout.split(grant.wire)?.let { (layout, _) -> Layout.decode(layout, "kuilt/grant", 1, 7) } }
+        val verified = issued.map { (_, grant) -> assertNotNull(Grant.decode(grant.wire)).isSignedByIssuer() }
+        assertAll(
+            *issued.map { (name, grant) -> { assertEquals(0x01, grant.wire[VERSION_OFFSET].toInt(), "$name is written as v1") } }.toTypedArray(),
+            *issued.mapIndexed { i, (name, _) -> { assertNotNull(readByAnOlderBuild[i], "$name is a v1 layout an older build reads") } }.toTypedArray(),
+            *issued.mapIndexed { i, (name, _) -> { assertTrue(verified[i], "$name round-trips and verifies") } }.toTypedArray(),
+            { assertEquals(GrantAuthority.Key(host.id), issued[0].second.issuer, "the overload issues as the host's own key") },
+            { assertEquals(GrantSubject.Key(SUBJECT), issued[0].second.subject, "to the subject's key") },
+        )
+    }
+
+    @Test
+    fun aPersonaArmIsWrittenAsV2() = runTest {
+        val host = DeviceKey.generate()
+        val issued = listOf(
             "key to persona" to Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
             "persona to key" to Grant.issue(host, GrantAuthority.Persona(PERSONA_A, host.id), GrantSubject.Key(SUBJECT), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER),
             "persona to persona" to
@@ -138,8 +180,6 @@ class GrantTest {
         assertAll(
             *issued.map { (name, grant) -> { assertEquals(0x02, grant.wire[VERSION_OFFSET].toInt(), "$name is written as v2") } }.toTypedArray(),
             *issued.mapIndexed { i, (name, _) -> { assertTrue(verified[i], "$name round-trips and verifies") } }.toTypedArray(),
-            { assertEquals(GrantAuthority.Key(host.id), issued[0].second.issuer, "the overload issues as the host's own key") },
-            { assertEquals(GrantSubject.Key(SUBJECT), issued[0].second.subject, "to the subject's key") },
         )
     }
 
@@ -444,16 +484,17 @@ class GrantTest {
         }
     }
 
-    private fun assertLayout(grant: Grant, expected: ByteArray) {
+    private fun assertLayout(grant: Grant, expected: ByteArray, version: Int = 2) {
         val (layout, signature) = assertNotNull(Layout.split(grant.wire))
-        val versionFlipped = grant.wire.copyOf().also { it[VERSION_OFFSET] = 0x01 }
+        val otherVersion = 3 - version
+        val versionFlipped = grant.wire.copyOf().also { it[VERSION_OFFSET] = otherVersion.toByte() }
         assertAll(
             { assertEquals(expected.toHexString(), layout.toHexString()) },
             { assertContentEquals(FixedKey.SIGNATURE, signature, "the signature follows the layout") },
             { assertEquals(grant, Grant.decode(expected + FixedKey.SIGNATURE), "the documented bytes decode to this grant") },
             { assertContentEquals(FIXED_ID, grant.id) },
-            { assertEquals(0x02, grant.wire[VERSION_OFFSET].toInt(), "precondition: the version byte is where the control flips it") },
-            { assertNull(Grant.decode(versionFlipped), "control: the same bytes under version 1 do not decode") },
+            { assertEquals(version, grant.wire[VERSION_OFFSET].toInt(), "precondition: the version byte is where the control flips it") },
+            { assertNull(Grant.decode(versionFlipped), "control: the same bytes under version $otherVersion do not decode") },
         )
     }
 
