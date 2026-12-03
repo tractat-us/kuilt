@@ -1,7 +1,13 @@
-@file:OptIn(TestOnlyKeyScheme::class)
+@file:OptIn(TestOnlyKeyScheme::class, ExperimentalCoroutinesApi::class) // runCurrent
 
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
@@ -426,6 +432,165 @@ class PersonaStoreTest {
         )
     }
 
+    @Test
+    fun adoptOfAKeyThisStoreDoesNotKeepThrows() = runTest {
+        val two = TwoDevices()
+        val graph = two.xGraph()
+        // x's own key: valid in the graph, but kept in x's key store, not y's.
+        val failure = assertFailsWith<IllegalArgumentException> { two.y.adopt(two.x.key, graph) }
+        assertAll(
+            { assertTrue("not one of this store's keys" in failure.message.orEmpty(), failure.message) },
+            { assertTrue(graph.isValid(two.x.key.id), "the rig: the key speaks for the persona") },
+            { assertEquals(emptyList(), two.y.personas()) },
+            { assertNull(two.yDurable.peek(), "nothing written") },
+        )
+    }
+
+    @Test
+    fun adoptOfAKeyThatSignedForAnotherPersonaThrows() = runTest {
+        val two = TwoDevices()
+        val graph = two.xGraph()
+        // A y key that incepted a persona of its own, and that x then endorsed into x's persona.
+        val k = two.yKeys.newPersonaKey()
+        val own = incept(k, emptyList(), Random(9), scheme)
+        val endorsed = graph.merge(listOf(written(graph.endorse(two.x.key, k.id, k.sealingKey, DeviceRank.Trusted))), scheme).graph
+        val failure = assertFailsWith<IllegalArgumentException> { two.y.adopt(k, endorsed) }
+        assertAll(
+            { assertTrue("last signed for ${own.persona.value}" in failure.message.orEmpty(), failure.message) },
+            { assertTrue(endorsed.isValid(k.id), "the rig: k speaks for x's persona") },
+            { assertNull(two.y.graph(endorsed.persona)) },
+            { assertNull(two.yDurable.peek(), "nothing written") },
+        )
+    }
+
+    @Test
+    fun adoptOfAKeyBoundToAnotherPersonaThrowsAndTheStoreStillOpens() = runTest {
+        // x holds personas A and B and endorses one y key, k, in both. k has signed nothing, so
+        // only the binding says it is A's.
+        val xStore = open()
+        val a = xStore.mintOne(1)
+        val b = xStore.mintOne(2)
+        val yKeys = keysOver(InMemoryPersonaKeyStore.Medium())
+        val yDurable = FlakyDurableStore()
+        val y = PersonaStore.open(yDurable, yKeys, scheme)
+        val k = yKeys.newPersonaKey()
+        for (p in listOf(a, b)) {
+            val graph = xStore.graph(p.id) ?: fail("no graph")
+            xStore.merge(p.id, listOf(written(graph.endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
+        }
+        val inA = y.adopt(k, xStore.graph(a.id) ?: fail("no graph"))
+        val graphB = xStore.graph(b.id) ?: fail("no graph")
+        val head = k.lastSigned()
+        val storedBefore = yDurable.peek()
+        val failure = assertFailsWith<IllegalArgumentException> { y.adopt(k, graphB) }
+        val storedAfter = yDurable.peek()
+        val reopened = PersonaStore.open(yDurable, yKeys, scheme)
+        assertAll(
+            { assertEquals(a.id, inA?.id, "the rig: k is A's") },
+            { assertTrue(graphB.isValid(k.id), "the rig: k speaks for B too") },
+            { assertNull(head, "the rig: k has no head to tell them apart") },
+            { assertTrue("bound to ${a.id.value}" in failure.message.orEmpty(), failure.message) },
+            { assertContentEquals(storedBefore, storedAfter, "nothing written") },
+            { assertEquals(listOf(a.id), reopened.personas().map { it.id }, "the store still opens, with k in A alone") },
+        )
+    }
+
+    @Test
+    fun aFoundKeyThatSpeaksWhereTheCurrentOneNoLongerDoesBecomesCurrent() = runTest {
+        val (p, k2) = currentKeyRevokedByAFoundKey()
+        val reopened = open()
+        val current = reopened.personas().single()
+        val again = open().personas().single()
+        assertAll(
+            { assertFalse(reopened.graph(p.id)?.isValid(p.key.id) == true, "the rig: the old current key is revoked") },
+            { assertEquals(k2.handle, current.key.handle, "the found key is current") },
+            { assertEquals(2, current.generation) },
+            { assertEquals(p.localDeviceId, current.localDeviceId) },
+            { assertEquals(k2.handle, again.key.handle, "and kept") },
+            { assertEquals(2, again.generation) },
+        )
+    }
+
+    @Test
+    fun aCurrentKeyThatCannotBeReadIsNotReplaced() = runTest {
+        val (p, k2) = currentKeyRevokedByAFoundKey()
+        val healthy = medium.snapshot()
+        medium.damage(p.key.handle)
+        val whileUnreadable = open()
+        medium.restore(healthy)
+        val afterwards = open()
+        val pending = afterwards.pending()
+        assertAll(
+            { assertEquals(emptyList(), whileUnreadable.personas(), "the rig: the current key did not read back") },
+            { assertTrue(whileUnreadable.graph(p.id)?.isValid(k2.id) == true, "the rig: the found key speaks") },
+            { assertEquals(listOf(p.key.handle), afterwards.personas().map { it.key.handle }, "the current key is still current") },
+            { assertEquals(1, afterwards.personas().single().generation) },
+            { assertEquals(emptyList(), pending, "the found key is bound, as a former key") },
+        )
+    }
+
+    @Test
+    fun aHandleAlreadyBeingWorkedOnIsRefused() = runTest {
+        val two = TwoDevices()
+        val graph = two.xGraph()
+        val gated = GatedRead(two.yKeys)
+        val y = PersonaStore.open(two.yDurable, gated, scheme)
+        val k = two.yKeys.newPersonaKey()
+        val endorsed = graph.merge(listOf(written(graph.endorse(two.x.key, k.id, k.sealingKey, DeviceRank.Trusted))), scheme).graph
+        gated.arm()
+        val adopting = async { y.adopt(k, endorsed) }
+        runCurrent()
+        val refused = assertFailsWith<IllegalStateException> { y.reclaimPending(k.handle) }
+        val listedWhileBusy = two.yKeys.personaKeyHandles()
+        gated.release()
+        val adopted = adopting.await()
+        assertAll(
+            { assertTrue(gated.waited, "the rig: adopt was inside its key-store read") },
+            { assertTrue("already" in refused.message.orEmpty(), refused.message) },
+            { assertEquals(listOf(k.handle), listedWhileBusy, "the key was not reclaimed") },
+            { assertEquals(k.handle, adopted?.key?.handle, "and adopt finished") },
+        )
+    }
+
+    @Test
+    fun aChangeCancelledDuringItsWriteLeavesMemoryAndDiskAgreeing() = runTest {
+        val orphaning = OrphaningWrite(this)
+        val store = PersonaStore.open(orphaning, keys, scheme)
+        val p = store.mintOne()
+        val second = keys.newPersonaKey()
+        val endorsement = written((store.graph(p.id) ?: fail("no graph")).endorse(p.key, second.id, second.sealingKey, DeviceRank.Trusted))
+        orphaning.arm()
+        val merging = launch { store.merge(p.id, listOf(endorsement)) }
+        runCurrent()
+        merging.cancel()
+        runCurrent()
+        val cancelledBeforeCommit = merging.isCancelled && orphaning.commits == 0
+        orphaning.release()
+        runCurrent()
+        val inMemory = store.graph(p.id)?.isValid(second.id)
+        val onDisk = PersonaStore.open(orphaning, keys, scheme).graph(p.id)?.isValid(second.id)
+        assertAll(
+            { assertTrue(cancelledBeforeCommit, "the rig: the caller was cancelled before the write committed") },
+            { assertEquals(1, orphaning.commits, "the rig: the write committed after all") },
+            { assertEquals(true, onDisk, "the rig: the disk has it") },
+            { assertEquals(onDisk, inMemory, "memory agrees with the disk") },
+        )
+    }
+
+    /**
+     * A persona whose current key p.key endorsed k2, which the store recorded, and k2 then revoked
+     * p.key, kept only as k2's head: what losing the store's last write leaves.
+     */
+    private suspend fun currentKeyRevokedByAFoundKey(): Pair<StoredPersona, PersonaDeviceKey> {
+        val store = open()
+        val p = store.mintOne()
+        val k2 = keys.newPersonaKey()
+        var graph = store.graph(p.id) ?: fail("no graph")
+        graph = store.merge(p.id, listOf(written(graph.endorse(p.key, k2.id, k2.sealingKey, DeviceRank.Trusted)))).graph
+        written(graph.revoke(k2, p.key.id))
+        return p to k2
+    }
+
     /**
      * Two devices of one persona: X mints it, Y holds keys X endorses. Y's store and key store are
      * its own.
@@ -486,6 +651,64 @@ class PersonaStoreTest {
             }
             inner.write(key, bytes)
             latest = bytes.copyOf()
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    /** A key store whose next [personaKey] waits until [release], so a test can hold a call inside it. */
+    private class GatedRead(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+        private val gate = CompletableDeferred<Unit>()
+        private var armed = false
+        var waited = false
+            private set
+
+        fun arm() {
+            armed = true
+        }
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
+            if (armed) {
+                armed = false
+                waited = true
+                gate.await()
+            }
+            return inner.personaKey(handle)
+        }
+    }
+
+    /**
+     * A durable store whose armed write commits in [scope] once [release]d, whatever happens to the
+     * caller meanwhile: a store that can commit after its caller stops waiting.
+     */
+    private class OrphaningWrite(private val scope: CoroutineScope) : DurableStore {
+        private val inner = InMemoryDurableStore()
+        private var gate: CompletableDeferred<Unit>? = null
+        var commits = 0
+            private set
+
+        fun arm() {
+            gate = CompletableDeferred()
+        }
+
+        fun release() {
+            gate?.complete(Unit)
+        }
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            val armed = gate ?: return inner.write(key, bytes)
+            val commit = scope.async {
+                armed.await()
+                inner.write(key, bytes)
+                commits++
+            }
+            commit.await()
         }
 
         override suspend fun delete(key: StoreKey) = inner.delete(key)

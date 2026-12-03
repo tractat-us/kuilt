@@ -359,6 +359,9 @@ public class PersonaStore private constructor(
     ) {
         private val readable = HashMap<PersonaKeyHandle, PersonaDeviceKey>()
 
+        /** Handles whose record threw on read: damaged, or a store that could not read it just now. */
+        private val unreadable = HashSet<PersonaKeyHandle>()
+
         suspend fun catchUp() {
             for (entry in entries.values.toList()) {
                 for (handle in entry.handles) {
@@ -391,11 +394,17 @@ public class PersonaStore private constructor(
          * Binds [key], whose last statement [head] is about [entry]'s persona, to it: as the current
          * key at the next generation when it speaks for the persona and the current key does not, and
          * as a former key otherwise. Either way it is no longer pending, and its head is merged.
+         *
+         * A current key whose record threw on read is never replaced here: a store that could not
+         * read it just now (a locked Keychain) would otherwise demote a good key for good. Such a
+         * found key is kept as a former one, and [PersonaStore.adopt] makes it current if the app asks.
          */
         private suspend fun claim(entry: Entry, key: PersonaDeviceKey, head: PersonaScopedStatement) {
             mergeInto(entry.persona, head)
             val merged = entries.getValue(entry.persona)
-            val promote = merged.graph.isValid(key.id) && readable[merged.current.handle]?.let { merged.graph.isValid(it.id) } != true
+            val currentKey = readable[merged.current.handle]
+            val currentSpeaks = currentKey != null && merged.graph.isValid(currentKey.id)
+            val promote = merged.graph.isValid(key.id) && merged.current.handle !in unreadable && !currentSpeaks
             entries[entry.persona] = if (promote) {
                 readable[key.handle] = key
                 readable.remove(merged.current.handle)
@@ -416,6 +425,7 @@ public class PersonaStore private constructor(
         } catch (_: IllegalStateException) {
             // A damaged record hides its own persona and nothing else; it stays as it is.
             currentCoroutineContext().ensureActive()
+            unreadable += handle
             null
         }
 
