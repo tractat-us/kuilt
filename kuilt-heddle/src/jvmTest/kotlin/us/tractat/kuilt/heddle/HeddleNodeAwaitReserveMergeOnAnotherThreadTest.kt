@@ -28,6 +28,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.CoroutineContext
@@ -64,6 +66,12 @@ import kotlin.time.Instant
  * the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
  * contended, which reds the rig's arm, and stops later merges waiting.
  *
+ * A red on either rig arm carries the evidence that decides it (#4074): how each of the first holds
+ * ended, on which thread and after how long; who was queued on A's replicator lock as the first hold
+ * let go; and, per waiter, when it ran relative to the first hold, how many of its reservations came
+ * through `arrive`'s fast path (which never asks the replicator's lock) or a woken `takeTurn`, and how
+ * many returned on a thread inside that lock. No arm asserts on any of it.
+ *
  * Real threads and real time, deliberately: a false positive needs the merge and the take on two
  * threads at once, which no single-threaded dispatcher can produce.
  */
@@ -78,8 +86,10 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
     @Test
     fun aMergeOnAnotherThreadNeverMakesAWaitersTryThrow() {
         val poolThreads = ConcurrentLinkedQueue<Thread>()
+        val poolThreadNumber = AtomicInteger(0)
         val executor = Executors.newFixedThreadPool(4) { r ->
-            Thread(r, "merge-other-thread").apply { isDaemon = true }.also { poolThreads += it }
+            Thread(r, "merge-other-thread-${poolThreadNumber.getAndIncrement()}").apply { isDaemon = true }
+                .also { poolThreads += it }
         }
         val pool = executor.asCoroutineDispatcher()
         val nodeJob = SupervisorJob()
@@ -117,26 +127,50 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val aWaiterFinished = AtomicBoolean(false)
             val gaveUp = AtomicBoolean(false)
             val firstHold = CompletableDeferred<Unit>()
+            // Evidence for a red (#4074), on which no arm asserts: each hold's exit arm, holder and
+            // length; who was queued on the lock as the first hold let go; and when each waiter ran,
+            // relative to the first hold, and which path each of its reservations took.
+            val holds = ConcurrentLinkedQueue<HoldRecord>()
+            val holdCount = AtomicInteger(0)
+            val firstHoldStart = AtomicLong(0L)
+            val firstHoldOpen = AtomicBoolean(false)
+            val queuedAtFirstExit = AtomicReference("(the first hold never let go)")
             CoroutineScope(holdJob + NeverDispatches).launch {
                 a.ledger.collect {
                     if (quilterLock.isHeldByCurrentThread) {
+                        val start = System.nanoTime()
+                        val first = firstHoldStart.compareAndSet(0L, start)
+                        if (first) firstHoldOpen.set(true)
                         firstHold.complete(Unit)
-                        val deadline = System.nanoTime() + HOLD_BOUND.inWholeNanoseconds
+                        val deadline = start + HOLD_BOUND.inWholeNanoseconds
                         while (!aWaitersTryIsQueued() && !aWaiterFinished.get() && !gaveUp.get() &&
                             System.nanoTime() < deadline
                         ) {
                             LockSupport.parkNanos(POLL_NANOS)
                         }
-                        when {
+                        val arm = when {
                             aWaitersTryIsQueued() -> {
                                 held.incrementAndGet()
                                 contended.incrementAndGet()
+                                "contended"
                             }
-                            aWaiterFinished.get() -> released.incrementAndGet()
+                            aWaiterFinished.get() -> {
+                                released.incrementAndGet()
+                                "released"
+                            }
                             else -> {
                                 held.incrementAndGet()
                                 gaveUp.set(true)
+                                "gave up"
                             }
+                        }
+                        if (first) {
+                            queuedAtFirstExit.set(threadsQueuedOn(quilterLock))
+                            firstHoldOpen.set(false)
+                        }
+                        val ordinal = holdCount.incrementAndGet()
+                        if (ordinal <= HOLDS_REPORTED) {
+                            holds += HoldRecord(ordinal, arm, Thread.currentThread().name, System.nanoTime() - start)
                         }
                     }
                 }
@@ -144,14 +178,28 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
 
             val refusals = ConcurrentLinkedQueue<IllegalStateException>()
             val reserved = AtomicInteger(0)
-            val waiters = (0 until WAITERS).map {
+            // `afterReservedForTest` runs only when a woken waiter's `takeTurn` reserved, on the
+            // waiter's own thread and with no suspension before `awaitReserve` returns there. So a
+            // reservation that returns with it unset came through `arrive`'s fast path, which never
+            // asks the replicator's lock.
+            val reservedThroughTurn = ThreadLocal.withInitial { false }
+            a.afterReservedForTest = { reservedThroughTurn.set(true) }
+            val tallies = List(WAITERS) { WaiterTally() }
+            val waiters = tallies.map { tally ->
                 scope.launch {
                     // Bounded, so a rig whose merges never reach the hold still runs and reds on `held`.
                     withTimeoutOrNull(HOLD_BOUND) { firstHold.await() }
+                    tally.started = System.nanoTime()
                     try {
                         repeat(ROUNDS) {
                             try {
+                                reservedThroughTurn.set(false)
                                 val outcome = a.awaitReserve(g1, 1L)
+                                tally.count(
+                                    throughTurn = reservedThroughTurn.get(),
+                                    duringFirstHold = firstHoldOpen.get(),
+                                    insideTheLock = quilterLock.isHeldByCurrentThread,
+                                )
                                 val id = (outcome as ReserveOutcome.Reserved).id
                                 reserved.incrementAndGet()
                                 yield()
@@ -162,6 +210,7 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
                             }
                         }
                     } finally {
+                        tally.finished = System.nanoTime()
                         aWaiterFinished.set(true)
                     }
                 }
@@ -178,15 +227,26 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             runBlocking { withTimeout(TEST_WEDGE_BACKSTOP) { waiters.joinAll() } }
             feeder.join(TEST_WEDGE_BACKSTOP.inWholeMilliseconds)
 
+            val evidence = evidence(
+                released = released.get(),
+                gaveUp = gaveUp.get(),
+                fed = fed.get(),
+                holdCount = holdCount.get(),
+                holds = holds.toList(),
+                queuedAtFirstExit = queuedAtFirstExit.get(),
+                firstHoldStart = firstHoldStart.get(),
+                tallies = tallies,
+            )
             assertAll(
                 { assertEquals(FEEDS, fed.get(), "the rig: the feeder charged B's leaf every time") },
-                { assertTrue(held.get() > 0, "the rig: merges were held open under A's replicator lock (${held.get()})") },
+                { assertTrue(held.get() > 0, "the rig: merges were held open under A's replicator lock (${held.get()})$evidence") },
                 {
                     assertEquals(
                         held.get(),
                         contended.get(),
                         "the rig: every merge held while all three waiters ran found a waiter's try queued on A's " +
-                            "replicator lock (${contended.get()} of ${held.get()}; ${released.get()} let go after a waiter finished)",
+                            "replicator lock (${contended.get()} of ${held.get()}; ${released.get()} let go after a waiter " +
+                            "finished)$evidence",
                     )
                 },
                 { assertEquals(emptyList(), refusals.map { it.message }, "no waiter refused on a thread the merge was not on") },
@@ -202,6 +262,73 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             executor.shutdownNow()
             executor.awaitTermination(5, TimeUnit.SECONDS)
         }
+    }
+
+    /** One hold's end: which arm let it go, on which thread, after how long. */
+    private class HoldRecord(val ordinal: Int, val arm: String, val thread: String, val nanos: Long)
+
+    /**
+     * How one waiter reserved, through `arrive`'s fast path or a woken `takeTurn`, split by whether
+     * the first hold was still open when the reservation returned; and when the waiter started and
+     * finished. [insideTheLock] counts reservations returned on a thread inside A's replicator lock,
+     * which the contract forbids. Written only by its own waiter's coroutine, and read after the join.
+     */
+    private class WaiterTally {
+        var fast = 0
+        var fastDuringFirstHold = 0
+        var turn = 0
+        var turnDuringFirstHold = 0
+        var insideTheLock = 0
+        var started = 0L
+        var finished = 0L
+
+        fun count(throughTurn: Boolean, duringFirstHold: Boolean, insideTheLock: Boolean) {
+            if (insideTheLock) this.insideTheLock++
+            when {
+                throughTurn && duringFirstHold -> turnDuringFirstHold++
+                throughTurn -> turn++
+                duringFirstHold -> fastDuringFirstHold++
+                else -> fast++
+            }
+        }
+    }
+
+    /** Every thread queued on [lock], with its top frames above the lock's own parking frames. */
+    private fun threadsQueuedOn(lock: ReentrantLock): String {
+        val queued = Thread.getAllStackTraces().filterKeys { lock.hasQueuedThread(it) }
+        if (queued.isEmpty()) return "none"
+        return queued.entries.joinToString("") { (thread, frames) ->
+            val above = frames.dropWhile { frame -> PARKING_FRAMES.any { frame.className.startsWith(it) } }
+            "\n      ${thread.name}:" + above.take(QUEUED_FRAMES).joinToString("") { "\n        at $it" }
+        }
+    }
+
+    /** What decides a red on the rig's arms (#4074), appended to their messages. */
+    private fun evidence(
+        released: Int,
+        gaveUp: Boolean,
+        fed: Int,
+        holdCount: Int,
+        holds: List<HoldRecord>,
+        queuedAtFirstExit: String,
+        firstHoldStart: Long,
+        tallies: List<WaiterTally>,
+    ): String {
+        fun offset(nanos: Long) =
+            if (nanos == 0L || firstHoldStart == 0L) "never" else "%+.3f ms".format((nanos - firstHoldStart) / 1e6)
+        val holdLines = holds.sortedBy { it.ordinal }.joinToString("") {
+            "\n    hold ${it.ordinal}: ${it.arm} on ${it.thread} after %.3f ms".format(it.nanos / 1e6)
+        }
+        val waiterLines = tallies.withIndex().joinToString("") { (index, t) ->
+            "\n    waiter $index: fast path ${t.fast + t.fastDuringFirstHold} (${t.fastDuringFirstHold} in the first hold), " +
+                "takeTurn ${t.turn + t.turnDuringFirstHold} (${t.turnDuringFirstHold} in the first hold), " +
+                "${t.insideTheLock} inside A's replicator lock; " +
+                "started ${offset(t.started)}, finished ${offset(t.finished)}, from the first hold"
+        }
+        return "\n  evidence (#4074): released=$released gaveUp=$gaveUp fed=$fed holds=$holdCount" +
+            "\n  the first $HOLDS_REPORTED holds:$holdLines" +
+            "\n  queued on A's replicator lock as the first hold let go: $queuedAtFirstExit" +
+            "\n  waiters:$waiterLines"
     }
 
     private fun config(seed: Int) = HeddleConfig(
@@ -227,6 +354,15 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
         const val WAITERS = 3
         const val ROUNDS = 300
         const val FEEDS = 600
+
+        /** How many holds, from the first, the failure message describes. */
+        const val HOLDS_REPORTED = 5
+
+        /** How many of a queued thread's top frames the failure message shows. */
+        const val QUEUED_FRAMES = 8
+
+        /** The frames a thread parked on a lock shows above its caller, which say nothing about who it is. */
+        val PARKING_FRAMES = listOf("jdk.internal.misc.", "java.util.concurrent.locks.")
 
         /** How often a held merge looks for a thread queued on A's replicator lock. */
         const val POLL_NANOS = 20_000L
