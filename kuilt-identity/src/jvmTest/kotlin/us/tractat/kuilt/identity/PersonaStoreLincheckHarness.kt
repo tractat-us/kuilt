@@ -122,13 +122,13 @@ abstract class PersonaStoreLincheckHarness {
     }
 
     open suspend fun mint() = record(Op.MINT) {
-        val minted = store.mint(Random(history.nextSeed()), listOf(prompt))
+        val minted = store.mint(history.nextRandom(), listOf(prompt))
         Outcome.Persona(minted.id, minted.key.handle)
     }
 
     /** A mint whose passkey prompt is cancelled: it throws and leaves its key for the next [mint] to finish. */
     open suspend fun mintCancelled() = record(Op.MINT_CANCELLED) {
-        val minted = store.mint(Random(history.nextSeed()), listOf(cancelledPrompt))
+        val minted = store.mint(history.nextRandom(), listOf(cancelledPrompt))
         Outcome.Unexpected("a mint whose passkey prompt was cancelled answered ${minted.id.value}")
     }
 
@@ -357,7 +357,12 @@ abstract class PersonaStoreLincheckHarness {
         private val seeds = AtomicInteger(100)
         private val calls = ConcurrentLinkedQueue<Call>()
 
-        fun nextSeed(): Int = seeds.incrementAndGet()
+        /**
+         * A mint's seeded salt source, made here so Lincheck does not trace it: the constructor
+         * discards 64 draws in a loop, which the deep run reported as a livelock. A guarantee on
+         * `kotlin.random` did not reach the constructor.
+         */
+        fun nextRandom(): Random = Random(seeds.incrementAndGet())
 
         fun calls(): List<Call> = calls.sortedBy { it.start }
 
@@ -535,9 +540,6 @@ abstract class PersonaStoreLincheckHarness {
             "us.tractat.kuilt.identity.Layout",
             "us.tractat.kuilt.identity.test.",
             "org.kotlincrypto.",
-            // A mint's seeded salt source, one per call. Its constructor discards 64 draws in a loop,
-            // which Lincheck reported as a livelock in the deep run's first scenarios.
-            "kotlin.random.",
         )
         private val BOOKKEEPING = setOf(History::class.java.name, Tally::class.java.name)
         private const val RANDOM_PREFIX = "dev.whyoleg.cryptography.random."
