@@ -43,6 +43,18 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * crash leaves the head before or the head after. It carries its own SHA-256, so a file that was cut
  * short or changed is refused rather than read as a different head.
  *
+ * **The head is not in the keys' write, so the store relies on the keys never being rewritten.** Only
+ * the head file moves, and neither the Keystore nor the no-backup directory is copied by Auto Backup or
+ * a device-to-device transfer, so Android's own restore brings back neither half. One path is left
+ * open: a backup tool running as root that restores the app's files alone rewinds the head while the
+ * Keystore keys survive. The next [PersonaDeviceKey.signNext] then reuses a seq the persona has already
+ * seen (plan scenario B6), which the persona's fork alert (Decided 28) surfaces; nothing here prevents
+ * it.
+ *
+ * A crash between making the keys and writing the first head file, or between deleting the head file
+ * and deleting the keys in a forget, leaves Keystore keys that no head file names: [personaKeyHandles]
+ * does not list them, the store never reads them, and nothing reclaims them.
+ *
  * **The rename is the commit point.** A failure up to and including it leaves the old head, and
  * [PersonaDeviceKey.signNext] throws with nothing kept. Once the new file is renamed into place the
  * head has moved, so a failure after it (forcing the directory) is logged and the statement is
@@ -55,7 +67,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * and each composes the seq after the other's. The lock files are created owner-only, hold nothing,
  * and stay after their key is forgotten: deleting a file another process may be waiting to lock would
  * let two processes hold two locks on one handle. The lock is not re-entrant, so a `compose` that
- * calls [personaKey] or [PersonaDeviceKey.signNext] on its own handle waits forever.
+ * calls [personaKey] or [PersonaDeviceKey.signNext] on its own handle waits forever, and a
+ * [personaKey] read waits behind another process's whole `signNext` on that handle.
  *
  * @param storeAlias the device key's alias, which every persona key alias starts with, so two apps'
  *   ids in one process never share a key.

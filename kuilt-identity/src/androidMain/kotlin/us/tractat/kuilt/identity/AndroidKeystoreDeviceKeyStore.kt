@@ -92,6 +92,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * rename is the commit: a failure before it throws and keeps the old head, and a failure after it
  * (forcing the directory) is logged and the statement is returned, since its head is already kept.
  *
+ * The head is not in the keys' write. It does not need to be, because the keys are never rewritten and
+ * neither the Keystore nor the no-backup directory is copied by Auto Backup or a device-to-device
+ * transfer, so Android's own restore never brings back an old head beside a surviving key. A backup
+ * tool running as root that restores the app's files alone does: the head rewinds, the keys survive,
+ * and the next `signNext` reuses a seq, which the persona sees as a fork and raises an alert. A crash
+ * while a key is made or forgotten can also leave Keystore keys that no head file names, and nothing
+ * reclaims them yet.
+ *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
  * fresh key in the Keystore as its certificate's public half does in software. A key that fails
@@ -103,7 +111,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
  * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
  * processes. Two stores, or two processes of one app, signing for one key take turns, and each signs
- * the seq after the other's.
+ * the seq after the other's. [personaKey] holds the lock too, so it waits behind another process's
+ * `signNext`, and a `compose` that calls [personaKey] or `signNext` on its own handle waits forever.
  *
  * @param alias the Keystore alias the key is kept under.
  * @param directory where the grants, the failing-since time, the marker and the lock file live.
