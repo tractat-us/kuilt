@@ -1,7 +1,7 @@
 # kuilt-primitives — session: liveness and presence
 
 Routes for who is still here: heartbeats, reapers, a reconnecting flag, and your outage versus a peer's.
-The other session routes are in `rejoin.md`, `identity.md`, `frames.md`, `lobby.md` beside this file.
+The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
