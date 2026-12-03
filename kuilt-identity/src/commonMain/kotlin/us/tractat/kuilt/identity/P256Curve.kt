@@ -50,6 +50,14 @@ internal object P256 {
         return if (root.isOdd() == odd) root else P - root
     }
 
+    /**
+     * Whether [y] is the `y` of parity [odd] of the point at [x], for `0 ≤ x < p`: below `p`, of that
+     * parity, and squaring to `rhs`. A few multiplications, no exponentiation: it checks a `y`
+     * someone else computed rather than computing one.
+     */
+    fun isYAt(x: BigInteger, y: BigInteger, odd: Boolean): Boolean =
+        y < P && y.isOdd() == odd && (y * y) mod P == rhs(x)
+
     private fun isSquare(rhs: BigInteger): Boolean =
         rhs.isZero() || rhs.toModularBigInteger(P).pow(EULER_EXPONENT).toBigInteger() == BigInteger.ONE
 
@@ -83,8 +91,25 @@ internal fun decompress(compressed: ByteArray): ByteArray? = expandedPoints.expa
  */
 internal val expandedPoints: ExpandedPointCache = ExpandedPointCache(EXPANDED_POINT_CAPACITY, ::expandPoint)
 
-/** [decompress] without the cache: the arithmetic itself. */
-internal fun expandPoint(compressed: ByteArray): ByteArray? {
+/** [decompress] without the cache, taking the platform's offer of `y` where it makes one. */
+internal fun expandPoint(compressed: ByteArray): ByteArray? = expandPoint(compressed, ::platformY, P256::yAt)
+
+/**
+ * [decompress] without the cache. [offeredY] is a platform library's `y` for the point, which is
+ * cheap where the library is native code, and [root] is this module's arithmetic, which is not.
+ *
+ * Every refusal is decided here, in common code, so every platform refuses the same inputs: the
+ * length, the lead byte and `x < p` before [offeredY] is asked, and a missing point by [root]. An
+ * offered `y` is used only when it is exactly 32 bytes, below `p`, of the parity the lead byte asks
+ * for, and squares to `x³ − 3x + b`. A `y` that does is the answer whoever computed it, since only two
+ * values below `p` square to `rhs` and the parity picks one. Anything else falls to [root], so a
+ * platform that offers nothing, or offers wrong, still gets the common answer.
+ */
+internal fun expandPoint(
+    compressed: ByteArray,
+    offeredY: (ByteArray) -> ByteArray?,
+    root: (x: BigInteger, odd: Boolean) -> BigInteger?,
+): ByteArray? {
     if (compressed.size != COMPRESSED_POINT_SIZE) return null
     val odd = when (compressed[0]) {
         0x02.toByte() -> false
@@ -94,9 +119,24 @@ internal fun expandPoint(compressed: ByteArray): ByteArray? {
     val xBytes = compressed.copyOfRange(1, COMPRESSED_POINT_SIZE)
     val x = BigInteger.fromByteArray(xBytes, Sign.POSITIVE)
     if (x >= P256.P) return null
-    val y = P256.yAt(x, odd) ?: return null
+    val offered = offeredY(compressed.copyOf())
+        ?.takeIf { it.size == COORDINATE_SIZE }
+        ?.let { BigInteger.fromByteArray(it, Sign.POSITIVE) }
+        ?.takeIf { P256.isYAt(x, it, odd) }
+    val y = offered ?: root(x, odd) ?: return null
     return byteArrayOf(UNCOMPRESSED_LEAD) + xBytes + y.toCoordinate()
 }
+
+/**
+ * The `y` a platform library expands a 33-byte compressed point to, as 32 big-endian bytes, or
+ * `null` when the platform has no such library here or the library refuses the point.
+ *
+ * Never trusted: [expandPoint] checks what it returns. On Apple it is CryptoKit's; on the JVM,
+ * Android and wasmJs it is always `null`. The JDK decoder takes a root without checking it (#3201),
+ * which the check here would catch, but it is a JCA call for no measured gain; and Safari refuses a
+ * compressed import outright (#3232).
+ */
+internal expect fun platformY(compressed: ByteArray): ByteArray?
 
 /** Whether a 33-byte SEC 1 compressed point names a point on P-256; see [decompress]. */
 internal fun isOnCurve(compressed: ByteArray): Boolean = decompress(compressed) != null

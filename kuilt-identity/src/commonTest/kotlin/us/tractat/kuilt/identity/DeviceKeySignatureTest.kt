@@ -119,7 +119,7 @@ class DeviceKeySignatureTest {
      * One Wycheproof ECDSA-verify case, its fields copied verbatim from the source: the group's
      * `publicKey.uncompressed`, and the case's `msg`, `sig` (IEEE P1363 `r ‖ s`) and `result`.
      */
-    private class WycheproofVector(
+    internal class WycheproofVector(
         val tcId: Int,
         val uncompressedKey: String,
         val message: String,
@@ -127,7 +127,7 @@ class DeviceKeySignatureTest {
         val valid: Boolean,
     )
 
-    private companion object {
+    internal companion object {
         const val SIGNATURE_SIZE = 64
         const val KEYS = 20
 
