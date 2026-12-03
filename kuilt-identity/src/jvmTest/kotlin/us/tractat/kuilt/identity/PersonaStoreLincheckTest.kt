@@ -11,6 +11,7 @@ import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.store.InMemoryDurableStore
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.Continuation
@@ -97,16 +98,16 @@ class PersonaStoreLincheckTest {
     }
 
     @Operation
-    suspend fun mint() = history.record(Op.MINT) {
+    suspend fun mint() = record(Op.MINT) {
         val minted = store.mint(Random(history.nextSeed()), listOf(prompt))
         Outcome.Persona(minted.id, minted.key.handle)
     }
 
     @Operation
-    suspend fun adoptIntoA() = history.record(Op.ADOPT_A) { adopted(store.adopt(spare, graphA), graphA) }
+    suspend fun adoptIntoA() = record(Op.ADOPT_A) { adopted(store.adopt(spare, graphA), graphA) }
 
     @Operation
-    suspend fun adoptIntoB() = history.record(Op.ADOPT_B) { adopted(store.adopt(spare, graphB), graphB) }
+    suspend fun adoptIntoB() = record(Op.ADOPT_B) { adopted(store.adopt(spare, graphB), graphB) }
 
     private fun adopted(result: StoredPersona?, graph: PersonaGraph): Outcome {
         result ?: return Outcome.Done
@@ -116,49 +117,50 @@ class PersonaStoreLincheckTest {
     }
 
     @Operation
-    suspend fun mergeIntoA() = history.record(Op.MERGE_A) {
+    suspend fun mergeIntoA() = record(Op.MERGE_A) {
         store.merge(a.id, graphA.statements)
         Outcome.Done
     }
 
     @Operation
-    suspend fun forgetA() = history.record(Op.FORGET_A) {
+    suspend fun forgetA() = record(Op.FORGET_A) {
         store.forget(a.id)
         Outcome.Done
     }
 
     @Operation
-    suspend fun forgetPersonas() = history.record(Op.FORGET_PERSONAS) {
+    suspend fun forgetPersonas() = record(Op.FORGET_PERSONAS) {
         store.forgetPersonas()
         Outcome.Done
     }
 
     @Operation
-    suspend fun forgetAll() = history.record(Op.FORGET_ALL) {
+    suspend fun forgetAll() = record(Op.FORGET_ALL) {
         store.forgetAll()
         Outcome.Done
     }
 
     @Operation
-    suspend fun reclaimSpare() = history.record(Op.RECLAIM) {
+    suspend fun reclaimSpare() = record(Op.RECLAIM) {
         store.reclaimPending(spare.handle)
         Outcome.Done
     }
 
     @Operation
-    suspend fun personas() = history.record(Op.PERSONAS) {
+    suspend fun personas() = record(Op.PERSONAS) {
         store.personas()
         Outcome.Done
     }
 
     @Operation
-    suspend fun pending() = history.record(Op.PENDING) {
+    suspend fun pending() = record(Op.PENDING) {
         store.pending()
         Outcome.Done
     }
 
     @Validate
     fun checkInvariants() = runNow {
+        VALIDATIONS.incrementAndGet()
         val calls = history.calls()
         calls.forEach { OPS_RUN[it.op.ordinal].incrementAndGet() }
         val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY)
@@ -244,7 +246,7 @@ class PersonaStoreLincheckTest {
             .addGuarantee(forClasses(History::class).allMethods().ignore())
             .check(this::class)
         val ran = OPS_RUN.map { it.get() }
-        println("PersonaStoreLincheckTest: ${INVOCATIONS.get()} invocations; per operation ${Op.entries.zip(ran)}")
+        println("PersonaStoreLincheckTest: ${INVOCATIONS.get()} invocations, ${VALIDATIONS.get()} validations; per operation ${Op.entries.zip(ran)}")
         assertTrue(INVOCATIONS.get() >= ITERATIONS, "rig: Lincheck ran ${INVOCATIONS.get()} invocations")
         assertTrue(ran.all { it > 0 }, "rig: every operation ran at least once: ${Op.entries.zip(ran)}")
     }
@@ -267,7 +269,10 @@ class PersonaStoreLincheckTest {
         FORGET_PERSONAS(forgets = true), FORGET_ALL(forgets = true), RECLAIM, PERSONAS, PENDING,
     }
 
-    /** The calls made, on a logical clock. Lincheck ignores this class, so it adds no thread switches. */
+    /**
+     * The calls made, on a logical clock. Lincheck ignores this class, so it adds no thread switches;
+     * the store calls themselves run between [begin] and [end], outside it, where Lincheck sees them.
+     */
     class History {
         private val clock = AtomicInteger()
         private val seeds = AtomicInteger(100)
@@ -277,18 +282,26 @@ class PersonaStoreLincheckTest {
 
         fun calls(): List<Call> = calls.sortedBy { it.start }
 
-        suspend fun record(op: Op, block: suspend () -> Outcome) {
-            val start = clock.incrementAndGet()
-            val outcome = try {
-                block()
-            } catch (refusal: IllegalStateException) {
-                Outcome.Refused(refusal.message.orEmpty())
-            } catch (refusal: IllegalArgumentException) {
-                Outcome.Refused(refusal.message.orEmpty())
-            }
-            val end = clock.incrementAndGet()
-            calls += Call(op, start, end, outcome)
+        fun begin(): Int = clock.incrementAndGet()
+
+        fun end(op: Op, start: Int, outcome: Outcome) {
+            calls += Call(op, start, clock.incrementAndGet(), outcome)
         }
+    }
+
+    private suspend fun record(op: Op, block: suspend () -> Outcome) {
+        val start = history.begin()
+        val outcome = try {
+            block()
+        } catch (cancelled: CancellationException) {
+            // Lincheck cancelling a suspended call: not a refusal, and not ours to swallow.
+            throw cancelled
+        } catch (refusal: IllegalStateException) {
+            Outcome.Refused(refusal.message.orEmpty())
+        } catch (refusal: IllegalArgumentException) {
+            Outcome.Refused(refusal.message.orEmpty())
+        }
+        history.end(op, start, outcome)
     }
 
     private companion object {
@@ -296,6 +309,7 @@ class PersonaStoreLincheckTest {
         const val INVOCATIONS_PER_ITERATION = 200
 
         val INVOCATIONS = AtomicInteger()
+        val VALIDATIONS = AtomicInteger()
         val OPS_RUN = List(Op.entries.size) { AtomicInteger() }
         val RECOVERY: DidKey = fakeDidKey(4072)
 
