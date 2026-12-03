@@ -34,9 +34,10 @@ The highest priority hosts. When phones tie, the lowest id wins, as before. Pass
 0 when you have no preference. Each phone tells the others its priority, and a
 phone that hasn't told yours yet counts as 0.
 
-One catch: an older phone from before priorities counts as 0 and picks by id
-alone. If one is in the room, keep every priority at 0. Otherwise the two rules
-pick different hosts, and the game cannot start until that phone leaves.
+One catch: an older phone from before priorities picks by id alone. If one is in
+the room and any phone's priority isn't 0, nobody becomes host until that older
+phone leaves. Your app can't spot such a phone before the game starts. With
+every priority at 0, both kinds of phone pick the same host.
 
 ## What if the host walks out?
 

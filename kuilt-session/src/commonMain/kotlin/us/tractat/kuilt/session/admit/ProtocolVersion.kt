@@ -109,8 +109,9 @@ package us.tractat.kuilt.session.admit
  * each peer of an election lobby tells the others the priority it was given, so the highest priority
  * hosts. The frame travels before any admission, so this gate never sees it, and nothing a joiner
  * sends to be admitted changed. A v9 peer drops the frame and elects by peer id alone; a v10 lobby
- * counts a peer that sent none as priority 0, so the two agree whenever every priority is 0. v9 stays
- * admitted: the personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30).
+ * counts a peer that sent none as priority 0, so the two agree whenever every priority is 0. When one
+ * is not, the lobby elects nobody until the v9 peer leaves, and this gate, which runs only after the
+ * election, cannot help. v9 stays admitted: the personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30).
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.

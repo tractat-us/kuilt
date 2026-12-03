@@ -137,12 +137,12 @@ public interface ElectionLobby {
      * The election priority each peer has announced, this peer's own included. The lobby tells every
      * peer it sees its own priority, the one given to
      * [us.tractat.kuilt.session.SeamRoomFactory.electLobby], and records the first priority each peer
-     * tells it. A peer missing here counts as 0: either its announcement has not arrived yet, or it runs
-     * a build from before the priority and never sends one.
+     * tells it while that peer stays. A peer that leaves is forgotten, so one that comes back under the
+     * same id is heard afresh. A peer missing here counts as 0: either its announcement has not arrived
+     * yet, or it runs a build from before the priority and never sends one.
      *
      * So a peer that has joined but not yet announced can still move [host] when its priority lands.
-     * An app that wants the answer settled before showing a Start button can wait until this holds an
-     * entry for every peer in [peers], as long as it knows every peer runs a build that announces.
+     * A peer from before the priority never gets an entry here.
      */
     public val priorities: StateFlow<Map<PeerId, Int>>
 

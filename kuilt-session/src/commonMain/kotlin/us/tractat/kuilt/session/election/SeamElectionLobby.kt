@@ -83,7 +83,7 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  * the priority, which elects by peer id alone, agrees with this one whenever every priority is 0. When
  * one is not, the two can name different hosts, and neither can commit: a host needs every member's
  * acknowledgement, and each peer acknowledges only the host it elects. So a nonzero priority in a room
- * with an older peer holds the election open until that peer leaves; it never splits the room.
+ * with a v9 peer elects nobody until that peer leaves. It never splits the room.
  */
 internal class SeamElectionLobby(
     private val seam: Seam,
@@ -112,9 +112,10 @@ internal class SeamElectionLobby(
         require(priority >= 0) { "an election priority is never negative, got $priority" }
     }
 
-    // Each peer's first announced priority, this peer's own from the start. First wins, so a value only
-    // ever replaces the 0 a silent peer counted as, and is never lowered. Written with `update`, an
-    // atomic compare-and-set, from the collector and read from anywhere.
+    // Each present peer's first announced priority, this peer's own from the start. First wins while a
+    // peer stays, so a value only ever replaces the 0 a silent peer counted as, and is never lowered;
+    // [onRosterChange] forgets a peer that leaves. Written with `update`, an atomic compare-and-set,
+    // and read from anywhere.
     private val _priorities = MutableStateFlow(mapOf(selfId to priority))
     override val priorities: StateFlow<Map<PeerId, Int>> = _priorities.asStateFlow()
 
@@ -163,7 +164,7 @@ internal class SeamElectionLobby(
 
     private val collectorJob: Job = scope.launch {
         // A child of the collector, so it ends with it at adoption and at [leave].
-        launch { seam.peers.collect { roster -> announceToNewPeers(roster) } }
+        launch { seam.peers.collect { onRosterChange() } }
         seam.incoming.collect { swatch ->
             rawIncoming.emit(swatch)
             val sender = swatch.sender ?: return@collect
@@ -180,17 +181,31 @@ internal class SeamElectionLobby(
         }
     }
 
-    /** Tell each peer in [roster] that this lobby has not told yet its priority. */
-    private fun CoroutineScope.announceToNewPeers(roster: Set<PeerId>) {
-        val told = announcedTo.getAndUpdate { it + roster }
-        (roster - selfId - told).sortedBy { it.value }.forEach { announce(it) }
+    /**
+     * Forget every peer that has left, then tell each peer present and not yet told this lobby's
+     * priority. A peer that leaves and comes back under the same id, as a relaunched app does once its
+     * peer id is derived, is a new lobby with a priority of its own: forgetting it on the way out is
+     * what lets this lobby record that priority, answer its first announcement, and tell it this
+     * lobby's again on the way back in.
+     *
+     * Reads the live roster rather than the emitted one, so an emission handled late cannot forget a
+     * peer that is already back. A leave and a return between two emissions are conflated into none,
+     * and nothing is forgotten; a peer gone that briefly keeps the priority it had.
+     */
+    private fun CoroutineScope.onRosterChange() {
+        val present = seam.peers.value
+        answered.update { it intersect present }
+        _priorities.update { heard -> heard.filterKeys { it == selfId || it in present } }
+        val told = announcedTo.getAndUpdate { present - selfId }
+        (present - selfId - told).sortedBy { it.value }.forEach { announce(it) }
     }
 
     /**
      * Record [sender]'s first priority, and answer that first one with this lobby's own: an
      * announcement sent on sight can reach a peer whose lobby is not listening yet, and the answer
-     * covers it. Later announcements from the same peer change nothing and get no answer, so two
-     * lobbies exchange at most two frames each way.
+     * covers it. Later announcements from the same peer change nothing and get no answer while it
+     * stays, so two lobbies exchange at most two frames each way per stay ([onRosterChange] forgets a
+     * peer that leaves).
      */
     private fun CoroutineScope.hearPriority(sender: PeerId, heard: Int) {
         if (sender == selfId) return
@@ -480,9 +495,11 @@ internal class SeamElectionLobby(
                     msg is LobbyMessage.Freeze &&
                         msg.hostId != selfId.value &&
                         sender.value == msg.hostId &&
-                        // Elected now rather than `host.value`, which is a collector hop behind: the
-                        // host's Priority frame precedes its Freeze on the same link, and was recorded
-                        // before this Freeze was published.
+                        // Elected now rather than `host.value`, which is a collector hop behind. The
+                        // host's Priority frame usually lands first, but `announce` sends it from a
+                        // coroutine of its own, so its Freeze can overtake it. This member then skips
+                        // that Freeze as not from its host, and the host's round times out and
+                        // freezes again, by when the priority has landed: a delay, never a wrong ack.
                         PeerId(msg.hostId) == elect(peers.value) &&
                         selfId.value in msg.roster
                 }

@@ -330,9 +330,13 @@ public class SeamRoomFactory(
      * host, such as a tablet in the middle of the table or a device on mains power: a peer id derived
      * from a key cannot be chosen, so this is the way to bias the election. The lobby tells every peer
      * its priority ([ElectionLobby.priorities]); a peer that has not told this one yet, or runs a build
-     * from before the priority, counts as 0. Such an older peer elects by id alone, so in a room with
-     * one, give every peer 0: a nonzero priority there leaves the two rules naming different hosts,
-     * and the election stays open, though never split, until that peer leaves.
+     * from before the priority (`ProtocolVersion` 9), counts as 0.
+     *
+     * **A nonzero priority in a room with a v9 peer elects nobody until that peer leaves.** The v9
+     * peer elects by id alone and acknowledges only the host it elects, so no host can commit: the
+     * room never splits, but [ElectionLobby.start] keeps retrying. Nothing tells an app before
+     * admission that a peer runs v9. Every caller in this repository passes 0, which elects the same
+     * host under both rules.
      *
      * @param priority this peer's election priority, never negative, since a silent peer counts as 0.
      * @throws IllegalArgumentException if [priority] is negative, before anything is woven.

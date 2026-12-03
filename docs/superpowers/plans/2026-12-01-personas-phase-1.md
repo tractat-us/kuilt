@@ -153,7 +153,7 @@ The spec leaves these to the builder. Reviewers may challenge them; workers do n
 - A key's last signed statement is stored **with the key, in one write, before** the statement leaves the device.
 - An ephemeral persona is never written to any store (Decided 18).
 - The persona choice is **required** wherever a room is made or joined, never defaulted.
-- **Wire PRs form one chain**, so no two `ProtocolVersion` bumps can merge as the same number: 5.2 → 5.3 → 5.5 → 6.4 (if a lobby frame changes) → 7.2 → 6.3 (if a frame changes) → 10.1. Each one moves `CURRENT` and `MAX_SUPPORTED` up by one over its predecessor. **`MIN_SUPPORTED` stays 9 until 10.1** (Decided 30). All three are 9 today.
+- **Wire PRs form one chain**, so no two `ProtocolVersion` bumps can merge as the same number: 6.4 (10, the lobby's `Priority` frame, #4058) → 5.2 (11) → 5.3 (12) → 5.5 (13, if a frame changes) → 7.2 → 6.3 (if a frame changes) → 10.1. Each one moves `CURRENT` and `MAX_SUPPORTED` up by one over its predecessor. **`MIN_SUPPORTED` stays 9 until 10.1** (Decided 30). After 6.4, `CURRENT` and `MAX_SUPPORTED` are 10 and `MIN_SUPPORTED` is 9.
 - v1 `Challenge`, admission proof and `DeviceProof` stay readable for `ActAs.Device` until 10.1. Each wire PR keeps a replayed-v1 test green.
 - Every PR that changes public API runs `./gradlew updateKotlinAbi`, commits the dumps, and says in its body which change they record.
 - Every public primitive, in the same PR, gets:
@@ -228,7 +228,7 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | 2.2 | 2.1 | | 5.4 | 5.3, 2.5, 4.3 |
 | 2.3 | 2.1, 3.1 | | 5.5 PV | 5.4 |
 | 2.4 | 2.3 | | 6.2 | 6.1, 3.2, 5.2 |
-| 2.5 | 2.1 | | 6.4 (PV if a frame changes) | 6.1, 5.5 for the chain |
+| 2.5 | 2.1 | | 6.4 PV (10, first in the chain) | 6.1 |
 | 3.1 | 1.1 | | 6.3 (sizing step) | 6.2, 6.4, 7.2 if PV |
 | 3.2 | 2.3, 3.1 | | 6.5 | 6.2, 6.3 |
 | 3.3, 3.4, 3.5, 3.7 | 3.1 | | 7.1 freeze | 0.2, 2.5, 5.0 |
@@ -1336,7 +1336,7 @@ A key-derived peer id removes the lever apps use today to bias an election by pe
   - `tieFallsBackToTodaysRule`.
   - `priorityIsIndependentOfPeerId`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement it. Bump `ProtocolVersion` if a lobby frame changes, in the chain after 5.5.
+- [ ] **Step 3:** Implement it. Bump `ProtocolVersion` if a lobby frame changes. It did (`LobbyMessage.Priority`), and 6.4 took 10, first in the chain, ahead of 5.2, 5.3 and 5.5 (#4058).
 - [ ] **Step 4:** Run `G` + `:examples:test` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: an explicit election priority (#3907)`.
 
 ### Task 6.3: Peer ids per (persona, room), chosen through `weave`
@@ -1680,7 +1680,7 @@ Not in phase 1, per the spec: receipts beyond their commitments (phase 4), link 
   - 4.3 lists its callers;
   - 3.9 depends on 3.2, 3.8 and 6.1;
   - 6.2 no longer waits on 5.5;
-  - the `ProtocolVersion` chain is serialised (5.2 → 5.3 → 5.5 → 6.4 → 7.2 → 6.3 → 10.1);
+  - the `ProtocolVersion` chain is serialised (6.4 = 10, then 5.2 → 5.3 → 5.5 from 11, then 7.2 → 6.3 → 10.1);
   - 2.1 is split from the proof (2.2).
 - `revokedPersonaKeyIsRefused` moved to 5.4.
 - 6.3 has positive controls and an 8-byte window at any offset.
