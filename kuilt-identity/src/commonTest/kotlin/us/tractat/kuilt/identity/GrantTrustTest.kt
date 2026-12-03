@@ -48,8 +48,10 @@ class GrantTrustTest {
 
     @Test
     fun aKeyHostTrustsNoPersonaPass() = runTest {
-        // A host checking as its own key trusts only its key-to-key passes. Each persona pass below is
-        // signed by the host's own key, so only the issuer or subject's arm can turn it away.
+        // A host checking as its own key trusts no pass in a persona's name, and a device presenting as
+        // itself is not the persona a pass names (PersonaGrantTrustTest has the persona presenter).
+        // Each persona pass below is signed by the host's own key, so only the issuer or subject's arm
+        // can turn it away.
         val f = fixture()
         val persona = PersonaId.of(StatementHash(ByteArray(StatementHash.SIZE) { 0x33 }))
         val inThePersonasName = Grant.issue(

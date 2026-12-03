@@ -62,7 +62,7 @@ internal class DepartedMembers(
     fun record(key: DidKey, previousId: PeerId, pass: Grant, now: Long) {
         prune(now)
         val earlier = records.remove(key)?.pass
-        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(now) }.maxWithOrNull(preferredAt(now)) ?: return
+        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(key, now) }.maxWithOrNull(preferredAt(now)) ?: return
         records[key] = Record(previousId, kept)
         while (records.size > capacity) records.remove(records.keys.first())
     }
@@ -90,14 +90,19 @@ internal class DepartedMembers(
     }
 
     private fun prune(now: Long) {
-        records.entries.removeAll { (_, record) -> !record.pass.isGoodAt(now) }
+        records.entries.removeAll { (key, record) -> !record.pass.isGoodAt(key, now) }
     }
 
-    /** Not run out at [now], and not issued before its subject's revocation cutoff, as [GrantTrust] reads both. */
-    private fun Grant.isGoodAt(now: Long): Boolean = when (val subject = subject) {
-        is GrantSubject.Key -> stillGood(revocations.notBefore(subject.key), now)
-        // A host checking as its key trusts no pass to a persona, so it keeps none.
-        is GrantSubject.Persona -> false
+    /**
+     * Not run out at [now], and not issued before a cutoff [GrantTrust] would refuse it on when [key]
+     * presents it: its subject's, a key's or a persona's, and for a pass to a persona also [key]'s
+     * own. Whether the pass names the returning device is the check's question when it is used
+     * ([GrantTrust.verify]), not the record's.
+     */
+    private fun Grant.isGoodAt(key: DidKey, now: Long): Boolean {
+        val keyCutoff = if (subject is GrantSubject.Persona) revocations.notBefore(key) else null
+        val cutoffs = listOfNotNull(revocations.notBefore(subject), keyCutoff)
+        return stillGood(cutoffs.maxOrNull(), now)
     }
 
     companion object {

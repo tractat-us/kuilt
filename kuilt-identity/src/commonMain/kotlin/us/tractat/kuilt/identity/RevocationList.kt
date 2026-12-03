@@ -19,9 +19,10 @@ import us.tractat.kuilt.store.StoreKey
  *
  * A pass can also name a persona ([GrantSubject.Persona]): every device of one person. The list
  * records a cutoff for a persona as it does for a key, and [notBefore] reads it back. [GrantTrust]
- * does not yet read a persona's cutoff; it will honour it once it checks passes to a persona. A key
- * and a persona are different subjects, each with its own cutoff, so revoking one never moves the
- * other's.
+ * reads the cutoff of a pass's own subject, so a pass to a persona is [GrantVerdict.Revoked] by the
+ * persona's cutoff. A key and a persona are different subjects, each with its own cutoff, so revoking
+ * one never moves the other's. On a pass to a persona [GrantTrust] also reads the presenting key's
+ * cutoff, so revoking one of a guest's devices keeps that device from returning on the guest's pass.
  *
  * Revoking voids passes; it is not a ban. A revoked device that knocks again is a newcomer, and the
  * host's admission policy decides it like any other. A cutoff cannot be taken back, so an app that

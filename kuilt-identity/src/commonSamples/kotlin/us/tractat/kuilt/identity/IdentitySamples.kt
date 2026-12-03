@@ -148,6 +148,43 @@ internal suspend fun sampleGrantTrust() {
 }
 
 /** @suppress — sample only */
+internal suspend fun samplePersonaGrantTrust() {
+    // The host hosts as its persona from this device; the guest comes back from a device of hers.
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val hostDevice = DeviceKey.generate()
+    val host = Inception.create(hostDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val guestDevice = DeviceKey.generate()
+    val guest = Inception.create(guestDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val now = 1_700_000_000_000L
+
+    // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
+    val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
+    cache.merge(host.persona, listOf(host), presenterAdmitted = true)
+    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true)
+    val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
+
+    // A pass in the host's persona's name, to every device of the guest's persona.
+    val pass = Grant.issue(
+        hostDevice,
+        GrantAuthority.Persona(host.persona, hostDevice.id),
+        GrantSubject.Persona(guest.persona),
+        GrantScope.Room("table-7"),
+        issuedAt = now,
+        notAfter = Grant.NO_EXPIRY,
+    )
+    // The guest's device presents as her persona; the cache, read at the check, says whether it speaks for her.
+    val asGuest = GrantPresenter.PersonaKey(guestDevice.id, guest.persona)
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Valid)
+
+    // The same device presenting as its key alone is not the persona the pass names.
+    check(trust.verify(pass, GrantPresenter.Key(guestDevice.id), "table-7", now) == GrantVerdict.WrongSubject)
+
+    // Revoking the persona voids every pass to it issued before the cutoff, on every device of hers.
+    trust.revocations.revoke(GrantSubject.Persona(guest.persona), notBefore = now + 1)
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Revoked)
+}
+
+/** @suppress — sample only */
 internal suspend fun sampleDurableRevocations() {
     // The host app's store: a file, a directory, IndexedDB. In memory here.
     val store: DurableStore = InMemoryDurableStore()

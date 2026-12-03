@@ -36,7 +36,9 @@ package us.tractat.kuilt.identity
  * **One source for the server's key.** The gate takes the server's [DeviceKeyStore], never a bare
  * key, and trusts the passes that store's own key issued, as a room built on it does. Signatures,
  * the proof's and the pass's, are checked in that store's [DeviceKeyStore.keyScheme], so a test on
- * a fake store stays on virtual time.
+ * a fake store stays on virtual time. The gate checks as that key ([GrantHost.Key]), and the device
+ * presents as the key its proof names ([GrantPresenter.Key]): a proof names no persona, so a pass to
+ * a persona, or one issued in a persona's name, is never [GrantVerdict.Valid] here.
  *
  * **It reads no clock.** The nonce checks run on [nonces]' own time source and wall clock; the
  * `now` passed to [verify] is read only by [GrantTrust]. That is why [nonces] must be the instance
@@ -98,7 +100,7 @@ public class DeviceProofGate(
             NonceSpend.Expired -> return DeviceProofVerdict.ExpiredNonce
             NonceSpend.Overloaded -> return DeviceProofVerdict.Overloaded
         }
-        return DeviceProofVerdict.Proven(decoded.subject, pass?.let { trust().verify(it, decoded.subject, roomId, now) })
+        return DeviceProofVerdict.Proven(decoded.subject, pass?.let { trust().verify(it, GrantPresenter.Key(decoded.subject), roomId, now) })
     }
 
     /**
