@@ -211,6 +211,48 @@ class StoredKeyAndGrantsTest {
         )
     }
 
+    /**
+     * A record a newer build wrote can hold a pass this build cannot read: a later `kuilt/grant`
+     * version, or a v2 arm added after this build. This build keeps the passes it can read and skips
+     * the rest, rather than losing every pass because of one. The skip has to be in the build that
+     * ships first, since that is the build that will meet the newer pass.
+     */
+    @Test
+    fun aGrantThisBuildCannotReadIsSkippedAndTheRestRead() = runTest {
+        val host = DeviceKey.generate()
+        val v1 = Grant.issue(host, DeviceKey.generate().id, GrantScope.AnyRoomOfIssuer, T, T + HOUR)
+        val v3 = Layout.encode("kuilt/grant", 3, listOf(byteArrayOf(0x07), byteArrayOf(0x07, 0x07))) + ByteArray(Layout.SIGNATURE_SIZE)
+        val newArm = futureV2Arm(host)
+        val record = StoredGrants.encode(listOf(v1))
+        val withV3 = record + framed(v3)
+        val withNewArm = record + framed(newArm)
+        assertAll(
+            { assertEquals(1, v1.wire[2 + 11].toInt(), "precondition: the readable pass is a v1 one") },
+            { assertNull(Grant.decode(v3), "precondition: this build cannot read the v3 pass") },
+            { assertNull(Grant.decode(newArm), "precondition: nor the v2 pass with a later subject arm") },
+            { assertEquals(listOf(v1), StoredGrants.decode(withV3), "a later version is skipped") },
+            { assertEquals(listOf(v1), StoredGrants.decode(withNewArm), "a later v2 arm is skipped") },
+        )
+    }
+
+    /** A v2 grant whose subject arm, `0x03`, is one this build does not know: bytes only a newer build writes. */
+    private fun futureV2Arm(host: DeviceKey): ByteArray {
+        val fields = listOf(
+            byteArrayOf(0x01) + host.id.compressedPoint(),
+            byteArrayOf(0x03, 0x2a),
+            byteArrayOf(0x02),
+            ByteArray(8),
+            ByteArray(8).also { it[7] = 1 },
+            ByteArray(Grant.ID_SIZE),
+            byteArrayOf(),
+        )
+        val layout = Layout.encode("kuilt/grant", 2, fields)
+        return layout + ByteArray(Layout.SIGNATURE_SIZE)
+    }
+
+    /** [wire] as one element of a grants record: its 4-byte big-endian length, then its bytes. */
+    private fun framed(wire: ByteArray): ByteArray = ByteArray(4) { (wire.size ushr (8 * (3 - it))).toByte() } + wire
+
     private companion object {
         const val T = 1_700_000_000_000L
         const val HOUR = 3_600_000L
