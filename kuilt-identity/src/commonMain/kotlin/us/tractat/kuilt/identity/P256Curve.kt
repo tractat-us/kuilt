@@ -71,8 +71,20 @@ internal object P256 {
  *
  * Each coordinate is exactly 32 bytes, big-endian, padded with leading zeros: about one point in 256
  * has a `y` below `2^248`, and a provider refuses a 64-byte point.
+ *
+ * A point already expanded comes from [expandedPoints]; a refusal is computed afresh every time.
  */
-internal fun decompress(compressed: ByteArray): ByteArray? {
+internal fun decompress(compressed: ByteArray): ByteArray? = expandedPoints.expand(compressed)
+
+/**
+ * The points [decompress] has expanded, shared by every caller: [DidKey.parse] and [DidKey.verify],
+ * and each platform key store's read-back. A host checks the same few device keys again and again,
+ * and on a debug Kotlin/Native binary each expansion costs tens of milliseconds (#4032).
+ */
+internal val expandedPoints: ExpandedPointCache = ExpandedPointCache(EXPANDED_POINT_CAPACITY, ::expandPoint)
+
+/** [decompress] without the cache: the arithmetic itself. */
+internal fun expandPoint(compressed: ByteArray): ByteArray? {
     if (compressed.size != COMPRESSED_POINT_SIZE) return null
     val odd = when (compressed[0]) {
         0x02.toByte() -> false
@@ -97,5 +109,8 @@ private fun BigInteger.toCoordinate(): ByteArray {
 }
 
 internal const val COMPRESSED_POINT_SIZE: Int = 33
+
+/** How many expanded points [expandedPoints] keeps: about 25 KiB of points, far more keys than a room has. */
+internal const val EXPANDED_POINT_CAPACITY: Int = 256
 private const val COORDINATE_SIZE = 32
 private const val UNCOMPRESSED_LEAD: Byte = 0x04
