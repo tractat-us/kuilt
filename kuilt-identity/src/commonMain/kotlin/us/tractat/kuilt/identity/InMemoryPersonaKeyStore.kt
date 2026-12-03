@@ -196,6 +196,13 @@ public class InMemoryPersonaKeyStore private constructor(
     internal companion object {
         /** A store over [medium], with real P-256 keys: the conformance suite's reopen. */
         fun over(medium: Medium): InMemoryPersonaKeyStore = InMemoryPersonaKeyStore(medium, KeyScheme.P256, ::p256SealingKey)
+
+        /**
+         * A store over [medium] whose keys are [scheme]'s. Two of these over two media restored from
+         * one snapshot are two processes on one key with no lock between them.
+         */
+        fun over(medium: Medium, scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey): InMemoryPersonaKeyStore =
+            InMemoryPersonaKeyStore(medium, scheme) { SealingHalves(newSealingKey(), privateKey = null) }
     }
 }
 

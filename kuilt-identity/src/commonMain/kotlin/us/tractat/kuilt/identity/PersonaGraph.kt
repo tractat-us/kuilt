@@ -118,6 +118,57 @@ public class PersonaGraph private constructor(
     public fun hasAuthority(key: DidKey): Boolean =
         PersonaEngine(translation.rules, mutant = null).writesWithAuthority(translation.keyFor(key), ownPath = null)
 
+    /** The persona's inception, for the writer: its first key, salt and commitments. */
+    internal val inceptionStatement: Inception get() = inception
+
+    /**
+     * Whether a layout naming [key] (an endorsed or revoked key, a kept one) names one of the
+     * persona's recovery methods, which rule 2 forbids endorsing or revoking. Reads only the P-256
+     * commitment the layout's point gives, as the rules do.
+     */
+    internal fun namesARecoveryMethod(key: DidKey): Boolean = Commitment.of(key, inception.salt) in inception.recoveryCommitments
+
+    /**
+     * The keys a statement signed from [context] may keep (rule 2): the first key and every key an
+     * endorsement in [context]'s closure names.
+     */
+    internal fun keepable(context: List<ContextEntry>): Set<DidKey> =
+        closure(context).mapNotNull { (readyByHash.getValue(it) as? Endorsement)?.key }.toSet() + inception.firstKey
+
+    /** The endorsements [context]'s closure holds whose proposer is the first key, by endorsed key's point. */
+    internal fun firstKeyEndorsees(context: List<ContextEntry>): List<DidKey> =
+        closure(context).mapNotNull { readyByHash.getValue(it) as? Endorsement }
+            .filter { it.proposer == inception.firstKey }
+            .map { it.key }
+            .distinct()
+            .sortedWith { a, b -> compareUnsigned(a.compressedPoint(), b.compressedPoint()) }
+
+    /**
+     * Whether [by] is still valid and trusted in the set its revocation, [layoutHash] with [causal]
+     * revoking [key] and keeping [keep], would be judged in: everything [causal]'s context names, with
+     * the revocation added. The writer's check that a revocation never cuts its own chain (#4010
+     * ruling D); the revocation is judged by the shipped rules, unsigned, under the hash it will have.
+     */
+    internal fun trustedAfterRevoking(by: DidKey, layoutHash: StatementHash, causal: CausalFields.Device, key: DidKey, keep: Collection<DidKey>): Boolean {
+        val within = closure(causal.context)
+        val rules = translation.rules.filter { it.hash in within } + translation.deviceRevoke(layoutHash, causal, key, keep)
+        return PersonaEngine(rules, mutant = null).validity().keys[GraphKey.Device(by)] == Rank.Trusted
+    }
+
+    /** The hashes [context] names, with everything below them: their contexts and `prev` chains. */
+    private fun closure(context: List<ContextEntry>): Set<StatementHash> {
+        val seen = LinkedHashSet<StatementHash>()
+        val stack = ArrayDeque(context.map { it.hash })
+        while (stack.isNotEmpty()) {
+            val hash = stack.removeLast()
+            if (!seen.add(hash)) continue
+            val causal = readyByHash.getValue(hash).causal
+            causal.context.forEach { stack.addLast(it.hash) }
+            (causal as? CausalFields.Device)?.prev?.let { stack.addLast(it) }
+        }
+        return seen
+    }
+
     /** The context entry naming [s], as its signer wrote it: its dot, or its recovery signer with seq 0. */
     private fun entryOf(s: PersonaScopedStatement): ContextEntry = when (val causal = s.causal) {
         is CausalFields.Device -> ContextEntry(causal.dot.replica, causal.dot.seq, s.hash)
@@ -413,10 +464,19 @@ internal class GraphTranslation(
         return Entry(replica, e.seq, e.hash)
     }
 
-    private fun causal(s: PersonaScopedStatement): RuleCausal<GraphKey, StatementHash> = when (val c = s.causal) {
+    private fun causal(s: PersonaScopedStatement): RuleCausal<GraphKey, StatementHash> = causal(s.causal)
+
+    private fun causal(c: CausalFields): RuleCausal<GraphKey, StatementHash> = when (c) {
         is CausalFields.Device -> RuleCausal.Device(c.dot.seq, c.prev, c.context.map(::entry))
         is CausalFields.Recovery -> RuleCausal.Recovery(c.context.map(::entry))
     }
+
+    /**
+     * A device-signed revocation not yet signed, as the rules read it: what [Revocation] would give
+     * once signed under [hash], its layout's. Its context must name only [ready] statements.
+     */
+    fun deviceRevoke(hash: StatementHash, causal: CausalFields.Device, key: DidKey, keep: Collection<DidKey>): RuleStatement<GraphKey, StatementHash> =
+        RuleStatement.Revoke(hash, causal(causal), GraphKey.Device(PersonaStatementCodec.proposerOf(causal)), emptySet(), named(key), keep.map(::named).toSet())
 
     private fun rule(s: PersonaScopedStatement): RuleStatement<GraphKey, StatementHash> = when (s) {
         is Inception -> RuleStatement.Inception(

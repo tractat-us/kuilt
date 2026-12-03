@@ -54,9 +54,15 @@ public class Endorsement private constructor(
             rank: DeviceRank,
             signers: List<StatementSigner>,
         ): Endorsement {
-            val arm = listOf(StatementCodec.key(key), sealingKey.compressedPoint(), byteArrayOf(rankByte(rank)))
-            return Endorsement(ScopedEnvelope.sign(TAG, persona, causal, arm, signers), key, sealingKey, rank)
+            return Endorsement(ScopedEnvelope.sign(TAG, persona, causal, arm(key, sealingKey, rank), signers), key, sealingKey, rank)
         }
+
+        /** The unsigned layout [signed] would sign: what the persona writer composes. */
+        fun layout(persona: PersonaId, causal: CausalFields, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): ByteArray =
+            ScopedEnvelope.layoutOf(TAG, persona, causal, arm(key, sealingKey, rank))
+
+        private fun arm(key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): List<ByteArray> =
+            listOf(StatementCodec.key(key), sealingKey.compressedPoint(), byteArrayOf(rankByte(rank)))
 
         fun decode(wire: ByteArray): Endorsement? {
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
@@ -141,10 +147,19 @@ public class Revocation internal constructor(
             keep: List<DidKey>,
             signers: List<StatementSigner>,
         ): Revocation {
-            val kept = keep.distinct().sortedWith { a, b -> compareUnsigned(a.compressedPoint(), b.compressedPoint()) }
-            val arm = listOf(StatementCodec.key(key), kept.fold(ByteArray(0)) { out, k -> out + StatementCodec.key(k) })
-            return Revocation(ScopedEnvelope.sign(TAG, persona, causal, arm, signers), key, kept)
+            val kept = sortedKeep(keep)
+            return Revocation(ScopedEnvelope.sign(TAG, persona, causal, arm(key, kept), signers), key, kept)
         }
+
+        /** The unsigned layout [signed] would sign: what the persona writer composes. */
+        fun layout(persona: PersonaId, causal: CausalFields, key: DidKey, keep: Collection<DidKey>): ByteArray =
+            ScopedEnvelope.layoutOf(TAG, persona, causal, arm(key, sortedKeep(keep)))
+
+        private fun sortedKeep(keep: Collection<DidKey>): List<DidKey> =
+            keep.distinct().sortedWith { a, b -> compareUnsigned(a.compressedPoint(), b.compressedPoint()) }
+
+        private fun arm(key: DidKey, kept: List<DidKey>): List<ByteArray> =
+            listOf(StatementCodec.key(key), kept.fold(ByteArray(0)) { out, k -> out + StatementCodec.key(k) })
 
         fun decode(wire: ByteArray): Revocation? {
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
@@ -360,6 +375,9 @@ public class Retirement private constructor(private val envelope: ScopedEnvelope
         suspend fun signed(persona: PersonaId, causal: CausalFields, signers: List<StatementSigner>): Retirement =
             Retirement(ScopedEnvelope.sign(TAG, persona, causal, emptyList(), signers))
 
+        /** The unsigned layout [signed] would sign: what the persona writer composes. */
+        fun layout(persona: PersonaId, causal: CausalFields): ByteArray = ScopedEnvelope.layoutOf(TAG, persona, causal, emptyList())
+
         fun decode(wire: ByteArray): Retirement? = ScopedEnvelope.decode(wire, TAG, FIELDS)?.let { Retirement(it.first) }
     }
 }
@@ -510,14 +528,25 @@ internal class ScopedEnvelope(
             require(signers.map { it.key }.distinct().size == signers.size) { "a signer is listed once: ${signers.map { it.key.value }}" }
             val proposer = PersonaStatementCodec.proposerOf(causal)
             require(signers.first().key == proposer) { "the first signer is the proposer the layout names, ${proposer.value}, not ${signers.first().key.value}" }
-            require(fits(causal)) { "a device-signed statement's context names exactly the proposer's previous statement: $causal" }
-            val layout = Layout.encode(tag, VERSION, listOf(StatementCodec.persona(persona)) + PersonaStatementCodec.causal(causal) + arm)
+            val layout = layoutOf(tag, persona, causal, arm)
             val signatures = signers.map { signer ->
                 val signature = signer.sign(layout)
                 require(signature.signer == signer.key) { "${signer.key.value} returned a signature naming ${signature.signer.value}" }
                 signature
             }
             return ScopedEnvelope(persona, causal, layout, signatures)
+        }
+
+        /**
+         * The layout of [arm] under [tag], unsigned: what [sign] signs, and what a persona key's
+         * `signNext` signs when the persona writer composes it.
+         *
+         * @throws IllegalArgumentException when [causal] is device-signed with a context that does not
+         *   name exactly the proposer's previous statement, or a field does not fit.
+         */
+        fun layoutOf(tag: String, persona: PersonaId, causal: CausalFields, arm: List<ByteArray>): ByteArray {
+            require(fits(causal)) { "a device-signed statement's context names exactly the proposer's previous statement: $causal" }
+            return Layout.encode(tag, VERSION, listOf(StatementCodec.persona(persona)) + PersonaStatementCodec.causal(causal) + arm)
         }
 
         /**
