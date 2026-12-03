@@ -436,11 +436,17 @@ abstract class PersonaStoreLincheckHarness {
         private val RECOVERY: DidKey = fakeDidKey(4072)
 
         /**
-         * `jvmTest`'s run: a regression gate, too small to find a race. A custom scenario at 100
-         * invocations misses a race Lincheck first reaches after several hundred.
+         * `jvmTest`'s run: a regression gate for what breaks in a handful of interleavings, too small
+         * to find a race. It runs every operation and every custom pair, validates each invocation,
+         * and fails when the store answers what it does not document, leaves a key busy or a mark
+         * standing, or keeps a forgotten persona: a mutant of each was red at this budget. It does
+         * not catch a regression of #4069: with the mint's forget epoch removed Lincheck first broke
+         * an invariant at invocation 79 to 110 of a mint against a whole-device forget, and only
+         * [DEEP] runs that far. Each invocation costs about 0.1 s on a 16-core Mac and four times that
+         * on a CI runner, where `:kuilt-identity:jvmTest` was already 6 to 13 minutes of its 15
+         * before Lincheck (#4072).
          */
-        val DEFAULT = System.getProperty("lc.default")?.split(",")?.map(String::toInt)?.let { Budget(it[0], it[1], it[2]) }
-            ?: Budget(randomScenarios = 8, perRandom = 5, perCustom = 10)
+        val DEFAULT = Budget(randomScenarios = 2, perRandom = 5, perCustom = 5)
 
         /** The `-Ppersona.modelcheck.deep=true` run, `personaStoreLincheckDeep`: where races are hunted. */
         val DEEP = Budget(randomScenarios = 40, perRandom = 300, perCustom = 2_500)
