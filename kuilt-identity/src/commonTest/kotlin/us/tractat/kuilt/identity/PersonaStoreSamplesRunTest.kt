@@ -1,0 +1,28 @@
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Executes the persona store sample on every target, on real P-256, so the snippet the cookbook
+ * quotes verbatim cannot drift from code that runs. Its `check`s are most of the assertions; this
+ * adds what the next launch reads: two personas, the first at its first generation.
+ */
+class PersonaStoreSamplesRunTest {
+    @Test
+    fun personaStoreSampleRuns() = runTest {
+        val durable = InMemoryDurableStore()
+        val keys = InMemoryPersonaKeyStore()
+        val me = samplePersonaStore(durable, keys, Random(3931))
+        val reopened = PersonaStore.open(durable, keys, KeyScheme.P256).personas()
+        assertAll(
+            { assertEquals(1, me.generation) },
+            { assertEquals(2, reopened.size) },
+            { assertEquals(me.localDeviceId, reopened.single { it.id == me.id }.localDeviceId) },
+        )
+    }
+}
