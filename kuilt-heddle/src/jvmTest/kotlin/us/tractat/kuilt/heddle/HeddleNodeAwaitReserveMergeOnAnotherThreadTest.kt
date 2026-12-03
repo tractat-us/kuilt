@@ -287,12 +287,13 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
         }
     }
 
-    /** Every thread queued on [lock], with its top frames. */
+    /** Every thread queued on [lock], with its top frames above the lock's own parking frames. */
     private fun threadsQueuedOn(lock: ReentrantLock): String {
         val queued = Thread.getAllStackTraces().filterKeys { lock.hasQueuedThread(it) }
         if (queued.isEmpty()) return "none"
         return queued.entries.joinToString("") { (thread, frames) ->
-            "\n      ${thread.name}:" + frames.take(QUEUED_FRAMES).joinToString("") { "\n        at $it" }
+            val above = frames.dropWhile { frame -> PARKING_FRAMES.any { frame.className.startsWith(it) } }
+            "\n      ${thread.name}:" + above.take(QUEUED_FRAMES).joinToString("") { "\n        at $it" }
         }
     }
 
@@ -353,6 +354,9 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
 
         /** How many of a queued thread's top frames the failure message shows. */
         const val QUEUED_FRAMES = 8
+
+        /** The frames a thread parked on a lock shows above its caller, which say nothing about who it is. */
+        val PARKING_FRAMES = listOf("jdk.internal.misc.", "java.util.concurrent.locks.")
 
         /** How often a held merge looks for a thread queued on A's replicator lock. */
         const val POLL_NANOS = 20_000L
