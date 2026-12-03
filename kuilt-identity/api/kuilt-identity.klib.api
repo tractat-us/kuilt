@@ -1150,6 +1150,11 @@ final class us.tractat.kuilt.identity/UnfinishedMintException : kotlin/IllegalSt
         final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/UnfinishedMintException.persona.<get-persona>|<get-persona>(){}[0]
 }
 
+final class us.tractat.kuilt.identity/UnreadableMintKeyException : kotlin/IllegalStateException { // us.tractat.kuilt.identity/UnreadableMintKeyException|null[0]
+    final val handle // us.tractat.kuilt.identity/UnreadableMintKeyException.handle|{}handle[0]
+        final fun <get-handle>(): us.tractat.kuilt.identity/PersonaKeyHandle // us.tractat.kuilt.identity/UnreadableMintKeyException.handle.<get-handle>|<get-handle>(){}[0]
+}
+
 final class us.tractat.kuilt.identity/WebAuthnSignature { // us.tractat.kuilt.identity/WebAuthnSignature|null[0]
     constructor <init>(kotlin/String, kotlin/ByteArray, kotlin/ByteArray, kotlin/ByteArray) // us.tractat.kuilt.identity/WebAuthnSignature.<init>|<init>(kotlin.String;kotlin.ByteArray;kotlin.ByteArray;kotlin.ByteArray){}[0]
 

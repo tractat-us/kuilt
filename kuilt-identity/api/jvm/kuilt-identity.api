@@ -1024,6 +1024,10 @@ public final class us/tractat/kuilt/identity/UnfinishedMintException : java/lang
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 }
 
+public final class us/tractat/kuilt/identity/UnreadableMintKeyException : java/lang/IllegalStateException {
+	public final fun getHandle ()Lus/tractat/kuilt/identity/PersonaKeyHandle;
+}
+
 public final class us/tractat/kuilt/identity/WebAuthnSignature {
 	public fun <init> (Ljava/lang/String;[B[B[B)V
 	public fun equals (Ljava/lang/Object;)Z
