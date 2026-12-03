@@ -236,6 +236,26 @@ internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeySto
 }
 
 /** @suppress — sample only */
+internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId) {
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    val room = GrantScope.Room("table-7")
+
+    // One host lets the device back in, and one of its personas too. The store keeps one pass per
+    // issuer, scope and subject, so neither replaces the other.
+    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
+    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
+    store.keepGrant(devicesPass)
+    store.keepGrant(personasPass)
+    check(store.grants().toSet() == setOf(devicesPass, personasPass))
+
+    // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
+    // takes in the retirement; this is the call it makes.
+    store.forgetGrants(persona)
+    check(store.grants() == listOf(devicesPass))
+}
+
+/** @suppress — sample only */
 internal suspend fun sampleDeviceProof() {
     // The device, about to dial wss://boards.example/board. It fetched a fresh nonce from the server first.
     val device = DeviceKey.generate()

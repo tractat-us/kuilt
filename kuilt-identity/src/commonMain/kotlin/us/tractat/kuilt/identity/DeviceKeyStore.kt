@@ -7,8 +7,8 @@ package us.tractat.kuilt.identity
  * A device is recognised when it comes back only if it comes back with the *same* key, so the key
  * has to outlive the app: a closed and reopened app, a restarted phone. That is this store's whole
  * job. The first [deviceKey] call makes the key and every later call returns it. Beside it the store
- * keeps the device's grants, the newest from each host for each scope, so a returning device has a
- * pass to show in every room it may come back to.
+ * keeps the device's grants, the newest from each host for each scope and each subject (the device or
+ * one of its personas), so a returning device has a pass to show in every room it may come back to.
  *
  * A grant is not a secret — it names this device's key and is useless to anyone who cannot sign
  * with it — so a store keeps grants in plain view. The key is the secret, and how well it is kept is
@@ -31,16 +31,26 @@ public interface DeviceKeyStore : PersonaKeyStore {
     public suspend fun deviceKey(): DeviceKey
 
     /**
-     * The grants this device holds: the newest per issuer and scope, but for a post-dated one a fresh
-     * pass replaced ([keepFreshGrant]). Not secret — useless without the key.
+     * The grants this device holds: the newest per issuer, scope and subject, but for a post-dated one
+     * a fresh pass replaced ([keepFreshGrant]). The device's own passes and its personas' sit side by
+     * side, so a caller presenting them picks the ones naming who it acts as. Not secret — useless
+     * without the key.
      */
     public suspend fun grants(): List<Grant>
 
     /**
-     * Keeps [grant], replacing the one held from the same [Grant.issuer] for the same [Grant.scope]
-     * when [grant] is newer by [Grant.issuedAt]. One host key can host many rooms, so a pass into
-     * `Room("A")` and one into `Room("B")` from the same issuer are both kept, and so is a grant from
-     * another issuer. A grant that is not newer — older, or issued at the same instant — is ignored,
+     * Keeps [grant], replacing the one held from the same issuer for the same [Grant.scope] and the
+     * same [Grant.subject] when [grant] is newer by [Grant.issuedAt]. One host key can host many rooms,
+     * so a pass into `Room("A")` and one into `Room("B")` from the same issuer are both kept, and so is
+     * a grant from another issuer. A host can let in the device and each of its personas, so a pass to
+     * one persona and a pass to another, or to the device's key, are all kept too (personas Task 3.9).
+     *
+     * The issuer here is the name a pass is honoured under: the key, for [GrantAuthority.Key], and the
+     * persona, for [GrantAuthority.Persona], whichever of its devices signed. Any valid device of a
+     * persona honours its passes (spec Decided 22), so a newer pass signed by one renews the pass
+     * another signed. A key's pass and a persona's pass signed by that same key are two issuers.
+     *
+     * A grant that is not newer — older, or issued at the same instant — is ignored,
      * so a replayed or reordered copy can never displace the grant already held (Decided 21).
      *
      * A room keeps the pass its host's `Welcome` carries with [keepFreshGrant] instead, which may give
@@ -53,7 +63,7 @@ public interface DeviceKeyStore : PersonaKeyStore {
 
     /**
      * Keeps [grant] as [keepGrant] does, with one exception: a held grant from the same issuer for the
-     * same scope dated more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] after [grant] gives way to it,
+     * same scope and subject dated more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] after [grant] gives way to it,
      * although [grant] is older (identity Task 2.5, #3221).
      *
      * Only for a grant its issuer has just handed this device in answer to the device's own latest
@@ -82,6 +92,8 @@ public interface DeviceKeyStore : PersonaKeyStore {
      *
      * A pass a newer build wrote that this build cannot read is carried as it was, since this build
      * cannot tell what it names.
+     *
+     * @sample us.tractat.kuilt.identity.samplePassesPerPersona
      */
     public suspend fun forgetGrants(persona: PersonaId)
 
@@ -146,19 +158,48 @@ public interface DeviceKeyStore : PersonaKeyStore {
 }
 
 /**
- * These grants with [grant] kept: it replaces the grant from the same issuer for the same scope when
- * strictly newer by [Grant.issuedAt], or, when [fresh] ([DeviceKeyStore.keepFreshGrant]), when that
- * held grant is dated beyond the clock-skew allowance past it ([isPostDatedPast]); it is ignored
- * otherwise, and added when none for its issuer and scope is held. Scopes compare by value. The one
+ * These grants with [grant] kept: it replaces the grant held under the same [keptUnder] slot (issuer,
+ * scope and subject) when strictly newer by [Grant.issuedAt], or, when [fresh]
+ * ([DeviceKeyStore.keepFreshGrant]), when that held grant is dated beyond the clock-skew allowance past
+ * it ([isPostDatedPast]); it is ignored otherwise, and added when none is held under its slot. The one
  * rule every [DeviceKeyStore] applies, so stores cannot disagree about which grant survives.
  */
 internal fun List<Grant>.keeping(grant: Grant, fresh: Boolean = false): List<Grant> {
-    val held = firstOrNull { it.issuer == grant.issuer && it.scope == grant.scope }
+    val slot = grant.keptUnder()
+    val held = firstOrNull { it.keptUnder() == slot }
     return when {
         held == null -> this + grant
         grant.issuedAt > held.issuedAt || (fresh && held.isPostDatedPast(grant)) -> map { if (it === held) grant else it }
         else -> this
     }
+}
+
+/**
+ * The slot a store keeps one grant in: who issued it, where it is good, and whom it lets back in. Two
+ * personas' passes from one host, or a persona's and the device's, are different slots, so neither
+ * displaces the other (personas Task 3.9).
+ *
+ * The issuer is the name the pass is honoured under, not the key that signed it: [GrantAuthority.Key]'s
+ * signer, or [GrantAuthority.Persona]'s persona alone. Any valid device of a persona honours a pass
+ * issued in its name (spec Decided 22), so a pass sibling B signs renews the one sibling A signed for the
+ * same scope and subject; keyed on the signer, a device would keep one pass per sibling that ever hosted
+ * it. A key's pass and a persona's pass signed by that same key are different issuers.
+ */
+private fun Grant.keptUnder(): Slot {
+    val issuedAs = when (val issuer = issuer) {
+        is GrantAuthority.Key -> IssuedAs.Key(issuer.signer)
+        is GrantAuthority.Persona -> IssuedAs.Persona(issuer.persona)
+    }
+    return Slot(issuedAs, scope, subject)
+}
+
+private data class Slot(val issuedAs: IssuedAs, val scope: GrantScope, val subject: GrantSubject)
+
+/** The name a pass is honoured under: a key, or a persona whichever of its devices signed. */
+private sealed interface IssuedAs {
+    data class Key(val key: DidKey) : IssuedAs
+
+    data class Persona(val persona: PersonaId) : IssuedAs
 }
 
 /**
