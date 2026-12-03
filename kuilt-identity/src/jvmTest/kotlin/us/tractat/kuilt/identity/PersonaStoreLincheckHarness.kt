@@ -535,6 +535,9 @@ abstract class PersonaStoreLincheckHarness {
             "us.tractat.kuilt.identity.Layout",
             "us.tractat.kuilt.identity.test.",
             "org.kotlincrypto.",
+            // A mint's seeded salt source, one per call. Its constructor discards 64 draws in a loop,
+            // which Lincheck reported as a livelock in the deep run's first scenarios.
+            "kotlin.random.",
         )
         private val BOOKKEEPING = setOf(History::class.java.name, Tally::class.java.name)
         private const val RANDOM_PREFIX = "dev.whyoleg.cryptography.random."
