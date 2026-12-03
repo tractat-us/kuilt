@@ -3,7 +3,6 @@ package us.tractat.kuilt.session.admit
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
-import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.RevocationList
 
@@ -93,12 +92,12 @@ internal class DepartedMembers(
         records.entries.removeAll { (_, record) -> !record.pass.isGoodAt(now) }
     }
 
-    /** Not run out at [now], and not issued before its subject's revocation cutoff, as [GrantTrust] reads both. */
-    private fun Grant.isGoodAt(now: Long): Boolean = when (val subject = subject) {
-        is GrantSubject.Key -> stillGood(revocations.notBefore(subject.key), now)
-        // A host checking as its key trusts no pass to a persona, so it keeps none.
-        is GrantSubject.Persona -> false
-    }
+    /**
+     * Not run out at [now], and not issued before its subject's revocation cutoff, a key's or a
+     * persona's, as [GrantTrust] reads both. Whether the pass names the returning device is the
+     * check's question when it is used ([GrantTrust.verify]), not the record's.
+     */
+    private fun Grant.isGoodAt(now: Long): Boolean = stillGood(revocations.notBefore(subject), now)
 
     companion object {
         /** Past this, a host forgets the oldest departure first. */

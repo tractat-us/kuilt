@@ -157,13 +157,17 @@ public class GrantTrust @IdentityInternalApi constructor(
      */
     private fun trustsIssuer(issuer: GrantAuthority): Boolean = when (val host = host) {
         is GrantHost.Key -> issuer == GrantAuthority.Key(host.key)
-        is GrantHost.Persona -> false
+        is GrantHost.Persona -> issuer is GrantAuthority.Persona &&
+            issuer.persona == host.persona &&
+            host.cache.graph(host.persona)?.isValid(issuer.signer) == true
     }
 
     /** Whether this subject names [presenter]: its proved key, or a persona that key speaks for now. */
     private fun GrantSubject.names(presenter: GrantPresenter): Boolean = when (this) {
         is GrantSubject.Key -> key == presenter.key
-        is GrantSubject.Persona -> false
+        is GrantSubject.Persona -> presenter is GrantPresenter.PersonaKey &&
+            presenter.graph.persona == persona &&
+            presenter.graph.isValid(presenter.key)
     }
 
     /** Whether a grant in this scope, already known to be [host]'s, is good in the room [roomId]. */
@@ -174,7 +178,7 @@ public class GrantTrust @IdentityInternalApi constructor(
 
     /** Whether this grant was issued before its subject's cutoff, a key's or a persona's. */
     private fun Grant.isRevoked(): Boolean {
-        val cutoff = (subject as? GrantSubject.Key)?.let { revocations.notBefore(it) } ?: return false
+        val cutoff = revocations.notBefore(subject) ?: return false
         return issuedAt < cutoff
     }
 
