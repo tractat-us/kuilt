@@ -437,7 +437,7 @@ A receipt generator emits witness receipts in every relative order to revocation
   - **Mutation controls**, one per rule: `mutatingRule<N>RedsSomeProperty` for N = 1…10. Each runs the candidate with that rule disabled or weakened through `RuleMutants` and asserts at least one violation, naming the property it reddened.
 - [ ] **Step 2:** Run `./gradlew :kuilt-identity:jvmTest --tests "*PersonaModelChecker*"`. Expected: FAIL.
 - [ ] **Step 3:** Implement the enumerator, the pruning, the receipt generator, the eleven properties, the counters and the mutants.
-- [ ] **Step 4:** Measure the reachable bound and the wall time. `DEFAULT_BOUND` must cover C1 and run in under 120 s in `jvmTest`. `SMOKE_BOUND` must run in under 10 s on wasmJs.
+- [ ] **Step 4:** Measure the reachable bound and the wall time. `DEFAULT_BOUND` must cover C1. Its full ten-rule run is 1,180,098 states, about 100 s alone on a laptop and 190 s on a GitHub runner (#4022), 496 s on a runner inside a busy `jvmTest` (#4010), too slow for `jvmTest`'s 15 minutes beside the six-rule gate (#4010), so it and the rows that read it run nightly in `PersonaModelCheckerNightlyTest` (#4022). `SMOKE_BOUND` must run in under 10 s on wasmJs.
 - [ ] **Step 5:** Run it. Expected: PASS. **Otherwise, this is the design wall: stop here.**
 - [ ] **Step 6:** Register `:kuilt-identity:personaModelCheckDeep`. It exists only under `-Ppersona.modelcheck.deep=true` and is never a self-skipping `@Test`. Run it once and record the bound, the wall time and the visit counts in the PR body.
 - [ ] **Step 7:** Run the smoke test on `macosArm64` and wasmJs. Gate `G`. Commit: `identity: model-check the persona rules, with review counterexamples and per-rule mutants (#3907)`.

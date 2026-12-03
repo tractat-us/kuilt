@@ -2,7 +2,7 @@ package us.tractat.kuilt.identity
 
 import kotlin.test.assertTrue
 
-/** The assertions [PersonaModelCheckerTest] and [PersonaModelCheckerDeepTest] share. */
+/** The assertions [PersonaModelCheckerTest], [PersonaModelCheckerNightlyTest] and [PersonaModelCheckerDeepTest] share. */
 internal object ModelCheckControls {
     private val reports = HashMap<Pair<String, ModelBound>, CheckReport>()
 

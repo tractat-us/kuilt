@@ -337,16 +337,20 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 }
 
 // The persona model checker's heavy runs (#3919). `jvmTest` runs PersonaModelCheckerTest at
-// DEFAULT_BOUND and excludes PersonaModelCheckerDeepTest, whose full runs take minutes each. That
-// class runs only in personaModelCheckDeep, which exists only under
+// DEFAULT_BOUND and excludes PersonaModelCheckerDeepTest and PersonaModelCheckerNightlyTest, whose
+// full runs take minutes each. They run only in personaModelCheckDeep, which exists only under
 // -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
+// apple-nightly.yml runs the nightly class through it each night (#4022); the deep class is by hand.
 // -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
 // (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
 // (a test filter, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
 // without the scenarios; sixRulesTable also takes a comma-separated list of scenario names),
 // -Ppersona.modelcheck.shapes=<Feature,…> and
 // -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
-tasks.named<Test>("jvmTest") { filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest") }
+tasks.named<Test>("jvmTest") {
+    filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
+    filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
+}
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
     val deepGrace = providers.gradleProperty("persona.modelcheck.graceWindows").orElse("true")
