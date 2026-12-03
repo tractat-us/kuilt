@@ -28,6 +28,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -54,6 +55,24 @@ class ActAsTest {
     private suspend fun persona(device: DeviceKeyStore, seed: Int = 1): ActAs.Persona {
         val personas = PersonaStore.open(InMemoryDurableStore(), device, device.keyScheme)
         return ActAs.Persona(personas.mint(Random(seed)), personas)
+    }
+
+    /**
+     * A persona and a store that does not hold it are refused where they are put together, on the
+     * joiner, rather than ending a join later in the host's refusal. The control is the store it came
+     * from.
+     */
+    @Test
+    fun aPersonaItsStoreDoesNotHoldIsRefusedAtOnce() = runTest {
+        val device = fakeKeyStore(7)
+        val minted = persona(device)
+        val other = fakeKeyStore(8)
+        val elsewhere = PersonaStore.open(InMemoryDurableStore(), other, other.keyScheme)
+        val refused = assertFailsWith<IllegalArgumentException> { ActAs.Persona(minted.persona, elsewhere) }
+        assertAll(
+            { assertTrue(refused.message.orEmpty().contains(minted.persona.id.value), "the refusal names the persona") },
+            { assertEquals(minted.persona, ActAs.Persona(minted.persona, minted.personas).persona, "control: its own store holds it") },
+        )
     }
 
     private fun TestScope.joining(loom: Loom, store: DeviceKeyStore, actAs: CountingActAs) =

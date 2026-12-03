@@ -41,8 +41,12 @@ public sealed interface ActAs {
      * 16 KiB. Read at each answer, never kept, so a room shows what the device knows when it is asked,
      * and a reconnect shows any revocation learned since. A host admits the room as [persona] only
      * when those statements hold the key valid, and names the persona to every member
-     * (`Member.persona`). A persona the store no longer holds proves nothing, and the host refuses
-     * the room.
+     * (`Member.persona`).
+     *
+     * [personas] must hold [persona] when this is built, or the constructor throws
+     * [IllegalArgumentException]: a persona from another store, or one already forgotten, could show
+     * a host nothing, and would otherwise surface only as a refusal at the end of the join. One the
+     * store stops holding later proves nothing, and the host refuses the room.
      *
      * A host that predates personas (protocol 10 or older) can only admit a key. A persona room
      * never lets itself in that way: it does not answer such a host's challenge, so the join runs to
@@ -57,6 +61,10 @@ public sealed interface ActAs {
      * this device.
      */
     public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
+        init {
+            require(personas.graph(persona.id) != null) { "ActAs.Persona: the store given does not hold ${persona.id.value}" }
+        }
+
         override fun toString(): String = "ActAs.Persona(${persona.id.value})"
     }
 }
