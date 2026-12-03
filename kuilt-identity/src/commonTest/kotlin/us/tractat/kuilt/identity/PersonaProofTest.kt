@@ -207,6 +207,40 @@ class PersonaProofTest {
         )
     }
 
+    @Test
+    fun aRevocationThatKillsNothingIsNoReason() = runTest {
+        // C is invalid because O revoked it after a run of other statements: a costly reason. A,
+        // removed by O, also revoked C, cheaply, from a context that never saw O→C, so A's
+        // revocation stands and kills nothing. The proof takes the costly one that works.
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val revokeA = revoke(p, o, device(o, oa), a.id)
+        val oc = endorse(p, o, device(o, revokeA), c.id)
+        val side = ArrayList<PersonaScopedStatement>()
+        var lastOfO: PersonaScopedStatement = oc
+        for (i in 0 until 4) {
+            lastOfO = endorse(p, o, device(o, lastOfO), key(30 + i).id, DeviceRank.Ordinary)
+            side += lastOfO
+        }
+        val revokeC = revoke(p, o, device(o, lastOfO), c.id)
+        val cheap = revoke(p, a, device(a, null, listOf(oa)), c.id)
+        val graph = graphOf(inception).merge(listOf(oa, revokeA, oc) + side + listOf(revokeC, cheap), scheme).graph
+        val closureSize = { s: PersonaStatement -> ThiefChains.closureOf(graph, listOf(s)).sumOf { it.wire.size } }
+        val held = ThiefChains.closureOf(graph, listOf(oc))
+        val proof = graph.proofFor(o.id, setOf(c.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val withCheap = graphOf(inception).merge(held + ThiefChains.closureOf(graph, listOf(cheap)), scheme).graph
+        assertAll(
+            { assertTrue(cheap.hash in graph.counted && oc.hash in graph.killed() && !graph.isValid(c.id), "the rig: A's revocation stands, and C is invalid") },
+            { assertTrue(closureSize(cheap) < closureSize(revokeC), "the rig: A's revocation is the cheaper") },
+            { assertTrue(withCheap.isValid(c.id), "the rig: A's revocation, beside O→C, leaves C valid: it is no reason") },
+            { assertTrue(revokeC in proof.statements, "the revocation that kills O→C is carried") },
+            { assertFalse(cheap in proof.statements, "the cheaper one that kills nothing is not") },
+            { assertFalse(host.isValid(c.id), "beside O→C, the host holds C invalid") },
+        )
+    }
+
     /** #4047 at 10 and 100 junk keys; `PersonaProofThiefChainJvmTest` adds the measured 1,000. */
     @Test
     fun aThiefsChainLengthDoesNotGrowAnHonestProof() = runTest {
