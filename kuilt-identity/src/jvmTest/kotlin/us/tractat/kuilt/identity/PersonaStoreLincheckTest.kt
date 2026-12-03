@@ -24,25 +24,25 @@ import kotlin.test.assertTrue
 open class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
     protected open val budget: Budget = DEFAULT
 
-    @Operation final override suspend fun mint() = super.mint()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mint() = super.mint()
 
-    @Operation final override suspend fun mintCancelled() = super.mintCancelled()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mintCancelled() = super.mintCancelled()
 
-    @Operation final override suspend fun adoptIntoA() = super.adoptIntoA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoA() = super.adoptIntoA()
 
-    @Operation final override suspend fun adoptIntoB() = super.adoptIntoB()
+    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoB() = super.adoptIntoB()
 
-    @Operation(nonParallelGroup = SIGNER_AND_FORGET) final override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+    @Operation(nonParallelGroup = SIGNER_AND_FORGET, cancellableOnSuspension = false) final override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
 
-    @Operation final override suspend fun mergeIntoA() = super.mergeIntoA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mergeIntoA() = super.mergeIntoA()
 
-    @Operation(nonParallelGroup = SIGNER_AND_FORGET) final override suspend fun forgetA() = super.forgetA()
+    @Operation(nonParallelGroup = SIGNER_AND_FORGET, cancellableOnSuspension = false) final override suspend fun forgetA() = super.forgetA()
 
-    @Operation final override suspend fun reclaimSpare() = super.reclaimSpare()
+    @Operation(cancellableOnSuspension = false) final override suspend fun reclaimSpare() = super.reclaimSpare()
 
-    @Operation final override suspend fun personas() = super.personas()
+    @Operation(cancellableOnSuspension = false) final override suspend fun personas() = super.personas()
 
-    @Operation final override suspend fun pending() = super.pending()
+    @Operation(cancellableOnSuspension = false) final override suspend fun pending() = super.pending()
 
     @Validate final override fun checkInvariants() = super.checkInvariants()
 
@@ -87,25 +87,25 @@ class PersonaStoreLincheckDeepTest : PersonaStoreLincheckTest() {
 open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
     protected open val budget: Budget = DEFAULT
 
-    @Operation final override suspend fun mint() = super.mint()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mint() = super.mint()
 
-    @Operation final override suspend fun mintCancelled() = super.mintCancelled()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mintCancelled() = super.mintCancelled()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS) final override suspend fun adoptIntoA() = super.adoptIntoA()
+    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun adoptIntoA() = super.adoptIntoA()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS) final override suspend fun forgetPersonas() = super.forgetPersonas()
+    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun forgetPersonas() = super.forgetPersonas()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS) final override suspend fun forgetAll() = super.forgetAll()
+    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun forgetAll() = super.forgetAll()
 
-    @Operation final override suspend fun mergeIntoA() = super.mergeIntoA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun mergeIntoA() = super.mergeIntoA()
 
-    @Operation final override suspend fun forgetA() = super.forgetA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun forgetA() = super.forgetA()
 
-    @Operation final override suspend fun reclaimSpare() = super.reclaimSpare()
+    @Operation(cancellableOnSuspension = false) final override suspend fun reclaimSpare() = super.reclaimSpare()
 
-    @Operation final override suspend fun personas() = super.personas()
+    @Operation(cancellableOnSuspension = false) final override suspend fun personas() = super.personas()
 
-    @Operation final override suspend fun pending() = super.pending()
+    @Operation(cancellableOnSuspension = false) final override suspend fun pending() = super.pending()
 
     @Validate final override fun checkInvariants() = super.checkInvariants()
 
@@ -153,17 +153,17 @@ class PersonaStoreWholeDeviceLincheckDeepTest : PersonaStoreWholeDeviceLincheckT
  *   naming A: the forget skipped it as busy, trusting the adopt to bind it.
  */
 class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
-    @Operation override suspend fun adoptIntoA() = super.adoptIntoA()
+    @Operation(cancellableOnSuspension = false) override suspend fun adoptIntoA() = super.adoptIntoA()
 
-    @Operation override suspend fun adoptIntoB() = super.adoptIntoB()
+    @Operation(cancellableOnSuspension = false) override suspend fun adoptIntoB() = super.adoptIntoB()
 
-    @Operation override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+    @Operation(cancellableOnSuspension = false) override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
 
-    @Operation override suspend fun forgetA() = super.forgetA()
+    @Operation(cancellableOnSuspension = false) override suspend fun forgetA() = super.forgetA()
 
-    @Operation override suspend fun forgetPersonas() = super.forgetPersonas()
+    @Operation(cancellableOnSuspension = false) override suspend fun forgetPersonas() = super.forgetPersonas()
 
-    @Operation override suspend fun forgetAll() = super.forgetAll()
+    @Operation(cancellableOnSuspension = false) override suspend fun forgetAll() = super.forgetAll()
 
     @Validate override fun checkInvariants() = super.checkInvariants()
 

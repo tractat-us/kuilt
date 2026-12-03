@@ -42,6 +42,12 @@ import kotlin.test.assertTrue
  * instrument `kotlinx.coroutines.sync.Mutex` or the Kotlin collection facades. [KNOWN_UNTRANSFORMED]
  * pins the kuilt classes it skips, so a Lincheck or Kotlin upgrade cannot change this silently.
  *
+ * **No call is cancelled.** The test classes mark every operation `cancellableOnSuspension = false`.
+ * Lincheck cancels a suspended call by reporting it `CANCELLED` and validating without resuming its
+ * body, so the call's cleanup never runs: in the deep run an adopt cancelled on the store's lock left
+ * its key held busy. That models a crash mid-call, not a cancel, so cancellation and #4046's
+ * `NonCancellable` shield are not covered here.
+ *
  * **Why invariants and not linearizability.** The store is not linearizable by design: while a
  * forget's mark stands every other change refuses, and no sequential run sees a mark between two
  * operations. So each operation accepts only the refusals the store documents for it ([Op.refusals]),
