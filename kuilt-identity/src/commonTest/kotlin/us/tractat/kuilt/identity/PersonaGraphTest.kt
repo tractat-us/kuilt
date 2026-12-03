@@ -389,6 +389,30 @@ class PersonaGraphTest {
         )
     }
 
+    /**
+     * Rule 1: nothing that arrives later changes whether a statement counts. A committed P-256
+     * recovery key signs a device-form endorsement; then a stranger's revocation, which itself
+     * counts for nothing, names that key. The endorsement's standing must be the same either side
+     * of the stranger's statement (review finding 2 on #4019).
+     */
+    @Test
+    fun aLaterStatementNamingARecoveryKeyDoesNotChangeWhatItsDeviceFormStatementCounts() = runTest {
+        val recoveryKey = key(70)
+        val inception = incept(1, recovery = listOf(CommittedKey(recoveryKey.id, SignatureKind.P256, "")))
+        val p = inception.persona
+        val byRecoveryAsDevice = endorse(p, recoveryKey, device(recoveryKey, null, listOf(inception)), a.id)
+        val strangersJunk = revoke(p, c, device(c, null, listOf(inception)), recoveryKey.id)
+        val before = graphOf(inception).with(byRecoveryAsDevice)
+        val after = before.with(strangersJunk)
+        assertAll(
+            { assertTrue(byRecoveryAsDevice.hash in before.judged, "the rig: the device-form statement is judged, not held") },
+            { assertTrue(strangersJunk.hash in after.judged, "the rig: the stranger's statement is judged too") },
+            { assertFalse(strangersJunk.hash in after.counted, "the stranger's statement counts for nothing") },
+            { assertEquals(byRecoveryAsDevice.hash in before.counted, byRecoveryAsDevice.hash in after.counted, "standing is settled once") },
+            { assertEquals(before.isValid(a.id), after.isValid(a.id)) },
+        )
+    }
+
     @Test
     fun lastOfAndAuthorityContextFollowTheHonestWrite() = runTest {
         val inception = incept(1)
