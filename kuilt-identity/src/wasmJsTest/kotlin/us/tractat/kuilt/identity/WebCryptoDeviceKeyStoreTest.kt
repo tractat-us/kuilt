@@ -23,6 +23,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * What [WebCryptoDeviceKeyStore] promises beyond the conformance suite: the key cannot leave the browser,
@@ -261,7 +263,9 @@ class WebCryptoDeviceKeyStoreTest {
             reads++
             if (reads == 1) atFirstRead = awaitAWaiter(database)
         }
-        val stores = List(2) { WebCryptoDeviceKeyStore(database, medium, Mutex(), beforeKeyIsMade = {}) }
+        // Read while both passes are good, so neither keep drops the other's pass for having run out.
+        val atIssue = object : Clock { override fun now() = Instant.fromEpochMilliseconds(ISSUED_AT) }
+        val stores = List(2) { WebCryptoDeviceKeyStore(database, medium, Mutex(), beforeKeyIsMade = {}, clock = atIssue) }
         val host = DeviceKey.generate()
         val grants = listOf("A", "B").map { room -> Grant.issue(host, me, GrantScope.Room(room), ISSUED_AT, ISSUED_AT + HOUR) }
         stores.zip(grants) { store, grant -> async { store.keepGrant(grant) } }.awaitAll()
