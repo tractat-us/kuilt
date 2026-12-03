@@ -21,7 +21,9 @@ class DeviceProofGateConstructionTest {
     @Test
     fun everyPublicWayToBuildAGateTakesTheHostsPersonaCache() {
         val constructors = DeviceProofGate::class.java.constructors.filter { Modifier.isPublic(it.modifiers) }
-        val factories = DeviceProofGate.Companion::class.java.methods.filter { it.returnType == DeviceProofGate::class.java }
+        // The companion by name, so this reads the same with or without one.
+        val companions = DeviceProofGate::class.java.declaredClasses.filter { it.simpleName == "Companion" }
+        val factories = companions.flatMap { it.methods.toList() }.filter { it.returnType == DeviceProofGate::class.java }
         val cacheless = constructors.filter { PersonaCache::class.java !in it.parameterTypes }.map { it.toGenericString() } +
             factories.filter { PersonaCache::class.java !in it.parameterTypes }.map { it.toGenericString() }
         assertAll(
