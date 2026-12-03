@@ -158,6 +158,29 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     IP can never hold a passkey. Since ruling K1 (#4021) a signature counts only when its
     `clientDataJSON.origin` is exactly `https://<rpId>`, so a `localhost` board cannot hold one
     either: only hosted boards on https can, and the app says so.
+32. **The proof rides beside the signed proof, and is never chunked (Iain, 2026-12-03, #3944).**
+    The measurements on #3944 (`PersonaProofSizeTest`) found every honest shape's minimal proof
+    under 38 KB, and the hub request line at about 800 of 4,096 bytes. So:
+    - **Where it goes.** The minimal proof travels as a list of statement wires added to
+      `AdmitMessage.Proof`, outside the signed `Layout`. The list is not signed as a whole: each
+      statement carries its own signature and links by hash back to the persona id the signed
+      Proof v2 names.
+    - **News.** `proofFor` gets `budgetBytes = 16_384` in all. News that does not fit is dropped,
+      not chunked: devices present it again on every admission, and phase 2's sync is where news
+      really travels.
+    - **Ceiling.** The host refuses a minimal proof over 256 KiB with a typed reject. A path is
+      never cut, so the remedy is the compaction statement this spec reserves.
+    - **The host's graph part** in the `Welcome` follows the same three rules.
+    - **Trust.** The host trusts only statements that verify and hash-link back to the persona id
+      named in the signed Proof. Nothing from the list is cached until it has been judged. A
+      left-out statement leaves the key unproven, so the host refuses it. A left-out revocation is
+      defended by the host's own cache and, later, by sync (#4049), as it would be with the proof
+      inside the signed fields.
+
+    Rejected: one field inside Proof v2, which caps the minimal proof at 65,535 bytes (about 177
+    statements) and pulls compaction into phase 1; and chunked frames after the Proof, which make
+    a host buffer for each joiner before authenticating it. #4047 is fixed before 5.2, so a thief
+    cannot choose the size of an honest key's proof.
 ## Goals
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on
@@ -424,8 +447,9 @@ own words.
 
 **Size.** A revoked key can sign many revocations of junk keys it endorsed earlier. What a member
 presents is therefore a **minimal proof** (its own path, and the revocations and retirement that
-touch keys the host has seen) plus prioritised news, never "every revocation". Chunking past one
-frame is designed with the wire (slice 5).
+touch keys the host has seen) plus prioritised news, never "every revocation". Nothing is chunked
+(Decided 32): news gets 16 KiB and the rest is dropped, and a host refuses a minimal proof over
+256 KiB.
 
 ### Phase 4: amendments, witnesses, and the rule that waits for them
 
@@ -484,11 +508,14 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
     check guards against accidents, not attackers.
 - **What a joiner presents:** its `PersonaId` and the **minimal proof** of § Persona graph, *Size*:
   the inception, its own endorsement path, the revocations and retirement that touch keys the host
-  has seen with their signers' paths, closed under contexts, plus prioritised news.
+  has seen with their signers' paths, closed under contexts, plus prioritised news. It rides as a
+  list of statement wires beside the signed Proof v2, never inside it, under Decided 32's budget,
+  ceiling and trust rule.
 - **The host proves its persona without amplifying.** The `Challenge` carries only the host's
   `PersonaId` and persona device key. The host's graph part goes in the `Welcome`, after the
   joiner's proof has verified, so an unauthenticated `Hello` never gets a graph back. The joiner
-  checks it there, and the `Welcome` carries the host's persona to every member.
+  checks it there, under the same budget, ceiling and trust rule (Decided 32), and the `Welcome`
+  carries the host's persona to every member.
 - **The host signs the `Welcome`** (F3), with the key that signed the challenge, over the room, both
   persona device keys, both personas and both nonces. The joiner refuses a `Welcome` that key did
   not sign. Today's `Welcome` is unsigned and answers a nonce the `Hello` sends in the clear, and the
@@ -601,10 +628,11 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   account deletion nothing on the device names any persona. The conformance suite covers it. Between the
   two, a forget-every-persona form erases what the per-persona form erases for each persona, and every
   persona key no persona names, and keeps the device key and the passes key hosts gave the device.
-- **The graph only grows.** A persona with a long life gathers revocations. The 64 KiB field cap
-  (`Layout.kt:30`) bounds what one admission can carry, so a compaction statement, signed by a
-  recovery method or by every valid key, is reserved now and designed when a persona first nears
-  the cap.
+- **The graph only grows.** A persona with a long life gathers revocations. The host's 256 KiB
+  ceiling on a minimal proof (Decided 32) bounds what one admission can carry, so a compaction
+  statement, signed by a recovery method or by every valid key, is reserved now and designed when a
+  persona first nears the ceiling. The proof rides outside the signed `Layout`, so the 64 KiB field
+  cap (`Layout.kt:30`) does not bind it.
 
 ## Phases 2–5: shape only
 
@@ -757,5 +785,3 @@ with an **abandoned** statement when the signatures never arrive.
 - The model checker's bound, as long as it covers every counterexample the three reviews found.
 - The grace window's default (phase 4).
 - Encoding details beyond the field lists above.
-- Whether the presented graph part rides in the proof itself or in a frame beside it, if the proof's
-  size limits force it.
