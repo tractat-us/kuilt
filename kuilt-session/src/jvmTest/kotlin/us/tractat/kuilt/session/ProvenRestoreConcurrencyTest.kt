@@ -232,6 +232,14 @@ class ProvenRestoreConcurrencyTest {
                         stage.at("round $round: awaiting the window's close") { rig.snapshot() }
                         rig.controller.recoveredCount.first { it > recoveredBefore }
                         rig.quiesce(stage, round)
+                        // Carol's frames are settled now, and they name the edge the round ends on: a
+                        // readmission sends her bob's Welcome, a restore does not. None of the waits
+                        // above watches the events collector, so read once that edge is in (#4052).
+                        val readmission = rig.framesToCarolNaming(bob).any { it is AdmitMessage.Welcome }
+                        stage.at("round $round: awaiting the round's last edge") { rig.snapshot() }
+                        rig.awaitCollected {
+                            if (readmission) it is MembershipEvent.Joined && it.member.id == bob else it is MembershipEvent.Recovered && it.peerId == bob
+                        }
 
                         val edges = rig.edgesOf(bob)
                         val toCarol = rig.framesToCarolNaming(bob).map { it::class.simpleName }
@@ -420,6 +428,11 @@ class ProvenRestoreConcurrencyTest {
                         rig.awaitEdge(new)
                         rig.awaitIntros(new, introsBefore + 1)
                         rig.quiesce(stage, round)
+                        // The oracle reads the old id's Left, and the wait above was for the new id's
+                        // Joined. In either order the expiry or the release evicts in a section of its
+                        // own, so read once the Left itself is in, not on an order nothing here pins (#4052).
+                        stage.at("round $round: awaiting the old id's Left") { rig.snapshot() }
+                        rig.awaitCollected { it is MembershipEvent.Left && it.peerId == old }
 
                         val released = rig.controller.recovered.get() > recoveredBefore
                         if (released) proofFirst++ else expiryFirst++
@@ -1384,6 +1397,16 @@ class ProvenRestoreConcurrencyTest {
                 retries.incrementAndGet()
                 prove(peer, TEST_DEVICE_A, TEST_KEY_A)
             }
+        }
+
+        /**
+         * Until [events] holds an event matching [match], or [STALL_GRACE] passes. The room emits each
+         * edge inside the section that decided it, but [events] is filled by a collector on the rig's
+         * pool, which can lag the frames and the controller that every other wait here watches
+         * (#4052). A round whose edge never comes is read as it stands, and its oracle says so.
+         */
+        suspend fun awaitCollected(match: (MembershipEvent) -> Boolean) {
+            withTimeoutOrNull(STALL_GRACE) { events.first { events -> events.any(match) } }
         }
 
         /**
