@@ -598,7 +598,9 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   publishes nothing, except that a retired persona keeps its tombstone. The whole-device `forget()`
   keeps today's contract (`DeviceKeyStore.kt:68`): it erases every persona key and head, the handle
   map, pending handles, graphs, the recovery index, persona passes and tombstones too, so after an
-  account deletion nothing on the device names any persona. The conformance suite covers it.
+  account deletion nothing on the device names any persona. The conformance suite covers it. Between the
+  two, a forget-every-persona form erases what the per-persona form erases for each persona, and every
+  persona key no persona names, and keeps the device key and the passes key hosts gave the device.
 - **The graph only grows.** A persona with a long life gathers revocations. The 64 KiB field cap
   (`Layout.kt:30`) bounds what one admission can carry, so a compaction statement, signed by a
   recovery method or by every valid key, is reserved now and designed when a persona first nears

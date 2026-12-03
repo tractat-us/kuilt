@@ -408,6 +408,122 @@ class PersonaStoreForgetTest {
         )
     }
 
+    // ── Forgetting every persona, keeping the device ─────────────────────────
+
+    /**
+     * Every persona goes, a pending mint's key included, with every pass naming a persona; the device
+     * key and the pass a key host gave the device itself stay, and no byte here names a persona.
+     */
+    @Test
+    fun forgetPersonasKeepsTheDeviceAndItsKeyHostPass() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        store.recordRecovery(a.id, method(), byteArrayOf(1))
+        durable.failNextWrite()
+        runCatchingIse { store.mint(Random(3)) }
+        val pendingHandle = store.pending().single()
+        val pendingPersona = assertNotNull(PersonaStatement.decode(assertNotNull(keys.personaKey(pendingHandle)?.lastSigned())) as? Inception).persona
+        val device = keys.deviceKey().id
+        val host = scheme.generate()
+        suspend fun pass(authority: GrantAuthority, subject: GrantSubject) =
+            Grant.issue(host, authority, subject, GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY)
+        val devicePass = pass(GrantAuthority.Key(host.id), GrantSubject.Key(device))
+        val naming = listOf(
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(a.id)),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Key(b.key.id)),
+            pass(GrantAuthority.Persona(b.id, host.id), GrantSubject.Key(device)),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(pendingPersona)),
+        )
+        (naming + devicePass).forEach { keys.keepGrant(it) }
+        val grantsBefore = keys.grants().toSet()
+        val needles = listOf(a, b).flatMap { p ->
+            listOf(p.localDeviceId.encodeToByteArray(), p.key.handle.value.encodeToByteArray(), inceptionHash(store, p.id))
+        }
+
+        store.forgetPersonas()
+
+        val bytes = durable.peek() ?: fail("nothing stored")
+        val handles = keys.personaKeyHandles()
+        val grants = keys.grants().toSet()
+        val deviceAfter = keys.deviceKey().id
+        val reopened = open()
+        val minted = runCatchingIse { store.mint(Random(4)) }
+        assertAll(
+            { assertEquals((naming + devicePass).toSet(), grantsBefore, "rig: every pass was kept") },
+            { assertEquals(device, deviceAfter, "the device key stays") },
+            { assertEquals(setOf(devicePass), grants, "the key host's pass to the device stays, and only it") },
+            { assertEquals(emptyList(), handles, "every persona key goes, the pending mint's included") },
+            { assertTrue(needles.none { containsBytes(bytes, it) }, "no byte here names a persona") },
+            { assertEquals(emptyList(), reopened.personas()) },
+            { assertEquals(emptyList(), reopened.recoveryMethods(a.id)) },
+            { assertNull(minted, "the mark is lifted: a new persona can be minted") },
+        )
+    }
+
+    @Test
+    fun forgetPersonasKeepsARetiredPersonasTombstone() = runTest {
+        val store = open()
+        val p = store.mint(Random(1))
+        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).retire(p.key))))
+        store.mint(Random(2))
+
+        store.forgetPersonas()
+
+        val reopened = open()
+        assertAll(
+            { assertTrue(assertNotNull(reopened.tombstone(p.id)).isRetired, "the retired persona leaves its tombstone") },
+            { assertEquals(emptyList(), reopened.personas()) },
+        )
+    }
+
+    @Test
+    fun aFailedForgetPersonasWriteChangesNothingAndARetryRedoesIt() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val bytesBefore = durable.peek()
+        durable.failNextWrite()
+
+        assertFailsWith<IllegalStateException> { store.forgetPersonas() }
+        val afterFailure = Triple(store.personas().map { it.id }, keys.personaKeyHandles(), durable.peek())
+        store.forgetPersonas()
+        val afterRetry = keys.personaKeyHandles()
+
+        assertAll(
+            { assertEquals(1, durable.failures, "rig: the write failed") },
+            { assertEquals(listOf(a.id), afterFailure.first, "the persona is still held") },
+            { assertEquals(listOf(a.key.handle), afterFailure.second, "its key is still kept") },
+            { assertContentEquals(bytesBefore, afterFailure.third, "the store is as it was") },
+            { assertEquals(emptyList(), store.personas(), "the retry forgets it") },
+            { assertEquals(emptyList(), afterRetry) },
+        )
+    }
+
+    @Test
+    fun aForgetPersonasCutShortIsFinishedByTheNextOpen() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        keys.failNextForgetPersonaKey = true
+
+        val crash = runCatchingIse { store.forgetPersonas() }
+        val afterCrash = keys.personaKeyHandles().toSet()
+        val refused = runCatchingIse { store.recordRecovery(b.id, method()) }
+        val listed = store.personas()
+
+        val reopened = open()
+        val afterReopen = keys.personaKeyHandles()
+        val minted = runCatchingIse { reopened.mint(Random(3)) }
+        assertAll(
+            { assertEquals(Rigged.MESSAGE, crash?.message, "rig: an erase failed midway") },
+            { assertTrue(afterCrash.isNotEmpty() && afterCrash.all { it in setOf(a.key.handle, b.key.handle) }, "rig: so a key was still kept") },
+            { assertTrue("forgetPersonas" in refused?.message.orEmpty(), "every other change refuses while the mark stands: $refused") },
+            { assertEquals(emptyList(), listed, "and no persona is listed") },
+            { assertEquals(emptyList(), afterReopen, "the reopen erases every persona key left") },
+            { assertNull(minted, "the reopen lifts the mark") },
+        )
+    }
+
     // ── Tombstones and the layout ────────────────────────────────────────────
 
     /**

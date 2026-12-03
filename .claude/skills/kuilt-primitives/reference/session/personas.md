@@ -1,7 +1,7 @@
 # kuilt-primitives — session: personas
 
-Routes for a persona, one person across devices: statements, passes, keys, which devices count, writes, the personas a device holds or forgets, and joining a room as one.
-The other session routes are in `rejoin.md`, `identity.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+Routes for a persona, one person across devices: its name and signed statements, a pass back in for it, its keys, which of its devices still count, writing to it, checking its passes, a host's cache, and joining a room as one.
+The other session routes are in `rejoin.md`, `identity.md`, `personas-store.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
@@ -16,4 +16,3 @@ Rows pair `;`-separated groups in order.
 |checking a pass to or from a persona — a key list per person beside each pass, trusting a sibling device's pass by hand|`GrantTrust(GrantHost.Persona(persona), revocations, cache)` → `verify(grant, GrantPresenter.PersonaKey(key, persona), roomId, now)` (reads the cache at each check); a device host and presenter are `GrantHost.Key`, `GrantPresenter.Key`|`session.md#device-identity--return`|
 |a host's record of other people's personas — a per-person key list, a "seen" cache, an unbounded map of strangers' statements|`PersonaCache.open(store, bound, scheme)` → `merge(persona, statements, presenterAdmitted)`, `recordPassIssuedTo`; then `graph(persona)?.isValid(key)`, `isRetired`|`session.md#device-identity--return`|
 |joining a room as a persona or as the device — a factory per profile, a key swapped in before a join|`ActAs` (`Device`, `Persona(stored)`): required `actAs` on every room factory and host, read once per room; one value on `clusterClient`|`session.md#device-identity--return`|
-|a device's personas — a profile list, an identity with no sign-up, a per-profile device id, a hand-saved graph, deleting a key no profile names, forgetting a profile or all, a recovery key only one profile uses|`PersonaStore.open` → `mint` (`StoredPersona.localDeviceId`), `merge` (every write), `adopt` (a key endorsed elsewhere), `graph`; `pending` → `reclaimPending`; `forget`, `forgetAll`; `recordRecovery` → `recoveryMethodsServingOnly`|`session.md#device-identity--return`|

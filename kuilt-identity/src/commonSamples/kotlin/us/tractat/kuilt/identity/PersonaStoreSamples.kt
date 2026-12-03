@@ -47,3 +47,16 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
     personas.forgetAll()
     check(personas.personas().isEmpty())
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    personas.mint(secureRandom)
+    personas.mint(secureRandom)
+    val device = keys.deviceKey().id
+
+    // End every room acting as a persona first. Then every persona goes, and the device stays.
+    personas.forgetPersonas()
+    check(personas.personas().isEmpty())
+    check(keys.deviceKey().id == device)
+}

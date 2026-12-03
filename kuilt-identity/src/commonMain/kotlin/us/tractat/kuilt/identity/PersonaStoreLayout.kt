@@ -7,8 +7,8 @@ package us.tractat.kuilt.identity
  * Version 2, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x02`), a flags byte, a
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
  * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id. The
- * flags byte is `0x00`, or `0x01` while a [PersonaStore.forgetAll] is under way, when both counts are
- * 0 ([wiping]). Each record:
+ * flags byte is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way, when both counts are 0
+ * ([wiping]); or `0x02` while a [PersonaStore.forgetPersonas] is under way. Each record:
  *
  * | Field | Bytes |
  * |---|---|
@@ -40,6 +40,7 @@ internal object PersonaStoreLayout {
     private const val VERSION: Byte = 0x02
     private const val NO_FLAGS: Byte = 0x00
     private const val FLAG_WIPING: Byte = 0x01
+    private const val FLAG_CLEARING: Byte = 0x02
     private const val HELD: Byte = 0x00
     private const val FORGETTING: Byte = 0x01
     private const val ABSENT: Byte = 0x00
@@ -72,8 +73,8 @@ internal object PersonaStoreLayout {
         val persona: PersonaId get() = statements.filterIsInstance<Inception>().single().persona
     }
 
-    /** A whole store: its records and tombstones, or neither while [wiping]. */
-    class Decoded(val records: List<Record>, val tombstones: List<Tombstone>, val wiping: Boolean)
+    /** A whole store: its records and tombstones, or neither while [wiping]; [clearing] under a forgetPersonas mark. */
+    class Decoded(val records: List<Record>, val tombstones: List<Tombstone>, val wiping: Boolean, val clearing: Boolean)
 
     /** The bytes of a store a [PersonaStore.forgetAll] is under way on. They name no persona. */
     fun wiping(): ByteArray = Output().apply {
@@ -83,10 +84,10 @@ internal object PersonaStoreLayout {
         u32(0)
     }.toByteArray()
 
-    fun encode(records: List<Record>, tombstones: List<Tombstone>): ByteArray {
+    fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false): ByteArray {
         val out = Output()
         out.bytes(MAGIC)
-        out.bytes(byteArrayOf(VERSION, NO_FLAGS))
+        out.bytes(byteArrayOf(VERSION, if (clearing) FLAG_CLEARING else NO_FLAGS))
         out.u32(records.size)
         for (record in records.sortedBy { it.persona.value }) {
             out.ascii(record.localDeviceId)
@@ -126,7 +127,7 @@ internal object PersonaStoreLayout {
             else -> return null
         }
         val flags = if (v2) input.take(1).singleOrNull() ?: return null else NO_FLAGS
-        if (flags != NO_FLAGS && flags != FLAG_WIPING) return null
+        if (flags != NO_FLAGS && flags != FLAG_WIPING && flags != FLAG_CLEARING) return null
         val count = input.u32() ?: return null
         val records = ArrayList<Record>()
         val handles = HashSet<PersonaKeyHandle>()
@@ -154,7 +155,7 @@ internal object PersonaStoreLayout {
         }
         val wiping = flags == FLAG_WIPING
         if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty())) return null
-        return if (input.atEnd) Decoded(records, tombstones, wiping) else null
+        return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING) else null
     }
 
     private fun Input.record(v2: Boolean): Record? {

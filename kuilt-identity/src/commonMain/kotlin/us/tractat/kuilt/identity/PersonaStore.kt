@@ -79,8 +79,8 @@ public class RecordedRecovery internal constructor(
  * **Nothing is deleted because it is missing.** A key handle no persona names is [pending], never
  * erased on absence: an iOS reinstall keeps the Keychain and loses the files, and a key store that
  * lists short omits keys it still holds. [open] binds such a handle back to a persona when the key's
- * last statement says which. Only three calls erase a key: [reclaimPending], for one no persona
- * names, and [forget] and [forgetAll], when the app asks.
+ * last statement says which. Only four calls erase a key: [reclaimPending], for one no persona
+ * names, and [forget], [forgetPersonas] and [forgetAll], when the app asks.
  *
  * **The recovery index is local.** [recordRecovery] notes that a recovery method serves a persona,
  * on this device only: no statement carries it, since a key shared between two personas' inceptions
@@ -88,7 +88,8 @@ public class RecordedRecovery internal constructor(
  * retired, so the app can offer to remove what nothing else needs (Decided 23).
  *
  * **Forgetting.** [forget] erases one persona from this device and tells no one; a retired persona
- * leaves its [tombstone]. [forgetAll] erases every persona, and the device key with them. Each is
+ * leaves its [tombstone]. [forgetPersonas] erases every persona and keeps the device's own key;
+ * [forgetAll] erases every persona, and the device key with them. Each is
  * recorded here before it starts erasing, so a forget a crash cuts short is finished by the next
  * [open].
  *
@@ -229,7 +230,8 @@ public class PersonaStore private constructor(
      *
      * A platform key store also erases the leftovers a crash left for each key (a `persona-*.tmp`).
      *
-     * @throws IllegalStateException when this store cannot be written, or a [forgetAll] is under way.
+     * @throws IllegalStateException when this store cannot be written, or a [forgetAll] or
+     *   [forgetPersonas] is under way.
      * @throws Exception whatever [DeviceKeyStore.forgetGrants], [DeviceKeyStore.forgetPersonaKey] or
      *   [DeviceKeyStore.personaKeyHandles] throws, unchanged, with the mark kept.
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
@@ -245,12 +247,19 @@ public class PersonaStore private constructor(
     /**
      * Erases every persona from this device, and the device itself: [DeviceKeyStore.forget] (the
      * device key, every pass, and every persona key and head, pending and damaged ones included), then
-     * every graph, recovery index and tombstone here. After it nothing on the device names any persona,
-     * and the [DurableStore] holds nothing under this store's key. For a person deleting their account.
+     * every graph, recovery index and tombstone here, and this store's entry in its [DurableStore].
+     * For a person deleting their account. To forget every persona but keep the device's own key and
+     * its standing with the hosts that let it in, use [forgetPersonas].
+     *
+     * What it reaches is this store and its key store. A device that hosts rooms also keeps a
+     * [PersonaCache] (under [PersonaCache.DEFAULT_STORE_KEY]) and a [RevocationList] (under
+     * [RevocationList.DEFAULT_STORE_KEY]), each in its own [DurableStore] entry, and both name other
+     * people's personas; delete those entries too.
      *
      * A mark naming no persona is written here first, and every other change refuses while it stands.
      * A crash or a throw midway leaves the mark, and the next [open], or calling this again, finishes
-     * the erase. End every room built on [DeviceKeyStore] first, as [DeviceKeyStore.forget] says.
+     * the erase. End every room built on this store's [DeviceKeyStore] first, as
+     * [DeviceKeyStore.forget] says: a room still running keeps signing with the keys it read.
      *
      * @throws IllegalStateException when this store cannot be written.
      * @throws Exception whatever [DeviceKeyStore.forget] or [DurableStore.delete] throws, unchanged,
@@ -258,11 +267,46 @@ public class PersonaStore private constructor(
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
     public suspend fun forgetAll() {
-        change(whileWiping = true) { current -> if (current.wiping) current to Unit else State.WIPING to Unit }
+        change(whileMarked = true) { current -> if (current.wiping) current to Unit else State.WIPING to Unit }
         keys.forget()
-        change(whileWiping = true) { current -> if (current.wiping) State.EMPTY to Unit else current to Unit }
-        // The empty store above is what a delete the medium does not commit brings back: it names nothing.
-        writes.withLock { withContext(NonCancellable) { if (state.value.isEmpty) store.delete(storeKey) } }
+        writes.withLock {
+            withContext(NonCancellable) {
+                // Only a wipe still under way: another forgetAll may have finished, and a persona been minted since.
+                if (state.value.wiping) {
+                    // The empty store is what a delete the medium does not commit brings back: it names nothing.
+                    store.write(storeKey, State.EMPTY.encode())
+                    state.value = State.EMPTY
+                    store.delete(storeKey)
+                }
+            }
+        }
+    }
+
+    /**
+     * Erases every persona from this device and keeps the device: what [forget] does for each persona
+     * held, and then every persona key no persona names (pending mints and keys made for an [adopt]),
+     * with the passes naming the persona each such key last signed for. The device key stays, and so do
+     * the passes naming it from hosts that let the device in as itself. A retired persona leaves its
+     * [tombstone], as [forget] says.
+     *
+     * What it reaches is this store and its key store, as [forgetAll] says: a host's [PersonaCache] and
+     * [RevocationList] are kept elsewhere.
+     *
+     * A mark is written here first: every persona is marked as being forgotten, and every other change
+     * refuses while the mark stands. A crash or a throw midway leaves the mark, and the next [open], or
+     * calling this again, finishes the erase. End every room acting as one of these personas first: a
+     * room still running keeps signing with the key it read.
+     *
+     * @throws IllegalStateException when this store cannot be written, or a [forgetAll] is under way.
+     * @throws Exception whatever the key store throws, unchanged, with the mark kept.
+     * @sample us.tractat.kuilt.identity.sampleForgetPersonas
+     */
+    public suspend fun forgetPersonas() {
+        change(whileMarked = true) { current ->
+            check(!current.wiping) { "every persona and the device key are being forgotten; call forgetAll again to finish" }
+            current.clearingAll() to Unit
+        }
+        finishClearing()
     }
 
     /**
@@ -367,7 +411,7 @@ public class PersonaStore private constructor(
         val entry = marked.entries[persona]?.takeIf { it.forgetting } ?: return
         keys.forgetGrants(persona, marked.keysOf(persona))
         (entry.handles + unboundHandlesNaming(persona)).distinct().forEach { keys.forgetPersonaKey(it) }
-        change { current ->
+        change(whileMarked = true) { current ->
             val now = current.entries[persona]?.takeIf { it.forgetting } ?: return@change current to Unit
             current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null) to Unit
         }
@@ -381,6 +425,35 @@ public class PersonaStore private constructor(
         val bound = state.value.boundHandles()
         val working = busyLock.withLock { busy.toSet() }
         return keys.personaKeyHandles().filter { it !in bound && it !in working && headOf(it)?.persona == persona }
+    }
+
+    /**
+     * Finishes what [forgetPersonas] marked: marks any persona bound since (a catch-up at [open]),
+     * finishes each forget, erases every persona key no persona names with the passes naming the
+     * persona it last signed for, and then lifts the mark. Nothing when there is no mark.
+     */
+    private suspend fun finishClearing() {
+        if (!state.value.clearing) return
+        change(whileMarked = true) { current -> current.clearingAll() to Unit }
+        state.value.entries.keys.toList().forEach { finishForgetting(it) }
+        val bound = state.value.boundHandles()
+        for (handle in keys.personaKeyHandles().filter { it !in bound }) {
+            val key = readKey(handle)
+            val head = key?.let { headOf(handle) }
+            if (key != null && head != null) keys.forgetGrants(head.persona, setOf(key.id))
+            keys.forgetPersonaKey(handle)
+        }
+        change(whileMarked = true) { current ->
+            if (current.clearing && current.entries.isEmpty()) current.cleared() to Unit else current to Unit
+        }
+    }
+
+    /** The key under [handle], or `null` when there is none or it cannot be read. */
+    private suspend fun readKey(handle: PersonaKeyHandle): PersonaDeviceKey? = try {
+        keys.personaKey(handle)
+    } catch (_: IllegalStateException) {
+        currentCoroutineContext().ensureActive()
+        null
     }
 
     private suspend fun headOf(handle: PersonaKeyHandle): PersonaScopedStatement? = try {
@@ -411,11 +484,14 @@ public class PersonaStore private constructor(
      * The write and the publication are shielded together: a cancelled caller cannot release [writes]
      * while its write may still commit, and a write that commits is never left unpublished.
      *
-     * Refuses while a [forgetAll] is under way, unless [whileWiping] (the forget itself).
+     * Refuses while a [forgetAll] or [forgetPersonas] is under way, unless [whileMarked] (the forget
+     * itself).
      */
-    private suspend fun <T> change(whileWiping: Boolean = false, compute: suspend (State) -> Pair<State, T>): T = writes.withLock {
+    private suspend fun <T> change(whileMarked: Boolean = false, compute: suspend (State) -> Pair<State, T>): T = writes.withLock {
         val current = state.value
-        check(whileWiping || !current.wiping) { "every persona on this device is being forgotten; call forgetAll again to finish" }
+        check(whileMarked || (!current.wiping && !current.clearing)) {
+            "every persona on this device is being forgotten; call forgetAll or forgetPersonas again to finish"
+        }
         val (next, result) = compute(current)
         if (next !== current) {
             withContext(NonCancellable) {
@@ -473,8 +549,9 @@ public class PersonaStore private constructor(
         val keys: Map<PersonaKeyHandle, PersonaDeviceKey>,
         val tombstones: Map<PersonaId, PersonaGraph>,
         val wiping: Boolean = false,
+        val clearing: Boolean = false,
     ) {
-        val isEmpty: Boolean get() = entries.isEmpty() && tombstones.isEmpty() && !wiping
+        val isEmpty: Boolean get() = entries.isEmpty() && tombstones.isEmpty() && !wiping && !clearing
 
         /** [persona]'s entry, unless it is not here or is being forgotten. */
         fun held(persona: PersonaId): Entry? = entries[persona]?.takeUnless { it.forgetting }
@@ -482,14 +559,25 @@ public class PersonaStore private constructor(
         fun with(entry: Entry, key: PersonaDeviceKey? = null): State {
             val all = (entries + (entry.persona to entry)).toList().sortedBy { it.first.value }.toMap()
             val heldKeys = if (key == null) keys else keys + (key.handle to key)
-            return State(all, heldKeys, tombstones, wiping)
+            return State(all, heldKeys, tombstones, wiping, clearing)
         }
 
         /** This state without [entry] or its keys, and with [tombstone] kept when there is one. */
         fun without(entry: Entry, tombstone: PersonaGraph?): State {
             val kept = if (tombstone == null) tombstones else (tombstones + (entry.persona to tombstone)).toList().sortedBy { it.first.value }.toMap()
-            return State(entries - entry.persona, keys - entry.handles.toSet(), kept, wiping)
+            return State(entries - entry.persona, keys - entry.handles.toSet(), kept, wiping, clearing)
         }
+
+        /** This state with every persona marked as being forgotten, under a [forgetPersonas] mark. */
+        fun clearingAll(): State =
+            if (clearing && entries.values.all { it.forgetting }) {
+                this
+            } else {
+                State(entries.mapValues { it.value.copy(forgetting = true) }, keys, tombstones, wiping, clearing = true)
+            }
+
+        /** This state with the [forgetPersonas] mark lifted. */
+        fun cleared(): State = State(entries, keys, tombstones, wiping, clearing = false)
 
         fun ownerOf(handle: PersonaKeyHandle): PersonaId? = entries.values.firstOrNull { handle in it.handles }?.persona
 
@@ -519,6 +607,7 @@ public class PersonaStore private constructor(
             PersonaStoreLayout.encode(
                 entries.values.map { it.record() },
                 tombstones.values.map { graph -> PersonaStoreLayout.Tombstone(graph.statements.map { it as PersonaScopedStatement }) },
+                clearing,
             )
         }
 
@@ -547,7 +636,7 @@ public class PersonaStore private constructor(
          * retired persona or one of its keys is erased from [keys] ([DeviceKeyStore.forgetGrants]), finishing a [merge] a
          * crash cut short.
          *
-         * Opening also finishes what a crash cut short of [forget] and [forgetAll]. Bytes the first
+         * Opening also finishes what a crash cut short of [forget], [forgetPersonas] and [forgetAll]. Bytes the first
          * build of this store wrote are read, and written back in the current layout.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
@@ -595,15 +684,19 @@ public class PersonaStore private constructor(
             }
             val opened = Opening(entries, tombstones, keys, scheme)
             opened.catchUp()
-            val state = opened.state()
+            val state = opened.state(clearing = decoded?.clearing == true)
             if (bytes == null && state.isEmpty) return PersonaStore(store, key, keys, scheme, state)
             val encoded = state.encode()
             if (bytes == null || !encoded.contentEquals(bytes)) store.write(key, encoded)
             // A merge that retired a persona erases its passes after its write; finish one a crash cut short.
             state.entries.values.filter { it.graph.isRetired }.forEach { keys.forgetGrants(it.persona, state.keysOf(it.persona)) }
             val opening = PersonaStore(store, key, keys, scheme, state)
-            // A forget a crash cut short: finish it.
-            state.entries.values.filter { it.forgetting }.forEach { opening.finishForgetting(it.persona) }
+            // A forget or forgetPersonas a crash cut short: finish it.
+            if (state.clearing) {
+                opening.finishClearing()
+            } else {
+                state.entries.values.filter { it.forgetting }.forEach { opening.finishForgetting(it.persona) }
+            }
             return opening
         }
 
@@ -664,10 +757,11 @@ public class PersonaStore private constructor(
             }
         }
 
-        fun state(): State = State(
+        fun state(clearing: Boolean): State = State(
             entries.toList().sortedBy { it.first.value }.toMap(),
             readable.toMap(),
             tombstones.toList().sortedBy { it.first.value }.toMap(),
+            clearing = clearing,
         )
 
         /**
