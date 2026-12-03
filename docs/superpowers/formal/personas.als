@@ -9,6 +9,12 @@
  * v1 only: an inception with recovery methods and no witnesses, then endorse, revoke and retire,
  * each with one signer. Amendments, abandons, witnesses and receipts are phase 4 (§ Phase 4).
  *
+ * Reveals (#4066). A recovery method committed as a passkey hides the device key behind it, its
+ * `pk`, until a statement it signs reveals it. The same secret signs both ways, so the thief holds
+ * a recovery method exactly when it holds the key behind it. With the theft scenario's assumption
+ * that the thief holds no committed recovery method, that keeps it from the key behind one too, as
+ * it is kept from the recovery method itself.
+ *
  * Abstractions, all of which only widen what an adversary can do:
  *  - no dots, prev chains or forks: a statement's causal past is its `ctx` alone, a strict,
  *    down-closed prefix of the graph (equivocation is reported, never judged);
@@ -26,12 +32,25 @@ abstract sig Rank {}
 one sig Trusted, Ordinary extends Rank {}
 
 abstract sig Key {}
-/* Disjoint by construction: no key is both a device and a recovery method. The implementation
- * enforces it for the first key only: an inception that commits its own first key as a recovery
- * method is refused (ruling on #4019, option a), and a passkey assertion by the first key opens no
- * commitment (#4025). An endorsed key whose passkey the inception commits can still be both (#4066).
- * Reveals are not modelled: a recovery method is a root from the start. */
-sig Device, Recovery extends Key {}
+/* A key is a device or a recovery method. A recovery method is a root from the inception on. When
+ * it is a passkey, the device key behind it is its `pk`, which its statements reveal; a P-256
+ * recovery method has none here, since a layout naming its key names the recovery method and rule 2
+ * refuses that. The roles are disjoint by the rules, not by construction: a reveal of the first key
+ * opens nothing (#4025), a reveal by a key holding a device role does not stand, a device
+ * endorsement of a revealed key does not stand, and a standing reveal kills every endorsement of
+ * its key (#4066). `RevealUnchecked` drops the last three. */
+sig Device extends Key {}
+sig Recovery extends Key { pk: lone Device }
+
+/*
+ * The owner's misuse of a passkey, which #4066 makes cost the owner: committing a passkey to the
+ * first key (#4025), or endorsing the key behind a committed passkey as a device. The scenarios
+ * below assume the owner does neither; the thief may do anything.
+ */
+pred noPasskeyMisuse {
+  no Inception.incRec.pk & Inception.first
+  no { e: Endorse | e.proposer not in Adv }.ekey & Inception.incRec.pk
+}
 
 /* The keys a thief holds. Every key outside it is the owner's. */
 sig Adv in Key {}
@@ -45,7 +64,8 @@ one sig
     NoJoinedContext,    // rule 3 judged in the revocation's own context only: it kills every endorsement it did not see (the engine's SixMutant of that name)
     RecoveryKillsOnlyWhatItSaw, // rule 3 without "a recovery method signed it"
     PerStatementWrite,  // the honest write checks each statement alone (with its own path), not the union
-    DeviceRetires       // rule 2: a trusted device retires even when the inception commits a recovery method
+    DeviceRetires,      // rule 2: a trusted device retires even when the inception commits a recovery method
+    RevealUnchecked     // #4066 dropped: a device key may reveal as a recovery method, and stays a device
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -80,6 +100,18 @@ fact wellFormed {
 }
 
 pred recSigned[s: Stmt] { s.proposer in Recovery }
+
+/* The device keys the standing statements in S reveal: the key behind each passkey that signed one. */
+fun revealed[S: set Stmt]: set Device { (S & Standing).proposer.pk }
+
+/*
+ * #4066: a reveal does not stand when the key it reveals holds a device role in its context: the
+ * first key (#4025, which RevealUnchecked keeps), or a key a standing endorsement there names.
+ */
+pred revealRefused[s: Stmt] {
+  some s.proposer.pk
+  s.proposer.pk = Inception.first or (not flag[RevealUnchecked] and s.proposer.pk in (s.ctx & Standing & Endorse).ekey)
+}
 
 /* Keys a set mentions: the first key, every endorsed key, every committed key. */
 fun appears[S: set Stmt]: set Key { (S & Inception).(first + incRec) + (S & Endorse).ekey }
@@ -131,7 +163,8 @@ pred byTrusted[s: Stmt] { s.proposer in Device and s.proposer in s.cp.trusted }
 pred stands[s: Stmt] {
   s not in Inception
   s.cp not in Ret
-  s in Endorse => (byRec[s] or byTrusted[s])
+  not revealRefused[s]
+  s in Endorse => ((byRec[s] or byTrusted[s]) and (flag[RevealUnchecked] or s.ekey not in revealed[s.ctx]))
   s in Revoke => ((byRec[s] or byTrusted[s]) and s.keep in appears[s.ctx])
   s in Retire => ((some Inception.incRec and not flag[DeviceRetires]) => byRec[s] else (byRec[s] or byTrusted[s]))
 }
@@ -150,8 +183,8 @@ pred kills[r: Revoke, e: Endorse] {
 }
 
 /* Rules 4 and 5, for one point. */
-pred paths[p: Point, E: set Endorse, R: set Revoke] {
-  let liveE = { e: E | no r: R | kills[r, e] },
+pred paths[p: Point, E: set Endorse, R: set Revoke, revealedKeys: set Device] {
+  let liveE = { e: E | no r: R | kills[r, e] } - ekey.revealedKeys,
       f = Inception.first,
       dead = f & R.rkey,
       // rule 5: a revoked first key carries only to the keys every revocation of it keeps
@@ -176,7 +209,8 @@ fact judge {
       p.counted = Inception + st
       (some T) iff p in Ret
       // rule 6
-      some T => (no p.valid and no p.trusted) else paths[p, E, R]
+      // #4066: a standing reveal kills every endorsement of the key it reveals
+      some T => (no p.valid and no p.trusted) else paths[p, E, R, flag[RevealUnchecked] => none else revealed[p.mem]]
     }
   }
 }
@@ -223,6 +257,7 @@ one sig Seen { s: set Stmt }
 fact adversary {
   Recovery - Inception.incRec in Adv
   no Inception.(first + incRec) & Adv
+  all r: Recovery | r in Adv iff r.pk in Adv
 }
 
 /*
@@ -231,6 +266,7 @@ fact adversary {
  * owner device, written honestly. Every other statement is the thief's.
  */
 pred theft[t: Device, ans: Revoke] {
+  noPasskeyMisuse
   t in Adv
   some e: Endorse | e.proposer not in Adv and e.ekey = t and e.rank = Trusted
   all e: Endorse | e.proposer not in Adv => {
@@ -260,11 +296,12 @@ pred P3P10 { all t: Device, a: Revoke | theft[t, a] => no Top.valid & Adv }
  */
 pred recoveryEstablishes[rm: Recovery, en: Endorse, X: set Stmt, xp: Point] {
   no Own.path
+  noPasskeyMisuse
   rm in Inception.incRec
   xp.mem = X and xp not in Ret
   Stmt = X + en + { r: Revoke | r.proposer = rm and r.ctx = X }
   en not in X and en.proposer = rm and en.rank = Trusted and en.ctx = Stmt - en
-  en.ekey not in appears[X] + X.proposer + (X & Revoke).(rkey + keep) + Adv
+  en.ekey not in appears[X] + X.proposer + X.proposer.pk + rm.pk + (X & Revoke).(rkey + keep) + Adv
   all r: Stmt - X - en | r.rkey in Adv and no r.keep
   all a: xp.valid & Adv | some r: Revoke - X | r.rkey = a
 }
@@ -279,6 +316,7 @@ pred P5 {
  */
 pred recoveryK[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
   no Own.path
+  noPasskeyMisuse
   rm in Inception.incRec
   t in Adv and en.ekey not in Adv
   some e: Endorse | e.proposer = Inception.first and e.ekey = t and e.rank = Trusted and e in rev.ctx
@@ -286,7 +324,7 @@ pred recoveryK[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
   en.proposer = rm and en.rank = Trusted and rev in en.ctx
   // N is new when the recovery method endorses it; the thief may name it afterwards
   en.ekey not in appears[en.ctx] + en.ctx.proposer + (en.ctx & Revoke).(rkey + keep)
-  en.ekey not in Stmt.proposer
+  en.ekey not in Stmt.proposer + rm.pk
   all s: Stmt - Inception - rev - en |
     s.proposer in Adv or (s in Endorse and s.proposer = Inception.first and s.ekey = t)
 }
@@ -305,6 +343,33 @@ pred P4 {
 pred P8 {
   all p, q: Point | (p.mem in q.mem and p in Ret) => (q in Ret and no q.valid)
   some Inception.incRec => no (Standing & Retire).proposer & Device
+}
+
+/* #4066: at every point, no key a standing statement there revealed is a valid device there. */
+pred Disjoint { all p: Point | no p.valid & revealed[p.mem] }
+
+/*
+ * #4066's gap, as reported: the owner's first key endorses K, a key the inception committed behind a
+ * passkey, as a device; then K signs as that recovery method, having seen the endorsement.
+ */
+pred endorseThenReveal[e: Endorse, s: Stmt] {
+  no Adv and no Retire
+  e.proposer = Inception.first and e.ekey != Inception.first
+  s.proposer in Inception.incRec and s.proposer.pk = e.ekey and e in s.ctx
+}
+
+/* The other order: K reveals first, then the first key endorses K, having seen the reveal. */
+pred revealThenEndorse[s: Stmt, e: Endorse] {
+  no Adv and no Retire
+  e.proposer = Inception.first and e.ekey != Inception.first
+  s.proposer in Inception.incRec and s.proposer.pk = e.ekey and s in e.ctx
+}
+
+/* Both, concurrent: neither statement saw the other. */
+pred concurrentRevealAndEndorse[s: Stmt, e: Endorse] {
+  no Adv and no Retire
+  e.proposer = Inception.first and e.ekey != Inception.first
+  s.proposer in Inception.incRec and s.proposer.pk = e.ekey and s not in e.ctx and e not in s.ctx
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -398,11 +463,30 @@ run q3_reading2_keptKeyValid { sixRules and q3Graph and Revoke.keep in Top.valid
 run q3_reading2_keptKeyInvalid { sixRules and q3Graph and no Revoke.keep & Top.valid }
   for 5 but 4 Stmt, 9 Point, 2 Pair, 0 Ext
 
+// #4066: a device key is never a recovery key, in either order.
+check Disjoint_six { sixRules => Disjoint } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
+run endorseThenReveal_bothRoles { sixRules and
+  some e: Endorse, s: Stmt | endorseThenReveal[e, s] and s in Standing and e.ekey in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+run endorseThenReveal_revealRefused { sixRules and
+  some e: Endorse, s: Stmt | endorseThenReveal[e, s] and e in Standing and s not in Standing and e.ekey in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+run revealThenEndorse_endorseRefused { sixRules and
+  some s: Stmt, e: Endorse | revealThenEndorse[s, e] and s in Standing and e not in Standing and e.ekey not in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+run concurrent_revealKills { sixRules and
+  some s: Stmt, e: Endorse | concurrentRevealAndEndorse[s, e] and s + e in Standing and e.ekey not in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+
 // Positive control: each mutant reproduces the hole its rule closes.
 check K3_noJoinedContext { Cfg.on = NoJoinedContext => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 check K3_recoveryKillsOnlyWhatItSaw { Cfg.on = RecoveryKillsOnlyWhatItSaw => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 check P8_deviceRetires { Cfg.on = DeviceRetires => P8 } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
 run item2_perStatement_answerFalls { Cfg.on = PerStatementWrite and some a: Revoke | item2[a] and a not in Standing }
   for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
+run endorseThenReveal_bothRoles_unchecked { Cfg.on = RevealUnchecked and
+  some e: Endorse, s: Stmt | endorseThenReveal[e, s] and s in Standing and e.ekey in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+check Disjoint_revealUnchecked { Cfg.on = RevealUnchecked => Disjoint } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
 check item2_union_neverFalls { sixRules => all a: Revoke | item2[a] => a in Standing }
   for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
