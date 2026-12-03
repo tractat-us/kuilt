@@ -85,7 +85,7 @@ letfun RP_ID_CHECKED          = true.   (* commitment covers the rpId; rpIdHash 
 letfun TYPE_CHECKED           = true.   (* type == "webauthn.get" *)
 letfun UP_CHECKED             = true.   (* the user-presence flag is set *)
 letfun ORIGIN_COMMITTED       = false.  (* candidate fix: the commitment covers the signing origin, and origin must equal it *)
-letfun ORIGIN_IS_RP           = false.  (* candidate fix: origin must be the rpId's own origin, https://<rpId> *)
+letfun ORIGIN_IS_RP           = true.   (* origin must be the rpId's own origin, https://<rpId>; shipped since #4021. false: the verifier before it *)
 letfun PERSONA_IN_LAYOUT      = true.   (* the layout names its persona, as every statement's does (spec § Statements) *)
 letfun DOMAIN_SEP             = false.  (* candidate fix: the challenge is the hash of a kuilt-only prefix and the layout *)
 (* The deployment. *)
