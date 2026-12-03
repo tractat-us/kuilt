@@ -948,7 +948,9 @@ final class us.tractat.kuilt.identity/Revocation : us.tractat.kuilt.identity/Per
 
 final class us.tractat.kuilt.identity/RevocationList { // us.tractat.kuilt.identity/RevocationList|null[0]
     final fun notBefore(us.tractat.kuilt.identity/DidKey): kotlin/Long? // us.tractat.kuilt.identity/RevocationList.notBefore|notBefore(us.tractat.kuilt.identity.DidKey){}[0]
+    final fun notBefore(us.tractat.kuilt.identity/GrantSubject): kotlin/Long? // us.tractat.kuilt.identity/RevocationList.notBefore|notBefore(us.tractat.kuilt.identity.GrantSubject){}[0]
     final suspend fun revoke(us.tractat.kuilt.identity/DidKey, kotlin/Long) // us.tractat.kuilt.identity/RevocationList.revoke|revoke(us.tractat.kuilt.identity.DidKey;kotlin.Long){}[0]
+    final suspend fun revoke(us.tractat.kuilt.identity/GrantSubject, kotlin/Long) // us.tractat.kuilt.identity/RevocationList.revoke|revoke(us.tractat.kuilt.identity.GrantSubject;kotlin.Long){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/RevocationList.Companion|null[0]
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/RevocationList.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]

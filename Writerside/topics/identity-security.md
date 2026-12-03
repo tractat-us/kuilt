@@ -394,6 +394,15 @@ return); losing the host key is the safe direction (every grant becomes
 
   `RevocationListPersistenceTest`: `corruptStoredListFailsLoudly`
 
+- **The host rolls back to a build from before personas — safe.** A list that
+  holds keys alone is stored as that build wrote it, so the older build opens
+  it. Once a persona is revoked, the older build refuses the list, loudly, as
+  above. A list holding a kind of entry this build can't read is refused the
+  same way. Skipping that entry could let a revoked device back in.
+
+  `RevocationListPersistenceTest`: `keyOnlyListIsWrittenAsV1`,
+  `firstPersonaRevocationSwitchesToV2`, `anUnknownSubjectArmRefusesTheWholeList`
+
 - **The host's key — safe.** Every pass it issued becomes `UntrustedIssuer`,
   and every device goes back through the policy.
 

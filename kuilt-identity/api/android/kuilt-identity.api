@@ -812,7 +812,9 @@ public final class us/tractat/kuilt/identity/Revocation : us/tractat/kuilt/ident
 
 public final class us/tractat/kuilt/identity/RevocationList {
 	public static final field Companion Lus/tractat/kuilt/identity/RevocationList$Companion;
+	public final fun notBefore (Lus/tractat/kuilt/identity/GrantSubject;)Ljava/lang/Long;
 	public final fun notBefore-gv087Q4 (Ljava/lang/String;)Ljava/lang/Long;
+	public final fun revoke (Lus/tractat/kuilt/identity/GrantSubject;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun revoke-iCRWAGs (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
