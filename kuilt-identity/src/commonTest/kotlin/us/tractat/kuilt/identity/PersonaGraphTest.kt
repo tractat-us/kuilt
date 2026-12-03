@@ -435,18 +435,20 @@ class PersonaGraphTest {
             return graph.with(next).isValid(d.id)
         }
         val byRecovery = endorse(p, recoveryKey, CausalFields.Recovery(recoveryKey.id, graph.authorityContext(recoveryKey.id)), d.id)
+        val counts = listOf(o, a, b, c).associate { it.id to signsAndCounts(it) }
+        val recoveryCounts = graph.with(byRecovery).isValid(d.id)
         assertAll(
             { assertTrue(graph.hasAuthority(o.id), "the first key") },
-            { assertTrue(signsAndCounts(o)) },
+            { assertEquals(true, counts[o.id]) },
             { assertTrue(graph.hasAuthority(a.id), "a trusted device") },
-            { assertTrue(signsAndCounts(a)) },
+            { assertEquals(true, counts[a.id]) },
             { assertFalse(graph.hasAuthority(b.id), "an ordinary device") },
-            { assertFalse(signsAndCounts(b)) },
+            { assertEquals(false, counts[b.id]) },
             { assertTrue(graph.authorityContext(b.id).isNotEmpty(), "its context is not empty all the same") },
             { assertFalse(graph.hasAuthority(c.id), "a stranger") },
-            { assertFalse(signsAndCounts(c)) },
+            { assertEquals(false, counts[c.id]) },
             { assertTrue(graph.hasAuthority(recoveryKey.id), "a recovery method that has signed nothing yet") },
-            { assertTrue(graph.with(byRecovery).isValid(d.id)) },
+            { assertTrue(recoveryCounts) },
         )
     }
 
