@@ -495,6 +495,35 @@ class PersonaGraphTest {
     }
 
     /**
+     * The cost of #4025, as the spec states it: a persona whose only commitment is its first key's
+     * passkey commits a recovery method nothing can open, so neither O's device retirement nor O's
+     * passkey retirement stands, and the recovery writer will not sign the second. The control is a
+     * persona committing another key's passkey, which that passkey retires.
+     */
+    @Test
+    fun aPersonaCommittingOnlyItsFirstKeysPasskeyIsRetiredByNoMergedRetirement() = runTest {
+        val ownPasskey = FakePasskey(1, "a.example")
+        val inception = incept(1, recovery = listOf(ownPasskey.committed))
+        val p = inception.persona
+        val byPasskey = Retirement.signed(p, CausalFields.Recovery(ownPasskey.key, listOf(entryOf(inception))), listOf(ownPasskey))
+        val byDevice = retire(p, o, device(o, inception))
+        val graph = graphOf(inception).with(byPasskey, byDevice)
+        val written = graphOf(inception).retireAsRecovery(ownPasskey)
+        val otherPasskey = FakePasskey(60, "a.example")
+        val controlInception = incept(1, recovery = listOf(otherPasskey.committed))
+        val control = graphOf(controlInception).with(
+            Retirement.signed(controlInception.persona, CausalFields.Recovery(otherPasskey.key, listOf(entryOf(controlInception))), listOf(otherPasskey)),
+        )
+        assertAll(
+            { assertEquals(setOf(byPasskey.hash, byDevice.hash), graph.judged - inception.hash, "the rig: both retirements are judged") },
+            { assertFalse(graph.isRetired, "neither retirement stands") },
+            { assertEquals(setOf(o.id), graph.validKeys.keys) },
+            { assertIs<PersonaWrite.Refused>(written) },
+            { assertTrue(control.isRetired, "control: another key's committed passkey retires the persona") },
+        )
+    }
+
+    /**
      * Rule 1: nothing that arrives later changes whether a statement counts. A committed P-256
      * recovery key signs a device-form endorsement; then a stranger's revocation, which itself
      * counts for nothing, names that key. The endorsement's standing must be the same either side

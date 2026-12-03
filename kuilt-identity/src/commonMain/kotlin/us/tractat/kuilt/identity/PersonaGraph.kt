@@ -411,10 +411,11 @@ internal sealed class GraphKey : Comparable<GraphKey> {
 
 /**
  * The recovery commitment [key] opens: one this inception commits, under any key but its first.
- * A reveal of the first key opens nothing (#4025), so the device and recovery roles stay disjoint
- * (spec § *Statements*). The inception refuses a P-256 commitment to its first key itself; a passkey
- * commitment hides its key behind an rpId and the salt, so it can only be refused here, when a
- * signature opens it.
+ * A reveal of the first key opens nothing (#4025), so the first key is never also a recovery method
+ * (spec § *Statements*). That holds for the first key only: a key a device endorsed can still open
+ * a passkey commitment to itself (#4066). The inception refuses a P-256 commitment to its first key
+ * itself; a passkey commitment hides its key behind an rpId and the salt, so it can only be refused
+ * here, when a signature opens it.
  */
 internal fun Inception.recoveryCommitmentOpenedBy(key: CommittedKey): Commitment? =
     if (key.key == firstKey) null else Commitment.of(key, salt).takeIf { it in recoveryCommitments }
