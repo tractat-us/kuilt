@@ -158,7 +158,7 @@ class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
     }
 
     private companion object {
-        const val INVOCATIONS_PER_RACE = 500
+        const val INVOCATIONS_PER_RACE = 2_000
         const val ERASED_KEY_BOUND = "is bound to erased key"
         const val STILL_NAMES = "still names"
     }
