@@ -204,8 +204,11 @@ abstract class PersonaStoreLincheckHarness {
                 else -> setOf(a.id, b.id) + calls.filter { it.end < forget.start }.mapNotNull { (it.outcome as? Outcome.Persona)?.persona }
             }
             for (persona in covered) {
+                // An adopt that answered the persona after the forget began may have bound it again,
+                // legitimately, once the forget finished: then the persona is held now. One the
+                // forget erased after all is checked like any other.
                 val readopted = calls.any { it.op.adopts && it.end > forget.start && (it.outcome as? Outcome.Persona)?.persona == persona }
-                if (readopted) continue
+                if (readopted && store.personas().any { it.id == persona }) continue
                 check(store.personas().none { it.id == persona } && store.graph(persona) == null) {
                     "${persona.value} is still held after ${forget.op} returned\n$calls"
                 }
