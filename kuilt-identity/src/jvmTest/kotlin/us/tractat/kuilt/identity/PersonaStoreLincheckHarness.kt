@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
  * **Why invariants and not linearizability.** The store is not linearizable by design: while a
  * forget's mark stands every other change refuses, and no sequential run sees a mark between two
  * operations. So each operation accepts only the store's documented refusals for that operation
- * ([Op.refusals]); anything else fails the scenario. Each records what it did in [History], the
+ * ([Op.refusals]); anything else is recorded as unexpected, and fails the scenario. Each records what it did in [History], the
  * verifier accepts every result ([EpsilonVerifier]), and [checkInvariants] checks, after each scenario:
  *
  * 1. **An erased key is never bound.** Every persona the store lists, and every record in its durable
@@ -128,7 +128,7 @@ abstract class PersonaStoreLincheckHarness {
     /** A mint whose passkey prompt is cancelled: it throws and leaves its key for the next [mint] to finish. */
     open suspend fun mintCancelled() = record(Op.MINT_CANCELLED) {
         val minted = store.mint(Random(history.nextSeed()), listOf(cancelledPrompt))
-        throw AssertionError("a mint whose passkey prompt was cancelled answered ${minted.id.value}")
+        Outcome.Unexpected("a mint whose passkey prompt was cancelled answered ${minted.id.value}")
     }
 
     open suspend fun adoptIntoA() = record(Op.ADOPT_A) { adopted(store.adopt(spare, graphA), graphA) }
@@ -140,7 +140,7 @@ abstract class PersonaStoreLincheckHarness {
     private fun adopted(result: StoredPersona?, graph: PersonaGraph, key: PersonaDeviceKey = spare): Outcome {
         result ?: return Outcome.Done
         if (result.id != graph.persona || result.key.handle != key.handle) {
-            throw AssertionError("adopt answered ${result.id.value} under ${result.key.handle.value} for ${graph.persona.value} under ${key.handle.value}")
+            return Outcome.Unexpected("adopt answered ${result.id.value} under ${result.key.handle.value} for ${graph.persona.value} under ${key.handle.value}")
         }
         return Outcome.Persona(result.id, result.key.handle)
     }
@@ -190,6 +190,10 @@ abstract class PersonaStoreLincheckHarness {
         val decoded = bytes?.let { checkNotNull(PersonaStoreLayout.decode(it)) { "the durable bytes do not decode" } }
         val records = decoded?.records.orEmpty()
         val ownerOf = records.flatMap { record -> (record.former + record.current).map { it to record.persona } }.toMap()
+
+        // 0. Every call answered or refused as documented.
+        val unexpected = calls.filter { it.outcome is Outcome.Unexpected }
+        check(unexpected.isEmpty()) { "a call did what it does not document: $unexpected\n$calls" }
 
         // 1. An erased key is never bound.
         for (listed in store.personas() + reopened.personas()) {
@@ -273,7 +277,9 @@ abstract class PersonaStoreLincheckHarness {
 
     /**
      * Runs [block] as one call of [op] and records it. A refusal [op] documents is recorded as one;
-     * any other throw, an [AssertionError] of the harness's own included, fails the scenario.
+     * anything else is recorded as [Outcome.Unexpected], which [checkInvariants] fails on. An
+     * operation must not throw it instead: Lincheck takes an operation's throw as its result, and
+     * [EpsilonVerifier] accepts every result.
      */
     private suspend fun record(op: Op, block: suspend () -> Outcome) {
         val start = history.begin()
@@ -287,14 +293,15 @@ abstract class PersonaStoreLincheckHarness {
             refused(op, refusal)
         } catch (refusal: IllegalArgumentException) {
             refused(op, refusal)
+        } catch (unexpected: Throwable) {
+            Outcome.Unexpected("$op threw $unexpected")
         }
         history.end(op, start, outcome)
     }
 
     private fun refused(op: Op, refusal: RuntimeException): Outcome {
         val message = refusal.message.orEmpty()
-        if (op.refusals.none { it in message }) throw AssertionError("$op threw what it does not document: $refusal", refusal)
-        return Outcome.Refused(message)
+        return if (op.refusals.any { it in message }) Outcome.Refused(message) else Outcome.Unexpected("$op threw what it does not document: $refusal")
     }
 
     /** What one operation call did: its interval on [History]'s clock, and its outcome. */
@@ -310,6 +317,9 @@ abstract class PersonaStoreLincheckHarness {
         data class Persona(val persona: PersonaId, val handle: PersonaKeyHandle) : Outcome
 
         data class Refused(val failure: String) : Outcome
+
+        /** A throw or an answer the operation does not document. */
+        data class Unexpected(val what: String) : Outcome
     }
 
     /**
