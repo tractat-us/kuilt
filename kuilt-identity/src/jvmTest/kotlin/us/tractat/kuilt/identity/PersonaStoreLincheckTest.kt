@@ -117,7 +117,8 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
 /**
  * The positive controls: races Lincheck finds on `main`. Each test passes when Lincheck finds its race
  * and the invariant it breaks, so the harness is shown to reach an interleaving that matters. When a
- * fix lands, its test here goes red: move its scenario into the green classes above.
+ * fix lands, its test here goes red: move its scenario into the green classes above. Both races are
+ * tracked by #4085.
  *
  * - An adopt that a whole-device forget runs inside binds the key the forget erased. A mint did the
  *   same until #4069's forget epoch; the epoch covers the mint and not the adopt.
