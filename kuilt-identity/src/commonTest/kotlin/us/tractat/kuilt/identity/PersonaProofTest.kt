@@ -78,6 +78,55 @@ class PersonaProofTest {
     }
 
     @Test
+    fun revocationsOfAKeyOnThePathAreCarried() = runTest {
+        // O endorses A, A endorses B, then A replaces the first key: it revokes O and keeps itself
+        // (rule 5). B is valid through A, and O is on B's path, so the host gets O's revocation,
+        // which B's own endorsement never saw.
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
+        val revokeO = revoke(p, a, device(a, ab, listOf(oa)), o.id, keep = listOf(a.id))
+        val graph = graphOf(inception).with(oa, ab, revokeO)
+        val proof = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val rebuilt = graphOf(inception).merge(proof.statements, scheme).graph
+        assertAll(
+            { assertTrue(revokeO.hash in graph.counted && !graph.isValid(o.id), "the rig: the first key is replaced") },
+            { assertTrue(graph.isValid(b.id), "the rig: B stays valid through the kept key") },
+            { assertTrue(revokeO in proof.statements, "the revocation of O, on B's path") },
+            { assertTrue(rebuilt.isValid(b.id)) },
+            { assertFalse(rebuilt.isValid(o.id), "the host sees the first key replaced, as the graph does") },
+        )
+    }
+
+    @Test
+    fun aKilledEndorsementStaysOutOfTheProof() = runTest {
+        // B was endorsed by A and by C, and endorsed K, and then O revoked B having seen only A→B.
+        // K is valid through O. Both endorsements of B are killed; C→B is in no context the proof
+        // needs, so it stays out.
+        val inception = incept(1)
+        val p = inception.persona
+        val k = key(6)
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val oc = endorse(p, o, device(o, oa), c.id)
+        val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
+        val cb = endorse(p, c, device(c, null, listOf(oc)), b.id)
+        val bk = endorse(p, b, device(b, null, listOf(ab)), k.id)
+        val revokeB = revoke(p, o, device(o, oc, listOf(ab)), b.id)
+        val ok = endorse(p, o, device(o, revokeB), k.id)
+        val graph = graphOf(inception).with(oa, oc, ab, cb, bk, revokeB, ok)
+        val proof = graph.proofFor(k.id, emptySet(), budgetBytes = 0)
+        val rebuilt = graphOf(inception).merge(proof.statements, scheme).graph
+        assertAll(
+            { assertTrue(ab.hash in graph.killed() && cb.hash in graph.killed(), "the rig: both endorsements of B are killed") },
+            { assertTrue(graph.isValid(k.id) && !graph.isValid(b.id), "the rig: K is valid, B is not") },
+            { assertFalse(cb in proof.statements, "the killed endorsement nothing needs is not carried") },
+            { assertTrue(revokeB in proof.statements, "B is on K's path, so its revocation is") },
+            { assertTrue(rebuilt.isValid(k.id)) },
+        )
+    }
+
+    @Test
     fun aRevokedDevicesProofNeverShowsItValid() = runTest {
         // A device the owner revoked still has authority in its own context: that is how it would
         // revoke back. So "has authority and not retired" admits it; only isValid refuses it.
