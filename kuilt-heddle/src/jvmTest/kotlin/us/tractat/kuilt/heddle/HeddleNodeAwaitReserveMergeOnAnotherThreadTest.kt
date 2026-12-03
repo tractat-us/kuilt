@@ -55,11 +55,17 @@ import kotlin.time.Instant
  * merge on A's replicator collector. A collector of A's ledger on a dispatcher that never dispatches
  * runs on each merge's stack, under A's replicator lock, and holds the merge open there until a
  * waiter's try, on another thread, queues on that lock. A's [WAITERS] waiters, on a four-thread
- * pool, queue three to a leaf that holds two and take turns through [ROUNDS] reservations each. They start only once the first merge
- * is held, so at least one merge meets them. While all three run, a queue at the leaf always forms,
- * and its head's next try asks the replicator's lock and queues behind the held merge. So every
- * merge held while all three run is contended by construction, not by timing (#4041: holding a merge
- * for a fixed 200 µs let a busy runner see 80 held merges and no contention at all).
+ * pool, queue three to a leaf that holds two and take turns through [ROUNDS] reservations each. They
+ * wait for the first merge to be held, so at least one merge meets them, and then for one another at
+ * a start barrier, so none enters its loop until all three have started.
+ *
+ * The barrier is what makes a queue certain. A waiter running alone, or beside one other, reserves
+ * through `arrive`'s fast path and never queues, so without the barrier a waiter scheduled early
+ * finished every round inside the first hold and left nothing held to count (#4074). Once all three
+ * run, a queue at the leaf forms, and its head's next try asks the replicator's lock and queues
+ * behind the held merge. So every merge held while all three run is contended by construction, not
+ * by timing (#4041: holding a merge for a fixed 200 µs let a busy runner see 80 held merges and no
+ * contention at all).
  *
  * Once one waiter has finished, only two remain for two slots, no queue forms and no try asks the
  * lock, so a merge held then could wait forever. The hold lets it go at once and leaves it out of
@@ -185,10 +191,15 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val reservedThroughTurn = ThreadLocal.withInitial { false }
             a.afterReservedForTest = { reservedThroughTurn.set(true) }
             val tallies = List(WAITERS) { WaiterTally() }
+            // The start barrier (#4074): no waiter enters its loop until all three have started.
+            val arrivedAtBarrier = AtomicInteger(0)
+            val allStarted = CompletableDeferred<Unit>()
             val waiters = tallies.map { tally ->
                 scope.launch {
                     // Bounded, so a rig whose merges never reach the hold still runs and reds on `held`.
                     withTimeoutOrNull(HOLD_BOUND) { firstHold.await() }
+                    if (arrivedAtBarrier.incrementAndGet() == WAITERS) allStarted.complete(Unit)
+                    allStarted.await()
                     tally.started = System.nanoTime()
                     try {
                         repeat(ROUNDS) {
