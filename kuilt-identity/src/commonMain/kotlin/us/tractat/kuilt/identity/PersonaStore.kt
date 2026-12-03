@@ -154,28 +154,90 @@ public class PersonaStore private constructor(
     private val busy = HashSet<PersonaKeyHandle>()
 
     /**
+     * Handles of this process's mints that threw, oldest first: the next [mint] finishes one. In
+     * memory only, guarded by [busyLock]; a handle is here or in [busy], never both, except while an
+     * [adopt] or [reclaimPending] holds it.
+     */
+    private val unfinished = LinkedHashSet<PersonaKeyHandle>()
+
+    /**
      * A new persona, with a new key on this device as its first key, committing to the recovery
      * method each of [recovery] gives: [incept] on a key from [keys].
      *
      * The key is made first, then the inception is signed through it (so the inception is the key's
      * head), and then the persona is written here with a new random [StoredPersona.localDeviceId]. If
-     * that last write fails, this throws and the persona is not here; its key is [pending] until the
-     * next [open] binds it from the inception it holds.
+     * any step throws, the persona is not here and its key is [pending].
+     *
+     * **A mint that threw is finished by the next one, not repeated.** This store remembers, for as
+     * long as it is open, the key of each mint that threw, and the next [mint] takes one of those
+     * before it makes a key. A key that is gone is dropped, and a new one made. A key that never signed
+     * is incepted on now, with this call's [random] and [recovery]. A key that holds its inception is
+     * finished as that persona, when [recovery] commits to what that inception commits to (no recovery
+     * method against an inception with none counts): the call returns the persona the first call
+     * would have, and the device holds one persona, not two. A process that dies before the retry
+     * leaves the key to [open], which binds it from its inception.
      *
      * [random] draws the inception's salt; pass a cryptographically secure source outside a test.
      *
+     * @throws UnfinishedMintException when an earlier mint's key holds an inception that does not
+     *   commit to [recovery]. Nothing is made, and that mint stays unfinished: mint again with its
+     *   recovery, or [reclaimPending] its key.
      * @throws IllegalArgumentException as [incept] does.
-     * @throws IllegalStateException as [incept] does, or when this store cannot be written.
+     * @throws IllegalStateException as [incept] does, or when this store cannot be written, or an
+     *   earlier mint's key cannot be read (that mint stays unfinished).
+     * @sample us.tractat.kuilt.identity.sampleRetryMint
      */
     public suspend fun mint(random: Random, recovery: List<RecoveryKeySource> = emptyList()): StoredPersona {
-        val key = keys.newPersonaKey()
-        return holding(key.handle) {
-            val graph = incept(key, recovery, random, scheme)
-            change { current ->
-                val entry = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
-                current.with(entry, key) to entry.stored(key)
-            }
+        val earlier = busyLock.withLock { unfinished.firstOrNull { it !in busy }?.also { unfinished.remove(it); busy.add(it) } }
+        if (earlier != null) {
+            holding(earlier, alreadyHeld = true, unfinishedOnThrow = true) { finishMint(earlier, random, recovery) }?.let { return it }
         }
+        val key = keys.newPersonaKey()
+        return holding(key.handle, unfinishedOnThrow = true) { inceptOn(key, random, recovery) }
+    }
+
+    /**
+     * Finishes the mint that threw with [handle]: `null` when its key is gone or signed something
+     * other than an inception, so the caller makes a new one. No lock is held.
+     */
+    private suspend fun finishMint(handle: PersonaKeyHandle, random: Random, recovery: List<RecoveryKeySource>): StoredPersona? {
+        val key = keys.personaKey(handle) ?: return null
+        val head = key.lastSigned() ?: return inceptOn(key, random, recovery)
+        val inception = PersonaStatement.decode(head) as? Inception
+        if (inception == null || inception.firstKey != key.id) {
+            logger.warn { "persona key ${handle.value} of a mint that threw signed something other than an inception; it stays pending" }
+            return null
+        }
+        if (!commitsTo(inception, recovery)) throw UnfinishedMintException(handle, inception.persona)
+        val graph = PersonaGraph.of(inception, scheme)
+            ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
+        return change { current ->
+            val entry = current.entries[graph.persona]
+                ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList()).let { current.with(it, key) to it.stored(key) }
+            // An adopt took the key as this persona's after the mint threw.
+            check(!entry.forgetting) { "persona ${graph.persona.value} is being forgotten" }
+            check(entry.current.handle == handle) { "persona ${graph.persona.value} is held under another key than ${handle.value}" }
+            current to entry.stored(key)
+        }
+    }
+
+    /** [incept] on [key], and the persona written here: a mint's last two steps. */
+    private suspend fun inceptOn(key: PersonaDeviceKey, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
+        val graph = incept(key, recovery, random, scheme)
+        return change { current ->
+            val entry = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
+            current.with(entry, key) to entry.stored(key)
+        }
+    }
+
+    /**
+     * Whether [inception] commits to exactly the methods [recovery] gives under its salt, as [incept]
+     * derives them: the retry of the call that signed it.
+     */
+    private suspend fun commitsTo(inception: Inception, recovery: List<RecoveryKeySource>): Boolean {
+        val salt = inception.salt
+        val asked = recovery.map { source -> Commitment.of(source.keyFor(salt.copyOf()), salt) }.distinct().sorted()
+        return asked == inception.recoveryCommitments
     }
 
     /** Every persona this device holds whose current key reads back, in id order. */
@@ -411,7 +473,8 @@ public class PersonaStore private constructor(
 
     /**
      * Erases the key under [handle], with its head, from [keys]: the only way this store deletes a
-     * key. Call it on a [pending] handle once the app has checked it holds nothing to keep.
+     * key. Call it on a [pending] handle once the app has checked it holds nothing to keep. The key of
+     * a [mint] that threw is one, and the next mint then makes a new key instead of finishing it.
      *
      * @throws IllegalArgumentException when a persona here names [handle].
      * @throws IllegalStateException when a [mint], [adopt] or another reclaim is working on [handle].
@@ -420,6 +483,7 @@ public class PersonaStore private constructor(
         val owner = state.value.ownerOf(handle)
         require(owner == null) { "persona key ${handle.value} is bound to ${owner?.value}; it is not pending" }
         keys.forgetPersonaKey(handle)
+        busyLock.withLock { unfinished.remove(handle) }
     }
 
     override fun toString(): String = "PersonaStore(${state.value.entries.size} personas)"
@@ -494,15 +558,29 @@ public class PersonaStore private constructor(
 
     /**
      * Runs [block] with [handle] marked busy, so no other mint, adopt or reclaim touches it meanwhile.
+     * [alreadyHeld] when the caller marked it. When [unfinishedOnThrow] and [block] throws, [handle] is
+     * recorded as [unfinished] in the same section that clears it from [busy], so no other call sees
+     * it as neither.
      *
      * @throws IllegalStateException when another call already holds it.
      */
-    private suspend fun <T> holding(handle: PersonaKeyHandle, block: suspend () -> T): T {
-        busyLock.withLock { check(busy.add(handle)) { "persona key ${handle.value} is being minted, adopted or reclaimed already" } }
+    private suspend fun <T> holding(
+        handle: PersonaKeyHandle,
+        alreadyHeld: Boolean = false,
+        unfinishedOnThrow: Boolean = false,
+        block: suspend () -> T,
+    ): T {
+        if (!alreadyHeld) {
+            busyLock.withLock { check(busy.add(handle)) { "persona key ${handle.value} is being minted, adopted or reclaimed already" } }
+        }
+        var returned = false
         try {
-            return block()
+            return block().also { returned = true }
         } finally {
-            busyLock.withLock { busy.remove(handle) }
+            busyLock.withLock {
+                busy.remove(handle)
+                if (unfinishedOnThrow && !returned) unfinished.add(handle)
+            }
         }
     }
 
