@@ -302,11 +302,13 @@ internal suspend fun sampleProofNonces() {
 
 /** @suppress — sample only */
 internal suspend fun sampleDeviceProofGate() {
-    // The server, made once at start-up: its own key store, its rooms' revocations, the origins it
-    // answers on, the nonces its nonce route serves, and the room a pass must cover here.
+    // The server, made once at start-up: its own key store, its rooms' revocations and persona
+    // graphs, the origins it answers on, the nonces its nonce route serves, and the room a pass must
+    // cover here.
     val server = InMemoryDeviceKeyStore() // a real server keeps its key with DeviceKeyStore.platform
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
     val nonces = ProofNonces.create()
-    val gate = DeviceProofGate(server, RevocationList.inMemory(), setOf("https://boards.example"), nonces, roomId = "board-1")
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
     val now = 1_700_000_000_000L // epoch ms, from your clock: read only to check a pass
 
     // A device the server let in once, holding the pass it was given.

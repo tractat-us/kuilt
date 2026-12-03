@@ -253,6 +253,13 @@ public class PersonaCache private constructor(
         public fun inMemory(bound: Int, scheme: KeyScheme): PersonaCache =
             PersonaCache(bound, scheme, Keeping.InMemory, emptyList(), emptySet())
 
+        /** [inMemory], checking signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
+        public fun inMemory(bound: Int): PersonaCache = inMemory(bound, KeyScheme.P256)
+
+        /** [open], checking signatures in [KeyScheme.P256]: what a server outside kuilt opens. */
+        public suspend fun open(store: DurableStore, bound: Int, key: StoreKey = DEFAULT_STORE_KEY): PersonaCache =
+            open(store, bound, KeyScheme.P256, key)
+
         /**
          * The cache kept in [store] under [key], with every persona it held when the host last wrote
          * it, each statement's signature checked again in [scheme]. Each change writes the whole cache

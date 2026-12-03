@@ -177,6 +177,16 @@ revoked, expired or missing pass still proves the key, and the app treats that d
 The gate takes the server's own key store, so the key that issues passes and the key that trusts
 them cannot differ.
 
+**Proving a persona.** A device dialling as one of its personas signs a version 2 proof, which
+names the persona beside the rest, so nobody on the way can move the proof into another persona.
+The name alone proves nothing, since anyone can make a persona that lists a stranger's key. So
+the gate judges it in a second step. At the upgrade, `verify` proves the key and records the
+persona as `Proven.claimed`. When the device's first frame arrives, `judgePersona` answers
+`PersonaVerdict.Proven` only when the server's `PersonaCache` graph of the persona, with the
+statements in that frame merged in, holds the key valid now. Otherwise it answers `Unproven`, a
+refusal, as for a revoked key, and a frame over 256 KiB is `TooLarge`. The gate reads the cache and
+never writes it; caching a persona once the app admits it is the app's call.
+
 ### A persona: one face, on many devices
 
 A persona is a face a person shows to rooms, such as "Sam at the chess club", that can stay the same

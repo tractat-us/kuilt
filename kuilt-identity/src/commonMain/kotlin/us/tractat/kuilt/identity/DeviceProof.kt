@@ -24,6 +24,11 @@ package us.tractat.kuilt.identity
  *   is not spent on another.
  * - **[nonce]**, as the server served it. Its bytes are the server's business; here it is opaque
  *   and never empty.
+ * - **[persona]**, when the device dials as one of a persona's devices. A server takes the persona
+ *   from the signed bytes, never from beside them, so the network cannot move a device's proof into
+ *   a persona of its own choosing (ProVerif finding F6): an endorsement carries no signature from
+ *   the key it endorses, so anyone can make a persona that lists a stranger's key, and only this
+ *   signature says which persona the key's holder meant.
  *
  * Its [wire] form is the signed bytes themselves — the layout below, then the 64-byte signature —
  * and two proofs are equal when their wire bytes are. The arrays it hands out are copies.
@@ -32,7 +37,15 @@ package us.tractat.kuilt.identity
  * Layout tag "kuilt/device-proof", version 1, five fields in this order:
  *   subject key (33-byte compressed point) ‖ audience (UTF-8) ‖ resource (UTF-8) ‖
  *   server nonce (as served, at least one byte) ‖ channel binding (reserved: always empty)
+ *
+ * Version 2, six fields: version 1's five in the same order, then
+ *   persona (the 32-byte hash its PersonaId spells, or empty for none)
  * ```
+ *
+ * [sign] writes version 1 for a device dialling as itself, which every build since device proofs
+ * reads, and version 2 only for a persona, so a server not yet upgraded still reads every proof a
+ * device makes as itself. [decode] reads both, and a version 2 proof with an empty persona field is
+ * a device dialling as itself, as version 1 is.
  *
  * **It is a kuilt statement, not an app signature.** [signApp] refuses every `kuilt` context, so a
  * proof under an app context would be one any app's own [signApp] call could mint. The `kuilt/`
@@ -44,6 +57,7 @@ package us.tractat.kuilt.identity
  * [decode] refuses a proof where it is not.
  *
  * @sample us.tractat.kuilt.identity.sampleDeviceProof
+ * @sample us.tractat.kuilt.identity.sampleDeviceProofForAPersona
  */
 public class DeviceProof internal constructor(
     /** The key of the device that signed this proof. [isSignedBySubject] checks the signature under it. */
@@ -53,6 +67,11 @@ public class DeviceProof internal constructor(
     /** The request path the device dialled, with no query. */
     public val resource: String,
     nonce: ByteArray,
+    /**
+     * The persona the device dials as, or `null` when it dials as itself. Signed: a server that
+     * proves this proof's subject proves it as this persona's device, and as no other.
+     */
+    public val persona: PersonaId?,
     wire: ByteArray,
 ) {
     private val nonceBytes = nonce.copyOf()
@@ -91,14 +110,21 @@ public class DeviceProof internal constructor(
     override fun hashCode(): Int = wireBytes.contentHashCode()
 
     override fun toString(): String =
-        "DeviceProof(subject=${subject.value}, audience=$audience, resource=$resource, nonce=${nonceBytes.toHexString()})"
+        "DeviceProof(subject=${subject.value}, persona=$persona, audience=$audience, resource=$resource, nonce=${nonceBytes.toHexString()})"
 
     public companion object {
         private const val TAG = "kuilt/device-proof"
-        private const val VERSION = 1
-        private const val FIELD_COUNT = 5
+
+        /** The version [sign] writes for a device dialling as itself, and every build since device proofs reads. */
+        private const val VERSION_1 = 1
+        private const val FIELD_COUNT_1 = 5
+
+        /** The version [sign] writes for a device dialling as a persona: version 1's fields and the persona. */
+        private const val VERSION_2 = 2
+        private const val FIELD_COUNT_2 = 6
         private const val NONCE_FIELD = 3
         private const val CHANNEL_BINDING_FIELD = 4
+        private const val PERSONA_FIELD = 5
 
         /**
          * The proof [device] signs to answer [nonce] from the server at [audience], for [resource].
@@ -112,42 +138,72 @@ public class DeviceProof internal constructor(
          *   surrogate, which has no UTF-8 and would otherwise be signed as a replacement.
          * @throws IllegalStateException when [device] cannot sign here.
          */
-        public suspend fun sign(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): DeviceProof {
-            require(nonce.isNotEmpty()) { "a device proof's nonce is empty" }
-            val layout = Layout.encode(
-                TAG,
-                VERSION,
-                listOf(
-                    StatementCodec.key(device.id),
-                    StatementCodec.text(audience),
-                    StatementCodec.text(resource),
-                    nonce,
-                    NO_CHANNEL_BINDING,
-                ),
-            )
-            // Read back through decode, so a signed proof and a received one are built one way.
-            return checkNotNull(decode(StatementCodec.signed(device, layout))) { "kuilt-identity: a device proof just signed does not decode" }
-        }
+        public suspend fun sign(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): DeviceProof =
+            signLayout(device, Layout.encode(TAG, VERSION_1, commonFields(device, audience, resource, nonce)))
 
         /**
-         * The proof [wire] holds, or `null` when [wire] is not a version-1 `kuilt/device-proof`
-         * layout followed by 64 bytes. Checks the layout and every field's form — the key's syntax,
-         * well-formed UTF-8, a nonce of at least one byte, an empty channel binding — but not the
-         * signature: that is [isSignedBySubject]. Never throws.
+         * The proof [device] signs to answer [nonce] from the server at [audience], for [resource],
+         * dialling as one of [persona]'s devices: a version 2 proof, which signs [persona] with the
+         * rest. [device] is the persona device key the persona's graph endorses
+         * ([PersonaDeviceKey]); a server proves the persona only while its graph holds that key
+         * [valid][PersonaGraph.isValid].
+         *
+         * Take [audience] from the URL being dialled, never from the server's answer, as for the
+         * proof a device makes as itself.
+         *
+         * @throws IllegalArgumentException as the four-argument [sign] does.
+         * @throws IllegalStateException when [device] cannot sign here.
+         */
+        public suspend fun sign(device: DeviceKey, audience: String, resource: String, nonce: ByteArray, persona: PersonaId): DeviceProof =
+            signLayout(device, Layout.encode(TAG, VERSION_2, commonFields(device, audience, resource, nonce) + persona.hashBytes()))
+
+        /** The five fields version 1 and version 2 share, in order. */
+        private fun commonFields(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): List<ByteArray> {
+            require(nonce.isNotEmpty()) { "a device proof's nonce is empty" }
+            return listOf(
+                StatementCodec.key(device.id),
+                StatementCodec.text(audience),
+                StatementCodec.text(resource),
+                nonce,
+                NO_CHANNEL_BINDING,
+            )
+        }
+
+        private suspend fun signLayout(device: DeviceKey, layout: ByteArray): DeviceProof =
+            // Read back through decode, so a signed proof and a received one are built one way.
+            checkNotNull(decode(StatementCodec.signed(device, layout))) { "kuilt-identity: a device proof just signed does not decode" }
+
+        /**
+         * The proof [wire] holds, or `null` when [wire] is not a version 1 or version 2
+         * `kuilt/device-proof` layout followed by 64 bytes. Checks the layout and every field's form
+         * — the key's syntax, well-formed UTF-8, a nonce of at least one byte, an empty channel
+         * binding, a persona field of 32 bytes or none — but not the signature: that is
+         * [isSignedBySubject]. Never throws.
          */
         public fun decode(wire: ByteArray): DeviceProof? {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
             val (layout, _) = Layout.split(bytes) ?: return null
-            val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
+            val fields = Layout.decode(layout, TAG, VERSION_2, FIELD_COUNT_2)
+                ?: Layout.decode(layout, TAG, VERSION_1, FIELD_COUNT_1)
+                ?: return null
             val (subject, audience, resource) = fields
             val nonce = fields[NONCE_FIELD]
             if (nonce.isEmpty() || fields[CHANNEL_BINDING_FIELD].isNotEmpty()) return null
+            val persona = when (val named = fields.getOrNull(PERSONA_FIELD)) {
+                null -> null
+                else -> when (named.size) {
+                    0 -> null
+                    StatementHash.SIZE -> PersonaId.of(StatementHash(named))
+                    else -> return null
+                }
+            }
             return DeviceProof(
                 subject = StatementCodec.keyOrNull(subject) ?: return null,
                 audience = StatementCodec.textOrNull(audience) ?: return null,
                 resource = StatementCodec.textOrNull(resource) ?: return null,
                 nonce = nonce,
+                persona = persona,
                 wire = bytes,
             )
         }

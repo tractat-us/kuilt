@@ -34,6 +34,7 @@ import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.test.assertAll
@@ -392,7 +393,7 @@ class KtorDeviceProofTest {
                 val store = InMemoryDeviceKeyStore()
                 val revocations = RevocationList.inMemory()
                 val nonces = ProofNonces.create(capacity = capacity, timeSource = time, clock = wall)
-                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, setOf(AUDIENCE), nonces, ROOM))
+                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, PersonaCache.inMemory(bound = 1), setOf(AUDIENCE), nonces, ROOM))
             }
         }
     }

@@ -2,6 +2,7 @@ package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -144,7 +145,7 @@ class DeviceProofTest {
             { assertNull(under("kuilt/grant", 1), "the grant's tag") },
             { assertNull(under("kuilt/device-proofs", 1), "a tag with one character more") },
             { assertNull(under(TAG, 0), "version 0") },
-            { assertNull(under(TAG, 2), "version 2") },
+            { assertNull(under(TAG, 2), "version 2 over version 1's five fields") },
             { assertNotNull(under(TAG, 1), "the control: the same fields under the proof's own tag decode") },
         )
     }
@@ -256,7 +257,7 @@ class DeviceProofTest {
         // assertFailsWith is inline, so a suspending sign runs inside it; assertAll's arms cannot suspend.
         assertFailsWith<IllegalArgumentException>("an empty nonce at signing") { sign(device, nonce = ByteArray(0)) }
         assertFailsWith<IllegalArgumentException>("an empty nonce at construction") {
-            DeviceProof(GENERATOR_KEY, AUDIENCE, RESOURCE, ByteArray(0), ByteArray(0))
+            DeviceProof(GENERATOR_KEY, AUDIENCE, RESOURCE, ByteArray(0), null, ByteArray(0))
         }
         assertEquals(1, sign(device, nonce = ByteArray(1)).nonce.size, "the control: one byte signs")
     }
@@ -303,6 +304,146 @@ class DeviceProofTest {
         )
     }
 
+    @Test
+    fun layoutIsTheDocumentedBytesForAPersona() = runTest {
+        val device = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
+        val proof = DeviceProof.sign(device, AUDIENCE, RESOURCE, NONCE, PERSONA)
+        val expected = (
+            "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
+                "02" + // version 2
+                "0021" + GENERATOR_COMPRESSED_HEX + // subject: its 33-byte compressed point
+                "0009" + "68747470733a2f2f61" + // audience "https://a"
+                "0002" + "2f62" + // resource "/b"
+                "0005" + "3031323334" + // nonce, as served
+                "0000" + // channel binding: reserved, empty
+                "0020" + PERSONA_HASH // persona: the 32 bytes its id spells
+            ).hexToByteArray()
+        val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
+        // The negative control: the persona field one byte short, and the vector no longer decodes.
+        val short = (expected.copyOf(expected.size - 1).also { it[expected.size - 33] = 0x1f } + PLACEHOLDER_SIGNATURE)
+        assertAll(
+            { assertEquals(expected.toHexString(), split.first.toHexString(), "layout bytes") },
+            { assertContentEquals(PLACEHOLDER_SIGNATURE, split.second, "the signature follows the layout") },
+            { assertEquals(expected.toHexString(), device.signed.single().toHexString(), "the signer was handed the layout itself") },
+            {
+                val decoded = assertNotNull(DeviceProof.decode(expected + PLACEHOLDER_SIGNATURE), "the vector decodes")
+                assertAll(
+                    { assertEquals(proof, decoded, "and decodes to the statement that was signed") },
+                    { assertEquals(PERSONA, decoded.persona, "naming the persona") },
+                )
+            },
+            { assertNull(DeviceProof.decode(short), "the shortened vector does not decode") },
+        )
+    }
+
+    @Test
+    fun aVersion2ProofWithNoPersonaIsTheDeviceItself() = runTest {
+        // Decode-only: sign writes version 1 for a device dialling as itself, but a version 2 proof
+        // with an empty persona field reads as the same thing.
+        val vector = (
+            "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
+                "02" + // version 2
+                "0021" + GENERATOR_COMPRESSED_HEX +
+                "0009" + "68747470733a2f2f61" +
+                "0002" + "2f62" +
+                "0005" + "3031323334" +
+                "0000" + // channel binding
+                "0000" // persona: none
+            ).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        val decoded = assertNotNull(DeviceProof.decode(vector), "the vector decodes")
+        val asItself = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
+        assertAll(
+            { assertNull(decoded.persona, "no persona") },
+            { assertEquals(GENERATOR_KEY, decoded.subject) },
+            { assertContentEquals(NONCE, decoded.nonce) },
+            { assertEquals(1, asItself.wire[VERSION_OFFSET].toInt(), "sign writes version 1 for a device dialling as itself") },
+            { assertNull(asItself.persona, "and names no persona") },
+            { assertNotEquals(asItself, decoded, "the two encodings are two proofs: a signature over one is not over the other") },
+        )
+    }
+
+    @Test
+    fun everyFieldAVersion2ProofCarriesIsSigned() = runTest {
+        // F6 (#3990): the signature covers the subject, the persona, the audience, the path and the
+        // nonce. Each row changes one of them and keeps the device's signature.
+        val device = DeviceKey.generate()
+        val other = DeviceKey.generate()
+        val proof = DeviceProof.sign(device, AUDIENCE, RESOURCE, NONCE, PERSONA)
+        val (layout, signature) = assertNotNull(Layout.split(proof.wire))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT_2))
+        val rows = listOf(
+            "subject" to fields.withField(SUBJECT_FIELD, StatementCodec.key(other.id)),
+            "persona, to another" to fields.withField(PERSONA_FIELD, OTHER_PERSONA_HASH.hexToByteArray()),
+            "persona, to none" to fields.withField(PERSONA_FIELD, byteArrayOf()),
+            "audience" to fields.withField(AUDIENCE_FIELD, StatementCodec.text("https://b")),
+            "resource" to fields.withField(RESOURCE_FIELD, StatementCodec.text("/c")),
+            "nonce" to fields.withField(NONCE_FIELD, countingBytes(0x40, 5)),
+        ).map { (what, changed) ->
+            val decoded = DeviceProof.decode(Layout.encode(TAG, 2, changed) + signature)
+            Triple(what, decoded, decoded?.isSignedBySubject())
+        }
+        val honest = proof.isSignedBySubject()
+        assertAll(
+            { assertTrue(honest, "the control: the proof as signed") },
+            *rows.flatMap<_, () -> Unit> { (what, decoded, verdict) ->
+                listOf(
+                    // Every change still decodes, so the signature is what refuses it: the rig reached it.
+                    { assertNotNull(decoded, "$what changed still decodes") },
+                    { assertEquals(false, verdict, "$what changed fails verification") },
+                )
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun decodeRefusesAMalformedPersonaField() = runTest {
+        val proof = DeviceProof.sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE), AUDIENCE, RESOURCE, NONCE, PERSONA)
+        val (layout, signature) = assertNotNull(Layout.split(proof.wire))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT_2))
+        fun decodeWith(persona: ByteArray) = DeviceProof.decode(Layout.encode(TAG, 2, fields.withField(PERSONA_FIELD, persona)) + signature)
+        assertAll(
+            { assertNull(decodeWith(PERSONA_HASH.hexToByteArray().copyOf(31)), "a 31-byte persona") },
+            { assertNull(decodeWith(PERSONA_HASH.hexToByteArray().copyOf(33)), "a 33-byte persona") },
+            { assertNull(decodeWith(byteArrayOf(1)), "a 1-byte persona") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 1, fields) + signature), "version 1 over six fields") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 2, fields.dropLast(1)) + signature), "version 2 over five fields") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 2, fields + byteArrayOf()) + signature), "version 2 over seven fields") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 3, fields) + signature), "version 3") },
+            { assertNotNull(decodeWith(PERSONA_HASH.hexToByteArray()), "the control: 32 bytes") },
+            { assertNotNull(decodeWith(byteArrayOf()), "the control: none") },
+        )
+    }
+
+    @Test
+    fun v2UrlFitsTheRequestLineBudget() = runTest {
+        // The hub request line Task 5.0 measured (#3944, spec Decided 32): a v2 proof and a
+        // persona-to-persona pass, base64url in the query, on a 46-character path. Every field it
+        // carries is fixed-width but the path and the origin, so the length is exact.
+        val key = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
+        val nonce = countingBytes(0, ProofNonces.NONCE_SIZE)
+        val proof = DeviceProof.sign(key, HUB_AUDIENCE, HUB_PATH, nonce, PERSONA)
+        val pass = Grant.issue(
+            key,
+            GrantAuthority.Persona(OTHER_PERSONA, GENERATOR_KEY),
+            GrantSubject.Persona(PERSONA),
+            GrantScope.Room(HUB_ROOM),
+            issuedAt = 1_000,
+            notAfter = Grant.NO_EXPIRY,
+        )
+        val line = buildString {
+            append("GET ").append(HUB_PATH)
+            append("?kuilt-proof=").append(HUB_BASE64.encode(proof.wire))
+            append("&kuilt-pass=").append(HUB_BASE64.encode(pass.wire))
+            append(" HTTP/1.1")
+        }
+        assertAll(
+            { assertEquals(46, HUB_PATH.length, "the rig: 5.0's path length") },
+            { assertEquals(PERSONA, DeviceProof.decode(proof.wire)?.persona, "the rig: the proof carries the persona") },
+            { assertEquals(MEASURED_V2_LINE, line.length, "5.0's measured v2 request line") },
+            { assertTrue(line.length < REQUEST_LINE_LIMIT / 2, "under half of Netty's $REQUEST_LINE_LIMIT-byte initial line") },
+        )
+    }
+
     private suspend fun sign(device: DeviceKey, nonce: ByteArray = NONCE): DeviceProof = DeviceProof.sign(device, AUDIENCE, RESOURCE, nonce)
 
     private companion object {
@@ -317,5 +458,28 @@ class DeviceProofTest {
         const val RESOURCE_FIELD = 2
         const val NONCE_FIELD = 3
         const val CHANNEL_BINDING_FIELD = 4
+        const val PERSONA_FIELD = 5
+        const val FIELD_COUNT_2 = 6
+
+        /** `u16` tag length, then the 18 bytes of "kuilt/device-proof": the version byte follows. */
+        const val VERSION_OFFSET = 2 + 18
+
+        /** Two inception hashes, fixed by hand: a proof names a persona by its hash and nothing else. */
+        const val PERSONA_HASH = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+        const val OTHER_PERSONA_HASH = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+        val PERSONA = PersonaId.of(StatementHash(PERSONA_HASH.hexToByteArray()))
+        val OTHER_PERSONA = PersonaId.of(StatementHash(OTHER_PERSONA_HASH.hexToByteArray()))
+
+        /** Task 5.0's measured hub request line for a v2 proof and a persona-to-persona pass (#3944). */
+        const val MEASURED_V2_LINE = 793
+
+        /** Netty's default initial-line limit, which a server's request line must fit. */
+        const val REQUEST_LINE_LIMIT = 4_096
+        const val HUB_AUDIENCE = "https://boards.example"
+        const val HUB_ROOM = "3f2a9c4e-7b1d-4e8a-9f60-2c5d8e1a4b7f"
+        const val HUB_PATH = "/board/$HUB_ROOM/ws"
+
+        /** The dialer's query encoding: base64url, no padding. */
+        val HUB_BASE64: Base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
     }
 }
