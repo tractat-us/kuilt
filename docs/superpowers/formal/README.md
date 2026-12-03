@@ -61,7 +61,10 @@ means none exists within the scope.
   recovery method signed it, or one whose contexts joined leave the revoker trusted (rule 3). Rules
   4–6 then give validity. Recovery methods are roots, never valid keys. `Device` and `Recovery`
   are disjoint by construction, and since the ruling on #4019 the implementation enforces it too:
-  an inception that commits its own first key as a recovery method is refused.
+  an inception that commits its own first key as a recovery method is refused. A passkey
+  commitment hides its key, so since #4025 the first key's passkey assertion opens no commitment
+  instead. The model has no reveals: a recovery method is known from the inception on, so that
+  refusal is the implementation's to keep, and the Kotlin tests gate it.
 - **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks,
   holding, and the appearance rule for a revoked key (a thief may name a key before it sees it).
 - **The honest write** is a union: the writer's own path, with authority, and maximal against

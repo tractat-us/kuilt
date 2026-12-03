@@ -28,7 +28,8 @@ one sig Trusted, Ordinary extends Rank {}
 abstract sig Key {}
 /* Disjoint by construction: no key is both a device and a recovery method. The implementation
  * enforces it for the first key too, since an inception that commits its own first key as a
- * recovery method is refused (ruling on #4019, option a). */
+ * recovery method is refused (ruling on #4019, option a), and a passkey assertion by the first key
+ * opens no commitment (#4025). Reveals are not modelled: a recovery method is a root from the start. */
 sig Device, Recovery extends Key {}
 
 /* The keys a thief holds. Every key outside it is the owner's. */

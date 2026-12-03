@@ -268,6 +268,11 @@ version byte, `u16`-length-prefixed fields.
   a recovery method, so the device and recovery roles are disjoint: an inception whose recovery
   commitments include `Commitment(first key, P-256, "", salt)` is refused when it is made and does
   not decode ([ruling on #4019](https://github.com/tractat-us/kuilt/pull/4019#issuecomment-7366624529), option a).
+  A passkey commitment hides its key, so the inception cannot see one made to its first key; the
+  reveal is refused instead. A recovery-form statement whose stored signature is the first key's
+  opens no commitment: it is judged as signed by an uncommitted key and has no authority, and the
+  writer refuses to sign it (Iain, 2026-12-03, #4025). Such a commitment can then never be opened,
+  so it still counts as a recovery method, and no device retires the persona.
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
   later version can give new personas a per-persona setting, such as witnesses and their grace
   window, without a new statement tag. A persona cannot change its inception, so nothing is added
