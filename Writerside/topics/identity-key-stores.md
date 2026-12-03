@@ -113,6 +113,23 @@ store's test is the whole pattern:
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
         DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
+        private val medium = InMemoryDeviceKeyStore.Medium()
+
+        override suspend fun newStore(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun reopen(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun snapshot(): PersonaKeyStoreBackup {
+            val records = medium.snapshot()
+            return PersonaKeyStoreBackup { medium.restore(records) }
+        }
+
+        override fun failNextWrite() = medium.failNextWrite()
+
+        override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+    }
 }
 ```
 
@@ -122,6 +139,11 @@ a corrupt key, a key that fails its check, a cleared key, a crash mid-write and
 unreadable passes. It also supplies a hook that puts the key out of reach
 without damaging it. The suite then checks damage is replaced and an
 unreadable key is refused. Each built-in store passes the same suite.
+
+A store also keeps the device's persona keys, so it has a second fixture.
+That one always reopens over the same storage, even for a store that keeps
+nothing across a restart, because a persona key's last statement must survive
+one. Its hooks back the storage up, fail one write, and damage one key.
 
 A key held outside kuilt still implements `DeviceKey.sign`. Mark that override
 `@IdentityInternalApi`, as the built-in keys do. An `@OptIn` there would
