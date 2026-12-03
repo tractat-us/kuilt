@@ -415,9 +415,13 @@ public final class us/tractat/kuilt/identity/GrantHost$Key : us/tractat/kuilt/id
 }
 
 public final class us/tractat/kuilt/identity/GrantHost$Persona : us/tractat/kuilt/identity/GrantHost {
-	public fun <init> (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaCache;)V
-	public final fun getCache ()Lus/tractat/kuilt/identity/PersonaCache;
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaId;)V
+	public final fun component1 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/GrantHost$Persona;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/GrantHost$Persona;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantHost$Persona;
+	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -437,9 +441,15 @@ public final class us/tractat/kuilt/identity/GrantPresenter$Key : us/tractat/kui
 }
 
 public final class us/tractat/kuilt/identity/GrantPresenter$PersonaKey : us/tractat/kuilt/identity/GrantPresenter {
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getGraph ()Lus/tractat/kuilt/identity/PersonaGraph;
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UjzFoJQ ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy-LkGo-BE (Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/GrantPresenter$PersonaKey;
+	public static synthetic fun copy-LkGo-BE$default (Lus/tractat/kuilt/identity/GrantPresenter$PersonaKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/identity/GrantPresenter$PersonaKey;
+	public fun equals (Ljava/lang/Object;)Z
 	public fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -494,9 +504,10 @@ public final class us/tractat/kuilt/identity/GrantTrust {
 	public static final field Companion Lus/tractat/kuilt/identity/GrantTrust$Companion;
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/RevocationList;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Lus/tractat/kuilt/identity/GrantHost;Lus/tractat/kuilt/identity/RevocationList;)V
-	public fun <init> (Lus/tractat/kuilt/identity/GrantHost;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/KeyScheme;)V
+	public fun <init> (Lus/tractat/kuilt/identity/GrantHost;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/PersonaCache;)V
+	public fun <init> (Lus/tractat/kuilt/identity/GrantHost;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/PersonaCache;Lus/tractat/kuilt/identity/KeyScheme;)V
 	public final fun getHost ()Lus/tractat/kuilt/identity/GrantHost;
+	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
 	public final fun getRevocations ()Lus/tractat/kuilt/identity/RevocationList;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify (Lus/tractat/kuilt/identity/Grant;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
