@@ -387,6 +387,34 @@ sealed interface us.tractat.kuilt.conformance/PassPlanting { // us.tractat.kuilt
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/PersonaHarness) // us.tractat.kuilt.conformance/PersonaFixture.Supported.<init>|<init>(us.tractat.kuilt.conformance.PersonaHarness){}[0]
+
+        final val harness // us.tractat.kuilt.conformance/PersonaFixture.Supported.harness|{}harness[0]
+            final fun <get-harness>(): us.tractat.kuilt.conformance/PersonaHarness // us.tractat.kuilt.conformance/PersonaFixture.Supported.harness.<get-harness>|<get-harness>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/PersonaHarness // us.tractat.kuilt.conformance/PersonaFixture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/PersonaHarness = ...): us.tractat.kuilt.conformance/PersonaFixture.Supported // us.tractat.kuilt.conformance/PersonaFixture.Supported.copy|copy(us.tractat.kuilt.conformance.PersonaHarness){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PersonaFixture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PersonaFixture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/PersonaFixture.Unsupported // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/RenewalLoss { // us.tractat.kuilt.conformance/RenewalLoss|null[0]
     final class Supported : us.tractat.kuilt.conformance/RenewalLoss { // us.tractat.kuilt.conformance/RenewalLoss.Supported|null[0]
         constructor <init>(us.tractat.kuilt.conformance/RenewalLossRig) // us.tractat.kuilt.conformance/RenewalLoss.Supported.<init>|<init>(us.tractat.kuilt.conformance.RenewalLossRig){}[0]
@@ -1397,6 +1425,7 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
         open fun <get-memberInboxCapacity>(): kotlin/Int // us.tractat.kuilt.conformance/RoomConformanceSuite.memberInboxCapacity.<get-memberInboxCapacity>|<get-memberInboxCapacity>(){}[0]
 
     abstract fun newReturnHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/ReturnFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newReturnHarness|newReturnHarness(kotlinx.coroutines.test.TestScope){}[0]
+    abstract suspend fun newPersonaHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/PersonaFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newPersonaHarness|newPersonaHarness(kotlinx.coroutines.test.TestScope){}[0]
     open fun newHarness(kotlinx.coroutines/CoroutineScope): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.newHarness|newHarness(kotlinx.coroutines.CoroutineScope){}[0]
 
     sealed interface FaultInjection { // us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection|null[0]
@@ -1505,6 +1534,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun differentKeyOnLiveIdIsRefused() // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
+
+    // Targets: [apple]
+    final fun everyMemberSeesMemberPersona() // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
 
     // Targets: [apple]
     final fun expiredGrantIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.expiredGrantIsVetted|expiredGrantIsVetted(){}[0]
@@ -1679,6 +1711,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun differentKeyOnLiveIdIsRefused(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
+
+    // Targets: [wasmJs]
+    final fun everyMemberSeesMemberPersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
 
     // Targets: [wasmJs]
     final fun expiredGrantIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.expiredGrantIsVetted|expiredGrantIsVetted(){}[0]
@@ -2427,6 +2462,25 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/MatrixEntry.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/MatrixEntry.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.conformance/PersonaHarness|null[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey){}[0]
+
+    final val deviceFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory|{}deviceFactory[0]
+        final fun <get-deviceFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory.<get-deviceFactory>|<get-deviceFactory>(){}[0]
+    final val hostFactory // us.tractat.kuilt.conformance/PersonaHarness.hostFactory|{}hostFactory[0]
+        final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
+    final val hostPattern // us.tractat.kuilt.conformance/PersonaHarness.hostPattern|{}hostPattern[0]
+        final fun <get-hostPattern>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/PersonaHarness.hostPattern.<get-hostPattern>|<get-hostPattern>(){}[0]
+    final val joinTag // us.tractat.kuilt.conformance/PersonaHarness.joinTag|{}joinTag[0]
+        final fun <get-joinTag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/PersonaHarness.joinTag.<get-joinTag>|<get-joinTag>(){}[0]
+    final val persona // us.tractat.kuilt.conformance/PersonaHarness.persona|{}persona[0]
+        final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.conformance/PersonaHarness.persona.<get-persona>|<get-persona>(){}[0]
+    final val personaFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory|{}personaFactory[0]
+        final fun <get-personaFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory.<get-personaFactory>|<get-personaFactory>(){}[0]
+    final val personaKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey|{}personaKey[0]
+        final fun <get-personaKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey.<get-personaKey>|<get-personaKey>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.conformance/ReturnHarness|null[0]
