@@ -2572,7 +2572,9 @@ internal class SeamRoom(
         val current = currentOnHelloLink(joinerPeerId, generation, helloPrincipal)
         val decision = decideUnderRevocation(joinerPeerId, keyed.key, pass, decidedAtMs)
         val outcome = settleSpentWindow(joinerPeerId, current, decision, asked) ?: toldSuperseded(joinerPeerId, keyed, generation, asked) ?: when (decision) {
-            is SeatDecision.Restore -> settleRestore(joinerPeerId, generation, current, asked, decidedAtMs)
+            is SeatDecision.Restore ->
+                refusedForPersona(joinerPeerId, keyed, persona, generation, seat = joinerPeerId)
+                    ?: settleRestore(joinerPeerId, generation, current, asked, decidedAtMs)
             is SeatDecision.ReleaseAndAdmit -> settleRelease(joinerPeerId, keyed, persona, generation, current, decision.released, pass, helloPrincipal, vetted, decidedAtMs)
             SeatDecision.KeyConflict -> if (retire(joinerPeerId, generation)) {
                 SeatOutcome.Refused(
@@ -2581,7 +2583,9 @@ internal class SeamRoom(
             } else {
                 SeatOutcome.Stale
             }
-            is SeatDecision.RestoreUnderNewId -> settleRestoreUnderNewId(joinerPeerId, generation, current, decision.previous, asked, helloPrincipal, decidedAtMs)
+            is SeatDecision.RestoreUnderNewId ->
+                refusedForPersona(joinerPeerId, keyed, persona, generation, seat = decision.previous)
+                    ?: settleRestoreUnderNewId(joinerPeerId, generation, current, decision.previous, asked, helloPrincipal, decidedAtMs)
             is SeatDecision.Newcomer -> settleNewcomer(joinerPeerId, keyed, persona, generation, current, decision, helloPrincipal, vetted, decidedAtMs)
             SeatDecision.Returning ->
                 if (retire(joinerPeerId, generation)) admitReturning(joinerPeerId, keyed, persona, checkNotNull(pass) { "only a pass decides Returning" }, helloPrincipal, decidedAtMs) else SeatOutcome.Stale
@@ -2590,6 +2594,34 @@ internal class SeamRoom(
             if (released != null && (settled is SeatOutcome.Admitted || settled is SeatOutcome.Superseded)) {
                 logger.info { "room.seat.released peer=${released.value} readmitted=${joinerPeerId.value}" }
             }
+        }
+    }
+
+    /**
+     * **Under [lock].** A refusal when the seat a restore would give [joinerPeerId] back, [seat], was
+     * admitted as another persona than [persona], the one this exchange's proof was judged for; `null`
+     * when they agree, and the restore goes on.
+     *
+     * A restore keeps the seat's [Member.persona], so without this a key that held a seat as a persona
+     * could come back claiming none, be judged as its device, and keep the persona on every roster
+     * after the persona revoked it. The other way, a device seat restored as a persona, would stamp a
+     * persona on a seat nobody proved it for at admission. So both are refused: a seat is restored
+     * only as what it was admitted as.
+     */
+    private fun refusedForPersona(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, generation: Long, seat: PeerId): SeatOutcome? {
+        val held = checkNotNull(admittedById[seat]) { "a restore names a held seat" }.persona
+        if (held == persona) return null
+        logger.info { "room.seat.persona-mismatch peer=${joinerPeerId.value} seat=${seat.value} held=${held?.value} proven=${persona?.value}" }
+        return if (retire(joinerPeerId, generation)) {
+            SeatOutcome.Refused(
+                AdmitMessage.Reject(
+                    "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${persona?.value ?: "no persona"}",
+                    RejectCode.PersonaUnproven,
+                    keyed.joinerNonce,
+                ),
+            )
+        } else {
+            SeatOutcome.Stale
         }
     }
 
