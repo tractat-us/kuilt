@@ -140,8 +140,7 @@ class HandshakeForensicsTest {
         assertAll(
             { assertContains(report, "THIS server received 1 request(s) after the dial") },
             { assertContains(report, "server.request GET /ws/not-the-route?peer=") },
-            { assertContains(report, "server.response /ws/not-the-route?peer=") },
-            { assertContains(report, "404") },
+            { assertContains(report, Regex("""server\.response /ws/not-the-route\?peer=\S* status=404 Not Found""")) },
         )
     }
 

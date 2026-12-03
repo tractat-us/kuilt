@@ -167,7 +167,7 @@ class WebSocketDeadLinkConsequenceTest {
             { assertContains(printed, "Suppressed: ${HandshakeForensicsReport::class.qualifiedName}: Handshake forensics") },
             { assertContains(printed, "THIS server received 1 request(s) after the dial") },
             { assertContains(printed, "server.started bound=$LOOPBACK_HOST:$port") },
-            { assertContains(printed, "server.response /not-the-hub") },
+            { assertContains(printed, Regex("""server\.response /not-the-hub\S* status=404 Not Found""")) },
         )
     }
 
