@@ -215,9 +215,9 @@ wraps each platform's own implementation: JCA on the JVM and Android, CryptoKit
 on Apple platforms, WebCrypto in the browser. `:kuilt-identity` composes them
 and owns no cryptographic math, with one exception.
 
-**The exception: decompressing a point.** The module decompresses a name's
-point itself and hands every provider the 65-byte uncompressed form, for two
-reasons:
+**The exception: decompressing a point.** The module expands a name's point
+before any provider sees it, and hands every provider the 65-byte uncompressed
+form, for two reasons:
 
 - Safari's and WebKit's WebCrypto refuse a compressed key with a `DataError`,
   and every browser on iOS is WebKit.
@@ -225,10 +225,13 @@ reasons:
   Android, a `did:key` whose `x` has no point on P-256 would decode into a key,
   while CryptoKit and WebCrypto refuse it.
 
-So `DidKey.parse` and `DidKey.verify` check that `x < p` and that
-`x³ − 3x + b` is a square mod `p`, take the root, pick the one whose parity the
-lead byte names, and import `0x04 ‖ x ‖ y`. Every platform gets the same bytes
-and the same answer.
+So `DidKey.parse` and `DidKey.verify` check the lead byte and that `x < p`,
+find the `y` whose parity the lead byte names, and import `0x04 ‖ x ‖ y`. On
+the JVM, Android and the browser, the module takes the root of `x³ − 3x + b`
+itself. On Apple it asks CryptoKit for `y`, which is much faster, and uses it
+only when `y² ≡ x³ − 3x + b`; otherwise it takes the root itself. Every refusal
+is decided in common code, so every platform gets the same bytes and the same
+answer.
 
 **Nonces and randomness.** A server's nonce carries a MAC: the first 16 bytes
 of HMAC-SHA-256 under a 32-byte secret drawn from the platform's
@@ -248,6 +251,16 @@ never stored. Grant ids are 16 random bytes from the same source.
 
   `P256CurveTest`: `decompressAgreesWithTheProviderOnGeneratedKeys`,
   `decodeOnCurveImportsTheUncompressedFormOnEveryTarget`
+
+- **Every platform expands and refuses exactly the same points.**
+
+  `PointExpansionConformanceTest`: `everyPathAgreesWithTheTableOnThisTarget`
+
+- **A `y` the platform offers is used only when it checks out.**
+
+  `ExpandPointOfferTest`: `aYOffCurveFallsToTheRoot`,
+  `theOtherParitysYFallsToTheRoot`, `anOfferAtOrAbovePFallsToTheRoot`,
+  `anOfferForAnXWithNoPointIsRefused`
 
 - **Signatures verify against published edge cases on every target.**
 

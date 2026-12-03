@@ -247,15 +247,18 @@ cryptographic math beyond decompressing a point, described below. It does not de
 where revocations and grants are kept, and on `:kuilt-crdt`, as `api`, for the `ReplicaId` and `Dot`
 a persona statement's causal fields name.
 
-The module decompresses the point itself and hands every provider the 65-byte uncompressed form,
-because Safari refuses compressed import. Safari's and WebKit's WebCrypto throw a `DataError` on a
+The module expands the point before any provider sees it and hands every provider the 65-byte
+uncompressed form, because Safari refuses compressed import. Safari's and WebKit's WebCrypto throw a `DataError` on a
 33-byte `importKey("raw")`, while Chromium and Firefox accept it and the uncompressed form imports
 in all four; every browser on iOS is WebKit. Doing it in common code fixes a second problem too: the
 JDK decoder takes a square root without checking it, so on JVM and Android a `did:key` whose `x` has
 no point on P-256 would decode into a key, while CryptoKit and WebCrypto refuse it. So
-`DidKey.parse` and `DidKey.verify` check `x < p` and that `x³ − 3x + b` is a square mod `p`, take its
-root, pick the root whose parity the lead byte names, and import `0x04 ‖ x ‖ y`. Every platform gets
-the same bytes and the same answer. Exporting a key in compressed form stays the library's.
+`DidKey.parse` and `DidKey.verify` check the lead byte and `x < p`, find the `y` whose parity the lead
+byte names, and import `0x04 ‖ x ‖ y`. On the JVM, Android and wasmJs the module takes the root of
+`x³ − 3x + b` itself. On Apple it asks CryptoKit for `y`, which is native and far faster, and uses it
+only when `y² ≡ x³ − 3x + b` holds; otherwise it takes the root itself. Every refusal is decided in
+common code, so every platform gets the same bytes and the same answer. Exporting a key in
+compressed form stays the library's.
 
 The desktop store writes its key as a JWK carrying `x`, `y` and `d`, created with POSIX mode `0600`
 through a forced temporary file and an atomic rename. It reads the key back with a self-test: sign

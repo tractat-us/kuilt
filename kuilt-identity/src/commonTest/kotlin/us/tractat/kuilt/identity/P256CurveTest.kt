@@ -118,7 +118,7 @@ class P256CurveTest {
         return ByteArray(32 - magnitude.size) + magnitude
     }
 
-    private companion object {
+    internal companion object {
         const val UNCOMPRESSED_SIZE = 65
         const val GENERATED_KEYS = 32
 
