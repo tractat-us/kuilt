@@ -381,7 +381,7 @@ class PersonaStoreTest {
     }
 
     @Test
-    fun aFailedMintWriteLeavesNoPersonaAndTheKeyPending() = runTest {
+    fun aFailedMintWriteLeavesTheKeyPendingAndARetryFinishesIt() = runTest {
         val store = open()
         durable.failNextWrite()
         assertFailsWith<IllegalStateException> { store.mintOne() }
@@ -391,8 +391,9 @@ class PersonaStoreTest {
         assertAll(
             { assertEquals(1, durable.failures, "the rig: the mapping write failed") },
             { assertEquals(1, pending.size, "the key is pending, not lost") },
-            { assertEquals(listOf(retried.id), store.personas().map { it.id }, "the retry mints whole") },
-            { assertEquals(2, reopened.size, "and the failed mint's key binds from its inception at the next open") },
+            { assertEquals(pending, listOf(retried.key.handle), "the retry finishes the failed mint on its key") },
+            { assertEquals(listOf(retried.id), store.personas().map { it.id }) },
+            { assertEquals(listOf(retried.id), reopened.map { it.id }, "and the next open finds one persona, not two") },
         )
     }
 

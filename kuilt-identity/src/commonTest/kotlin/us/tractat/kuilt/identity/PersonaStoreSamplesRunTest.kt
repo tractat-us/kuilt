@@ -1,11 +1,15 @@
 package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 
 /**
  * Executes the persona store sample on every target, on real P-256, so the snippet the cookbook
@@ -39,6 +43,47 @@ class PersonaStoreSamplesRunTest {
             { assertEquals(emptyList(), handles) },
             { assertEquals(null, stored) },
         )
+    }
+
+    @Test
+    fun retryMintSampleRuns() = runTest {
+        val durable = OneFailedWrite()
+        val keys = InMemoryDeviceKeyStore()
+        val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+        val failed = assertFailsWith<IllegalStateException> { personas.mint(Random(4064)) }
+        val unfinished = keys.personaKeyHandles().single()
+        val other = DeviceKey.generate().id
+        val minted = sampleRetryMint(personas, Random(4065), listOf(RecoveryKeySource { other }))
+        val handles = keys.personaKeyHandles()
+        val reopened = PersonaStore.open(durable, keys, KeyScheme.P256).personas()
+        assertAll(
+            { assertEquals(OneFailedWrite.MESSAGE, failed.message, "the rig: the first mint's write failed") },
+            { assertNotEquals(unfinished, minted.key.handle, "the sample reclaimed the unfinished key") },
+            { assertEquals(listOf(minted.key.handle), handles) },
+            { assertEquals(listOf(minted.id), reopened.map { it.id }) },
+        )
+    }
+
+    /** A durable store whose first write fails, changing nothing. */
+    private class OneFailedWrite : DurableStore {
+        private val inner = InMemoryDurableStore()
+        private var failed = false
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            if (!failed) {
+                failed = true
+                throw IllegalStateException(MESSAGE)
+            }
+            inner.write(key, bytes)
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+
+        companion object {
+            const val MESSAGE = "the sample's store refused its first write"
+        }
     }
 
     @Test

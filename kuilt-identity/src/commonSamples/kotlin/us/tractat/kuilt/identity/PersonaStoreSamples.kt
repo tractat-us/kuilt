@@ -60,3 +60,16 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
     check(personas.personas().isEmpty())
     check(keys.deviceKey().id == device)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
+    // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    return try {
+        personas.mint(secureRandom, recovery)
+    } catch (unfinished: UnfinishedMintException) {
+        // An earlier mint signed a persona with other recovery methods and failed to keep it.
+        // Mint again with that call's recovery to finish it, or erase its key and mint anew.
+        personas.reclaimPending(unfinished.handle)
+        personas.mint(secureRandom, recovery)
+    }
+}
