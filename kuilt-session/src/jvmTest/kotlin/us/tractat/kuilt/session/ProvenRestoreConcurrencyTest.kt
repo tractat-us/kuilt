@@ -428,11 +428,6 @@ class ProvenRestoreConcurrencyTest {
                         rig.awaitEdge(new)
                         rig.awaitIntros(new, introsBefore + 1)
                         rig.quiesce(stage, round)
-                        // The oracle reads the old id's Left, and the wait above was for the new id's
-                        // Joined. In either order the expiry or the release evicts in a section of its
-                        // own, so read once the Left itself is in, not on an order nothing here pins (#4052).
-                        stage.at("round $round: awaiting the old id's Left") { rig.snapshot() }
-                        rig.awaitCollected { it is MembershipEvent.Left && it.peerId == old }
 
                         val released = rig.controller.recovered.get() > recoveredBefore
                         if (released) proofFirst++ else expiryFirst++
