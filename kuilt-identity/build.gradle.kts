@@ -342,7 +342,7 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // -Ppersona.modelcheck.deep=true, so without the flag it is "task not found", never a green skip.
 // -Ppersona.modelcheck.bound=keys,statements (default 4,6), -Ppersona.modelcheck.graceWindows=false
 // (v1's null-grace space), -Ppersona.modelcheck.heap (default 8g), -Ppersona.modelcheck.tests
-// (a test filter, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
+// (comma-separated test filters, default the whole deep class), -Ppersona.modelcheck.scenarios=false (countTable
 // without the scenarios; sixRulesTable also takes a comma-separated list of scenario names),
 // -Ppersona.modelcheck.shapes=<Feature,…> and
 // -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
@@ -358,7 +358,7 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         group = "verification"
         testClassesDirs = jvmTest.get().testClassesDirs
         classpath = jvmTest.get().classpath
-        filter.includeTestsMatching(deepTests.get())
+        deepTests.get().split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { filter.includeTestsMatching(it) }
         systemProperty("persona.modelcheck.bound", deepBound.get())
         systemProperty("persona.modelcheck.graceWindows", deepGrace.get())
         systemProperty("persona.modelcheck.threads", providers.gradleProperty("persona.modelcheck.threads").orElse("4").get())
