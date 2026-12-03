@@ -17,6 +17,10 @@ import kotlin.test.assertFailsWith
  * an open that agree on a wrong label, salt or layout still round-trip.
  *
  * The recipient key is a throwaway made for this test and protects nothing.
+ *
+ * It is also the version-1 golden vector: every later build must still read this key and open this
+ * box, on every target. That pins compatibility, not correctness — the canonical-correctness claim
+ * rests on the independent generator above, and these bytes keep their meaning only while v1 does.
  */
 class SealedBoxKnownAnswerTest {
     @Test
@@ -38,6 +42,44 @@ class SealedBoxKnownAnswerTest {
             SealedBox.open(recipient, SEALED.hexToByteArray(), "problem-report:v2".encodeToByteArray())
         }
         assertEquals(SealedBoxException.Reason.NOT_AUTHENTIC, failure.reason)
+    }
+
+    @Test
+    fun theGoldenKeyAndBoxMeasureAsVersionOne() = runTest {
+        // Literal numbers, not the module's own: these are the version-1 sizes as committed bytes.
+        val key = SealPublicKey.decode(RECIPIENT_PUBLIC.hexToByteArray())
+        val sealed = SEALED.hexToByteArray()
+        assertAll(
+            { assertEquals(65, key.encodedSize) },
+            { assertEquals(94, SealedBox.overhead(key)) },
+            { assertEquals(PLAINTEXT.hexToByteArray().size + 94, sealed.size) },
+            { assertEquals(0x01.toByte(), sealed[0]) },
+            { assertEquals(0x04.toByte(), sealed[1]) },
+        )
+    }
+
+    @Test
+    fun aSealToTheGoldenKeyWritesTheVersionOneLayout() = runTest {
+        // A seal is random, so its bytes cannot be pinned; its layout can. Version 1, then a 65-byte
+        // P-256 ephemeral point, then 12 + 16 bytes of nonce and tag around the ciphertext.
+        val recipient = SealPrivateKey.decodePkcs8(RECIPIENT_PKCS8.hexToByteArray())
+        val plaintext = PLAINTEXT.hexToByteArray()
+        val sealed = SealedBox.seal(SealPublicKey.decode(RECIPIENT_PUBLIC.hexToByteArray()), plaintext, ByteArray(0))
+        assertAll(
+            { assertEquals(0x01.toByte(), sealed[0]) },
+            { assertEquals(0x04.toByte(), sealed[1]) },
+            { assertEquals(plaintext.size + 94, sealed.size) },
+            { assertContentEquals(plaintext, SealedBox.open(recipient, sealed, ByteArray(0))) },
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun theDeprecatedConstantsKeepVersionOnesNumbers() {
+        assertAll(
+            { assertEquals(65, SealPublicKey.ENCODED_SIZE) },
+            { assertEquals(94, SealedBox.OVERHEAD) },
+        )
     }
 
     @Test
