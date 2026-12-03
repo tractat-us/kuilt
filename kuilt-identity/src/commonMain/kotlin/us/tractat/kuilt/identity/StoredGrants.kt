@@ -45,6 +45,15 @@ internal object StoredGrants {
             return if (next === grants) this else Record(next, unread)
         }
 
+        /**
+         * This record without the passes naming [persona] ([List.forgetting]), or this same record when
+         * none does. The passes this build cannot read are carried unchanged.
+         */
+        fun forgetting(persona: PersonaId): Record {
+            val next = grants.forgetting(persona)
+            return if (next === grants) this else Record(next, unread)
+        }
+
         /** The record's bytes: the readable passes, then the unread ones, each framed as [encode] frames it. */
         fun encode(): ByteArray = frame(grants.map { it.wire } + unread)
     }

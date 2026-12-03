@@ -12,8 +12,11 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -583,6 +586,168 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         )
     }
 
+    /**
+     * The newest pass is kept per issuer, scope **and subject** (personas Task 3.9): a host hands this
+     * device's key and each of its personas a pass of its own, and none displaces another. Kept per
+     * issuer and scope alone, a second persona's pass would replace the first's, and a persona's pass
+     * the device's, so one of them would come back a stranger.
+     *
+     * The issuer a pass is kept under is the one a host is known by: the key, for a key's pass, and
+     * the persona, for a persona's pass, whichever of its devices signed it. Any valid device of a
+     * persona honours its passes (spec Decided 22), so a pass sibling B signs renews the one sibling A
+     * signed rather than sitting beside it; keyed on the signer, the store would hold one pass per
+     * sibling that ever hosted the device. A key's pass and a persona's pass signed by one key are two
+     * issuers.
+     *
+     * One scope throughout, so no line here can pass by the scope alone; on the durable arm the rule
+     * is read again after a restart.
+     */
+    @Test
+    public fun keepsTheNewestGrantPerIssuerScopeAndSubject(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val store = fixture.open { }
+        val me = GrantSubject.Key(store.deviceKey().id)
+        val work = GrantSubject.Persona(PERSONA_A)
+        val home = GrantSubject.Persona(PERSONA_B)
+        val host = DeviceKey.generate()
+        val laptop = DeviceKey.generate()
+        val phone = DeviceKey.generate()
+        val asHost = GrantAuthority.Key(host.id)
+        val laptopAsPersona = GrantAuthority.Persona(PERSONA_C, laptop.id)
+        val phoneAsPersona = GrantAuthority.Persona(PERSONA_C, phone.id)
+
+        val toMe = grant(host, asHost, me, T)
+        val toWork = grant(host, asHost, work, T)
+        val toHome = grant(host, asHost, home, T)
+        val laptopsToWork = grant(laptop, laptopAsPersona, work, T)
+        val laptopAsItselfToWork = grant(laptop, GrantAuthority.Key(laptop.id), work, T)
+        val phonesToWork = grant(phone, phoneAsPersona, work, T + 1_000)
+        val olderFromPhone = grant(phone, phoneAsPersona, work, T - 1_000)
+
+        listOf(toMe, toWork, toHome, laptopsToWork, laptopAsItselfToWork).forEach { store.keepGrant(it) }
+        val beforeRenewal = store.grants().toSet()
+        store.keepGrant(phonesToWork)
+        store.keepGrant(olderFromPhone)
+        val kept = store.grants()
+        val expected = setOf(toMe, toWork, toHome, phonesToWork, laptopAsItselfToWork)
+        val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+
+        assertAll(
+            {
+                assertEquals(
+                    setOf(toMe, toWork, toHome, laptopsToWork, laptopAsItselfToWork), beforeRenewal,
+                    "one host's passes to the device and to two personas, a persona's pass and its signer's own, all side by side",
+                )
+            },
+            { assertEquals(expected, kept.toSet(), "a sibling's newer pass for the persona replaces the laptop's; an older one is ignored") },
+            { assertEquals(expected.size, kept.size, "each exactly once") },
+            {
+                if (keptAcrossRestart != null) {
+                    assertEquals(expected, keptAcrossRestart.toSet(), "and the kept medium holds what the rule kept")
+                    assertEquals(expected.size, keptAcrossRestart.size, "each exactly once")
+                }
+            },
+        )
+    }
+
+    /**
+     * [DeviceKeyStore.keepFreshGrant]'s exception is kept per issuer, scope and subject too: a fresh pass
+     * gives up a post-dated one only under its own subject. A fresh pass to one persona leaves another's
+     * post-dated pass from the same host where it is; the control, a fresh pass under the same subject,
+     * replaces it.
+     */
+    @Test
+    public fun aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val host = DeviceKey.generate()
+        val asHost = GrantAuthority.Key(host.id)
+        val postDatedAt = T + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS + 1
+
+        /** The post-dated pass and the fresh one, and what the store holds after keeping both. */
+        suspend fun kept(freshSubject: GrantSubject): Triple<Grant, Grant, Set<Grant>> {
+            val store = newFixture().open { }
+            val postDated = grant(host, asHost, GrantSubject.Persona(PERSONA_A), postDatedAt)
+            val fresh = grant(host, asHost, freshSubject, T)
+            store.keepGrant(postDated)
+            store.keepFreshGrant(fresh)
+            return Triple(postDated, fresh, store.grants().toSet())
+        }
+
+        val (postDated, toOther, keptOther) = kept(GrantSubject.Persona(PERSONA_B))
+        val (_, toSame, keptSame) = kept(GrantSubject.Persona(PERSONA_A))
+        assertAll(
+            { assertEquals(setOf(postDated, toOther), keptOther, "a fresh pass to another persona sits beside the post-dated one") },
+            { assertEquals(setOf(toSame), keptSame, "control: a fresh pass to the same persona replaces it") },
+        )
+    }
+
+    /**
+     * [DeviceKeyStore.forgetGrants] erases every pass naming one persona, as the subject it lets back in
+     * or as the issuer it was issued in the name of, and no other: a retired persona's passes are void
+     * wherever they are held (spec Decided 23). Another persona's passes and the device's own stay. On
+     * the durable arm the medium agrees after a restart. Forgetting again, or forgetting a persona no
+     * pass names, changes nothing and does not throw.
+     */
+    @Test
+    public fun forgetGrantsErasesOnlyThePassesNamingThePersona(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val store = fixture.open { }
+        val me = GrantSubject.Key(store.deviceKey().id)
+        val host = DeviceKey.generate()
+        val asHost = GrantAuthority.Key(host.id)
+        val toRetired = grant(host, asHost, GrantSubject.Persona(PERSONA_A), T)
+        val fromRetired = grant(host, GrantAuthority.Persona(PERSONA_A, host.id), me, T)
+        val toOther = grant(host, asHost, GrantSubject.Persona(PERSONA_B), T)
+        val toMe = grant(host, asHost, me, T)
+        listOf(toRetired, fromRetired, toOther, toMe).forEach { store.keepGrant(it) }
+        val before = store.grants().toSet()
+
+        store.forgetGrants(PERSONA_A)
+        val after = store.grants().toSet()
+        val again = failureOf { store.forgetGrants(PERSONA_A) }
+        val nothingNamed = failureOf { store.forgetGrants(PERSONA_C) }
+        val afterAgain = store.grants().toSet()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()?.toSet()
+
+        assertAll(
+            { assertEquals(setOf(toRetired, fromRetired, toOther, toMe), before, "precondition: all four passes were held") },
+            { assertEquals(setOf(toOther, toMe), after, "the passes to and from the persona are gone, and only those") },
+            { assertNull(again, "forgetting the persona's passes again does not throw") },
+            { assertNull(nothingNamed, "nor does forgetting a persona no pass names") },
+            { assertEquals(setOf(toOther, toMe), afterAgain, "and neither changes what is held") },
+            { if (restarted != null) assertEquals(setOf(toOther, toMe), restarted, "the medium agrees after a restart") },
+        )
+    }
+
+    /**
+     * [DeviceKeyStore.forget] erases persona passes with the rest: passes to the device's personas and
+     * passes issued in a persona's name, so after an account deletion nothing on the device names a
+     * persona (spec § Forgetting). On the durable arm the medium agrees after a restart.
+     */
+    @Test
+    public fun forgetErasesPersonaPasses(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newFixture()
+        val store = fixture.open { }
+        val me = GrantSubject.Key(store.deviceKey().id)
+        val host = DeviceKey.generate()
+        val held = setOf(
+            grant(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_A), T),
+            grant(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_B), T),
+            grant(host, GrantAuthority.Persona(PERSONA_C, host.id), me, T),
+        )
+        held.forEach { store.keepGrant(it) }
+        val before = store.grants().toSet()
+
+        store.forget()
+        val after = store.grants()
+        val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()
+
+        assertAll(
+            { assertEquals(held, before, "precondition: two personas' passes and one issued in a persona's name were held") },
+            { assertEquals(emptyList<Grant>(), after, "the forget erases every persona pass") },
+            { if (restarted != null) assertEquals(emptyList<Grant>(), restarted, "and the medium holds none after a restart") },
+        )
+    }
+
     // ── Damage: what a durable medium can suffer and the in-memory reference cannot ───────────
 
     /**
@@ -960,6 +1125,15 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         scope: GrantScope = GrantScope.AnyRoomOfIssuer,
     ): Grant = Grant.issue(issuer, subject, scope, issuedAt, issuedAt + HOUR)
 
+    /** [signer]'s pass in the name of [authority], letting [subject] back into [scope]. */
+    private suspend fun grant(
+        signer: DeviceKey,
+        authority: GrantAuthority,
+        subject: GrantSubject,
+        issuedAt: Long,
+        scope: GrantScope = GrantScope.AnyRoomOfIssuer,
+    ): Grant = Grant.issue(signer, authority, subject, scope, issuedAt, issuedAt + HOUR)
+
     /**
      * Counts the keys a store makes, through the `beforeKeyIsMade` hook every store calls each time it
      * is about to make one, and runs [during] inside it.
@@ -979,6 +1153,12 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         const val T = 1_700_000_000_000L
         const val HOUR = 3_600_000L
         val MESSAGE = "signed by the stored key".encodeToByteArray()
+
+        // A store keeps passes by the names in them and never asks whether a persona exists, so a
+        // well-formed name is all a property needs.
+        val PERSONA_A: PersonaId = checkNotNull(PersonaId.parse("persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"))
+        val PERSONA_B: PersonaId = checkNotNull(PersonaId.parse("persona:z3JF3sEqM796hk5WFqA6EtmEwJQ9quALszsfJyvXNQKy3"))
+        val PERSONA_C: PersonaId = checkNotNull(PersonaId.parse("persona:z4Ss5JMkXAD9Z7cktFEdrqeMuT6jGMF1pVozTyPHZ6zT4"))
     }
 }
 

@@ -168,6 +168,14 @@ internal class WebCryptoDeviceKeyStore(
         }
     }
 
+    override suspend fun forgetGrants(persona: PersonaId): Unit = exclusively {
+        grantMedium.use { grants ->
+            val current = readGrants(grants)
+            val next = current.forgetting(persona)
+            if (next !== current) grants.write(GRANTS, next.encode())
+        }
+    }
+
     // ── Persona keys ──────────────────────────────────────────────────────────
 
     override suspend fun newPersonaKey(): PersonaDeviceKey {

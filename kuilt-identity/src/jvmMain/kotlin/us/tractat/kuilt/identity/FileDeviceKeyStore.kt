@@ -183,6 +183,12 @@ public class FileDeviceKeyStore internal constructor(
         if (next !== current) grantStore.write(GRANTS, next.encode())
     }
 
+    override suspend fun forgetGrants(persona: PersonaId): Unit = exclusively {
+        val current = readGrants()
+        val next = current.forgetting(persona)
+        if (next !== current) grantStore.write(GRANTS, next.encode())
+    }
+
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock {
         FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly()).use { channel ->
             channel.lock().use { block() }

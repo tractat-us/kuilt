@@ -72,6 +72,20 @@ public interface DeviceKeyStore : PersonaKeyStore {
     public suspend fun keepFreshGrant(grant: Grant): Unit = keepGrant(grant)
 
     /**
+     * Erases every grant naming [persona]: those letting it back in ([GrantSubject.Persona]) and those
+     * issued in its name ([GrantAuthority.Persona]), from every issuer and for every scope. Every other
+     * grant stays. A retirement voids every pass the persona issued or holds (spec Decided 23), and
+     * [PersonaStore] calls this when one of its personas is retired.
+     *
+     * **Durable** as [forget] is: it returns only once the erase is committed. **Idempotent**: erasing
+     * again, or erasing a persona no grant names, changes nothing and does not throw.
+     *
+     * A pass a newer build wrote that this build cannot read is carried as it was, since this build
+     * cannot tell what it names.
+     */
+    public suspend fun forgetGrants(persona: PersonaId)
+
+    /**
      * Erases this device's key, every grant it holds and every persona key with its head, so the device
      * is a stranger again: the next [deviceKey] makes a new key, with a new [DidKey], [grants] answers
      * none, and [personaKeyHandles] lists none. For a person who deletes their account, or an app that
@@ -146,6 +160,18 @@ internal fun List<Grant>.keeping(grant: Grant, fresh: Boolean = false): List<Gra
         else -> this
     }
 }
+
+/**
+ * These grants without any naming [persona], as subject or as the persona it was issued in the name of
+ * ([DeviceKeyStore.forgetGrants]); this same list when none does, so a store can tell nothing changed.
+ */
+internal fun List<Grant>.forgetting(persona: PersonaId): List<Grant> {
+    val next = filterNot { it.names(persona) }
+    return if (next.size == size) this else next
+}
+
+private fun Grant.names(persona: PersonaId): Boolean =
+    subject == GrantSubject.Persona(persona) || (issuer as? GrantAuthority.Persona)?.persona == persona
 
 /**
  * Whether this grant is dated more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] after [fresh]: one

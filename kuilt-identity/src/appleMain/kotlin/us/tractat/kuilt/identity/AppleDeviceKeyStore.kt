@@ -126,6 +126,12 @@ internal class AppleDeviceKeyStore(
         if (next !== current) grantStore.write(GRANTS, next.encode())
     }
 
+    override suspend fun forgetGrants(persona: PersonaId): Unit = exclusively {
+        val current = readGrants()
+        val next = current.forgetting(persona)
+        if (next !== current) grantStore.write(GRANTS, next.encode())
+    }
+
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock { medium.exclusively(block) }
 
     private suspend fun readOrMake(): DeviceKey {

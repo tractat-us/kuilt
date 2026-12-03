@@ -204,6 +204,12 @@ internal class AndroidKeystoreDeviceKeyStore(
         if (next !== current) store.write(GRANTS, next.encode())
     }
 
+    override suspend fun forgetGrants(persona: PersonaId): Unit = exclusively {
+        val current = readGrants()
+        val next = current.forgetting(persona)
+        if (next !== current) store.write(GRANTS, next.encode())
+    }
+
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock {
         RandomAccessFile(lockFile, "rw").use { file ->
             file.channel.lock().use { block() }

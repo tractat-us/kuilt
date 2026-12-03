@@ -80,6 +80,8 @@ public class InMemoryDeviceKeyStore private constructor(
     @IdentityInternalApi
     override suspend fun keepFreshGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant, fresh = true) }
 
+    override suspend fun forgetGrants(persona: PersonaId): Unit = medium.device.withLock { medium.held = medium.held.forgetting(persona) }
+
     // ── Persona keys ──────────────────────────────────────────────────────────
 
     override suspend fun newPersonaKey(): PersonaDeviceKey {

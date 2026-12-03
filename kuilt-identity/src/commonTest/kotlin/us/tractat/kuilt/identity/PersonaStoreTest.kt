@@ -6,6 +6,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -654,6 +656,107 @@ class PersonaStoreTest {
         }
 
         override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    /**
+     * A retirement voids every pass the persona issued or holds (spec Decided 23), so merging one erases
+     * them from the device's key store: the pass letting the persona back in and the pass issued in its
+     * name. The device's own pass and another persona's stay. The control is the same merge before the
+     * retirement, an endorsement, which leaves every pass where it is.
+     */
+    @Test
+    fun retirementPrunesPassesNamingThePersona() = runTest {
+        val store = open()
+        val retiring = store.mintOne(1)
+        val other = store.mintOne(2)
+        val passes = keepPassesNaming(retiring.id, other.id)
+        val graph = assertNotNull(store.graph(retiring.id))
+        store.merge(retiring.id, listOf(written(graph.endorse(retiring.key, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))))
+        val afterEndorsing = keys.grants().toSet()
+
+        val retirement = written(assertNotNull(store.graph(retiring.id)).retire(retiring.key))
+        store.merge(retiring.id, listOf(retirement))
+        val afterRetiring = keys.grants().toSet()
+
+        assertAll(
+            { assertEquals(passes.all, afterEndorsing, "control: a merge that does not retire the persona leaves every pass") },
+            { assertTrue(assertNotNull(store.graph(retiring.id)).isRetired, "rig: the persona is retired") },
+            { assertEquals(passes.notNaming, afterRetiring, "the passes to and from the retired persona are gone, and only those") },
+        )
+    }
+
+    /**
+     * A merge erases a retired persona's passes after its own write, so a crash between the two leaves
+     * them; the next [PersonaStore.open] erases them. The rig is a key store whose next
+     * [DeviceKeyStore.forgetGrants] throws, standing in for the crash.
+     */
+    @Test
+    fun openFinishesThePruneACrashCutShort() = runTest {
+        val failing = FailsNextForgetGrants(keys)
+        val store = open(keys = failing)
+        val retiring = store.mintOne(1)
+        val other = store.mintOne(2)
+        val passes = keepPassesNaming(retiring.id, other.id)
+        val retirement = written(assertNotNull(store.graph(retiring.id)).retire(retiring.key))
+        failing.failNext = true
+        val crash = try {
+            store.merge(retiring.id, listOf(retirement))
+            null
+        } catch (e: IllegalStateException) {
+            currentCoroutineContext().ensureActive()
+            e
+        }
+        val afterCrash = keys.grants().toSet()
+
+        val reopened = open(keys = failing)
+        val afterReopen = keys.grants().toSet()
+
+        assertAll(
+            { assertEquals(FailsNextForgetGrants.MESSAGE, crash?.message, "rig: the erase after the merge failed") },
+            { assertEquals(passes.all, afterCrash, "rig: so every pass was still held") },
+            { assertTrue(assertNotNull(reopened.graph(retiring.id)).isRetired, "rig: the retirement itself was kept") },
+            { assertEquals(passes.notNaming, afterReopen, "the reopen erases the retired persona's passes, and only those") },
+        )
+    }
+
+    /** Passes in [keys] naming [persona], as subject and as issuer, and two naming neither. */
+    private class Passes(val all: Set<Grant>, val notNaming: Set<Grant>)
+
+    private suspend fun keepPassesNaming(persona: PersonaId, other: PersonaId): Passes {
+        val host = scheme.generate()
+        val me = GrantSubject.Key(keys.deviceKey().id)
+        suspend fun pass(authority: GrantAuthority, subject: GrantSubject) =
+            Grant.issue(host, authority, subject, GrantScope.AnyRoomOfIssuer, issuedAt = 1, notAfter = Grant.NO_EXPIRY)
+        val naming = setOf(
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(persona)),
+            pass(GrantAuthority.Persona(persona, host.id), me),
+        )
+        val notNaming = setOf(
+            pass(GrantAuthority.Key(host.id), me),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(other)),
+        )
+        (naming + notNaming).forEach { keys.keepGrant(it) }
+        check(keys.grants().toSet() == naming + notNaming) { "rig: every pass is held before the merge" }
+        return Passes(naming + notNaming, notNaming)
+    }
+
+    private suspend fun newSealingKey(): PersonaSealingKey = PersonaSealingKey(scheme.generate().id.compressedPoint())
+
+    /** A key store whose next [forgetGrants], once armed, throws before erasing anything. */
+    private class FailsNextForgetGrants(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
+        var failNext = false
+
+        override suspend fun forgetGrants(persona: PersonaId) {
+            if (failNext) {
+                failNext = false
+                throw IllegalStateException(MESSAGE)
+            }
+            inner.forgetGrants(persona)
+        }
+
+        companion object {
+            const val MESSAGE = "the key store failed to erase the passes"
+        }
     }
 
     /** A key store whose next [personaKey] waits until [release], so a test can hold a call inside it. */
