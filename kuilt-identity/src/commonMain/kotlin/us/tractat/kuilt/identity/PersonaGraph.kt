@@ -55,6 +55,9 @@ public class PersonaGraph private constructor(
     /** Rule 3's killed endorsements, for the property tests' P4. */
     internal fun killed(): Set<StatementHash> = PersonaEngine(translation.rules, mutant = null).killed()
 
+    /** [killed], judged once per graph: a proof reads it on every admission, and judging is the costly part. */
+    internal val killedEndorsements: Set<StatementHash> by lazy { killed() }
+
     /** Every fork among [statements], in key and hash order. */
     public val forks: List<PersonaFork> = validity.forks.map { fork ->
         // Every fork here is two layouts at one dot, both judged. The rules' other kind, a broken

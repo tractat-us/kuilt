@@ -865,6 +865,17 @@ final class us.tractat.kuilt.identity/PersonaMerge { // us.tractat.kuilt.identit
         final fun <get-refused>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaMerge.refused.<get-refused>|<get-refused>(){}[0]
 }
 
+final class us.tractat.kuilt.identity/PersonaProof { // us.tractat.kuilt.identity/PersonaProof|null[0]
+    constructor <init>(kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement>) // us.tractat.kuilt.identity/PersonaProof.<init>|<init>(kotlin.collections.List<us.tractat.kuilt.identity.PersonaStatement>){}[0]
+
+    final val statements // us.tractat.kuilt.identity/PersonaProof.statements|{}statements[0]
+        final fun <get-statements>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaProof.statements.<get-statements>|<get-statements>(){}[0]
+    final val wireSize // us.tractat.kuilt.identity/PersonaProof.wireSize|{}wireSize[0]
+        final fun <get-wireSize>(): kotlin/Int // us.tractat.kuilt.identity/PersonaProof.wireSize.<get-wireSize>|<get-wireSize>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaProof.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.identity/PersonaSealingKey|null[0]
     constructor <init>(kotlin/ByteArray) // us.tractat.kuilt.identity/PersonaSealingKey.<init>|<init>(kotlin.ByteArray){}[0]
 
@@ -1043,6 +1054,7 @@ final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica
 
 final fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/asStatementSigner(): us.tractat.kuilt.identity/StatementSigner // us.tractat.kuilt.identity/asStatementSigner|asStatementSigner@us.tractat.kuilt.identity.DeviceKey(){}[0]
 final fun (us.tractat.kuilt.identity/DeviceKeyStore.Companion).us.tractat.kuilt.identity/platform(kotlin/String): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.identity/platform|platform@us.tractat.kuilt.identity.DeviceKeyStore.Companion(kotlin.String){}[0]
+final fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/proofFor(us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>, kotlin/Int): us.tractat.kuilt.identity/PersonaProof // us.tractat.kuilt.identity/proofFor|proofFor@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>;kotlin.Int){}[0]
 final fun (us.tractat.kuilt.identity/PersonaMerge).us.tractat.kuilt.identity/endorsementsNotBy(kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>): kotlin.collections/List<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorsementsNotBy|endorsementsNotBy@us.tractat.kuilt.identity.PersonaMerge(kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 final fun us.tractat.kuilt.identity/requireSignableText(kotlin/String, kotlin/String) // us.tractat.kuilt.identity/requireSignableText|requireSignableText(kotlin.String;kotlin.String){}[0]
 final suspend fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/signApp(kotlin/String, kotlin/ByteArray): kotlin/ByteArray // us.tractat.kuilt.identity/signApp|signApp@us.tractat.kuilt.identity.DeviceKey(kotlin.String;kotlin.ByteArray){}[0]

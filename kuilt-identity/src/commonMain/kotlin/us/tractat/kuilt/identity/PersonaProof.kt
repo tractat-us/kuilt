@@ -56,7 +56,7 @@ public fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budgetBy
     val byHash = judged.associateBy { it.hash }
     val inception = judged.filterIsInstance<Inception>().single()
     val counted = counted
-    val killed = killed()
+    val killed = killedEndorsements
 
     // The endorsement paths: walk up from [key] through endorsements that count and are not killed.
     val live = judged.filterIsInstance<Endorsement>().filter { it.hash in counted && it.hash !in killed }.groupBy { it.key }
