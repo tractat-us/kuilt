@@ -113,19 +113,22 @@ class PersonaWritesTest {
         val d = keys.newPersonaKey()
         val x = keys.newPersonaKey()
         val graph = incept(o).endorsing(o, a).endorsing(a, d)
-        val cut = Revocation.signed(
-            graph.persona, CausalFields.Device(Dot(d.id.replica, 1), null, graph.authorityContext(d.id)), a.id, emptyList(), listOf(d.asStatementSigner()),
+        // Signed through D's own signNext, so D's head is the cut and only authority can refuse what follows.
+        val context = graph.authorityContext(d.id)
+        val signed = d.signNext(
+            compose = { seq, prev -> Revocation.layout(graph.persona, CausalFields.Device(Dot(d.id.replica, seq), prev, context), a.id, emptyList()) },
+            wire = { layout, signature -> PersonaStatementCodec.wire(layout, listOf(signature)) },
         )
+        val cut = assertIs<Revocation>(PersonaStatement.decode(PersonaStatementCodec.wire(signed.layout, listOf(signed.signature))))
         val after = graph.with(cut)
         val endorse = after.endorseTrusted(d, x)
         val revoke = after.revoke(d, o.id)
-        val control = graph.endorseTrusted(d, x)
         assertAll(
             { assertTrue(graph.isValid(d.id) && graph.hasAuthority(d.id), "precondition: D was a trusted key") },
             { assertFalse(after.isValid(d.id), "the cut stands and leaves D no chain") },
-            { assertIs<PersonaWrite.Refused>(endorse) },
-            { assertIs<PersonaWrite.Refused>(revoke) },
-            { assertIs<PersonaWrite.Written<*>>(control, "control: before the cut D writes") },
+            { assertFalse(after.hasAuthority(d.id), "and no authority in its own context") },
+            { assertTrue((endorse as? PersonaWrite.Refused)?.reason.orEmpty().contains("no authority"), "$endorse") },
+            { assertTrue((revoke as? PersonaWrite.Refused)?.reason.orEmpty().contains("no authority"), "$revoke") },
         )
     }
 
