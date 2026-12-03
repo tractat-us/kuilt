@@ -18,11 +18,12 @@ import us.tractat.kuilt.store.StoreKey
  * laptop revokes it, the host hears the revocation once and refuses the phone from then on, whichever
  * device carried the news.
  *
- * **Who gets space.** A persona is cached only once the host has admitted it or issued it a pass
- * (`admittedOrIssued` on [merge], or [recordPassIssuedTo]). Anyone can mint a persona, so a flood of
- * throwaway inceptions from joiners the host refuses buys nothing. For a persona already cached, a
- * refused joiner's revocations and retirements are still merged, with the statements they name, but
- * only those that stand: news travels with anyone, and junk travels with nobody.
+ * **Who gets space.** A persona is cached only once the host has admitted a device presenting it
+ * (`presenterAdmitted` on [merge]) or issued it a pass ([recordPassIssuedTo]). Anyone can mint a
+ * persona, so a flood of throwaway inceptions from joiners the host refuses buys nothing. Only an
+ * admitted presenter's statements are merged in full. From anyone else, a pass holder's presenter
+ * included, only the revocations and retirements that stand are merged, with the statements they
+ * name: news travels with anyone, and junk travels with nobody.
  *
  * **The bound.** At most `bound` personas are kept that the host neither issued a pass to nor saw
  * retire. Past it, the one least recently admitted is evicted. Two kinds of entry are never evicted
@@ -83,14 +84,16 @@ public class PersonaCache private constructor(
      *
      * Statements about any other persona are [refused][PersonaMerge.refused] and cache nothing, so a
      * bundle carrying a stranger's inception beside the presenter's cannot win the stranger space.
-     * Pass [admittedOrIssued] `true` when the host admitted the
-     * presenter or issued its persona a pass: then the persona is cached if it was not (its inception
-     * must be among [statements]) and becomes the most recently admitted. Pass `false` for anyone
-     * else, a joiner being refused included: then nothing is cached that was not, and for a cached
-     * persona only its revocations and retirements that stand are merged, with the statements they
-     * name from [statements]; the rest is refused.
      *
-     * A persona the host issued a pass to counts as admitted whatever [admittedOrIssued] says.
+     * [presenterAdmitted] is whether the host admitted the device presenting [statements], and
+     * nothing else: pass `false` for a joiner being refused, even one whose persona holds a pass.
+     * - `true`: every statement is merged, the persona is cached if it was not (its inception must be
+     *   among [statements]), and it becomes the most recently admitted.
+     * - `false`: only the revocations and retirements among [statements] that stand are merged, with
+     *   the statements they name; the rest is refused. Nothing is cached that was not, unless the
+     *   host issued [persona] a pass ([recordPassIssuedTo]): then its entry is started from the
+     *   inception among [statements], with that news alone. A refused presenter's merge writes only
+     *   when it changed something.
      *
      * When a retirement counts, the persona's entry becomes its tombstone, which this returns as
      * [PersonaMerge.graph]; a merge into a tombstone stores nothing.
@@ -104,25 +107,26 @@ public class PersonaCache private constructor(
      * @throws IllegalStateException when the cache's [KeyScheme] cannot run on this platform at all,
      *   which is not a verdict on any signature.
      */
-    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, admittedOrIssued: Boolean): PersonaMerge? = changes.withLock {
+    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, presenterAdmitted: Boolean): PersonaMerge? = changes.withLock {
         val (own, foreign) = statements.partition { (it as? PersonaScopedStatement)?.persona == persona }
         val now = lock.withLock { state }
         val current = now.entries[persona]
-        val cacheable = admittedOrIssued || persona in now.issued
+        // Two questions, kept apart: who may create or pin an entry, and whose statements merge in full.
+        val mayHold = presenterAdmitted || persona in now.issued
         val merge = when {
             current != null && current.isRetired -> PersonaMerge(current, emptyList(), own, emptyList(), 0)
-            current != null && cacheable -> current.merge(own, scheme)
+            current != null && presenterAdmitted -> current.merge(own, scheme)
             current != null -> mergeNews(current, own, persona)
-            !cacheable -> return@withLock null
-            else -> start(own, persona) ?: return@withLock null
+            !mayHold -> return@withLock null
+            else -> start(own, persona, full = presenterAdmitted) ?: return@withLock null
         }
         val stored = if (merge.graph.isRetired && merge.graph !== current) tombstoneOf(merge.graph) else merge.graph
         val changed = current == null || !current.sameContentAs(stored)
         val entries = LinkedHashMap(now.entries)
-        if (cacheable) entries.remove(persona)
+        if (presenterAdmitted) entries.remove(persona)
         entries[persona] = stored
         val evictedNow = evictOverBound(entries, now.issued)
-        if (changed || evictedNow > 0 || cacheable) commit(State(entries, now.issued, now.evicted + evictedNow))
+        if (changed || evictedNow > 0 || presenterAdmitted) commit(State(entries, now.issued, now.evicted + evictedNow))
         PersonaMerge(stored, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
@@ -130,9 +134,10 @@ public class PersonaCache private constructor(
     public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { state.entries[persona] }
 
     /**
-     * Records that the host issued [persona] a pass, so its entry is never evicted and a joiner
-     * presenting it is cached as if admitted. The host keeps no passes ([RevocationList] keeps only
-     * cutoffs), so this set of ids is what the never-evict rule reads. It only grows.
+     * Records that the host issued [persona] a pass, so its entry is never evicted, and a refused
+     * joiner's news about it is kept even before any device of it was admitted here. A refused
+     * joiner's other statements still merge nowhere. The host keeps no passes ([RevocationList]
+     * keeps only cutoffs), so this set of ids is what the never-evict rule reads. It only grows.
      *
      * On a cache from [open], returns once the set is written, and a write that throws leaves the
      * pass unrecorded, so calling again records and writes it, as [merge] does.
@@ -147,14 +152,19 @@ public class PersonaCache private constructor(
     /** Whether the cached graph for [persona] is retired: its tombstone is here. `false` when none is cached. */
     public fun isRetired(persona: PersonaId): Boolean = graph(persona)?.isRetired == true
 
-    /** A new entry for [persona], from the inception among [statements], with the rest merged in. */
-    private suspend fun start(statements: Collection<PersonaStatement>, persona: PersonaId): PersonaMerge? {
+    /**
+     * A new entry for [persona], from the inception among [statements], with the rest merged in when
+     * [full], or only the news [mergeNews] keeps when not.
+     */
+    private suspend fun start(statements: Collection<PersonaStatement>, persona: PersonaId, full: Boolean): PersonaMerge? {
         val inceptions = statements.filterIsInstance<Inception>().filter { it.persona == persona }
         val empty = inceptions.firstNotNullOfOrNull { PersonaGraph.of(it, scheme) } ?: return null
-        val merge = empty.merge(statements, scheme)
+        val merge = if (full) empty.merge(statements, scheme) else mergeNews(empty, statements, persona)
         val inception = empty.statements.single()
         val added = (merge.added + inception).sortedBy { it.hash }
-        return PersonaMerge(merge.graph, added, merge.refused, merge.newForks, merge.discardedCoSignatures)
+        // The inception is stored, so it is never reported refused, even when no news named it.
+        val refused = merge.refused.filter { it.hash != inception.hash }
+        return PersonaMerge(merge.graph, added, refused, merge.newForks, merge.discardedCoSignatures)
     }
 
     /**

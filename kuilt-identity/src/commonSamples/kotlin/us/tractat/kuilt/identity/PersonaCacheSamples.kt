@@ -9,7 +9,7 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
 
     // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
     // only the revocations and retirements that stand reach a persona already cached.
-    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, admittedOrIssued = admitted)
+    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, presenterAdmitted = admitted)
 
     // A pass for the persona pins its entry, so a revocation heard for it is never evicted.
     if (admitted) cache.recordPassIssuedTo(persona)
