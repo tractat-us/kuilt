@@ -42,6 +42,8 @@ class PersonaProofTest {
         var forkCarried = 0
         var seenInvalid = 0
         var notOnThisProof = 0
+        var invalidBesideHeld = 0
+        var heldShowsValid = 0
         for (seed in SEEDS) {
             val world = generate(seed, sequential = seed % 2 == 0)
             val random = Random(seed * 7 + 11)
@@ -73,6 +75,19 @@ class PersonaProofTest {
                         } else if (!graph.isValid(m)) {
                             seenInvalid++
                         }
+                        if (graph.isValid(m)) continue
+                        // A host that saw m holds an endorsement that made it a key. Beside any one of
+                        // them, the proof still shows m invalid (#4047): it never leans on m having
+                        // no endorsement in the proof at all.
+                        val endorsementsOfM = graph.statements.filterIsInstance<Endorsement>().filter { it.key == m && it.hash in graph.counted }
+                        for (e in endorsementsOfM) {
+                            val held = closureOf(graph, listOf(e))
+                            if (graphOf(world.inception).merge(held, scheme).graph.isValid(m)) heldShowsValid++
+                            val host = graphOf(world.inception).merge(proof.statements + held, scheme).graph
+                            if (host.isValid(m)) fail("seed $seed: beside ${e.hash}, the proof for ${k.value} rebuilds the seen ${m.value} valid")
+                            if (!host.isValid(k)) fail("seed $seed: beside ${e.hash}, the proof for ${k.value} rebuilds it invalid")
+                            invalidBesideHeld++
+                        }
                     }
                     if (rebuilt.held.isNotEmpty()) fail("seed $seed: the proof is not closed under contexts: ${rebuilt.held.map { it.hash }} held")
                     val fork = graph.forks.firstOrNull { it.key in seen }
@@ -96,6 +111,8 @@ class PersonaProofTest {
             // the graph holds valid can rebuild invalid. A seen key the graph holds invalid never
             // rebuilds valid; that is the direction a host relies on.
             { assertTrue(notOnThisProof > 0, "the rig: the proof does not carry every seen key's path, so it is not every statement ($notOnThisProof)") },
+            { assertTrue(invalidBesideHeld > 0, "the rig: seen invalid keys were checked beside what made them keys ($invalidBesideHeld)") },
+            { assertTrue(heldShowsValid > 0, "the rig: on what it held alone, a host would have held some of them valid ($heldShowsValid of $invalidBesideHeld)") },
         )
     }
 
@@ -171,48 +188,61 @@ class PersonaProofTest {
 
     @Test
     fun junkRevocationsDoNotEnterAMinimalProof() = runTest {
-        val inception = incept(1)
-        val p = inception.persona
-        val oa = endorse(p, o, device(o, inception), a.id)
-        // A endorses its junk keys, then O revokes A, having seen only O→A.
-        val junk = (0 until JUNK).map { key(10_000 + it).id }
-        val endorsements = ArrayList<PersonaScopedStatement>()
-        var lastOfA: PersonaScopedStatement? = null
-        for (j in junk) {
-            val e = endorse(p, a, device(a, lastOfA, listOf(oa)), j, DeviceRank.Ordinary)
-            endorsements += e
-            lastOfA = e
-        }
-        val revokeA = revoke(p, o, device(o, oa), a.id)
-        val ob = endorse(p, o, device(o, revokeA), b.id)
-        // A, removed, revokes every junk key from a context that never saw its own revocation.
-        val junkRevocations = ArrayList<PersonaScopedStatement>()
-        for (j in junk) {
-            val r = revoke(p, a, device(a, lastOfA, listOf(oa)), j)
-            junkRevocations += r
-            lastOfA = r
-        }
-        val graph = graphOf(inception).merge(listOf(oa) + endorsements + listOf(revokeA, ob) + junkRevocations, scheme).graph
+        val w = junkPersona(JUNK)
+        val graph = w.graph
         val minimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = 0)
         val atMinimal = graph.proofFor(b.id, setOf(o.id), budgetBytes = minimal.wireSize)
         val budget = minimal.wireSize + 2_000
         val withNews = graph.proofFor(b.id, setOf(o.id), budgetBytes = budget)
-        val junkHashes = junkRevocations.map { it.hash }.toSet()
-        // The control: a host that has seen one junk key gets that key's revocation.
-        val seenJunk = graph.proofFor(b.id, setOf(o.id, junk.first()), budgetBytes = 0)
-        val hostSeenJunk = graphOf(inception).merge(seenJunk.statements, scheme).graph
+        val junkHashes = w.junkRevocations.map { it.hash }.toSet()
         assertAll(
             { assertEquals(junkHashes, junkHashes.filterTo(HashSet()) { it in graph.counted }, "the rig: every junk revocation counts") },
             { assertFalse(graph.isValid(a.id)) },
             { assertTrue(graph.isValid(b.id)) },
-            { assertEquals(setOf(inception.hash, oa.hash, revokeA.hash, ob.hash), minimal.statements.map { it.hash }.toSet()) },
+            { assertEquals(setOf(w.inception.hash, w.oa.hash, w.revokeA.hash, w.ob.hash), minimal.statements.map { it.hash }.toSet()) },
             { assertEquals(minimal.statements, atMinimal.statements, "a budget of the minimal proof's size adds nothing") },
             { assertTrue(withNews.wireSize <= budget, "news stays within the budget: ${withNews.wireSize} > $budget") },
             { assertTrue(withNews.statements.size > minimal.statements.size, "the rig: some news fitted") },
             { assertTrue(withNews.statements.containsAll(minimal.statements)) },
-            { assertTrue(junkRevocations.first().hash in seenJunk.statements.map { it.hash }) },
-            { assertFalse(hostSeenJunk.isValid(junk.first()), "the host holds the junk key it has seen invalid, as the graph does") },
-            { assertTrue(hostSeenJunk.isValid(b.id)) },
+        )
+    }
+
+    @Test
+    fun aThiefsChainLengthDoesNotGrowAnHonestProof() = runTest {
+        // #4047. Each junk key is invalid twice over: A, which endorsed it, is revoked by O, and A
+        // revoked it too, from the end of a chain as long as the thief likes. A host that has seen a
+        // junk key needs only the first reason, and that is on B's path already.
+        val rows = ArrayList<String>()
+        val sizes = LinkedHashMap<String, MutableSet<Int>>()
+        var hostWouldAdmit = 0
+        var junkCarried = 0
+        val failures = ArrayList<String>()
+        for (count in JUNK_COUNTS) {
+            val w = junkPersona(count)
+            for ((place, index) in listOf("first" to 0, "middle" to count / 2, "last" to count - 1)) {
+                val j = w.junk[index]
+                for ((name, proven) in listOf("B" to b.id, "O" to o.id)) {
+                    val proof = w.graph.proofFor(proven, setOf(o.id, j), budgetBytes = 0)
+                    sizes.getOrPut(name) { LinkedHashSet() } += proof.wireSize
+                    rows += "$name, $count junk, saw the $place: ${proof.statements.size} statements, ${proof.wireSize} B"
+                    if (proof.statements.any { it.hash in w.junkRevocationHashes }) junkCarried++
+                    // What a host that saw j holds: the endorsement that made it a key, closed.
+                    val held = closureOf(w.graph, listOf(w.endorsements[index]))
+                    if (graphOf(w.inception).merge(held, scheme).graph.isValid(j)) hostWouldAdmit++
+                    val host = graphOf(w.inception).merge(proof.statements + held, scheme).graph
+                    if (host.isValid(j)) failures += "$name, $count junk: the host rebuilds the $place junk key valid"
+                    if (!host.isValid(proven)) failures += "$name, $count junk: the host rebuilds $name invalid"
+                    if (host.held.isNotEmpty()) failures += "$name, $count junk: the proof is not closed: ${host.held.size} held"
+                }
+            }
+        }
+        println(rows.joinToString("\n"))
+        assertAll(
+            { assertEquals(JUNK_COUNTS.count() * 3 * 2, hostWouldAdmit, "the rig: on what it held, each host would have held the junk key valid") },
+            { assertEquals(emptyList(), failures) },
+            { assertEquals(0, junkCarried, "no proof carries a junk revocation") },
+            { assertEquals(1, sizes.getValue("B").size, "B's proof is one size whatever the chain and whichever junk key: $rows") },
+            { assertEquals(1, sizes.getValue("O").size, "O's proof is one size whatever the chain and whichever junk key: $rows") },
         )
     }
 
@@ -321,8 +351,66 @@ class PersonaProofTest {
         )
     }
 
+    /**
+     * O endorses A; A endorses [count] junk keys; O revokes A, having seen only O→A, and endorses B
+     * from there; A, removed, then revokes every junk key from a context that never saw its own
+     * revocation, so each junk revocation stands at the end of a chain [count] long.
+     */
+    private suspend fun junkPersona(count: Int): JunkPersona {
+        val inception = incept(1)
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val junk = (0 until count).map { key(10_000 + it).id }
+        val endorsements = ArrayList<PersonaScopedStatement>()
+        var lastOfA: PersonaScopedStatement? = null
+        for (j in junk) {
+            val e = endorse(p, a, device(a, lastOfA, listOf(oa)), j, DeviceRank.Ordinary)
+            endorsements += e
+            lastOfA = e
+        }
+        val revokeA = revoke(p, o, device(o, oa), a.id)
+        val ob = endorse(p, o, device(o, revokeA), b.id)
+        val junkRevocations = ArrayList<PersonaScopedStatement>()
+        for (j in junk) {
+            val r = revoke(p, a, device(a, lastOfA, listOf(oa)), j)
+            junkRevocations += r
+            lastOfA = r
+        }
+        val graph = graphOf(inception).merge(listOf(oa) + endorsements + listOf(revokeA, ob) + junkRevocations, scheme).graph
+        return JunkPersona(inception, oa, junk, endorsements, revokeA, ob, junkRevocations, graph)
+    }
+
+    private class JunkPersona(
+        val inception: Inception,
+        val oa: PersonaScopedStatement,
+        val junk: List<DidKey>,
+        val endorsements: List<PersonaScopedStatement>,
+        val revokeA: PersonaScopedStatement,
+        val ob: PersonaScopedStatement,
+        val junkRevocations: List<PersonaScopedStatement>,
+        val graph: PersonaGraph,
+    ) {
+        val junkRevocationHashes: Set<StatementHash> = junkRevocations.mapTo(HashSet()) { it.hash }
+    }
+
+    /** [seeds] and everything their contexts name, from [graph]'s statements, in hash order. */
+    private fun closureOf(graph: PersonaGraph, seeds: List<PersonaStatement>): List<PersonaStatement> {
+        val byHash = graph.statements.associateBy { it.hash }
+        val seen = HashSet<StatementHash>()
+        val stack = ArrayDeque(seeds.map { it.hash })
+        while (stack.isNotEmpty()) {
+            val hash = stack.removeLast()
+            if (!seen.add(hash)) continue
+            stack += ((byHash.getValue(hash) as PersonaScopedStatement).causal.context.map { it.hash })
+        }
+        return seen.sorted().map { byHash.getValue(it) }
+    }
+
     private companion object {
         val SEEDS = 1..60
+
+        /** #4047's chain lengths. The 1,000 is the measured shape; a graph that size judges in seconds. */
+        val JUNK_COUNTS = listOf(10, 100, 1_000)
         /**
          * The plan names 1,000. Judging the graph once is the cost: at 1,000 (2,000 statements) the
          * merge took 3.7 s on the JVM and 64 s on `macosArm64` (load 22 to 38), past `runTest`'s
