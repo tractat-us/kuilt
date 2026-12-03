@@ -2,7 +2,10 @@
   passkey-recovery.pv — a WebAuthn passkey signing persona statements as a recovery method, under
   wall 1.3's ruling (#3924, amended): ES256, the challenge is the layout's hash, `type` must be
   "webauthn.get", user presence required, `origin` ignored, and `rpIdHash` checked against the rpId
-  the persona's commitment covers (#3991, part of #3987).
+  the persona's commitment covers (#3991, part of #3987). Ruling K1 on #3924 then added the origin
+  check: since #4021 a signature counts only when `origin` is exactly https://<rpId>. That is the
+  default here (ORIGIN_IS_RP=true); ORIGIN_IS_RP=false is the ruling before it, kept as the control
+  that must still find the origin attack.
 
   THE QUESTION: can whoever controls a page that may use the passkey's relying party obtain a valid
   recovery signature over statement bytes it chose, from a person who believes they are only
@@ -23,7 +26,8 @@
   - picks the challenge itself, a fresh nonce, and is the only verifier. Here the challenge is the
     hash of a statement anyone can compute, and every peer verifies offline, long after;
   - is honest. Here the party that runs the page is the adversary;
-  - rebuilds clientData exactly, origin and TLS channel binding included. Here `origin` is not read;
+  - rebuilds clientData exactly, origin and TLS channel binding included. Here `origin` is only
+    compared with https://<rpId> (ORIGIN_IS_RP), and there is no channel binding;
   - checks the signature counter rises. Here a recovery method signs without a counter (spec
     § Statements), so an assertion can be presented any number of times. That is harmless for a
     statement, which means the same thing each time it is shown, so the lemmas are not injective;
@@ -42,7 +46,7 @@
   - Every other page is the attacker's, and picks its own challenge. The person touches the key on
     any page that asks, believing it is a login: the model gives the attacker every touch it wants.
   - The verifier is the shipped check: the signer and rpId are committed by the persona, then
-    rpIdHash, user presence, type, challenge, and the ES256 signature.
+    rpIdHash, user presence, type, challenge, origin, and the ES256 signature.
 
   ATTACKER (Dolev-Yao): owns the network and every page except the signing page. It always serves
   pages on rpIds of its own. ATTACKER_ON_RP says whether it also serves a page on some other origin
@@ -85,7 +89,7 @@ letfun RP_ID_CHECKED          = true.   (* commitment covers the rpId; rpIdHash 
 letfun TYPE_CHECKED           = true.   (* type == "webauthn.get" *)
 letfun UP_CHECKED             = true.   (* the user-presence flag is set *)
 letfun ORIGIN_COMMITTED       = false.  (* candidate fix: the commitment covers the signing origin, and origin must equal it *)
-letfun ORIGIN_IS_RP           = false.  (* candidate fix: origin must be the rpId's own origin, https://<rpId> *)
+letfun ORIGIN_IS_RP           = true.   (* origin must be the rpId's own origin, https://<rpId>; shipped since #4021. false: the verifier before it *)
 letfun PERSONA_IN_LAYOUT      = true.   (* the layout names its persona, as every statement's does (spec § Statements) *)
 letfun DOMAIN_SEP             = false.  (* candidate fix: the challenge is the hash of a kuilt-only prefix and the layout *)
 (* The deployment. *)

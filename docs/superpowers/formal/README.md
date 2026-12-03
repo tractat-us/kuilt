@@ -264,8 +264,10 @@ Known gaps:
 `passkey-recovery.pv` checks a WebAuthn passkey used as a persona's recovery method, under wall
 1.3's amended ruling (#3924): the challenge is the layout's hash, `type` must be `webauthn.get`,
 user presence is required, `origin` is ignored, and `rpIdHash` must match the rpId the persona's
-commitment covers (#3991, part of #3987). The model's defaults are that ruling. Ruling K1 on #3924
-has since added the origin check, so what ships is `ORIGIN_IS_RP=true` (#4021). It asks whoever runs a page the passkey answers to: can
+commitment covers (#3991, part of #3987). Ruling K1 on #3924 then added the origin check: since
+#4021 a signature counts only when `origin` is exactly `https://<rpId>`. The model's defaults are
+what ships, `ORIGIN_IS_RP=true`; `ORIGIN_IS_RP=false` is 1.3's ruling alone, kept as the control
+that must still find the origin attack (#4024). It asks whoever runs a page the passkey answers to: can
 it get a valid recovery signature over a statement it wrote, from a person who thinks they are
 logging in? It runs the same way as the admission models, through `run-proverif.sh` and
 `check-proverif.sh`.
@@ -304,7 +306,7 @@ offline. It keeps `rpIdHash`. The header lists the abstractions; each widens the
 |---|---|---|
 | `LAYOUT_HASH_CHECKED`, `RP_ID_CHECKED`, `TYPE_CHECKED`, `UP_CHECKED` | true | the shipped checks; `RP_ID_CHECKED=false` is the ruling before its amendment |
 | `PERSONA_IN_LAYOUT` | true | the layout names its persona |
-| `ORIGIN_IS_RP` | false | `origin` must be `https://<rpId>`; shipped since #4021 (ruling K1) |
+| `ORIGIN_IS_RP` | true | `origin` must be `https://<rpId>`, shipped since #4021 (ruling K1); false is the verifier before it |
 | `ORIGIN_COMMITTED` | false | candidate fix: the commitment covers an origin, and `origin` must equal it |
 | `DOMAIN_SEP` | false | candidate fix: the challenge hashes a kuilt-only prefix too |
 | `ATTACKER_ON_RP` | true | the attacker serves a page on another origin that may claim the rpId; false is the ruling's "dedicated rpId" |
@@ -317,26 +319,42 @@ offline. It keeps `rpIdHash`. The header lists the abstractions; each widens the
 Every row is in `proverif-expected.txt`. A `true` holds for any number of passkeys, personas,
 statements and pages, in the symbolic model, with the switches as set.
 
+What ships, an attacker page on another origin that may claim the rpId included:
+
 | Switches | Result | Meaning |
 |---|---|---|
-| `ORIGIN_IS_RP=true` | R1h, R1, R2 true | what ships since #4021: with origin binding on, the attack fails |
-| `LAYOUT_HASH_CHECKED=false`, dedicated rpId | R1h, R1 false | positive control: with the layout hash unbound, one honest signature counts for any statement |
-| `PERSONA_IN_LAYOUT=false`, dedicated rpId | R1h false | an assertion for one persona would count for another the passkey protects |
-| 1.3's ruling, the defaults | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
+| the defaults | R1h, R1, R2 true | what ships since #4021: the attacker page still gets an assertion, and it no longer counts |
+| `LAYOUT_HASH_CHECKED=false` | R1h, R1 false | positive control: with the layout hash unbound, one honest signature counts for any statement |
+| `AUTH_SCOPES_RP=false` | R1h true, R1 false | against a non-conforming authenticator the person's own personas hold; an attacker persona's do not |
+| `RP_ID_CHECKED=false,AUTH_SCOPES_RP=false` | R1h, R1 false | the same, without the rpId check |
+| `SPC_ENABLED=true,TYPE_CHECKED=false` | all true | the origin check alone refuses a payment assertion from another origin |
+| `ATTACKER_ON_SIGN_ORIGIN=true` | R1h, R1 false | under every fix: the signing page is the trust boundary |
+
+The verifier before #4021, 1.3's ruling alone (`ORIGIN_IS_RP=false` in every row). Each row keeps the
+verdict it had when this was the default:
+
+| Switches, besides `ORIGIN_IS_RP=false` | Result | Meaning |
+|---|---|---|
+| none | R1h, R1 false | positive control: a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
 | `ATTACKER_ON_RP=false` | all true | with a dedicated rpId, the ruling holds |
+| `LAYOUT_HASH_CHECKED=false`, dedicated rpId | R1h, R1 false | with the layout hash unbound, one honest signature counts for any statement |
+| `PERSONA_IN_LAYOUT=false`, dedicated rpId | R1h, R1 false | an assertion for one persona would count for another the passkey protects |
 | `ORIGIN_COMMITTED=true` | R1h true, R1 false | a committed origin protects the person's own personas only; an attacker persona commits its own origin (K2) |
 | `DOMAIN_SEP=true` | R1h, R1 false | a prefix in the challenge does not help: the attacker computes it too |
 | `RP_ID_CHECKED=false`, dedicated rpId | all true | the authenticator's own scoping carries it |
 | `AUTH_SCOPES_RP=false`, dedicated rpId | R1h true, R1 false | the rpId check matters only against a non-conforming authenticator, and then for the person's own personas only |
-| `RP_ID_CHECKED=false,AUTH_SCOPES_RP=false` | R1h, R1 false | the same, without the check |
+| `RP_ID_CHECKED=false,AUTH_SCOPES_RP=false`, dedicated rpId | R1h, R1 false | the same, without the check |
 | `SPC_ENABLED=true,TYPE_CHECKED=false`, dedicated rpId | R1h, R1 false | the `type` check is what stops a payment assertion from any origin |
-| `UP_CHECKED=false` | R2 false | an assertion nobody touched for counts |
-| `ATTACKER_ON_SIGN_ORIGIN=true` | R1h, R1 false | under every fix: the signing page is the trust boundary |
+| `UP_CHECKED=false` | R1h, R1, R2 false | an assertion nobody touched for counts |
+
+`UP_CHECKED=false` and `RP_ID_CHECKED=false` stay on the old verifier because the shipped one
+masks them: with the origin check on, each leaves every lemma true. In the model only the signing
+page can produce `https://<rpId>`, and it always asks for a touch under the right rpId, so the
+origin check alone carries R2 and the rpId. Their tests in `WebAuthnSignatureTest` still pin them.
 
 The findings are written up on #3991. The K1 counterexample is a real assertion whose origin is
 not `https://<rpId>`; `WebAuthnSignatureTest.foreignOriginIsRefused` pins that the verifier
-refuses it, comparing the origin as a string with no URL parsing. The `expected` file still
-names the defaults `shipped`. The model's `ORIGIN_IS_RP=true` rows are the shipped behaviour.
+refuses it, comparing the origin as a string with no URL parsing.
 
 Known gaps:
 - A credential's creation is not modelled. It makes a new key, which no persona has committed yet.

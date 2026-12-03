@@ -36,26 +36,30 @@ admission-v2.pv DP_SIGN_AUDIENCE=false FTTTFFTFFFFF
 admission-v2.pv DP_SIGN_RESOURCE=false FTTTFFTFFFFF
 #
 # passkey-recovery.pv: R1h R1 R2 S1 S2
-# shipped is wall 1.3's amended ruling with an attacker page on an origin that may claim the rpId;
-# ATTACKER_ON_RP=false is the ruling's "dedicated rpId", which no verifier can check.
-passkey-recovery.pv shipped FFTFF
-passkey-recovery.pv ATTACKER_ON_RP=false TTTFT
-passkey-recovery.pv ORIGIN_IS_RP=true TTTFF
-passkey-recovery.pv LAYOUT_HASH_CHECKED=false,ATTACKER_ON_RP=false FFTFT
-passkey-recovery.pv LAYOUT_HASH_CHECKED=false,ORIGIN_IS_RP=true FFTFF
-passkey-recovery.pv PERSONA_IN_LAYOUT=false,ATTACKER_ON_RP=false FFTFT
-passkey-recovery.pv ORIGIN_COMMITTED=true TFTFF
-passkey-recovery.pv DOMAIN_SEP=true FFTFF
-passkey-recovery.pv DOMAIN_SEP=true,ATTACKER_ON_RP=false TTTFT
-passkey-recovery.pv RP_ID_CHECKED=false FFTFF
-passkey-recovery.pv RP_ID_CHECKED=false,ATTACKER_ON_RP=false TTTFT
-passkey-recovery.pv AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false TFTFF
-passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false FFTFF
-passkey-recovery.pv AUTH_SCOPES_RP=false,ORIGIN_IS_RP=true TFTFF
-passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ORIGIN_IS_RP=true FFTFF
-passkey-recovery.pv SPC_ENABLED=true,ATTACKER_ON_RP=false TTTFF
-passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false,ATTACKER_ON_RP=false FFTFF
-passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false,ORIGIN_IS_RP=true TTTFF
-passkey-recovery.pv UP_CHECKED=false FFFFF
-passkey-recovery.pv UP_CHECKED=false,ATTACKER_ON_RP=false TTTFT
-passkey-recovery.pv ATTACKER_ON_SIGN_ORIGIN=true,ORIGIN_IS_RP=true FFTFF
+# shipped is the verifier since #4021: wall 1.3's amended ruling plus ruling K1, `origin` must be
+# https://<rpId>, with an attacker page on another origin that may claim the rpId.
+passkey-recovery.pv shipped TTTFF
+passkey-recovery.pv LAYOUT_HASH_CHECKED=false FFTFF
+passkey-recovery.pv AUTH_SCOPES_RP=false TFTFF
+passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false FFTFF
+passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false TTTFF
+passkey-recovery.pv ATTACKER_ON_SIGN_ORIGIN=true FFTFF
+# ORIGIN_IS_RP=false is the verifier before #4021, wall 1.3's amended ruling alone. Its first row is
+# the positive control and must keep finding the origin attack (K1). ATTACKER_ON_RP=false is the
+# ruling's "dedicated rpId", which no verifier can check. Each row keeps the verdict it had when
+# ORIGIN_IS_RP=false was the default.
+passkey-recovery.pv ORIGIN_IS_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,LAYOUT_HASH_CHECKED=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,PERSONA_IN_LAYOUT=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,ORIGIN_COMMITTED=true TFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,DOMAIN_SEP=true FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,DOMAIN_SEP=true,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false TFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,SPC_ENABLED=true,ATTACKER_ON_RP=false TTTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,SPC_ENABLED=true,TYPE_CHECKED=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,UP_CHECKED=false FFFFF
+passkey-recovery.pv ORIGIN_IS_RP=false,UP_CHECKED=false,ATTACKER_ON_RP=false TTTFT
