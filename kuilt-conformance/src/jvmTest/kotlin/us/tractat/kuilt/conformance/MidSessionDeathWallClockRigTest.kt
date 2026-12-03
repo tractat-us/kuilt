@@ -24,9 +24,9 @@ import kotlin.test.assertTrue
  * A fabric whose joiner hears about a transport death **on the wall clock** must pass
  * [SeamConformanceSuite.incomingCompletesOnInjectedMidSessionDeath] (#3483).
  *
- * That is every real-IO harness. `WebSocketConformanceTest` stops its Netty server to inject the
- * death; the server seam tears inside that blocking `stop`, but the client seam tears only when its
- * own reader thread sees the socket close, a few milliseconds later. The obligation used to bound
+ * That is every real-IO harness. `WebSocketConformanceTest` injects the death by cutting the
+ * accepted connection itself (`AcceptedChannels.sever`, #4087), then stops its Netty server; the
+ * client seam tears only when its own reader thread sees the socket close, a few milliseconds later. The obligation used to bound
  * each wait with `withTimeout(5.seconds)`, and under `runTest` that bound is **virtual**: when the
  * test coroutine parks on the joiner's `state` and nothing else is queued, the scheduler jumps the
  * clock straight to the bound. So the obligation passed only when the client had already torn by
