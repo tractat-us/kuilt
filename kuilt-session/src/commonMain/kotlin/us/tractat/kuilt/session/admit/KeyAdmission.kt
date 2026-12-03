@@ -179,9 +179,12 @@ internal object KeyAdmission {
      * when it joins as its device) and the host persona the challenge named.
      *
      * **Version 1**, from a host older than protocol 11, is answered with a version-1 proof as before
-     * when [persona] is `null` (spec Decided 30): F4 is not enforced against such a host, which signs
-     * no target. A joiner asking to be admitted as a persona never answers one, since a version-1
-     * proof cannot carry the persona and the host would admit the key alone.
+     * when [persona] is `null` (spec Decided 30). Such a challenge signs no target, and the Hello's
+     * protocol version travels unsigned, so an attacker on the path can make a v11 host send one by
+     * rewriting the Hello to say v10: **F4 is not enforced for `ActAs.Device` against an active
+     * attacker until version 1 is dropped.** A joiner asking to be admitted as a persona never
+     * answers one, since a version-1 proof cannot carry the persona and the host would admit the key
+     * alone, so a persona joiner is safe.
      *
      * The proof names [sender] as the host's peer id — never the id the challenge carries — so a
      * challenge forwarded from somewhere else proves nothing to the host it was forwarded to. Every
