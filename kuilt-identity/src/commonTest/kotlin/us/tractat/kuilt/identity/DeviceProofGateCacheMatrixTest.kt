@@ -30,7 +30,8 @@ import kotlin.time.Instant
  * device by that first key. The host states:
  * - **absent**: a gate built without the host's cache, while the host's own cache holds the
  *   revocation. Only reachable through [cachelessGates], empty on this head because the one
- *   constructor requires a [PersonaCache]; `DeviceProofGateConstructionTest` (jvmTest) pins that.
+ *   constructor requires a [PersonaCache]; `DeviceProofGateConstructionTest` (jvmTest) pins that,
+ *   since common code cannot list constructors.
  * - **cold**: the host has heard nothing of P.
  * - **warm**: the host admitted a device of P and has not heard the revocation.
  * - **stale**: the host has also heard the revocation as news, so what the device presents is
@@ -205,7 +206,7 @@ class DeviceProofGateCacheMatrixTest {
         val stale = caches.getValue(State.Stale)
         val gates: List<Triple<State, DeviceProofGate, PersonaCache?>> =
             caches.map { (state, cache) -> Triple(state, DeviceProofGate(server, RevocationList.inMemory(), cache, setOf(AUDIENCE), nonces, ROOM), cache) } +
-                cachelessGates(server, nonces).map { Triple(State.Absent, it, null) }
+                cachelessGates.map { Triple(State.Absent, it(server, nonces), null) }
         val cells = gates.flatMap { (state, gate, gateCache) ->
             Row.entries.map { row ->
                 val frame = frame(row, world)
@@ -274,11 +275,15 @@ class DeviceProofGateCacheMatrixTest {
 
     // ---- What knows this head's API. A positive control on another head changes only these. ----
 
-    /** Every public way to build a gate without the host's [PersonaCache]: none, on this head. */
-    @Suppress("UNUSED_PARAMETER")
-    private fun cachelessGates(server: DeviceKeyStore, nonces: ProofNonces): List<DeviceProofGate> = emptyList()
+    /**
+     * Every public way to build a gate without the host's [PersonaCache]: none, on this head. This
+     * column is fed by hand, so it reds only once someone lists a cacheless path here;
+     * `DeviceProofGateConstructionTest` is what finds one. #4067's pre-review head `93eac13ffe` lists
+     * `{ server, nonces -> DeviceProofGate(server, RevocationList.inMemory(), setOf(AUDIENCE), nonces, ROOM) }`.
+     */
+    private val cachelessGates: List<(DeviceKeyStore, ProofNonces) -> DeviceProofGate> = emptyList()
 
-    private val cachelessCount: Int get() = 0
+    private val cachelessCount: Int get() = cachelessGates.size
 
     /** What a server makes of [proof] and the persona statements [frame] sent after it. */
     private suspend fun answer(gate: DeviceProofGate, proof: ByteArray, frame: List<PersonaStatement>, now: Long): Answer {
