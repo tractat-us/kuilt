@@ -129,7 +129,7 @@ sealed interface us.tractat.kuilt.conformance/DepartureFixture { // us.tractat.k
 }
 
 sealed interface us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture|null[0]
-    abstract suspend fun open(kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.open|open(kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+    abstract suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
 
     sealed interface KeyWriteInterruption { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption|null[0]
         final class AtomicMedium : us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.AtomicMedium|null[0]
@@ -164,7 +164,7 @@ sealed interface us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.trac
     }
 
     final class Durable : us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable|null[0]
-        constructor <init>(kotlin.coroutines/SuspendFunction1<kotlin.coroutines/SuspendFunction0<kotlin/Unit>, us.tractat.kuilt.identity/DeviceKeyStore>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/DidKey>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.<init>|<init>(kotlin.coroutines.SuspendFunction1<kotlin.coroutines.SuspendFunction0<kotlin.Unit>,us.tractat.kuilt.identity.DeviceKeyStore>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.DidKey>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants>){}[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction2<kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.time/Clock, us.tractat.kuilt.identity/DeviceKeyStore>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/DidKey>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.<init>|<init>(kotlin.coroutines.SuspendFunction2<kotlin.coroutines.SuspendFunction0<kotlin.Unit>,kotlin.time.Clock,us.tractat.kuilt.identity.DeviceKeyStore>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.DidKey>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants>){}[0]
 
         final val clearKey // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.clearKey|{}clearKey[0]
             final fun <get-clearKey>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.clearKey.<get-clearKey>|<get-clearKey>(){}[0]
@@ -181,13 +181,13 @@ sealed interface us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.trac
         final val plantMismatchedKey // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.plantMismatchedKey|{}plantMismatchedKey[0]
             final fun <get-plantMismatchedKey>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.plantMismatchedKey.<get-plantMismatchedKey>|<get-plantMismatchedKey>(){}[0]
 
-        final suspend fun open(kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.open|open(kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+        final suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
     }
 
     final class KeepsNothing : us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing|null[0]
-        constructor <init>(kotlin.coroutines/SuspendFunction1<kotlin.coroutines/SuspendFunction0<kotlin/Unit>, us.tractat.kuilt.identity/DeviceKeyStore>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.<init>|<init>(kotlin.coroutines.SuspendFunction1<kotlin.coroutines.SuspendFunction0<kotlin.Unit>,us.tractat.kuilt.identity.DeviceKeyStore>){}[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction2<kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.time/Clock, us.tractat.kuilt.identity/DeviceKeyStore>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.<init>|<init>(kotlin.coroutines.SuspendFunction2<kotlin.coroutines.SuspendFunction0<kotlin.Unit>,kotlin.time.Clock,us.tractat.kuilt.identity.DeviceKeyStore>){}[0]
 
-        final suspend fun open(kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.open|open(kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+        final suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
     }
 
     final class UnreadableGrants { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants|null[0]
@@ -729,6 +729,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
     final fun grantsSurviveARestartOrAreForgotten() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
 
     // Targets: [apple]
+    final fun keepingAPassDropsTheHeldPassesThatHaveRunOut() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepingAPassDropsTheHeldPassesThatHaveRunOut|keepingAPassDropsTheHeldPassesThatHaveRunOut(){}[0]
+
+    // Targets: [apple]
     final fun keepsTheNewestGrantPerIssuerAndScope() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerAndScope|keepsTheNewestGrantPerIssuerAndScope(){}[0]
 
     // Targets: [apple]
@@ -799,6 +802,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
 
     // Targets: [wasmJs]
     final fun grantsSurviveARestartOrAreForgotten(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
+
+    // Targets: [wasmJs]
+    final fun keepingAPassDropsTheHeldPassesThatHaveRunOut(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepingAPassDropsTheHeldPassesThatHaveRunOut|keepingAPassDropsTheHeldPassesThatHaveRunOut(){}[0]
 
     // Targets: [wasmJs]
     final fun keepsTheNewestGrantPerIssuerAndScope(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerAndScope|keepsTheNewestGrantPerIssuerAndScope(){}[0]
