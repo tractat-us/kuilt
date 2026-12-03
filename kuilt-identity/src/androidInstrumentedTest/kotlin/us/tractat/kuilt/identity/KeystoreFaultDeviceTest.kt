@@ -9,7 +9,6 @@ import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.identity.KeystoreFaults.Outcome
 import us.tractat.kuilt.test.assertAll
 import java.io.File
-import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -28,7 +27,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 class KeystoreFaultDeviceTest {
     private val alias = "kuilt-identity-device-test-${UUID.randomUUID()}"
-    private val directory: File = Files.createTempDirectory("kuilt-keystore-device").toFile()
+    private val directory: File = deviceFixtureDirectory("kuilt-keystore-device")
     private var clock = START
 
     private fun store(made: () -> Unit = {}): DeviceKeyStore =

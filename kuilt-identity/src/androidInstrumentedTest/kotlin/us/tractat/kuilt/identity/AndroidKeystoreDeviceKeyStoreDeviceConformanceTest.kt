@@ -69,7 +69,7 @@ class AndroidKeystoreDeviceKeyStoreDeviceConformanceTest : DeviceKeyStoreConform
         // KeystoreFaultDeviceTest covers those versions.
         assumeTrue("the suite's damage properties hold as written from Android 13 (API 33)", Build.VERSION.SDK_INT >= KEYSTORE_EXCEPTION_API)
         val alias = "kuilt-identity-device-test-${UUID.randomUUID()}".also(aliases::add)
-        val directory = Files.createTempDirectory("kuilt-keystore-device").toFile().also(directories::add)
+        val directory = deviceFixtureDirectory("kuilt-keystore-device").also(directories::add)
         return DeviceKeyStoreFixture.Durable(
             reopen = { beforeKeyIsMade ->
                 AndroidKeystoreDeviceKeyStore(alias, directory, AndroidKeystoreBackend, Build.VERSION.SDK_INT, { NOW }, beforeKeyIsMade = beforeKeyIsMade)

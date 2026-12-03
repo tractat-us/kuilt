@@ -5,7 +5,6 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.security.PublicKey
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -38,7 +37,7 @@ internal fun androidKeystorePersonaKeyFixture(
 ): PersonaKeyStoreFixture {
     val keystore = RestorableKeystore(AndroidKeystoreBackend).also(keystores::add)
     val alias = "kuilt-identity-persona-device-test-${UUID.randomUUID()}"
-    val directory = Files.createTempDirectory("kuilt-keystore-persona-device").toFile().also(directories::add)
+    val directory = deviceFixtureDirectory("kuilt-keystore-persona-device").also(directories::add)
     val failWrite = AtomicBoolean(false)
     fun open() = AndroidKeystoreDeviceKeyStore(
         alias,
