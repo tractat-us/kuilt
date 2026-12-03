@@ -160,7 +160,7 @@ class GrantTest {
         val verified = issued.map { (_, grant) -> assertNotNull(Grant.decode(grant.wire)).isSignedByIssuer() }
         assertAll(
             *issued.map { (name, grant) -> { assertEquals(0x01, grant.wire[VERSION_OFFSET].toInt(), "$name is written as v1") } }.toTypedArray(),
-            *issued.mapIndexed { i, (name, _) -> { assertNotNull(readByAnOlderBuild[i], "$name is a v1 layout an older build reads") } }.toTypedArray(),
+            *issued.mapIndexed { i, (name, _) -> { assertNotNull(readByAnOlderBuild[i], "$name is a v1 layout an older build reads"); Unit } }.toTypedArray(),
             *issued.mapIndexed { i, (name, _) -> { assertTrue(verified[i], "$name round-trips and verifies") } }.toTypedArray(),
             { assertEquals(GrantAuthority.Key(host.id), issued[0].second.issuer, "the overload issues as the host's own key") },
             { assertEquals(GrantSubject.Key(SUBJECT), issued[0].second.subject, "to the subject's key") },
