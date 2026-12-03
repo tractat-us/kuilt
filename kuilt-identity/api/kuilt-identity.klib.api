@@ -43,6 +43,10 @@ final enum class us.tractat.kuilt.identity/SignatureKind : kotlin/Enum<us.tracta
     final fun values(): kotlin/Array<us.tractat.kuilt.identity/SignatureKind> // us.tractat.kuilt.identity/SignatureKind.values|values#static(){}[0]
 }
 
+abstract fun interface us.tractat.kuilt.identity/RecoveryKeySource { // us.tractat.kuilt.identity/RecoveryKeySource|null[0]
+    abstract suspend fun keyFor(kotlin/ByteArray): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecoveryKeySource.keyFor|keyFor(kotlin.ByteArray){}[0]
+}
+
 abstract interface us.tractat.kuilt.identity/DeviceKey { // us.tractat.kuilt.identity/DeviceKey|null[0]
     abstract val id // us.tractat.kuilt.identity/DeviceKey.id|{}id[0]
         abstract fun <get-id>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/DeviceKey.id.<get-id>|<get-id>(){}[0]
@@ -100,6 +104,26 @@ abstract interface us.tractat.kuilt.identity/StatementSigner { // us.tractat.kui
         abstract fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/StatementSigner.key.<get-key>|<get-key>(){}[0]
 
     abstract suspend fun sign(kotlin/ByteArray): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/StatementSigner.sign|sign(kotlin.ByteArray){}[0]
+}
+
+sealed interface <#A: out us.tractat.kuilt.identity/PersonaStatement> us.tractat.kuilt.identity/PersonaWrite { // us.tractat.kuilt.identity/PersonaWrite|null[0]
+    final class <#A1: out us.tractat.kuilt.identity/PersonaStatement> Written : us.tractat.kuilt.identity/PersonaWrite<#A1> { // us.tractat.kuilt.identity/PersonaWrite.Written|null[0]
+        constructor <init>(#A1) // us.tractat.kuilt.identity/PersonaWrite.Written.<init>|<init>(1:0){}[0]
+
+        final val statement // us.tractat.kuilt.identity/PersonaWrite.Written.statement|{}statement[0]
+            final fun <get-statement>(): #A1 // us.tractat.kuilt.identity/PersonaWrite.Written.statement.<get-statement>|<get-statement>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaWrite.Written.toString|toString(){}[0]
+    }
+
+    final class Refused : us.tractat.kuilt.identity/PersonaWrite<kotlin/Nothing> { // us.tractat.kuilt.identity/PersonaWrite.Refused|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.identity/PersonaWrite.Refused.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.identity/PersonaWrite.Refused.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.identity/PersonaWrite.Refused.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaWrite.Refused.toString|toString(){}[0]
+    }
 }
 
 sealed interface us.tractat.kuilt.identity/CausalFields { // us.tractat.kuilt.identity/CausalFields|null[0]
@@ -1023,6 +1047,13 @@ final fun (us.tractat.kuilt.identity/PersonaMerge).us.tractat.kuilt.identity/end
 final fun us.tractat.kuilt.identity/requireSignableText(kotlin/String, kotlin/String) // us.tractat.kuilt.identity/requireSignableText|requireSignableText(kotlin.String;kotlin.String){}[0]
 final suspend fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/signApp(kotlin/String, kotlin/ByteArray): kotlin/ByteArray // us.tractat.kuilt.identity/signApp|signApp@us.tractat.kuilt.identity.DeviceKey(kotlin.String;kotlin.ByteArray){}[0]
 final suspend fun (us.tractat.kuilt.identity/DidKey).us.tractat.kuilt.identity/verifyApp(kotlin/String, kotlin/ByteArray, kotlin/ByteArray): kotlin/Boolean // us.tractat.kuilt.identity/verifyApp|verifyApp@us.tractat.kuilt.identity.DidKey(kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/endorse(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorse|endorse@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/endorseAsRecovery(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorseAsRecovery|endorseAsRecovery@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/merge(kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/merge|merge@us.tractat.kuilt.identity.PersonaGraph(kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;us.tractat.kuilt.identity.KeyScheme){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/retire(us.tractat.kuilt.identity/PersonaDeviceKey): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Retirement> // us.tractat.kuilt.identity/retire|retire@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.PersonaDeviceKey){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/retireAsRecovery(us.tractat.kuilt.identity/StatementSigner): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Retirement> // us.tractat.kuilt.identity/retireAsRecovery|retireAsRecovery@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.StatementSigner){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/revoke(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Revocation> // us.tractat.kuilt.identity/revoke|revoke@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
+final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/revokeAsRecovery(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Revocation> // us.tractat.kuilt.identity/revokeAsRecovery|revokeAsRecovery@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(us.tractat.kuilt.identity/KeyScheme): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(us.tractat.kuilt.identity.KeyScheme){}[0]
+final suspend fun us.tractat.kuilt.identity/incept(us.tractat.kuilt.identity/PersonaDeviceKey, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource>, kotlin.random/Random, us.tractat.kuilt.identity/KeyScheme = ...): us.tractat.kuilt.identity/PersonaGraph // us.tractat.kuilt.identity/incept|incept(us.tractat.kuilt.identity.PersonaDeviceKey;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>;kotlin.random.Random;us.tractat.kuilt.identity.KeyScheme){}[0]

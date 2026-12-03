@@ -1044,4 +1044,32 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 }
 ```
 
+**Writing to a persona:** `incept` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `incept(firstKey, recovery, random)` mints the persona and returns its graph. `endorse`, `revoke` and `retire` sign as a device, through the key's `signNext`, so the statement is the key's head before it leaves; `endorseAsRecovery`, `revokeAsRecovery` and `retireAsRecovery` sign as a recovery method. Each returns `PersonaWrite.Written` with the statement to merge and send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
+```kotlin
+internal suspend fun samplePersonaWrites(keys: PersonaKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+    // A persona starts with this device's key and a recovery method: one written-down key.
+    val phone = keys.newPersonaKey()
+    var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
+
+    // The phone adds a laptop. Every write signs through the key, which keeps it as its head first.
+    val laptop = keys.newPersonaKey()
+    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
+        is PersonaWrite.Written -> graph = graph.merge(listOf(write.statement), KeyScheme.P256).graph
+        is PersonaWrite.Refused -> error(write.reason)
+    }
+    check(graph.isValid(laptop.id))
+
+    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always.
+    val replaced = graph.revoke(by = laptop, key = phone.id) as PersonaWrite.Written
+    graph = graph.merge(listOf(replaced.statement), KeyScheme.P256).graph
+    check(!graph.isValid(phone.id) && graph.isValid(laptop.id))
+
+    // A device cannot retire a persona that has a recovery method: only the method can.
+    check(graph.retire(by = laptop) is PersonaWrite.Refused)
+    return graph
+}
+```
+
 That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.
