@@ -44,9 +44,10 @@ import kotlin.test.assertTrue
  *
  * **Why invariants and not linearizability.** The store is not linearizable by design: while a
  * forget's mark stands every other change refuses, and no sequential run sees a mark between two
- * operations. So each operation accepts only the store's documented refusals for that operation
- * ([Op.refusals]); anything else is recorded as unexpected, and fails the scenario. Each records what it did in [History], the
- * verifier accepts every result ([EpsilonVerifier]), and [checkInvariants] checks, after each scenario:
+ * operations. So each operation accepts only the refusals the store documents for it ([Op.refusals]),
+ * records what it did in [History], and never throws: the verifier accepts every result
+ * ([EpsilonVerifier]). [checkInvariants] fails on any call recorded as unexpected, a throw or an answer
+ * the operation does not document, and then checks, after each scenario:
  *
  * 1. **An erased key is never bound.** Every persona the store lists, and every record in its durable
  *    bytes, names a current key the key store still holds; so does a store opened afresh over copies.
