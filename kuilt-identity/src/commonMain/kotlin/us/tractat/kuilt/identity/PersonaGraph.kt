@@ -410,6 +410,17 @@ internal sealed class GraphKey : Comparable<GraphKey> {
 }
 
 /**
+ * The recovery commitment [key] opens: one this inception commits, under any key but its first.
+ * A reveal of the first key opens nothing (#4025), so the first key is never also a recovery method
+ * (spec § *Statements*). That holds for the first key only: a key a device endorsed can still open
+ * a passkey commitment to itself (#4066). The inception refuses a P-256 commitment to its first key
+ * itself; a passkey commitment hides its key behind an rpId and the salt, so it can only be refused
+ * here, when a signature opens it.
+ */
+internal fun Inception.recoveryCommitmentOpenedBy(key: CommittedKey): Commitment? =
+    if (key.key == firstKey) null else Commitment.of(key, salt).takeIf { it in recoveryCommitments }
+
+/**
  * [ready], the judged statements, as the rules read them. Every key is translated from the
  * statement it appears in and the inception alone, never from the rest of the graph, so no
  * statement's reading changes when another arrives (rule 1):
@@ -417,7 +428,8 @@ internal sealed class GraphKey : Comparable<GraphKey> {
  * - **A proposer.** A device-form statement is signed by the [GraphKey.Device] its dot names. A
  *   recovery-form statement's proposer is read from its stored signature, the proposer's entry that
  *   verified and nothing else (spec § *Statements*): the recovery method that entry reveals when its
- *   commitment is the inception's, and an [GraphKey.Uncommitted] key otherwise.
+ *   commitment is the inception's and its key is not the first key, and an [GraphKey.Uncommitted]
+ *   key otherwise.
  * - **A key a layout names** (an endorsed or revoked key, a key a revocation keeps) is the
  *   recovery method it is when the inception commits it as a P-256 key, so that nothing endorses or
  *   revokes a recovery method (rule 2), blinded or not; otherwise a device. This checks the point
@@ -425,11 +437,9 @@ internal sealed class GraphKey : Comparable<GraphKey> {
  * - **A context entry** names a statement, and takes that statement's proposer.
  */
 internal class GraphTranslation(
-    inception: Inception,
+    private val inception: Inception,
     private val ready: List<PersonaScopedStatement>,
 ) {
-    private val salt = inception.salt
-    private val commitments = inception.recoveryCommitments.toSet()
     private val byHash = ready.associateBy { it.hash }
 
     val judged: Set<StatementHash> = byHash.keys
@@ -438,7 +448,8 @@ internal class GraphTranslation(
 
     /**
      * The rules' key for a writer named by [key]: a recovery method the inception commits as a
-     * P-256 key, else one a statement of [key]'s has revealed as a passkey, else a device.
+     * P-256 key, else one a statement of [key]'s has revealed as a passkey, else a device. The first
+     * key is always a device: no reveal of it opens a commitment.
      */
     fun keyFor(key: DidKey): GraphKey =
         committedAs(CommittedKey(key, SignatureKind.P256, rpId = ""))
@@ -448,8 +459,7 @@ internal class GraphTranslation(
                 .minOrNull()
             ?: GraphKey.Device(key)
 
-    private fun committedAs(key: CommittedKey): GraphKey.Recovery? =
-        Commitment.of(key, salt).takeIf { it in commitments }?.let(GraphKey::Recovery)
+    private fun committedAs(key: CommittedKey): GraphKey.Recovery? = inception.recoveryCommitmentOpenedBy(key)?.let(GraphKey::Recovery)
 
     private fun named(key: DidKey): GraphKey = committedAs(CommittedKey(key, SignatureKind.P256, rpId = "")) ?: GraphKey.Device(key)
 

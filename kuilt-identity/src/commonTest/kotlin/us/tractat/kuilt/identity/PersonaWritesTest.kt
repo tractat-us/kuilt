@@ -239,6 +239,36 @@ class PersonaWritesTest {
         )
     }
 
+    /**
+     * [first]'s persona, incepted as [incept] does, committing [first]'s own point as a passkey under
+     * "a.example" when [ownPasskey]: the commitment [incept] cannot make, and an inception cannot refuse.
+     */
+    private suspend fun inceptCommittingOwnPasskey(first: PersonaDeviceKey, ownPasskey: Boolean): PersonaGraph {
+        val salt = Random(7).nextBytes(Inception.SALT_SIZE)
+        val commitments = if (ownPasskey) listOf(Commitment.of(CommittedKey(first.id, SignatureKind.WebAuthn, "a.example"), salt)) else emptyList()
+        val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
+        val signed = first.signNext(compose = { _, _ -> layout }, wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) })
+        val inception = assertIs<Inception>(PersonaStatement.decode(PersonaStatementCodec.wire(signed.layout, listOf(signed.signature))))
+        return PersonaGraph.of(inception, scheme) ?: fail("the inception does not verify")
+    }
+
+    /**
+     * #4025's cost: a persona whose only commitment is its first key's passkey commits a recovery
+     * method that never opens, so the first key's device [retire] is refused as for any committed
+     * recovery method. The control is the same inception with no commitment, which the device retires.
+     */
+    @Test
+    fun retireIsRefusedWhenTheOnlyCommitmentIsTheFirstKeysPasskey() = runTest {
+        val o = keys.newPersonaKey()
+        val write = inceptCommittingOwnPasskey(o, ownPasskey = true).retire(o)
+        val plain = keys.newPersonaKey()
+        val control = inceptCommittingOwnPasskey(plain, ownPasskey = false).let { it.with(it.retire(plain)) }
+        assertAll(
+            { assertIs<PersonaWrite.Refused>(write) },
+            { assertTrue(control.isRetired, "control: without the commitment the device retires it") },
+        )
+    }
+
     @Test
     fun recoverySignedRetireCounts() = runTest {
         val o = keys.newPersonaKey()

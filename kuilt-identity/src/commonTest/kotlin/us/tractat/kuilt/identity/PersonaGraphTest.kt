@@ -21,6 +21,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -420,6 +421,105 @@ class PersonaGraphTest {
             { assertEquals(setOf(a.id), controlGraph.validKeys.keys, "control: A's revocation of O stands") },
             { assertTrue("first key" in assertNotNull(refused, "an inception committing O itself").message.orEmpty(), refused?.message) },
             { assertNull(PersonaStatement.decode(ownWire), "O's own signature over the layout is no inception either") },
+        )
+    }
+
+    /**
+     * The passkey half of ruling (a) (#4025). An inception cannot see that a passkey commitment is
+     * to its own first key, since the commitment hides the key, so it is refused when a signature
+     * opens it: O's passkey assertion is a recovery-form statement by a key the persona does not
+     * commit, and its endorsement of C counts for nothing. The control is a passkey on another key,
+     * committed in the same inception, whose endorsement of A counts.
+     */
+    @Test
+    fun aPasskeyRevealOfTheFirstKeyOpensNoRecoveryMethod() = runTest {
+        val ownPasskey = FakePasskey(1, "a.example")
+        val otherPasskey = FakePasskey(60, "a.example")
+        val inception = incept(1, recovery = listOf(ownPasskey.committed, otherPasskey.committed))
+        val p = inception.persona
+        val byOwn = Endorsement.signed(p, CausalFields.Recovery(ownPasskey.key, listOf(entryOf(inception))), c.id, Graphs.sealing(4), DeviceRank.Trusted, listOf(ownPasskey))
+        val byOther = Endorsement.signed(p, CausalFields.Recovery(otherPasskey.key, listOf(entryOf(inception))), a.id, Graphs.sealing(2), DeviceRank.Trusted, listOf(otherPasskey))
+        val graph = graphOf(inception).with(byOwn, byOther)
+        val stored = graph.statements.single { it.hash == byOwn.hash }.signatures.single()
+        assertAll(
+            { assertEquals(o.id, ownPasskey.key, "the rig: the passkey's point is the first key") },
+            { assertEquals(SignatureKind.WebAuthn to "a.example", stored.kind to stored.committedKey().rpId, "the rig: the stored entry is the committed passkey's assertion") },
+            { assertEquals(setOf(byOwn.hash, byOther.hash), graph.judged - inception.hash, "the rig: both statements are judged") },
+            { assertFalse(graph.isValid(c.id), "a reveal of the first key opens no recovery method") },
+            { assertTrue(graph.isValid(a.id), "control: another key's committed passkey still reveals") },
+            { assertTrue(graph.isValid(o.id), "the first key is still a device, and valid") },
+        )
+    }
+
+    /**
+     * The writer's side of #4025: [GraphTranslation.keyFor] never reads the first key as the
+     * recovery method its passkey assertion would open. A revokes O; O signs once more, having seen
+     * that, so O has no authority in its own context as a device. Read as a recovery method, O would
+     * have authority whatever the devices did. This asks [PersonaGraph.hasAuthority] because it is
+     * the writer's question keyFor answers; [PersonaGraph.isValid] never reads keyFor.
+     */
+    @Test
+    fun theFirstKeyStaysADeviceToTheWriterAfterItsPasskeyAssertion() = runTest {
+        val ownPasskey = FakePasskey(1, "a.example")
+        val otherPasskey = FakePasskey(60, "a.example")
+        val inception = incept(1, recovery = listOf(ownPasskey.committed, otherPasskey.committed))
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val aRevokesO = revoke(p, a, device(a, null, listOf(oa)), o.id, keep = listOf(a.id))
+        val oAfter = endorse(p, o, device(o, oa, listOf(aRevokesO)), b.id)
+        val byOwn = Endorsement.signed(p, CausalFields.Recovery(ownPasskey.key, listOf(entryOf(inception))), c.id, Graphs.sealing(4), DeviceRank.Trusted, listOf(ownPasskey))
+        val byOther = Endorsement.signed(p, CausalFields.Recovery(otherPasskey.key, listOf(entryOf(inception))), c.id, Graphs.sealing(4), DeviceRank.Trusted, listOf(otherPasskey))
+        val graph = graphOf(inception).with(oa, aRevokesO, oAfter, byOwn)
+        val control = graph.with(byOther)
+        assertAll(
+            { assertEquals(setOf(oa.hash, aRevokesO.hash, oAfter.hash, byOwn.hash), graph.judged - inception.hash, "the rig: every statement is judged") },
+            { assertFalse(graph.isValid(o.id), "the rig: A's revocation of O stands") },
+            { assertFalse(graph.hasAuthority(o.id), "O is a device with no authority in its own context, not a recovery method") },
+            { assertTrue(control.hasAuthority(otherPasskey.key), "control: another key's passkey reveal is a recovery method to the writer") },
+        )
+    }
+
+    /** The recovery writer refuses to sign with the first key's passkey (#4025); another key's passkey signs. */
+    @Test
+    fun theRecoveryWriterRefusesThePasskeyOfTheFirstKey() = runTest {
+        val ownPasskey = FakePasskey(1, "a.example")
+        val otherPasskey = FakePasskey(60, "a.example")
+        val graph = graphOf(incept(1, recovery = listOf(ownPasskey.committed, otherPasskey.committed)))
+        val own = graph.endorseAsRecovery(ownPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted)
+        val other = graph.endorseAsRecovery(otherPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted)
+        val otherCounts = (other as? PersonaWrite.Written)?.let { graph.with(it.statement).isValid(c.id) }
+        assertAll(
+            { assertTrue("first key" in assertIs<PersonaWrite.Refused>(own).reason, own.toString()) },
+            { assertEquals(true, otherCounts, "control: another key's passkey writes, and it counts: $other") },
+        )
+    }
+
+    /**
+     * The cost of #4025, as the spec states it: a persona whose only commitment is its first key's
+     * passkey commits a recovery method nothing can open, so neither O's device retirement nor O's
+     * passkey retirement stands, and the recovery writer will not sign the second. The control is a
+     * persona committing another key's passkey, which that passkey retires.
+     */
+    @Test
+    fun aPersonaCommittingOnlyItsFirstKeysPasskeyIsRetiredByNoMergedRetirement() = runTest {
+        val ownPasskey = FakePasskey(1, "a.example")
+        val inception = incept(1, recovery = listOf(ownPasskey.committed))
+        val p = inception.persona
+        val byPasskey = Retirement.signed(p, CausalFields.Recovery(ownPasskey.key, listOf(entryOf(inception))), listOf(ownPasskey))
+        val byDevice = retire(p, o, device(o, inception))
+        val graph = graphOf(inception).with(byPasskey, byDevice)
+        val written = graphOf(inception).retireAsRecovery(ownPasskey)
+        val otherPasskey = FakePasskey(60, "a.example")
+        val controlInception = incept(1, recovery = listOf(otherPasskey.committed))
+        val control = graphOf(controlInception).with(
+            Retirement.signed(controlInception.persona, CausalFields.Recovery(otherPasskey.key, listOf(entryOf(controlInception))), listOf(otherPasskey)),
+        )
+        assertAll(
+            { assertEquals(setOf(byPasskey.hash, byDevice.hash), graph.judged - inception.hash, "the rig: both retirements are judged") },
+            { assertFalse(graph.isRetired, "neither retirement stands") },
+            { assertEquals(setOf(o.id), graph.validKeys.keys) },
+            { assertIs<PersonaWrite.Refused>(written) },
+            { assertTrue(control.isRetired, "control: another key's committed passkey retires the persona") },
         )
     }
 

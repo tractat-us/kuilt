@@ -270,7 +270,8 @@ private suspend fun <S : PersonaStatement> signAsDevice(
 
 /**
  * Signs [layout] with recovery method [by] and reads the statement back. Refused when [by]'s
- * signature does not reveal a recovery method the inception commits: the statement would not count.
+ * signature does not reveal a recovery method the inception commits, or reveals the first key
+ * (#4025): the statement would not count.
  */
 private suspend fun <S : PersonaStatement> PersonaGraph.signAsRecovery(
     by: StatementSigner,
@@ -280,8 +281,8 @@ private suspend fun <S : PersonaStatement> PersonaGraph.signAsRecovery(
     val signature = by.sign(layout)
     check(signature.signer == by.key) { "kuilt-identity: ${by.key.value} returned a signature naming ${signature.signer.value}" }
     val inception = inceptionStatement
-    if (Commitment.of(signature.committedKey(), inception.salt) !in inception.recoveryCommitments) {
-        return PersonaWrite.Refused("${by.key.value} is not a recovery method this persona commits to")
+    if (inception.recoveryCommitmentOpenedBy(signature.committedKey()) == null) {
+        return PersonaWrite.Refused("${by.key.value} is not a recovery method this persona commits to, and the first key never is one")
     }
     val statement = cast(PersonaStatement.decode(singleSignerWire(layout, signature)))
         ?: throw IllegalStateException("kuilt-identity: the statement recovery method ${by.key.value} signed does not decode")
