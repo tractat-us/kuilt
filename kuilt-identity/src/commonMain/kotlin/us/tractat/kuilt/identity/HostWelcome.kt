@@ -74,7 +74,11 @@ public class HostWelcome internal constructor(
      *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all.
      */
-    public suspend fun isSignedByHost(scheme: KeyScheme): Boolean = TODO("personas Task 5.3")
+    public suspend fun isSignedByHost(scheme: KeyScheme): Boolean = when (val value = signature.parsed) {
+        is ParsedSignature.RawP256 -> scheme.verify(hostKey, layoutBytes, value.rs)
+        // A passkey recovers a persona; it never hosts a room, so its assertion admits nobody.
+        is ParsedSignature.Assertion -> false
+    }
 
     override fun equals(other: Any?): Boolean = other is HostWelcome && wireBytes.contentEquals(other.wireBytes)
 
@@ -107,7 +111,30 @@ public class HostWelcome internal constructor(
             joinerPersona: PersonaId?,
             joinerNonce: ByteArray,
             hostNonce: ByteArray,
-        ): HostWelcome = TODO("personas Task 5.3")
+        ): HostWelcome {
+            require(joinerNonce.size == Challenge.NONCE_SIZE) { "the joiner nonce is ${joinerNonce.size} bytes, not ${Challenge.NONCE_SIZE}" }
+            require(hostNonce.size == Challenge.NONCE_SIZE) { "the host nonce is ${hostNonce.size} bytes, not ${Challenge.NONCE_SIZE}" }
+            val layout = Layout.encode(
+                TAG,
+                VERSION,
+                listOf(
+                    StatementCodec.text(roomId),
+                    StatementCodec.key(host.id),
+                    StatementCodec.key(joinerKey),
+                    StatementCodec.optionalPersona(hostPersona),
+                    StatementCodec.optionalPersona(joinerPersona),
+                    joinerNonce,
+                    hostNonce,
+                ),
+            )
+            val raw = host.sign(layout)
+            check(raw.size == Layout.SIGNATURE_SIZE) {
+                "kuilt-identity: a DeviceKey returned a ${raw.size}-byte signature; raw r‖s for P-256 is ${Layout.SIGNATURE_SIZE}"
+            }
+            val wire = PersonaStatementCodec.wire(layout, listOf(StatementSignature(host.id, SignatureKind.P256, raw)))
+            // Read back through decode, so a signed welcome and a received one are built one way.
+            return checkNotNull(decode(wire)) { "kuilt-identity: a welcome just signed does not decode" }
+        }
 
         /**
          * The welcome [wire] holds, or `null` when it is not a version-1 `kuilt/welcome` layout
@@ -116,7 +143,29 @@ public class HostWelcome internal constructor(
          * or one hash, both nonces [Challenge.NONCE_SIZE] bytes — but not the signature: that is
          * [isSignedByHost]. Never throws.
          */
-        public fun decode(wire: ByteArray): HostWelcome? = TODO("personas Task 5.3")
+        public fun decode(wire: ByteArray): HostWelcome? {
+            val end = Layout.prefixLength(wire, FIELD_COUNT) ?: return null
+            val layout = wire.copyOfRange(0, end)
+            val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
+            val (roomId, hostKeyBytes, joinerKey, hostPersona, joinerPersona) = fields
+            val joinerNonce = fields[JOINER_NONCE_FIELD]
+            val hostNonce = fields[HOST_NONCE_FIELD]
+            if (joinerNonce.size != Challenge.NONCE_SIZE || hostNonce.size != Challenge.NONCE_SIZE) return null
+            val hostKey = StatementCodec.keyOrNull(hostKeyBytes) ?: return null
+            val signature = PersonaStatementCodec.signaturesOrNull(wire, end, proposer = hostKey)?.singleOrNull() ?: return null
+            return HostWelcome(
+                roomId = StatementCodec.textOrNull(roomId) ?: return null,
+                hostKey = hostKey,
+                joinerKey = StatementCodec.keyOrNull(joinerKey) ?: return null,
+                hostPersona = (StatementCodec.optionalPersonaOrNull(hostPersona) ?: return null).value,
+                joinerPersona = (StatementCodec.optionalPersonaOrNull(joinerPersona) ?: return null).value,
+                joinerNonce = joinerNonce,
+                hostNonce = hostNonce,
+                signature = signature,
+                layout = layout,
+                wire = wire,
+            )
+        }
 
         private const val JOINER_NONCE_FIELD = 5
         private const val HOST_NONCE_FIELD = 6
