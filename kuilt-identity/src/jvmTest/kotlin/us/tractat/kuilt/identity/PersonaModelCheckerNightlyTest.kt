@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * The full [TenRules] run at [DEFAULT_BOUND] and the rows that read it: the enumerator's coverage,
  * why the ten rules were rejected, and the rule-6 mutant. They took 496 s of a GitHub runner's
- * 15-minute `jvmTest` budget, so `jvmTest` excludes this class (#4010). Every row must pass:
+ * 15-minute `jvmTest` budget inside a busy `jvmTest` (#4010), so `jvmTest` excludes this class. Every row must pass:
  * `apple-nightly.yml`'s `persona-model-check` job runs the class each night through
  * `personaModelCheckDeep` (#4022). The by-hand measurements stay in [PersonaModelCheckerDeepTest].
  * The class takes about 140 s on a laptop and 250 s on a GitHub runner, most of it the
@@ -18,14 +18,6 @@ import kotlin.test.assertTrue
 class PersonaModelCheckerNightlyTest {
     /** The default bound and every scenario under [TenRules]: the enumerator's coverage. */
     private fun gateReports(): List<CheckReport> = listOf(reportFor(TenRules, DEFAULT_BOUND)) + Scenario.original.map { reportFor(TenRules, it) }
-
-    /** Why the ten rules were rejected: within the bound they break P3, P4 and P10, all of which the six rules hold. */
-    @Test
-    fun theTenRulesBreakWhatTheSixRulesHoldWithinTheBound() {
-        val report = reportFor(TenRules, DEFAULT_BOUND)
-        val held = listOf(Property.P3, Property.P4, Property.P10).filter { report.violationCounts.getValue(it) == 0L }
-        assertTrue(held.isEmpty(), "TenRules no longer breaks $held at $DEFAULT_BOUND: re-read #3971 S1\n${report.summary()}")
-    }
 
     /**
      * Every property [TenRules] breaks at [DEFAULT_BOUND], as measured at `f008f790b8`: P2 26,312
@@ -39,7 +31,7 @@ class PersonaModelCheckerNightlyTest {
         val report = reportFor(TenRules, DEFAULT_BOUND)
         val broken = report.violationCounts.filterValues { it > 0L }.keys
         val measured = setOf(Property.P2, Property.P3, Property.P4, Property.P8, Property.P10, Property.Acts)
-        assertEquals(measured, broken, "TenRules at $DEFAULT_BOUND\n${report.summary()}")
+        assertEquals(measured, broken, "TenRules at $DEFAULT_BOUND: they must still break P3, P4 and P10, which the six rules hold; re-read #3971 S1\n${report.summary()}")
     }
 
     @Test

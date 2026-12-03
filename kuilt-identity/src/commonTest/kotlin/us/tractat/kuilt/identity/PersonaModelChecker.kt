@@ -163,8 +163,8 @@ internal data class ModelBound(
 )
 
 /**
- * The bound the gate rows run at. [TenRules]' full run here is 1,180,098 states: 130 s on a laptop and
- * 496 s on a GitHub runner (#4010), so it runs nightly, in `PersonaModelCheckerNightlyTest` (#4022),
+ * The bound the gate rows run at. [TenRules]' full run here is 1,180,098 states: about 100 s alone on a
+ * laptop and 190 s on a GitHub runner (#4022); it took 496 s of a runner inside a busy `jvmTest` (#4010), so it runs nightly, in `PersonaModelCheckerNightlyTest` (#4022),
  * not in `jvmTest`. It was 967,282 states in 77–96 s when chosen (#3919), before the checker grew
  * more shapes. It covers C1 as built here (3 keys, 6 statements) but none of the 4- and 5-key counterexamples (C3, C4, H2,
  * FD, B2, K3, K5, K6, F2): each extra key or statement multiplies the space by roughly 3–20, and
