@@ -20,8 +20,11 @@ public final class us/tractat/kuilt/identity/AdmissionProof {
 	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getHostNonce ()[B
 	public final fun getHostPeerId ()Ljava/lang/String;
+	public final fun getHostPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getJoinerPeerId ()Ljava/lang/String;
+	public final fun getJoinerPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getVersion ()I
 	public final fun getWire ()[B
 	public fun hashCode ()I
 	public final fun isSignedBy-LkGo-BE (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -32,6 +35,7 @@ public final class us/tractat/kuilt/identity/AdmissionProof {
 public final class us/tractat/kuilt/identity/AdmissionProof$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/AdmissionProof;
 	public final fun sign-mz3NijM (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signV2-m2SP9yw (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/AmendedCommitment : java/lang/Comparable {
@@ -99,9 +103,12 @@ public final class us/tractat/kuilt/identity/Challenge {
 	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getHostNonce ()[B
 	public final fun getHostPeerId ()Ljava/lang/String;
+	public final fun getHostPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getJoinerNonce ()[B
 	public final fun getJoinerPeerId ()Ljava/lang/String;
 	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getTargetRoom ()Ljava/lang/String;
+	public final fun getVersion ()I
 	public final fun getWire ()[B
 	public fun hashCode ()I
 	public final fun isSignedByHost (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -112,6 +119,7 @@ public final class us/tractat/kuilt/identity/Challenge {
 public final class us/tractat/kuilt/identity/Challenge$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Challenge;
 	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signV2 (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/identity/EchoedTarget;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/Commitment : java/lang/Comparable {
@@ -306,6 +314,18 @@ public final class us/tractat/kuilt/identity/DidKey$Companion {
 	public final fun ofSyntax-NZTLiMs ([B)Ljava/lang/String;
 	public final fun parse-etAtolQ (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/identity/EchoedTarget {
+	public static final field Companion Lus/tractat/kuilt/identity/EchoedTarget$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/EchoedTarget$Companion {
+	public final fun ofOrNull (Ljava/lang/String;)Lus/tractat/kuilt/identity/EchoedTarget;
 }
 
 public final class us/tractat/kuilt/identity/Endorsement : us/tractat/kuilt/identity/PersonaScopedStatement {

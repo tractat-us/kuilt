@@ -423,10 +423,16 @@ final class us.tractat.kuilt.identity/AdmissionProof { // us.tractat.kuilt.ident
         final fun <get-hostNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/AdmissionProof.hostNonce.<get-hostNonce>|<get-hostNonce>(){}[0]
     final val hostPeerId // us.tractat.kuilt.identity/AdmissionProof.hostPeerId|{}hostPeerId[0]
         final fun <get-hostPeerId>(): kotlin/String // us.tractat.kuilt.identity/AdmissionProof.hostPeerId.<get-hostPeerId>|<get-hostPeerId>(){}[0]
+    final val hostPersona // us.tractat.kuilt.identity/AdmissionProof.hostPersona|{}hostPersona[0]
+        final fun <get-hostPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/AdmissionProof.hostPersona.<get-hostPersona>|<get-hostPersona>(){}[0]
     final val joinerPeerId // us.tractat.kuilt.identity/AdmissionProof.joinerPeerId|{}joinerPeerId[0]
         final fun <get-joinerPeerId>(): kotlin/String // us.tractat.kuilt.identity/AdmissionProof.joinerPeerId.<get-joinerPeerId>|<get-joinerPeerId>(){}[0]
+    final val joinerPersona // us.tractat.kuilt.identity/AdmissionProof.joinerPersona|{}joinerPersona[0]
+        final fun <get-joinerPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/AdmissionProof.joinerPersona.<get-joinerPersona>|<get-joinerPersona>(){}[0]
     final val roomId // us.tractat.kuilt.identity/AdmissionProof.roomId|{}roomId[0]
         final fun <get-roomId>(): kotlin/String // us.tractat.kuilt.identity/AdmissionProof.roomId.<get-roomId>|<get-roomId>(){}[0]
+    final val version // us.tractat.kuilt.identity/AdmissionProof.version|{}version[0]
+        final fun <get-version>(): kotlin/Int // us.tractat.kuilt.identity/AdmissionProof.version.<get-version>|<get-version>(){}[0]
     final val wire // us.tractat.kuilt.identity/AdmissionProof.wire|{}wire[0]
         final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/AdmissionProof.wire.<get-wire>|<get-wire>(){}[0]
 
@@ -439,6 +445,7 @@ final class us.tractat.kuilt.identity/AdmissionProof { // us.tractat.kuilt.ident
     final object Companion { // us.tractat.kuilt.identity/AdmissionProof.Companion|null[0]
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/AdmissionProof? // us.tractat.kuilt.identity/AdmissionProof.Companion.decode|decode(kotlin.ByteArray){}[0]
         final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/String, kotlin/String, kotlin/String?, kotlin/ByteArray): us.tractat.kuilt.identity/AdmissionProof // us.tractat.kuilt.identity/AdmissionProof.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String;kotlin.String;kotlin.String?;kotlin.ByteArray){}[0]
+        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, kotlin/String, kotlin/String?, kotlin/ByteArray): us.tractat.kuilt.identity/AdmissionProof // us.tractat.kuilt.identity/AdmissionProof.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;kotlin.String;kotlin.String?;kotlin.ByteArray){}[0]
     }
 }
 
@@ -488,12 +495,18 @@ final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/C
         final fun <get-hostNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/Challenge.hostNonce.<get-hostNonce>|<get-hostNonce>(){}[0]
     final val hostPeerId // us.tractat.kuilt.identity/Challenge.hostPeerId|{}hostPeerId[0]
         final fun <get-hostPeerId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.hostPeerId.<get-hostPeerId>|<get-hostPeerId>(){}[0]
+    final val hostPersona // us.tractat.kuilt.identity/Challenge.hostPersona|{}hostPersona[0]
+        final fun <get-hostPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/Challenge.hostPersona.<get-hostPersona>|<get-hostPersona>(){}[0]
     final val joinerNonce // us.tractat.kuilt.identity/Challenge.joinerNonce|{}joinerNonce[0]
         final fun <get-joinerNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/Challenge.joinerNonce.<get-joinerNonce>|<get-joinerNonce>(){}[0]
     final val joinerPeerId // us.tractat.kuilt.identity/Challenge.joinerPeerId|{}joinerPeerId[0]
         final fun <get-joinerPeerId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.joinerPeerId.<get-joinerPeerId>|<get-joinerPeerId>(){}[0]
     final val roomId // us.tractat.kuilt.identity/Challenge.roomId|{}roomId[0]
         final fun <get-roomId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.roomId.<get-roomId>|<get-roomId>(){}[0]
+    final val targetRoom // us.tractat.kuilt.identity/Challenge.targetRoom|{}targetRoom[0]
+        final fun <get-targetRoom>(): kotlin/String? // us.tractat.kuilt.identity/Challenge.targetRoom.<get-targetRoom>|<get-targetRoom>(){}[0]
+    final val version // us.tractat.kuilt.identity/Challenge.version|{}version[0]
+        final fun <get-version>(): kotlin/Int // us.tractat.kuilt.identity/Challenge.version.<get-version>|<get-version>(){}[0]
     final val wire // us.tractat.kuilt.identity/Challenge.wire|{}wire[0]
         final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/Challenge.wire.<get-wire>|<get-wire>(){}[0]
 
@@ -509,6 +522,7 @@ final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/C
 
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/Challenge? // us.tractat.kuilt.identity/Challenge.Companion.decode|decode(kotlin.ByteArray){}[0]
         final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
+        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, us.tractat.kuilt.identity/EchoedTarget?, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;us.tractat.kuilt.identity.EchoedTarget?;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
     }
 }
 
@@ -596,6 +610,19 @@ final class us.tractat.kuilt.identity/DeviceProofGate { // us.tractat.kuilt.iden
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DeviceProofGate.toString|toString(){}[0]
     final suspend fun issueNonce(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProofGate.issueNonce|issueNonce(){}[0]
     final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long){}[0]
+}
+
+final class us.tractat.kuilt.identity/EchoedTarget { // us.tractat.kuilt.identity/EchoedTarget|null[0]
+    final val value // us.tractat.kuilt.identity/EchoedTarget.value|{}value[0]
+        final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/EchoedTarget.value.<get-value>|<get-value>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/EchoedTarget.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/EchoedTarget.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/EchoedTarget.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/EchoedTarget.Companion|null[0]
+        final fun ofOrNull(kotlin/String): us.tractat.kuilt.identity/EchoedTarget? // us.tractat.kuilt.identity/EchoedTarget.Companion.ofOrNull|ofOrNull(kotlin.String){}[0]
+    }
 }
 
 final class us.tractat.kuilt.identity/Endorsement : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Endorsement|null[0]
