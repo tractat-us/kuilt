@@ -56,18 +56,20 @@ public class PersonaGraph private constructor(
     internal fun killed(): Set<StatementHash> = PersonaEngine(translation.rules, mutant = null).killed()
 
     /** Every fork among [statements], in key and hash order. */
-    public val forks: List<PersonaFork> = validity.forks.mapNotNull { fork ->
-        // A fork's first side is always held here: a statement at seq 2 or later names a prev (its
-        // causal fields refuse otherwise), and it is judged only once that prev is.
-        val first = fork.first?.let { readyByHash[it] } ?: return@mapNotNull null
-        val second = readyByHash[fork.second] ?: return@mapNotNull null
-        val key = fork.key as? GraphKey.Signer ?: return@mapNotNull null
+    public val forks: List<PersonaFork> = validity.forks.map { fork ->
+        // A fork's first side is always judged here: a statement at seq 2 or later names a prev (its
+        // causal fields refuse otherwise), and it is judged only once that prev is. Its second side
+        // comes from the judged set, and only device statements have a seq to fork at. A fork is
+        // the evidence a thief leaves, so a broken invariant here throws rather than hiding one.
+        val first = readyByHash.getValue(requireNotNull(fork.first) { "a fork with no first side: $fork" })
+        val second = readyByHash.getValue(fork.second)
+        val key = fork.key as GraphKey.Device
         PersonaFork(key.didKey, first, second)
     }
 
     /** The persona's device keys that speak for it now, with their ranks, in key order. Empty once retired. */
     public val validKeys: Map<DidKey, DeviceRank> = validity.keys.entries
-        .mapNotNull { (key, rank) -> (key as? GraphKey.Signer)?.let { it.didKey to rank.toDeviceRank() } }
+        .mapNotNull { (key, rank) -> (key as? GraphKey.Device)?.let { it.didKey to rank.toDeviceRank() } }
         .toMap()
 
     /** Whether a retirement counts: no key speaks for the persona again. */
@@ -89,18 +91,35 @@ public class PersonaGraph private constructor(
      * The context [key] signs its next statement from: the persona's honest write (spec § *How an
      * honest device writes*). It starts from what made [key] a key and everything [key] signed, and
      * adds each other statement only while [key] still has authority with it. A device a thief
-     * revoked still revokes the thief from here. Empty when the graph gives [key] no authority at
-     * all; a recovery method the persona committed to is named here by its key.
+     * revoked still revokes the thief from here.
+     *
+     * It is never empty: it always names at least the inception, so its size says nothing about
+     * whether [key] may sign. A stranger, an ordinary device or a retired persona's device gets the
+     * inception and whatever it signed; ask [hasAuthority] before signing from it. A recovery method
+     * the persona commits to is found by its key: as a P-256 key, or as the passkey a statement of
+     * its has already revealed.
      */
-    public fun authorityContext(key: DidKey): List<ContextEntry> {
-        // A P-256 recovery key that has signed nothing yet is still blinded here; the writer names
-        // itself, so its own commitment is revealed for its own write. Nothing else is judged
-        // differently: every statement naming that key had revealed it already.
-        val translation = translation.revealing(CommittedKey(key, SignatureKind.P256, rpId = ""))
-        val engine = PersonaEngine(translation.rules, mutant = null)
-        return engine.authorityContext(translation.keyFor(key), ownPath = null)
-            // Every entry names a statement's proposer, and a blinded commitment proposes nothing.
-            .mapNotNull { entry -> (entry.replica as? GraphKey.Signer)?.let { ContextEntry(it.didKey.replica, entry.seq, entry.hash) } }
+    public fun authorityContext(key: DidKey): List<ContextEntry> =
+        PersonaEngine(translation.rules, mutant = null).authorityContext(translation.keyFor(key), ownPath = null)
+            .map { entry -> entryOf(readyByHash.getValue(entry.hash)) }
+            .sortedWith(ContextEntry.ORDER)
+
+    /**
+     * Whether [key] has authority in its [authorityContext] (spec § *Persona graph*): a recovery
+     * method the persona commits to, or a device that context's verdict holds valid and trusted, in
+     * a persona not retired there. An endorsement or revocation [key] signs from that context stands
+     * exactly when this is true; a retirement needs a recovery method when the persona commits one.
+     *
+     * It is not [isValid]: a device a thief revoked still has authority in its own context, which is
+     * how it revokes the thief back, and the newest statements need not be in that context.
+     */
+    public fun hasAuthority(key: DidKey): Boolean =
+        PersonaEngine(translation.rules, mutant = null).writesWithAuthority(translation.keyFor(key), ownPath = null)
+
+    /** The context entry naming [s], as its signer wrote it: its dot, or its recovery signer with seq 0. */
+    private fun entryOf(s: PersonaScopedStatement): ContextEntry = when (val causal = s.causal) {
+        is CausalFields.Device -> ContextEntry(causal.dot.replica, causal.dot.seq, s.hash)
+        is CausalFields.Recovery -> ContextEntry(causal.signer.replica, 0, s.hash)
     }
 
     /** [merge], here because it reads the stored copies. */
@@ -305,90 +324,90 @@ private fun DeviceRank.toRank(): Rank = when (this) {
 }
 
 /**
- * A key as the persona's rules see it. A [Signer] is a key with the kind it signs in and, for a
- * passkey, its relying party: device keys are always P-256 with no relying party, and a recovery
- * method is whatever its revealing signature says. A [Blinded] key is a recovery commitment no
- * statement has revealed yet: it still counts as a recovery method (so a device cannot retire a
- * persona that commits one), and it signs nothing.
+ * A key as the persona's rules see it. A [Device] is a device key: it signs in the device form, with
+ * a dot. A [Recovery] is a recovery method the inception commits, known by its commitment whether or
+ * not any statement has revealed the key behind it, so it counts as a recovery method from the start
+ * (a device cannot retire a persona that commits one). An [Uncommitted] key signed in the recovery
+ * form under a key the inception never committed: it has no authority, and is a key only so that
+ * a context can name what it signed.
  */
 internal sealed class GraphKey : Comparable<GraphKey> {
-    data class Signer(val didKey: DidKey, val kind: SignatureKind, val rpId: String) : GraphKey()
+    data class Device(val didKey: DidKey) : GraphKey()
 
-    data class Blinded(val commitment: Commitment) : GraphKey()
+    data class Recovery(val commitment: Commitment) : GraphKey()
 
-    override fun compareTo(other: GraphKey): Int = when (this) {
-        is Signer -> when (other) {
-            is Signer -> compareValuesBy(this, other, { it.didKey.value }, { it.kind.ordinal }, { it.rpId })
-            is Blinded -> -1
-        }
-        is Blinded -> when (other) {
-            is Signer -> 1
-            is Blinded -> commitment.compareTo(other.commitment)
-        }
+    data class Uncommitted(val key: CommittedKey) : GraphKey()
+
+    private val order: Int get() = when (this) {
+        is Device -> 0
+        is Recovery -> 1
+        is Uncommitted -> 2
     }
 
-    companion object {
-        fun device(key: DidKey): GraphKey = Signer(key, SignatureKind.P256, rpId = "")
-
-        fun of(committed: CommittedKey): GraphKey = Signer(committed.key, committed.kind, committed.rpId)
+    override fun compareTo(other: GraphKey): Int = when {
+        this is Device && other is Device -> didKey.value.compareTo(other.didKey.value)
+        this is Recovery && other is Recovery -> commitment.compareTo(other.commitment)
+        this is Uncommitted && other is Uncommitted ->
+            compareValuesBy(key, other.key, { it.key.value }, { it.kind.ordinal }, { it.rpId })
+        else -> order.compareTo(other.order)
     }
 }
 
 /**
- * [ready], the judged statements, as the rules read them. Recovery commitments are revealed two
- * ways, each from bytes that checked out or that the layout fixes: a recovery-signed statement's
- * stored signature reveals its signer with its kind and relying party, and any key a layout names
- * reveals itself as a P-256 commitment, so an endorsement of a committed recovery key is known for
- * one wherever it is judged. The rest stay [GraphKey.Blinded].
+ * [ready], the judged statements, as the rules read them. Every key is translated from the
+ * statement it appears in and the inception alone, never from the rest of the graph, so no
+ * statement's reading changes when another arrives (rule 1):
+ *
+ * - **A proposer.** A device-form statement is signed by the [GraphKey.Device] its dot names. A
+ *   recovery-form statement's proposer is read from its stored signature, the proposer's entry that
+ *   verified and nothing else (spec § *Statements*): the recovery method that entry reveals when its
+ *   commitment is the inception's, and an [GraphKey.Uncommitted] key otherwise.
+ * - **A key a layout names** (an endorsed or revoked key, a key a revocation keeps) is the
+ *   recovery method it is when the inception commits it as a P-256 key, so that nothing endorses or
+ *   revokes a recovery method (rule 2), blinded or not; otherwise a device. This checks the point
+ *   the layout already prints against a commitment, and reveals nothing the layout did not.
+ * - **A context entry** names a statement, and takes that statement's proposer.
  */
 internal class GraphTranslation(
-    private val inception: Inception,
+    inception: Inception,
     private val ready: List<PersonaScopedStatement>,
-    private val alsoRevealed: CommittedKey? = null,
 ) {
     private val salt = inception.salt
     private val commitments = inception.recoveryCommitments.toSet()
     private val byHash = ready.associateBy { it.hash }
-    private val revealed: Map<Commitment, CommittedKey> = buildMap {
-        fun reveal(key: CommittedKey) {
-            val commitment = Commitment.of(key, salt)
-            if (commitment in commitments) put(commitment, key)
-        }
-        alsoRevealed?.let(::reveal)
-        for (s in ready) {
-            when (s.causal) {
-                is CausalFields.Recovery -> reveal(s.signatures.single().committedKey())
-                is CausalFields.Device -> Unit
-            }
-            for (key in s.namedKeys()) reveal(CommittedKey(key, SignatureKind.P256, rpId = ""))
-        }
-    }
 
     val judged: Set<StatementHash> = byHash.keys
 
-    /** This translation with [key] revealed too, if the persona commits to it and nothing revealed it yet. */
-    fun revealing(key: CommittedKey): GraphTranslation {
-        val commitment = Commitment.of(key, salt)
-        return if (commitment in commitments && commitment !in revealed) GraphTranslation(inception, ready, key) else this
-    }
-
     val rules: List<RuleStatement<GraphKey, StatementHash>> = ready.map(::rule)
 
-    /** The rules' key for [key]: a revealed recovery method by that key if there is one, else the device key. */
+    /**
+     * The rules' key for a writer named by [key]: a recovery method the inception commits as a
+     * P-256 key, else one a statement of [key]'s has revealed as a passkey, else a device.
+     */
     fun keyFor(key: DidKey): GraphKey =
-        revealed.values.filter { it.key == key }.map(GraphKey::of).minOrNull() ?: GraphKey.device(key)
+        committedAs(CommittedKey(key, SignatureKind.P256, rpId = ""))
+            ?: ready.asSequence()
+                .filter { it.causal is CausalFields.Recovery && it.proposer == key }
+                .mapNotNull { committedAs(it.signatures.single().committedKey()) }
+                .minOrNull()
+            ?: GraphKey.Device(key)
+
+    private fun committedAs(key: CommittedKey): GraphKey.Recovery? =
+        Commitment.of(key, salt).takeIf { it in commitments }?.let(GraphKey::Recovery)
+
+    private fun named(key: DidKey): GraphKey = committedAs(CommittedKey(key, SignatureKind.P256, rpId = "")) ?: GraphKey.Device(key)
 
     private fun proposerOf(s: PersonaScopedStatement): GraphKey = when (s.causal) {
-        is CausalFields.Device -> GraphKey.device(s.proposer)
-        is CausalFields.Recovery -> GraphKey.of(s.signatures.single().committedKey())
+        is CausalFields.Device -> GraphKey.Device(s.proposer)
+        is CausalFields.Recovery -> s.signatures.single().committedKey().let { committedAs(it) ?: GraphKey.Uncommitted(it) }
     }
 
     private fun entry(e: ContextEntry): Entry<GraphKey, StatementHash> {
-        val key = DidKey.ofSyntax(e.replica.value)
-        // A recovery-signed statement is named by its signer's point alone; the rules know it by the
-        // kind and relying party its stored signature carries.
+        // A recovery-signed statement is named by its signer's point and seq 0; the rules know its
+        // signer by what its own stored signature reveals.
         val named = byHash[e.hash]
-        val replica = if (e.seq == 0L && named != null && named.causal is CausalFields.Recovery && named.proposer == key) proposerOf(named) else GraphKey.device(key)
+        val recoveryNamed = e.seq == 0L && named != null && named.causal is CausalFields.Recovery && named.proposer.replica == e.replica
+        val replica = if (recoveryNamed) proposerOf(requireNotNull(named)) else GraphKey.Device(DidKey.ofSyntax(e.replica.value))
         return Entry(replica, e.seq, e.hash)
     }
 
@@ -400,23 +419,13 @@ internal class GraphTranslation(
     private fun rule(s: PersonaScopedStatement): RuleStatement<GraphKey, StatementHash> = when (s) {
         is Inception -> RuleStatement.Inception(
             hash = s.hash,
-            first = GraphKey.device(s.firstKey),
-            committed = s.recoveryCommitments.map { c ->
-                Committed(revealed[c]?.let(GraphKey::of) ?: GraphKey.Blinded(c), Committed.Role.Recovery)
-            }.toSet(),
+            first = GraphKey.Device(s.firstKey),
+            committed = s.recoveryCommitments.map { Committed<GraphKey>(GraphKey.Recovery(it), Committed.Role.Recovery) }.toSet(),
             graceWindowMillis = null,
         )
-        is Endorsement -> RuleStatement.Endorse(s.hash, causal(s), proposerOf(s), emptySet(), GraphKey.device(s.key), s.rank.toRank())
-        is Revocation -> RuleStatement.Revoke(s.hash, causal(s), proposerOf(s), emptySet(), GraphKey.device(s.key), s.keep.map(GraphKey::device).toSet())
+        is Endorsement -> RuleStatement.Endorse(s.hash, causal(s), proposerOf(s), emptySet(), named(s.key), s.rank.toRank())
+        is Revocation -> RuleStatement.Revoke(s.hash, causal(s), proposerOf(s), emptySet(), named(s.key), s.keep.map(::named).toSet())
         is Retirement -> RuleStatement.Retire(s.hash, causal(s), proposerOf(s), emptySet())
         is Amendment, is Abandoned -> throw IllegalStateException("a v1 graph never judges ${s::class.simpleName}")
     }
-}
-
-/** Every key [this]'s layout names: the first key, an endorsed or revoked key, the keys a revocation keeps. */
-private fun PersonaScopedStatement.namedKeys(): List<DidKey> = when (this) {
-    is Inception -> listOf(firstKey)
-    is Endorsement -> listOf(key)
-    is Revocation -> listOf(key) + keep
-    is Retirement, is Amendment, is Abandoned -> emptyList()
 }

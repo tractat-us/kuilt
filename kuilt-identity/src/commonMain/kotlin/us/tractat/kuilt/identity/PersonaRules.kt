@@ -340,12 +340,21 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
 
     fun killed(): Set<H> = judge(readySet).killed
 
+    /**
+     * Whether [key] has authority in the context [authorityContext] gives it: whether an
+     * endorsement or revocation it signs from there stands (rule 1). That context always holds the
+     * inception, so its being non-empty says nothing about authority.
+     */
+    fun writesWithAuthority(key: K, ownPath: Set<H>?): Boolean = hasAuthority(key, judge(kept(key, ownPath)))
+
+    private fun kept(key: K, ownPath: Set<H>?): Set<H> = when (mutant) {
+        SixMutant.HonestWriteFromEverything -> readySet
+        SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
+        else -> union(key, ownPath)
+    }
+
     fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> {
-        val kept = when (mutant) {
-            SixMutant.HonestWriteFromEverything -> readySet
-            SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
-            else -> union(key, ownPath)
-        }
+        val kept = kept(key, ownPath)
         val closed = ready.filter { it in kept && kept.containsAll(down(it)) }
         // One entry per kept statement nothing else kept lies above: usually one per replica, its
         // head, but both sides of a fork or a broken chain when the writer kept both, since the
