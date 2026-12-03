@@ -227,6 +227,59 @@ class ElectionPriorityTest {
         lobby.leave()
     }
 
+    /**
+     * A peer that leaves and comes back under the same id, as a relaunched app does once peer ids are
+     * derived, is a new lobby with a new priority. A forgets the old one when it leaves, tells it its own
+     * priority again when it returns, answers its new first announcement, and both lobbies elect the one
+     * host. Wired by hand: A's frames to B are delivered to B's new lobby, and B's to A.
+     */
+    @Test
+    fun aPeerThatLeavesAndReturnsIsHeardAgain() = runTest {
+        val a = PeerId("peer-a")
+        val b = PeerId("peer-b")
+        val seamA = FakeSeam(selfId = a, initialPeers = setOf(a, b))
+        val lobbyA = lobbyOver(seamA, priority = 1)
+        runCurrent()
+        seamA.deliver(b, LobbyMessage.encode(LobbyMessage.Priority(0)))
+        runCurrent()
+        val hostBefore = lobbyA.host.value
+
+        seamA.removePeer(b)
+        runCurrent()
+        val heardWhileGone = lobbyA.priorities.value
+        val sentBeforeReturn = seamA.directed.size
+        seamA.addPeer(b)
+        runCurrent()
+        fun aToB(from: Int) = seamA.directed.drop(from).filter { (to, bytes) -> to == b && LobbyMessage.decode(bytes) == LobbyMessage.Priority(1) }
+        val toldOnReturn = aToB(sentBeforeReturn).size
+
+        // B relaunches under the same id, now asking to host.
+        val seamB = FakeSeam(selfId = b, initialPeers = setOf(a, b))
+        val lobbyB = lobbyOver(seamB, priority = 5)
+        runCurrent()
+        var relayedFromA = sentBeforeReturn
+        var relayedFromB = 0
+        repeat(4) {
+            seamA.directed.drop(relayedFromA).also { relayedFromA += it.size }
+                .filter { it.first == b }.forEach { (_, bytes) -> seamB.deliver(a, bytes) }
+            seamB.directed.drop(relayedFromB).also { relayedFromB += it.size }
+                .filter { it.first == a }.forEach { (_, bytes) -> seamA.deliver(b, bytes) }
+            runCurrent()
+        }
+
+        assertAll(
+            { assertEquals(a, hostBefore, "rig: A outranked B's first lobby") },
+            { assertEquals(setOf(a), heardWhileGone.keys, "B's old priority is forgotten when it leaves") },
+            { assertEquals(1, toldOnReturn, "A tells the returning B its priority on sight") },
+            { assertEquals(2, aToB(sentBeforeReturn).size, "and answers B's new first announcement once") },
+            { assertEquals(5, lobbyA.priorities.value[b], "A holds B's new priority") },
+            { assertEquals(1, lobbyB.priorities.value[a], "B heard A's") },
+            { assertEquals(listOf(b, b), listOf(lobbyA.host.value, lobbyB.host.value), "one host, the new B") },
+        )
+        lobbyA.leave()
+        lobbyB.leave()
+    }
+
     /** A negative priority is refused before anything is woven, since a silent peer counts as 0. */
     @Test
     fun negativePriorityIsRefused() = runTest {
