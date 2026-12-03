@@ -20,9 +20,14 @@ import kotlin.time.Instant
  * random source (the nonces, the pass's id, and the signatures over them). Every other byte was the
  * same in all eight, and must be the same here.
  *
- * One byte has moved since, on purpose: the Hello's `protocolVersion` (after `…56657273696f6e`), `09`
- * on `main` then and `0a` since the election priority took `ProtocolVersion` to 10 (#3951). A later
- * bump moves it again, and nothing else in these frames.
+ * Three frames have moved since, on purpose. The Hello's `protocolVersion` (after `…56657273696f6e`) was
+ * `09` on `main` then, `0a` once the election priority took `ProtocolVersion` to 10 (#3951), and is `0b`
+ * since a persona can join (personas Task 5.2). That version also challenges a current joiner with a
+ * version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and
+ * each ends with the fields version 2 adds, absent here, since this host and joiner act as devices and
+ * the joiner's Hello named no room. Both Welcomes are unchanged, byte for byte outside the random bytes.
+ * The joiner's frames of the version-10 build are kept as `PersonaAdmissionTest`'s recording, which a
+ * current host still admits.
  */
 class ActAsDeviceWireTest {
     private val clock = { Instant.fromEpochMilliseconds(1_000L) }
@@ -51,21 +56,21 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0a636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0b636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +
-                "619f696368616c6c656e6765bf6973746174656d656e7458b4000f6b75696c742f6368616c6c656e676501002102f50d" +
+                "619f696368616c6c656e6765bf6973746174656d656e7458b8000f6b75696c742f6368616c6c656e676502002102f50d" +
                 "04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0009726f6f6d2d776972650006706565722d" +
-                "310006706565722d320010................................0010......................................" +
-                "................................................................................................" +
-                "..........................ffff",
+                "310006706565722d320010................................0010................................000000" +
+                "00.............................................................................................." +
+                "..................................ffff",
             "joiner>peer-1 " +
-                "619f6570726f6f66bf6973746174656d656e7458b000116b75696c742f61646d69742d70726f6f66010009726f6f6d2d" +
+                "619f6570726f6f66bf6973746174656d656e7458b400116b75696c742f61646d69742d70726f6f66020009726f6f6d2d" +
                 "77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0006706565722d3100" +
-                "06706565722d32000870686f6e652d34310010................................0000......................" +
+                "06706565722d32000870686f6e652d34310010................................000000000000.............." +
                 "................................................................................................" +
-                "..........ffff",
+                "..................ffff",
             "host>peer-2 " +
                 "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d326b646973706c61794e616d6563426f" +
                 "626973657373696f6e496466706565722d32636b657978396469643a6b65793a7a446e61655478666e44345646594c4d" +
