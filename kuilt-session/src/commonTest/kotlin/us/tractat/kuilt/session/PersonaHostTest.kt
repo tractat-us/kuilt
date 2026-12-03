@@ -216,6 +216,33 @@ class PersonaHostTest {
     }
 
     /**
+     * The host persona the `Welcome` signs must be the one its challenge named. A host that challenged
+     * as its device cannot claim a persona in its `Welcome`, even with statements that hold its key
+     * valid for it, and one that challenged as a persona cannot drop it there. The control names the
+     * same persona in both.
+     */
+    @Test
+    fun joinerRefusesAWelcomeNamingAnotherHostPersonaThanItsChallenge() = runTest {
+        val (personas, stored, _) = personaHost(fakeKeyStore(HOST_DEVICE))
+        val proof = proofOf(personas, stored)
+        val claimed = handHost().apply {
+            val c = challenge(stored.key, hostPersona = null)
+            welcome(c, signed = sign(stored.key, c, hostPersona = stored.id), statements = proof)
+        }
+        val dropped = handHost().apply {
+            val c = challenge(stored.key, hostPersona = stored.id)
+            welcome(c, signed = sign(stored.key, c, hostPersona = null))
+        }
+        val control = personaWelcomed(stored, proof)
+        assertAll(
+            { assertEquals(false, claimed.admitted(), "a device challenge, then a persona in the Welcome, admits nobody") },
+            { assertEquals(false, dropped.admitted(), "nor a persona challenge, then none in the Welcome") },
+            { assertEquals(true, control.admitted(), "control: the persona the challenge named admits") },
+        )
+        listOf(claimed, dropped, control).forEach { it.room.leave() }
+    }
+
+    /**
      * F3's order: the joiner checks the signature before it reads one host statement. A `Welcome` whose
      * signature was tampered with, carrying statements past the ceiling, is refused for its signature,
      * not for its statements. The control carries the same statements under a sound signature, and is
