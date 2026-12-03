@@ -46,7 +46,11 @@ class PointExpansionConformanceTest {
         val points = P256CurveTest.KNOWN_POINTS.map { (c, u) -> Triple("known point $c", c.hexToByteArray(), u) } +
             DeviceKeySignatureTest.WYCHEPROOF.map { it.uncompressedKey }.distinct().map { u ->
                 Triple("Wycheproof key $u", compress(u), u)
-            }
+            } +
+            listOf(
+                Triple("y = 1", "03$Y_ONE_X".hexToByteArray(), "04$Y_ONE_X${"00".repeat(31)}01"),
+                Triple("y = p − 1", "02$Y_ONE_X".hexToByteArray(), "04$Y_ONE_X$P_MINUS_ONE"),
+            )
         val generator = P256CurveTest.GENERATOR_COMPRESSED.hexToByteArray()
         val p = P256.P.toFixedBytes()
         val noPoint = (0L until SMALL_XS).map { BigInteger(it) }.filter { !P256.hasPointAt(it) }
@@ -83,5 +87,12 @@ class PointExpansionConformanceTest {
 
     private companion object {
         const val SMALL_XS = 16L
+
+        /**
+         * The `x` of the points with `y = 1` and `y = p − 1`, the extremes of `y`: a root of
+         * `x³ − 3x + b − 1` over `F_p`, found in Python apart from this module.
+         */
+        const val Y_ONE_X = "09e78d4ef60d05f750f6636209092bc43cbdd6b47e11a9de20a9feb2a50bb96c"
+        const val P_MINUS_ONE = "ffffffff00000001000000000000000000000000fffffffffffffffffffffffe"
     }
 }

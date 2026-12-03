@@ -66,6 +66,21 @@ class ExpandPointOfferTest {
         )
     }
 
+    /**
+     * `p + 1` is 32 bytes, even, and squares to `1`, so it passes every check but `y < p` for the even
+     * point at [Y_ONE_X], whose `y` is `p − 1`. Taken, it would be a coordinate no provider reads.
+     */
+    @Test
+    fun anOfferAtOrAbovePFallsToTheRoot() {
+        val root = CountingRoot()
+        val compressed = ("02$Y_ONE_X").hexToByteArray()
+        val point = expandPoint(compressed, offeredY = { (P256.P + BigInteger.ONE).toFixed() }, root = root::invoke)
+        assertAll(
+            { assertEquals("04${Y_ONE_X}ffffffff00000001000000000000000000000000fffffffffffffffffffffffe", point?.toHexString(), "y = p − 1") },
+            { assertEquals(1, root.calls, "the root decided it") },
+        )
+    }
+
     /** The length, lead byte and `x < p` are refused before the platform is asked at all. */
     @Test
     fun theCheapRefusalsNeverReachThePlatform() {
@@ -104,5 +119,11 @@ class ExpandPointOfferTest {
         const val GENERATOR_UNCOMPRESSED =
             "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296$GENERATOR_Y"
         const val OFF_CURVE = "020000000000000000000000000000000000000000000000000000000000000001"
+
+        /**
+         * The `x` of the P-256 points with `y = 1` and `y = p − 1`: a root of `x³ − 3x + b − 1` over
+         * `F_p`, found in Python by polynomial gcd with `x^p − x`, apart from this module.
+         */
+        const val Y_ONE_X = "09e78d4ef60d05f750f6636209092bc43cbdd6b47e11a9de20a9feb2a50bb96c"
     }
 }
