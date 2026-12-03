@@ -19,9 +19,13 @@ import kotlin.io.encoding.Base64
  *
  * An assertion counts as a signature on a layout when all of these hold:
  *
- * - The [clientDataJson] is a JSON object whose `type` is the string `"webauthn.get"`, and whose
- *   `challenge` is the string the unpadded base64url of the layout's hash spells, exactly. `origin`
- *   is not read: offline, no verifier knows which origin an app is served from.
+ * - The [clientDataJson] is a JSON object whose `type` is the string `"webauthn.get"`, whose
+ *   `challenge` is the string the unpadded base64url of the layout's hash spells, exactly, and whose
+ *   `origin` is the string `https://` followed by [rpId], exactly. The origin is compared as a
+ *   string, not parsed as a URL: `http://`, any port (`:443` included), a subdomain, a trailing `/`
+ *   or a change of case is refused. A browser writes the origin of the page that asked, so an
+ *   assertion a page on any other origin gets from the passkey never counts. `crossOrigin` and
+ *   `topOrigin` are not read.
  * - The [authenticatorData] is at least 37 bytes. Its first 32 are SHA-256 of [rpId]'s UTF-8, and
  *   its flags byte has user presence (`0x01`) set. User verification is not required.
  * - The [signature] is a strict DER `ECDSA-Sig-Value` and is the signer's ES256 signature (ECDSA on
@@ -32,6 +36,11 @@ import kotlin.io.encoding.Base64
  * login's challenge to a statement's hash and collect a signature on it. Binding the rpId keeps every
  * other site out; only keeping the rpId for persona signing keeps its own logins out, and no verifier
  * can check that.
+ *
+ * **The origin rule has two costs.** A board served from `http://localhost` cannot hold a passkey
+ * that signs statements, since its origin is never `https://localhost`. And a native app's passkey
+ * reports no web origin of this shape, so native passkeys need a rule of their own before they can
+ * sign.
  *
  * [rpId] is 1 to [CommittedKey.MAX_RP_ID_SIZE] bytes of well-formed UTF-8, and the four parts encode
  * to at most [Layout.MAX_FIELD_SIZE] bytes, the largest a statement's signer list carries. Two are
@@ -114,7 +123,9 @@ public class WebAuthnSignature(
         if (!rpIdHash.contentEquals(Sha256.digest(rpIdBytes))) return false
         if (authenticatorDataBytes[RP_ID_HASH_SIZE].toInt() and USER_PRESENT == 0) return false
         val clientData = clientDataOrNull(clientDataJsonBytes) ?: return false
-        return clientData.stringMember("type") == ASSERTION_TYPE && clientData.stringMember("challenge") == challenge(layoutHash)
+        return clientData.stringMember("type") == ASSERTION_TYPE &&
+            clientData.stringMember("challenge") == challenge(layoutHash) &&
+            clientData.stringMember("origin") == origin(rpId)
     }
 
     override fun equals(other: Any?): Boolean = other is WebAuthnSignature &&
@@ -146,6 +157,13 @@ public class WebAuthnSignature(
 
         /** The challenge a passkey signs [layoutHash] under: the hash's unpadded base64url. */
         fun challenge(layoutHash: StatementHash): String = CHALLENGE_BASE64.encode(layoutHash.bytesUnsafe())
+
+        /**
+         * The one origin a passkey's assertion for [rpId] may name: `https://` and the rpId, with no
+         * port and no path. Compared as a string, never parsed as a URL, so nothing normalises a
+         * near miss into a match.
+         */
+        fun origin(rpId: String): String = "https://$rpId"
 
         /**
          * The signature [bytes] holds, as [encode] writes it, or `null` when it is not exactly four

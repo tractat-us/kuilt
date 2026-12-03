@@ -247,7 +247,8 @@ Known gaps:
 `passkey-recovery.pv` checks a WebAuthn passkey used as a persona's recovery method, under wall
 1.3's amended ruling (#3924): the challenge is the layout's hash, `type` must be `webauthn.get`,
 user presence is required, `origin` is ignored, and `rpIdHash` must match the rpId the persona's
-commitment covers (#3991, part of #3987). It asks whoever runs a page the passkey answers to: can
+commitment covers (#3991, part of #3987). The model's defaults are that ruling. Ruling K1 on #3924
+has since added the origin check, so what ships is `ORIGIN_IS_RP=true` (#4021). It asks whoever runs a page the passkey answers to: can
 it get a valid recovery signature over a statement it wrote, from a person who thinks they are
 logging in? It runs the same way as the admission models, through `run-proverif.sh` and
 `check-proverif.sh`.
@@ -286,7 +287,7 @@ offline. It keeps `rpIdHash`. The header lists the abstractions; each widens the
 |---|---|---|
 | `LAYOUT_HASH_CHECKED`, `RP_ID_CHECKED`, `TYPE_CHECKED`, `UP_CHECKED` | true | the shipped checks; `RP_ID_CHECKED=false` is the ruling before its amendment |
 | `PERSONA_IN_LAYOUT` | true | the layout names its persona |
-| `ORIGIN_IS_RP` | false | candidate fix: `origin` must be `https://<rpId>` |
+| `ORIGIN_IS_RP` | false | `origin` must be `https://<rpId>`; shipped since #4021 (ruling K1) |
 | `ORIGIN_COMMITTED` | false | candidate fix: the commitment covers an origin, and `origin` must equal it |
 | `DOMAIN_SEP` | false | candidate fix: the challenge hashes a kuilt-only prefix too |
 | `ATTACKER_ON_RP` | true | the attacker serves a page on another origin that may claim the rpId; false is the ruling's "dedicated rpId" |
@@ -301,10 +302,10 @@ statements and pages, in the symbolic model, with the switches as set.
 
 | Switches | Result | Meaning |
 |---|---|---|
-| `ORIGIN_IS_RP=true` | all true | positive control: with origin binding on, the attack fails |
+| `ORIGIN_IS_RP=true` | R1h, R1, R2 true | what ships since #4021: with origin binding on, the attack fails |
 | `LAYOUT_HASH_CHECKED=false`, dedicated rpId | R1h, R1 false | positive control: with the layout hash unbound, one honest signature counts for any statement |
 | `PERSONA_IN_LAYOUT=false`, dedicated rpId | R1h false | an assertion for one persona would count for another the passkey protects |
-| as shipped | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
+| 1.3's ruling, the defaults | R1h, R1 false | a page on any origin that may claim the rpId gets a recovery signature on a statement it wrote (K1) |
 | `ATTACKER_ON_RP=false` | all true | with a dedicated rpId, the ruling holds |
 | `ORIGIN_COMMITTED=true` | R1h true, R1 false | a committed origin protects the person's own personas only; an attacker persona commits its own origin (K2) |
 | `DOMAIN_SEP=true` | R1h, R1 false | a prefix in the challenge does not help: the attacker computes it too |
@@ -315,11 +316,14 @@ statements and pages, in the symbolic model, with the switches as set.
 | `UP_CHECKED=false` | R2 false | an assertion nobody touched for counts |
 | `ATTACKER_ON_SIGN_ORIGIN=true` | R1h, R1 false | under every fix: the signing page is the trust boundary |
 
-The findings are written up on #3991. The shipped counterexample is what
-`WebAuthnSignatureTest.foreignOriginIsAccepted` pins; it turns red if `ORIGIN_IS_RP` is adopted.
+The findings are written up on #3991. The K1 counterexample is a real assertion whose origin is
+not `https://<rpId>`; `WebAuthnSignatureTest.foreignOriginIsRefused` pins that the verifier
+refuses it, comparing the origin as a string with no URL parsing. The `expected` file still
+names the defaults `shipped`. The model's `ORIGIN_IS_RP=true` rows are the shipped behaviour.
 
 Known gaps:
 - A credential's creation is not modelled. It makes a new key, which no persona has committed yet.
-- Native passkeys (phase 4) are not modelled, and their `origin` differs by platform.
+- Native passkeys (phase 4) are not modelled. Their `origin` differs by platform, and the shipped
+  origin rule refuses them, so they need a rule of their own.
 - A signing page that signs whatever the page embedding it asks is the signing page's design, not
   the verifier's, and is out of scope.
