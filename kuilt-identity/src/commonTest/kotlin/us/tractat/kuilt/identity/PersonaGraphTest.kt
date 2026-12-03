@@ -232,7 +232,7 @@ class PersonaGraphTest {
             { assertEquals(SignatureKind.WebAuthn, byPasskey.signatures.single().kind) },
             { assertEquals(mapOf(o.id to DeviceRank.Trusted, a.id to DeviceRank.Trusted), graph.validKeys) },
             { assertFalse(p256Revealed) },
-            { assertTrue(graph.authorityContext(passkey.key).isNotEmpty(), "the recovery method has authority, by its key") },
+            { assertTrue(graph.hasAuthority(passkey.key), "the recovery method has authority, by its key") },
         )
     }
 
