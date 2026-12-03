@@ -454,9 +454,10 @@ class ClusterClientCloseTest {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             // The persona is the client device's own: minted on the store its rooms prove keys from.
             val store = fakeKeyStore(1)
-            val persona = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).mint(Random(9))
+            val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+            val persona = personas.mint(Random(9))
             val rig = rig()
-            rig.client(ActAs.Persona(persona), store)
+            rig.client(ActAs.Persona(persona, personas), store)
             joined()
             val firstKeys = rig.server.roster.value.map { it.key }
 

@@ -104,6 +104,28 @@ public interface RejectCode {
     }
 
     /**
+     * The joiner asked to be admitted as a persona, and the statements it showed do not hold its key
+     * valid for that persona now (v11, personas Task 5.2): a key the persona never endorsed, one it
+     * revoked, a persona that retired, a key valid only in another persona, or statements that do not
+     * verify or link back to the persona its proof names. Terminal: a joiner shows the host the
+     * minimal proof its own graph holds, so the same device showing it again fails the same way.
+     */
+    public object PersonaUnproven : RejectCode {
+        override val id: String = "persona-unproven"
+        override val retryable: Boolean = false
+    }
+
+    /**
+     * The persona statements beside the joiner's proof come to more than 256 KiB (v11, personas
+     * Task 5.2, spec Decided 32), and the host refused them unread. Terminal: a path is never cut to
+     * fit, so the same proof is the same size next time; the remedy is the persona's compaction.
+     */
+    public object ProofTooLarge : RejectCode {
+        override val id: String = "proof-too-large"
+        override val retryable: Boolean = false
+    }
+
+    /**
      * A code this build does not know: a peer that predates typed codes (empty [id]), a newer
      * build's addition, or another module's own code, such as one an app's [AdmissionPolicy] refused
      * with.
@@ -147,6 +169,8 @@ public interface RejectCode {
             Superseded.id -> Superseded
             HostFailed.id -> HostFailed
             AdmissionPolicyFailed.id -> AdmissionPolicyFailed
+            PersonaUnproven.id -> PersonaUnproven
+            ProofTooLarge.id -> ProofTooLarge
             else -> null
         }
     }

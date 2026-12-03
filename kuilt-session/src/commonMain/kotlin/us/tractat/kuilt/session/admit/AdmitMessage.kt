@@ -195,6 +195,12 @@ public sealed interface AdmitMessage {
      *   roster copy: the peer id this device last held a seat under in this room, while the host
      *   still remembers it. `null` when it does not: the host restarted since, or the last pass it
      *   gave that membership has run out. `null` on every other Welcome.
+     * [persona] — the [us.tractat.kuilt.identity.PersonaId] value of the persona the member this
+     *   Welcome names was admitted as (v11, personas Task 5.2), on the direct Welcome, its roster copy
+     *   and the bootstrap Welcome naming that member: the host checked the member's [Proof] showed its
+     *   key valid for that persona when it admitted it. `null` for a member admitted as its device, and
+     *   on the host intro, which says nothing of the host's persona yet. On every member's roster it
+     *   becomes `Member.persona`, the host's assertion like [key].
      */
     @Serializable
     @SerialName("welcome")
@@ -210,6 +216,7 @@ public sealed interface AdmitMessage {
         val membership: String? = null,
         val grant: ByteArray? = null,
         val previousPeerId: String? = null,
+        val persona: String? = null,
     ) : AdmitMessage {
         init {
             require(answers == null || answers.size == Hello.JOINER_NONCE_SIZE) {
@@ -233,7 +240,8 @@ public sealed interface AdmitMessage {
                 answers.contentEquals(other.answers) &&
                 membership == other.membership &&
                 grant.contentEquals(other.grant) &&
-                previousPeerId == other.previousPeerId
+                previousPeerId == other.previousPeerId &&
+                persona == other.persona
 
         override fun hashCode(): Int {
             var result = assignedPeerId.hashCode()
@@ -247,6 +255,7 @@ public sealed interface AdmitMessage {
             result = 31 * result + (membership?.hashCode() ?: 0)
             result = 31 * result + grant.contentHashCode()
             result = 31 * result + (previousPeerId?.hashCode() ?: 0)
+            result = 31 * result + (persona?.hashCode() ?: 0)
             return result
         }
     }
@@ -477,22 +486,41 @@ public sealed interface AdmitMessage {
      * without asking its admission policy. A host sets aside a grant whose fields rule it out before
      * checking any signature, and checks a few signatures at most. Compared by content, element by
      * element.
+     *
+     * [personaStatements] are the wire forms of the persona statements a joiner admitted as a persona
+     * shows the host (v11, personas Task 5.2, spec Decided 32): the **minimal proof** that the key
+     * [statement] is signed by is valid for the persona [statement] names, then whatever news fits in
+     * 16 KiB in all, each a signed `us.tractat.kuilt.identity.PersonaStatement`. They ride beside the
+     * signed [statement], never inside it, and the list is not signed as a whole: each statement
+     * carries its own signature, and the host trusts one only when it verifies and links by hash back
+     * to the persona [statement] names. Empty for a joiner admitted as its device. When [statement]
+     * names a persona, a host refuses a list over 256 KiB unread ([RejectCode.ProofTooLarge]); when it
+     * names none, the list is ignored whatever its size, never decoded or checked. Compared by
+     * content, element by element.
      */
     @Serializable
     @SerialName("proof")
     public class Proof(
         public val statement: ByteArray,
         public val grants: List<ByteArray> = emptyList(),
+        public val personaStatements: List<ByteArray> = emptyList(),
     ) : AdmitMessage {
         override fun equals(other: Any?): Boolean =
             other is Proof &&
                 statement.contentEquals(other.statement) &&
-                grants.size == other.grants.size &&
-                grants.indices.all { grants[it].contentEquals(other.grants[it]) }
+                grants.sameBytes(other.grants) &&
+                personaStatements.sameBytes(other.personaStatements)
 
-        override fun hashCode(): Int = grants.fold(statement.contentHashCode()) { hash, grant -> 31 * hash + grant.contentHashCode() }
+        override fun hashCode(): Int {
+            val withGrants = grants.fold(statement.contentHashCode()) { hash, grant -> 31 * hash + grant.contentHashCode() }
+            return personaStatements.fold(withGrants) { hash, wire -> 31 * hash + wire.contentHashCode() }
+        }
 
-        override fun toString(): String = "Proof(statement=${statement.size} bytes, grants=${grants.size})"
+        override fun toString(): String =
+            "Proof(statement=${statement.size} bytes, grants=${grants.size}, personaStatements=${personaStatements.size})"
+
+        private fun List<ByteArray>.sameBytes(other: List<ByteArray>): Boolean =
+            size == other.size && indices.all { this[it].contentEquals(other[it]) }
     }
 
     /**

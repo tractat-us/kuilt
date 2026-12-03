@@ -382,7 +382,7 @@ class ProvenRestoreTest {
             from = bob,
             to = KEY_SEAT_HOST,
             message = AdmitMessage.Proof(
-                AdmissionProof.sign(eveKey, challenge.roomId, challenge.hostKey, KEY_SEAT_HOST.value, bob.value, null, challenge.hostNonce).wire,
+                signAnswer(challenge, eveKey, KEY_SEAT_HOST, deviceId = null).wire,
             ),
         )
         testScheduler.runCurrent()

@@ -279,17 +279,12 @@ internal class RawHost(
         joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { nonce },
     )
 
-    /** The proof [device] signs, as fabric sender [from], to answer [challenge], presenting [grants]. */
+    /**
+     * The proof [device] signs, as fabric sender [from], to answer [challenge], presenting [grants]: in
+     * the challenge's own version, as a joiner admitted as its device (personas Task 5.2).
+     */
     suspend fun proof(challenge: Challenge, device: DeviceKey, from: PeerId, grants: List<Grant> = emptyList()): AdmitMessage.Proof = AdmitMessage.Proof(
-        AdmissionProof.sign(
-            joiner = device,
-            roomId = challenge.roomId,
-            hostKey = challenge.hostKey,
-            hostPeerId = KEY_SEAT_HOST.value,
-            joinerPeerId = from.value,
-            deviceId = null,
-            hostNonce = challenge.hostNonce,
-        ).wire,
+        signAnswer(challenge, device, KEY_SEAT_HOST, deviceId = null).wire,
         grants.map { it.wire },
     )
 

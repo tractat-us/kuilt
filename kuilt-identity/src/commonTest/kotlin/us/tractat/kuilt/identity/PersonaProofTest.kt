@@ -372,6 +372,24 @@ class PersonaProofTest {
         ThiefChains.assertChainLengthDoesNotGrowAProof(listOf(10, 100))
     }
 
+    /**
+     * Every copy a proof carries has exactly one signature, its proposer's, however many the copy the
+     * graph merged carried: a graph stores the one signature it chose. A host judging a proof leans on
+     * this to refuse any copy carrying more, which bounds the signatures one copy can make it check.
+     */
+    @Test
+    fun aProofCarriesOneSignaturePerCopy() = runTest {
+        val plain = incept(1)
+        val signers = listOf(o.asStatementSigner(), b.asStatementSigner(), c.asStatementSigner())
+        val oa = endorse(plain.persona, o, device(o, plain), a.id, signers = signers)
+        val proof = graphOf(plain).with(oa).proofFor(a.id, emptySet(), budgetBytes = Int.MAX_VALUE)
+        assertAll(
+            { assertEquals(3, oa.signatures.size, "the rig: the merged copy carried three signatures") },
+            { assertTrue(proof.statements.any { it.hash == oa.hash }, "the rig: the proof carries that statement") },
+            { assertEquals(listOf(1), proof.statements.map { it.signatures.size }.distinct(), "every copy in the proof carries one signature") },
+        )
+    }
+
     @Test
     fun retirementIsAlwaysFirstNews() = runTest {
         // A retirement that counts touches every key, so it rides at a budget of nothing.

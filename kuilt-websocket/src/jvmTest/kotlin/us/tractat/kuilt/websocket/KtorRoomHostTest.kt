@@ -167,14 +167,15 @@ class KtorRoomHostTest {
     fun `a host acting as a persona hosts as its key`() =
         testApplication {
             val hostStore = InMemoryDeviceKeyStore()
-            val persona = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme).mint(Random(7))
+            val personas = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme)
+            val persona = personas.mint(Random(7))
             val host = KtorRoomHost(
                 application = application,
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = hostStore,
-                actAs = { ActAs.Persona(persona) },
+                actAs = { ActAs.Persona(persona, personas) },
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
             )
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })

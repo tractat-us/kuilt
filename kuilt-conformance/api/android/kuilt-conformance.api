@@ -452,6 +452,42 @@ public final class us/tractat/kuilt/conformance/PassPlanting$Unsupported : us/tr
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/conformance/PersonaFixture {
+}
+
+public final class us/tractat/kuilt/conformance/PersonaFixture$Supported : us/tractat/kuilt/conformance/PersonaFixture {
+	public fun <init> (Lus/tractat/kuilt/conformance/PersonaHarness;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/PersonaHarness;
+	public final fun copy (Lus/tractat/kuilt/conformance/PersonaHarness;)Lus/tractat/kuilt/conformance/PersonaFixture$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PersonaFixture$Supported;Lus/tractat/kuilt/conformance/PersonaHarness;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PersonaFixture$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHarness ()Lus/tractat/kuilt/conformance/PersonaHarness;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/PersonaFixture$Unsupported : us/tractat/kuilt/conformance/PersonaFixture {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/PersonaHarness {
+	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDeviceFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getHostPattern ()Lus/tractat/kuilt/core/Pattern;
+	public final fun getJoinTag ()Lus/tractat/kuilt/core/Tag;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getPersonaFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getPersonaKey-UjzFoJQ ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBackup {
 	public abstract fun restore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -741,6 +777,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun broadcastDeliversRoomFrameTaggedWithSender ()V
 	public final fun channelStateTornAfterLeave ()V
 	public final fun differentKeyOnLiveIdIsRefused ()V
+	public final fun everyMemberSeesMemberPersona ()V
 	public final fun expiredGrantIsVetted ()V
 	public fun getAwaitBudget-FghU774 ()Lkotlin/time/Duration;
 	public final fun getFastHeartbeatConfig ()Lus/tractat/kuilt/liveness/HeartbeatConfig;
@@ -774,6 +811,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun memberThatLeftNoLongerReceivesFrames ()V
 	public final fun membersAppearUnderTheirOwnMemberName ()V
 	public fun newHarness (Lkotlinx/coroutines/CoroutineScope;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
+	public abstract fun newPersonaHarness (Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun newReturnHarness (Lkotlinx/coroutines/test/TestScope;)Lus/tractat/kuilt/conformance/ReturnFixture;
 	public final fun partitionedAndRecoveredFireOnLivenessTransitions ()V
 	public final fun processRebuiltInsideWindowRestores ()V
