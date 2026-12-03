@@ -113,7 +113,7 @@ public class DeviceProofGate(
     public suspend fun issueNonce(): ByteArray = nonces.issue()
 
     /** The trust a room on [keyStore] would hold: its own key the one issuer, checked in its scheme. */
-    private suspend fun trust(): GrantTrust = GrantTrust(GrantHost.Key(keyStore.deviceKey().id), revocations, keyStore.keyScheme)
+    private suspend fun trust(): GrantTrust = GrantTrust(keyStore.deviceKey().id, revocations, keyStore.keyScheme)
 
     override fun toString(): String = "DeviceProofGate(audiences=$audiences, roomId=$roomId)"
 }

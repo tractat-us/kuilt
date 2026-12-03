@@ -900,7 +900,7 @@ internal suspend fun samplePersonaGrantTrust() {
     val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
     cache.merge(host.persona, listOf(host), presenterAdmitted = true)
     cache.merge(guest.persona, listOf(guest), presenterAdmitted = true)
-    val trust = GrantTrust(GrantHost.Persona(host.persona, cache), RevocationList.inMemory())
+    val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
 
     // A pass in the host's persona's name, to every device of the guest's persona.
     val pass = Grant.issue(
@@ -911,7 +911,8 @@ internal suspend fun samplePersonaGrantTrust() {
         issuedAt = now,
         notAfter = Grant.NO_EXPIRY,
     )
-    val asGuest = GrantPresenter.PersonaKey(guestDevice.id, checkNotNull(cache.graph(guest.persona)))
+    // The guest's device presents as her persona; the cache, read at the check, says whether it speaks for her.
+    val asGuest = GrantPresenter.PersonaKey(guestDevice.id, guest.persona)
     check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Valid)
 
     // The same device presenting as its key alone is not the persona the pass names.

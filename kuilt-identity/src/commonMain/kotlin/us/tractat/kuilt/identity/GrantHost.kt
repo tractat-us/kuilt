@@ -17,21 +17,16 @@ public sealed interface GrantHost {
 
     /**
      * The host trusts a pass issued in [persona]'s name ([GrantAuthority.Persona]) while its signer
-     * speaks for [persona] at the check: [cache]'s [graph][PersonaCache.graph] of [persona] holds the
-     * signer [valid][PersonaGraph.isValid]. Read afresh on every check, so a sibling device revoked
-     * since it issued a pass voids that pass at once, and a retired persona's passes are all void.
+     * speaks for [persona] at the check: the [GrantTrust.personas] cache's graph of [persona] holds
+     * the signer [valid][PersonaGraph.isValid]. Read afresh on every check, so a sibling device
+     * revoked since it issued a pass voids that pass at once, and a retired persona's passes are all
+     * void.
      *
-     * [cache] must hold [persona]'s own graph: a host merges its persona's statements into it as it
-     * does an admitted guest's. While [cache] knows nothing of [persona], no pass is trusted.
-     *
-     * Two of these are equal only when they name one persona and the same cache instance.
+     * The cache must hold [persona]'s own graph: a host merges its persona's statements into it as
+     * it does an admitted guest's. While it knows nothing of [persona], no pass is trusted.
      */
-    public class Persona(
+    public data class Persona(
         /** The persona the host speaks as. */
         public val persona: PersonaId,
-        /** Where the host reads which keys speak for [persona] now. */
-        public val cache: PersonaCache,
-    ) : GrantHost {
-        override fun toString(): String = "GrantHost.Persona(persona=$persona)"
-    }
+    ) : GrantHost
 }

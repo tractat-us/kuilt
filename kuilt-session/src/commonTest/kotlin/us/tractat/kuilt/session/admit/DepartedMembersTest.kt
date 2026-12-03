@@ -130,26 +130,34 @@ class DepartedMembersTest {
     }
 
     /**
-     * #3943: a pass to a persona is kept as a pass to a key is, until it runs out or its persona is
-     * revoked. Revoking the departed device's key alone leaves it: that cutoff is the key's.
+     * #3943: a pass to a persona is kept as a pass to a key is, until it runs out, its persona is
+     * revoked, or the departed device's own key is: [us.tractat.kuilt.identity.GrantTrust] refuses
+     * that key's return on the persona's pass (failing closed, pending a ruling). Another key's
+     * cutoff leaves it.
      */
     @Test
-    fun aPersonaPassIsKeptUntilItsPersonaIsRevoked() = runTest {
-        val revocations = RevocationList.inMemory()
-        val departed = DepartedMembers(revocations)
+    fun aPersonaPassIsKeptUntilItsPersonaOrItsKeyIsRevoked() = runTest {
         val persona = Inception.create(fakeDeviceKey(5).asStatementSigner(), PersonaSealingKey(fakeDidKey(6).compressedPoint()), recoveryKeys = emptyList()).persona
         val toPersona = Grant.issue(
             fakeDeviceKey(0), GrantAuthority.Key(fakeDidKey(0)), GrantSubject.Persona(persona), GrantScope.Room("room"), issuedAt = 0, notAfter = Grant.NO_EXPIRY,
         )
-        departed.record(key, PeerId("one"), toPersona, now = 100)
-        val recorded = departed.pass(key, now = 200)
-        revocations.revoke(key, notBefore = 1)
-        val afterKeyRevoked = departed.pass(key, now = 200)
-        revocations.revoke(GrantSubject.Persona(persona), notBefore = 1)
+        suspend fun keptAfter(revoke: suspend RevocationList.() -> Unit): Grant? {
+            val revocations = RevocationList.inMemory()
+            val departed = DepartedMembers(revocations)
+            departed.record(key, PeerId("one"), toPersona, now = 100)
+            check(departed.pass(key, now = 200) == toPersona) { "rig: recorded like any good pass" }
+            revocations.revoke()
+            return departed.pass(key, now = 200)
+        }
+        val untouched = keptAfter { }
+        val otherKey = keptAfter { revoke(fakeDidKey(2), notBefore = 1) }
+        val ownKey = keptAfter { revoke(key, notBefore = 1) }
+        val wholePersona = keptAfter { revoke(GrantSubject.Persona(persona), notBefore = 1) }
         assertAll(
-            { assertEquals(toPersona, recorded, "recorded like any good pass") },
-            { assertEquals(toPersona, afterKeyRevoked, "a key's cutoff is not its persona's") },
-            { assertNull(departed.pass(key, now = 200), "dropped once its persona is revoked") },
+            { assertEquals(toPersona, untouched, "control: kept") },
+            { assertEquals(toPersona, otherKey, "another key's cutoff leaves it") },
+            { assertNull(ownKey, "dropped once the departed device's key is revoked") },
+            { assertNull(wholePersona, "dropped once its persona is revoked") },
         )
     }
 

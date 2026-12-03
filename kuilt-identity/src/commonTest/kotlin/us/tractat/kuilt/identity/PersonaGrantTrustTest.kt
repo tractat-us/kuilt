@@ -50,10 +50,10 @@ class PersonaGrantTrustTest {
     private inner class World(val h: Trio, val g: Trio) {
         val cache = PersonaCache.inMemory(bound = 8, scheme)
         val revocations = RevocationList.inMemory()
-        val asPersona = GrantTrust(GrantHost.Persona(h.persona, cache), revocations, scheme)
+        val asPersona = GrantTrust(GrantHost.Persona(h.persona), revocations, cache, scheme)
 
         /** A host device hosting as itself, for passes it issued to a persona. */
-        val asKey = GrantTrust(GrantHost.Key(o.id), revocations, scheme)
+        val asKey = GrantTrust(GrantHost.Key(o.id), revocations, cache, scheme)
 
         suspend fun admitBoth() {
             assertNotNull(cache.merge(h.persona, h.all, presenterAdmitted = true), "rig: the host's persona is cached")
@@ -62,8 +62,8 @@ class PersonaGrantTrustTest {
 
         fun graphOf(persona: PersonaId): PersonaGraph = assertNotNull(cache.graph(persona), "rig: $persona is cached")
 
-        /** The guest's device [device] presenting as G, with the host's current graph of G. */
-        fun asGuest(device: DeviceKey): GrantPresenter = GrantPresenter.PersonaKey(device.id, graphOf(g.persona))
+        /** The guest's device [device] presenting as G. */
+        fun asGuest(device: DeviceKey): GrantPresenter = GrantPresenter.PersonaKey(device.id, g.persona)
 
         /** A pass in H's name signed by [signer], to [subject]. */
         suspend fun personaPass(
@@ -144,9 +144,9 @@ class PersonaGrantTrustTest {
         val w = world()
         val empty = PersonaCache.inMemory(bound = 8, scheme)
         empty.merge(w.g.persona, w.g.all, presenterAdmitted = true)
-        val blind = GrantTrust(GrantHost.Persona(w.h.persona, empty), w.revocations, scheme)
+        val blind = GrantTrust(GrantHost.Persona(w.h.persona), w.revocations, empty, scheme)
         val pass = w.personaPass()
-        val presenter = GrantPresenter.PersonaKey(q.id, assertNotNull(empty.graph(w.g.persona)))
+        val presenter = w.asGuest(q)
         val knowing = w.verify(w.asPersona, pass, w.asGuest(q))
         val unknowing = w.verify(blind, pass, presenter)
         assertAll(
@@ -208,14 +208,33 @@ class PersonaGrantTrustTest {
 
     @Test
     fun aKeyValidInAnotherPersonaIsWrongSubject() = runTest {
-        // B speaks for H, and presents H's graph against a pass to G.
+        // B speaks for H, not G. As H it is not the persona the pass names; as G, the host's cache
+        // does not hold it valid there.
         val w = world()
         val pass = w.personaPass()
-        val asH = GrantPresenter.PersonaKey(b.id, w.graphOf(w.h.persona))
-        val presentedAsH = w.verify(w.asPersona, pass, asH)
+        val presentedAsH = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.h.persona))
+        val claimingG = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.g.persona))
         assertAll(
-            { assertTrue(w.graphOf(w.h.persona).isValid(b.id), "rig: B is valid where it claims") },
+            { assertTrue(w.graphOf(w.h.persona).isValid(b.id), "rig: B is valid in H") },
+            { assertEquals(false, w.graphOf(w.g.persona).isValid(b.id), "rig: and not in G") },
             { assertEquals(GrantVerdict.WrongSubject, presentedAsH, "a pass to G is not a pass to H") },
+            { assertEquals(GrantVerdict.WrongSubject, claimingG, "claiming G does not make B G's") },
+        )
+    }
+
+    @Test
+    fun aDeviceOfTwoPersonasPresentingAsOneIsNotTheOther() = runTest {
+        // P endorses B into G too, so B speaks for both. Presenting as H, it gets nothing from a pass
+        // to G: which persona a device presents as is the device's choice, and never widened.
+        val w = world()
+        w.cache.merge(w.g.persona, listOf(endorse(w.g.persona, p, device(p, w.g.third), b.id)), presenterAdmitted = true)
+        val pass = w.personaPass()
+        val asH = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.h.persona))
+        val asG = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.g.persona))
+        assertAll(
+            { assertTrue(w.graphOf(w.g.persona).isValid(b.id) && w.graphOf(w.h.persona).isValid(b.id), "rig: B speaks for both") },
+            { assertEquals(GrantVerdict.WrongSubject, asH, "presenting as H") },
+            { assertEquals(GrantVerdict.Valid, asG, "control: presenting as G") },
         )
     }
 
@@ -253,20 +272,60 @@ class PersonaGrantTrustTest {
     @Test
     fun aPersonaSubjectIsRevokedBySubject() = runTest {
         // The host revokes G in its RevocationList: every pass to G issued before the cutoff is void,
-        // and one issued at the cutoff is good. Revoking a device key of G voids no pass to G.
+        // and one issued at the cutoff is good, on every device of G.
         val w = world()
         val pass = w.personaPass()
-        w.revocations.revoke(GrantSubject.Key(q.id), notBefore = NOT_AFTER)
-        val keyRevokedOnly = w.verify(w.asPersona, pass, w.asGuest(q))
+        val before = w.verify(w.asPersona, pass, w.asGuest(q))
         w.revocations.revoke(GrantSubject.Persona(w.g.persona), notBefore = ISSUED_AT + 1)
-        val revoked = w.verify(w.asPersona, pass, w.asGuest(q))
+        val revoked = listOf(q, p).map { w.verify(w.asPersona, pass, w.asGuest(it)) }
         val fresh = w.verify(w.asPersona, w.personaPass(issuedAt = ISSUED_AT + 1), w.asGuest(q))
         val byKeyHost = w.verify(w.asKey, Grant.issue(o, GrantAuthority.Key(o.id), GrantSubject.Persona(w.g.persona), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER), w.asGuest(q))
         assertAll(
-            { assertEquals(GrantVerdict.Valid, keyRevokedOnly, "a key's cutoff is not its persona's") },
-            { assertEquals(GrantVerdict.Revoked, revoked, "issued before G's cutoff") },
+            { assertEquals(GrantVerdict.Valid, before, "rig: good before the cutoff") },
+            { assertEquals(listOf(GrantVerdict.Revoked, GrantVerdict.Revoked), revoked, "issued before G's cutoff, on every device") },
             { assertEquals(GrantVerdict.Valid, fresh, "issued at it") },
             { assertEquals(GrantVerdict.Revoked, byKeyHost, "a key host reads G's cutoff too") },
+        )
+    }
+
+    @Test
+    fun aRevokedDeviceKeyCannotReturnOnItsPersonasPass() = runTest {
+        // Fails closed, pending a ruling: the host revokes Q's key, and Q can no longer come back on a
+        // pass to G issued before that cutoff. G's other devices still can, and so can Q on a pass
+        // issued at or after it.
+        val w = world()
+        val pass = w.personaPass()
+        val before = w.verify(w.asPersona, pass, w.asGuest(q))
+        w.revocations.revoke(GrantSubject.Key(q.id), notBefore = ISSUED_AT + 1)
+        val fromQ = w.verify(w.asPersona, pass, w.asGuest(q))
+        val fromP = w.verify(w.asPersona, pass, w.asGuest(p))
+        val freshForQ = w.verify(w.asPersona, w.personaPass(issuedAt = ISSUED_AT + 1), w.asGuest(q))
+        val viaKeyHost = w.verify(w.asKey, Grant.issue(o, GrantAuthority.Key(o.id), GrantSubject.Persona(w.g.persona), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER), w.asGuest(q))
+        assertAll(
+            { assertEquals(GrantVerdict.Valid, before, "rig: good before Q's key was revoked") },
+            { assertEquals(GrantVerdict.Revoked, fromQ, "Q's own key is cut off") },
+            { assertEquals(GrantVerdict.Valid, fromP, "another device of G is not") },
+            { assertEquals(GrantVerdict.Valid, freshForQ, "a pass issued at the cutoff") },
+            { assertEquals(GrantVerdict.Revoked, viaKeyHost, "a key host reads Q's cutoff too") },
+        )
+    }
+
+    @Test
+    fun aGraphReadBeforeARevocationAdmitsNothing() = runTest {
+        // Spec: a check made at the Hello and remembered would admit a thief. R presents as G holding
+        // a pass; a graph read before P revoked R still holds R valid, and the presenter can carry no
+        // graph, so the check reads the host's cache as it is now, which knows the revocation.
+        val w = world()
+        val pass = w.personaPass()
+        val atHello = w.graphOf(w.g.persona)
+        val before = w.verify(w.asPersona, pass, w.asGuest(r))
+        w.cache.merge(w.g.persona, listOf(revoke(w.g.persona, p, device(p, w.g.third), r.id)), presenterAdmitted = true)
+        val after = w.verify(w.asPersona, pass, w.asGuest(r))
+        assertAll(
+            { assertTrue(atHello.isValid(r.id), "rig: the earlier graph still holds R valid") },
+            { assertEquals(false, w.graphOf(w.g.persona).isValid(r.id), "rig: the cache knows the revocation") },
+            { assertEquals(GrantVerdict.Valid, before, "rig: good before the revocation") },
+            { assertEquals(GrantVerdict.WrongSubject, after, "refused at the check") },
         )
     }
 
@@ -279,7 +338,7 @@ class PersonaGrantTrustTest {
         val phone = key(21)
         val other = key(22)
         val oldTrust = GrantTrust(host.id, w.revocations, scheme)
-        val newTrust = GrantTrust(GrantHost.Key(host.id), w.revocations, scheme)
+        val newTrust = GrantTrust(GrantHost.Key(host.id), w.revocations, w.cache, scheme)
         w.revocations.revoke(GrantSubject.Key(phone.id), notBefore = ISSUED_AT)
         val good = Grant.issue(host, phone.id, GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER)
         val cases = listOf(
@@ -315,7 +374,7 @@ class PersonaGrantTrustTest {
         val revocation = revoke(w.h.persona, o, device(o, w.h.third), b.id)
         w.cache.merge(w.h.persona, listOf(revocation), presenterAdmitted = true)
         w.revocations.revoke(GrantSubject.Persona(w.g.persona), notBefore = ISSUED_AT + 1)
-        val stranger = GrantPresenter.PersonaKey(a.id, w.graphOf(w.h.persona))
+        val stranger = GrantPresenter.PersonaKey(a.id, w.h.persona)
 
         suspend fun withDefects(vararg present: GrantVerdict): GrantVerdict {
             val signer = if (GrantVerdict.UntrustedIssuer in present) b else a

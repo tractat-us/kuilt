@@ -1,14 +1,18 @@
 package us.tractat.kuilt.identity
 
 /**
- * The device presenting a pass to [GrantTrust], as the host knows it: a key it has *proved* it
- * holds, and, for a device acting as a persona, that persona's graph.
+ * The device presenting a pass to [GrantTrust]: a key it has *proved* it holds, and the persona it
+ * presents as, if any.
  *
  * A pass to a key ([GrantSubject.Key]) is good for any presenter that proved that key. A pass to a
- * persona ([GrantSubject.Persona]) is good only for a [PersonaKey] presenter whose
- * [graph][PersonaKey.graph] is that persona's and holds the presenter's key
- * [valid][PersonaGraph.isValid]: a second phone of the same person, but not a device the persona has
- * revoked, nor any device of a retired persona.
+ * persona ([GrantSubject.Persona]) is good only for a [PersonaKey] presenting as that persona, and
+ * only while the host's own [PersonaCache] ([GrantTrust.personas]) holds the key
+ * [valid][PersonaGraph.isValid] for it at the check: a second phone of the same person, but not a
+ * device the persona has revoked, nor any device of a retired persona.
+ *
+ * A presenter carries no graph. Whether its key speaks for the persona is never the presenter's
+ * word, nor a graph read once when it said `Hello` and remembered: a revocation that reached the host
+ * in between would be missed, and the thief let in.
  */
 public sealed interface GrantPresenter {
     /** The key the presenter proved it holds. */
@@ -19,18 +23,10 @@ public sealed interface GrantPresenter {
         override val key: DidKey,
     ) : GrantPresenter
 
-    /**
-     * A device presenting as one of [graph]'s persona's devices. [graph] must be one the host built
-     * from statements it checked, such as its [PersonaCache]'s graph after merging the presenter's
-     * proof, and never one taken from the presenter whole.
-     *
-     * Two of these are equal only when they name one key and the same graph instance.
-     */
-    public class PersonaKey(
+    /** A device presenting as one of [persona]'s devices. */
+    public data class PersonaKey(
         override val key: DidKey,
-        /** The host's graph of the persona the presenter acts as. */
-        public val graph: PersonaGraph,
-    ) : GrantPresenter {
-        override fun toString(): String = "GrantPresenter.PersonaKey(key=${key.value}, persona=${graph.persona})"
-    }
+        /** The persona the device presents as. */
+        public val persona: PersonaId,
+    ) : GrantPresenter
 }

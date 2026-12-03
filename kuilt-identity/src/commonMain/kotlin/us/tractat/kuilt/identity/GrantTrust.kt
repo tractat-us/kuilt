@@ -33,7 +33,7 @@ public sealed interface GrantVerdict {
     /** A good grant for another room this host runs: a [GrantScope.Room] whose id is not this room's. */
     public data object WrongScope : GrantVerdict
 
-    /** Issued before the host revoked its subject, a key or a persona: see [RevocationList]. */
+    /** Issued before the host revoked its subject, a key or a persona, or, on a pass to a persona, the presenting key: see [RevocationList]. */
     public data object Revoked : GrantVerdict
 
     /**
@@ -64,18 +64,22 @@ public sealed interface GrantVerdict {
  * 1. [GrantVerdict.UntrustedIssuer] — [Grant.issuer] is not [host]. A [GrantHost.Key] trusts only
  *    [GrantAuthority.Key] of its key, so a pass issued in a persona's name is untrusted there. A
  *    [GrantHost.Persona] trusts only [GrantAuthority.Persona] of its persona, and only while the
- *    signer is [valid][PersonaGraph.isValid] in its cache's graph of that persona: a pass a sibling
+ *    signer is [valid][PersonaGraph.isValid] in [personas]' graph of that persona: a pass a sibling
  *    issued before the persona revoked it, or before the persona retired, is untrusted, and so is
- *    every pass while the cache holds no graph of the persona.
+ *    every pass while [personas] holds no graph of the persona.
  * 2. [GrantVerdict.BadSignature] — the signature is not the issuer's [signer][GrantAuthority.signer]'s
  *    over the grant's terms.
  * 3. [GrantVerdict.WrongSubject] — [Grant.subject] does not name the presenter. A [GrantSubject.Key]
  *    names a presenter that proved that key. A [GrantSubject.Persona] names only a
- *    [GrantPresenter.PersonaKey] whose graph is that persona's and holds the presenter's key valid.
+ *    [GrantPresenter.PersonaKey] presenting as that persona, whose key [personas]' graph of the
+ *    persona holds valid at this check.
  * 4. [GrantVerdict.WrongScope] — a [GrantScope.Room] for another room id.
  *    [GrantScope.AnyRoomOfIssuer] is good in every room [host] hosts.
  * 5. [GrantVerdict.Revoked] — [Grant.issuedAt] is before the [subject][Grant.subject]'s
- *    [RevocationList.notBefore], whether that subject is a key or a persona.
+ *    [RevocationList.notBefore], whether that subject is a key or a persona. For a pass to a persona,
+ *    also before the cutoff of the presenter's own key: a host that revokes one of a guest's devices
+ *    stops that device returning on the guest's persona pass, while the guest's other devices still
+ *    can. This is the conservative reading of the spec, failing closed until it is ruled on.
  * 6. [GrantVerdict.NotYetValid] — [Grant.issuedAt] is more than [CLOCK_SKEW_ALLOWANCE_MILLIS] past
  *    `now`. A grant dated up to the allowance ahead is accepted, so a clock nudged back a little
  *    between issuing and checking, or a sibling device's clock a little ahead, does not turn a good
@@ -99,36 +103,46 @@ public sealed interface GrantVerdict {
  * back on their old passes.
  *
  * [verify] reads no clock and keeps no state of its own: given the same grant, presenter, room, time,
- * revocations and persona graphs it gives the same verdict. It reads [revocations], and a
- * [GrantHost.Persona]'s cache, as they are at the call.
+ * revocations and persona graphs it gives the same verdict. It reads [revocations] and [personas] as
+ * they are at the call, never a graph a caller hands it, so a revocation that reaches the host between
+ * a device's `Hello` and its check still refuses it.
  *
  * @property host Who the verifying host checks as: its own key, or its persona. A room builds this
  *   from its own device key, so the key that issues grants and the key that checks them cannot differ.
  * @property revocations The host's revocations, consulted on every [verify].
+ * @property personas The host's own [PersonaCache], consulted on every [verify] for which keys speak
+ *   for a persona now: its own persona's, for a [GrantHost.Persona], and a guest's, for a pass to a
+ *   persona. The [DidKey] constructors hold an empty one, so a host built with them trusts no persona
+ *   pass, and a pass to a persona is [GrantVerdict.WrongSubject] there.
  * @param scheme The scheme the signature is checked in: the room's own [DeviceKeyStore.keyScheme].
- *   The two-argument constructors check in [KeyScheme.P256].
+ *   The constructors without one check in [KeyScheme.P256].
  * @sample us.tractat.kuilt.identity.sampleGrantTrust
  * @sample us.tractat.kuilt.identity.samplePersonaGrantTrust
  */
 public class GrantTrust @IdentityInternalApi constructor(
     public val host: GrantHost,
     public val revocations: RevocationList,
+    public val personas: PersonaCache,
     private val scheme: KeyScheme,
 ) {
     /** A trust that checks signatures in [KeyScheme.P256]: ECDSA through the platform's provider. */
-    public constructor(host: GrantHost, revocations: RevocationList) : this(host, revocations, KeyScheme.P256)
+    public constructor(host: GrantHost, revocations: RevocationList, personas: PersonaCache) :
+        this(host, revocations, personas, KeyScheme.P256)
 
-    /** A host checking as its own key [hostKey]: [GrantHost.Key] of it, in [scheme]. */
+    /**
+     * A host checking as its own key [hostKey], [GrantHost.Key] of it, in [scheme], knowing no
+     * persona: it trusts key passes alone.
+     */
     @IdentityInternalApi
-    public constructor(hostKey: DidKey, revocations: RevocationList, scheme: KeyScheme) : this(GrantHost.Key(hostKey), revocations, scheme)
+    public constructor(hostKey: DidKey, revocations: RevocationList, scheme: KeyScheme) :
+        this(GrantHost.Key(hostKey), revocations, PersonaCache.inMemory(bound = 1, scheme), scheme)
 
-    /** A host checking as its own key [hostKey]: [GrantHost.Key] of it, in [KeyScheme.P256]. */
-    public constructor(hostKey: DidKey, revocations: RevocationList) : this(GrantHost.Key(hostKey), revocations, KeyScheme.P256)
+    /** A host checking as its own key [hostKey], in [KeyScheme.P256], knowing no persona: it trusts key passes alone. */
+    public constructor(hostKey: DidKey, revocations: RevocationList) : this(hostKey, revocations, KeyScheme.P256)
 
     /**
      * The verdict on [grant], presented by [presenter], to the room [roomId], at [now] in epoch
-     * milliseconds. [presenter]'s key must be one it has *proved* it holds, not one it merely claims,
-     * and a [GrantPresenter.PersonaKey]'s graph one the host built from statements it checked.
+     * milliseconds. [presenter]'s key must be one it has *proved* it holds, not one it merely claims.
      *
      * Never throws on a bad grant: every defect is a verdict. It throws [IllegalStateException] only
      * when this platform's cryptographic provider cannot run at all.
@@ -138,7 +152,7 @@ public class GrantTrust @IdentityInternalApi constructor(
         !grant.isSignedByIssuer(scheme) -> GrantVerdict.BadSignature
         !grant.subject.names(presenter) -> GrantVerdict.WrongSubject
         !grant.scope.covers(roomId) -> GrantVerdict.WrongScope
-        grant.isRevoked() -> GrantVerdict.Revoked
+        grant.isRevokedFor(presenter) -> GrantVerdict.Revoked
         grant.isPostDatedAt(now) -> GrantVerdict.NotYetValid
         grant.isExpiredAt(now) -> GrantVerdict.Expired
         else -> GrantVerdict.Valid
@@ -151,24 +165,27 @@ public class GrantTrust @IdentityInternalApi constructor(
     override fun toString(): String = "GrantTrust(host=$host)"
 
     /**
-     * Whether [issuer] is [host] now. For a persona, the signer must speak for it in the cache's graph
-     * this instant: [PersonaGraph.isValid], never [PersonaGraph.hasAuthority], which a revoked device
+     * Whether [issuer] is [host] now. For a persona, the signer must speak for it in [personas] this
+     * instant: [PersonaGraph.isValid], never [PersonaGraph.hasAuthority], which a revoked device
      * keeps in its own context.
      */
     private fun trustsIssuer(issuer: GrantAuthority): Boolean = when (val host = host) {
         is GrantHost.Key -> issuer == GrantAuthority.Key(host.key)
         is GrantHost.Persona -> issuer is GrantAuthority.Persona &&
             issuer.persona == host.persona &&
-            host.cache.graph(host.persona)?.isValid(issuer.signer) == true
+            speaksFor(host.persona, issuer.signer)
     }
 
-    /** Whether this subject names [presenter]: its proved key, or a persona that key speaks for now. */
+    /** Whether this subject names [presenter]: its proved key, or the persona it presents as, which that key speaks for now. */
     private fun GrantSubject.names(presenter: GrantPresenter): Boolean = when (this) {
         is GrantSubject.Key -> key == presenter.key
         is GrantSubject.Persona -> presenter is GrantPresenter.PersonaKey &&
-            presenter.graph.persona == persona &&
-            presenter.graph.isValid(presenter.key)
+            presenter.persona == persona &&
+            speaksFor(persona, presenter.key)
     }
+
+    /** Whether [key] speaks for [persona] now in [personas]: false for a persona it does not hold. */
+    private fun speaksFor(persona: PersonaId, key: DidKey): Boolean = personas.graph(persona)?.isValid(key) == true
 
     /** Whether a grant in this scope, already known to be [host]'s, is good in the room [roomId]. */
     private fun GrantScope.covers(roomId: String): Boolean = when (this) {
@@ -176,10 +193,13 @@ public class GrantTrust @IdentityInternalApi constructor(
         GrantScope.AnyRoomOfIssuer -> true
     }
 
-    /** Whether this grant was issued before its subject's cutoff, a key's or a persona's. */
-    private fun Grant.isRevoked(): Boolean {
-        val cutoff = revocations.notBefore(subject) ?: return false
-        return issuedAt < cutoff
+    /**
+     * Whether this grant was issued before its subject's cutoff, a key's or a persona's, or, for a
+     * pass to a persona, before the cutoff of [presenter]'s own key.
+     */
+    private fun Grant.isRevokedFor(presenter: GrantPresenter): Boolean {
+        val keyCutoff = if (subject is GrantSubject.Persona) revocations.notBefore(GrantSubject.Key(presenter.key)) else null
+        return listOfNotNull(revocations.notBefore(subject), keyCutoff).any { issuedAt < it }
     }
 
     /** Whether this grant is dated more than the allowance past [now]. Saturates rather than wraps. */

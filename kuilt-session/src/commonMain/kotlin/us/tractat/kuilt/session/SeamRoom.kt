@@ -57,7 +57,6 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
-import us.tractat.kuilt.identity.GrantHost
 import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
@@ -1159,7 +1158,7 @@ internal class SeamRoom(
      * from the room's own key rather than taken from a caller, so the key that issues and the key that
      * checks cannot differ. Null on a joiner.
      */
-    private val grantTrust: GrantTrust? = admission?.let { GrantTrust(GrantHost.Key(device.key.id), it.revocations, device.scheme) }
+    private val grantTrust: GrantTrust? = admission?.let { GrantTrust(device.key.id, it.revocations, device.scheme) }
 
     /**
      * **Host only.** For each seat a Proof exchange is asking the window controller about, that
