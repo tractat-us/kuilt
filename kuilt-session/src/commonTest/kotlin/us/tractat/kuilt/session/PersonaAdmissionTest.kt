@@ -48,6 +48,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
@@ -316,7 +317,9 @@ class PersonaAdmissionTest {
         val stray = proofOf(personas, other)
         val host = rawHost(joiners = setOf(bob, CAROL))
 
-        host.knockAsPersona(bob, mine.key, claimed = mine.id, statements = proofOf(personas, mine) + stray, nonce = 1)
+        // The stray comes first: read without the persona filter, its inception would build the graph,
+        // and the honest proof beside it would be judged against another persona.
+        host.knockAsPersona(bob, mine.key, claimed = mine.id, statements = stray + proofOf(personas, mine), nonce = 1)
         host.knockAsPersona(CAROL, mine.key, claimed = mine.id, statements = stray, nonce = 2)
         assertAll(
             { assertEquals(mine.id, host.member(bob)?.persona, "the honest proof with a stray beside it is admitted, as its own persona") },
@@ -452,6 +455,42 @@ class PersonaAdmissionTest {
         SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { actAs }, deviceId = { "phone" })
 
     /** A persona minted on [store], and the store holding it. */
+    /**
+     * A copy carrying more than one signature is refused before any is checked: a graph stores one,
+     * so no honest joiner's proof carries two, and each extra one is a check the host would pay for.
+     * Bob's honest proof with its inception listing its one signature twice proves nothing; the same
+     * proof as sent is admitted.
+     */
+    @Test
+    fun aCopyCarryingTwoSignaturesProvesNothing() = runTest {
+        val (personas, stored) = mint(fakeKeyStore(41))
+        val honest = proofOf(personas, stored)
+        val twice = listOf(twiceSigned(honest.first())) + honest.drop(1)
+        val host = rawHost(joiners = setOf(bob, CAROL))
+
+        host.knockAsPersona(bob, stored.key, claimed = stored.id, statements = twice, nonce = 1)
+        val refused = host.rejectsTo(bob).map { it.code }
+        host.knockAsPersona(bob, stored.key, claimed = stored.id, statements = honest, nonce = 2)
+        assertAll(
+            { assertEquals(2, PersonaStatement.decode(twice.first())?.signatures?.size, "rig: the copy decodes, with two signatures") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), refused, "a copy with two signatures proves nothing") },
+            { assertEquals(stored.id, host.member(bob)?.persona, "control: the same proof as sent is admitted as the persona") },
+        )
+        host.room.leave()
+    }
+
+    /** [wire], a statement with one signature, with that signature listed twice. */
+    private fun twiceSigned(wire: ByteArray): ByteArray {
+        assertEquals(1, PersonaStatement.decode(wire)?.signatures?.size, "rig: the statement carries one signature")
+        for (at in wire.size - 2 downTo 0) {
+            if (wire[at] != 0.toByte() || wire[at + 1] != 1.toByte()) continue
+            val signature = wire.copyOfRange(at + 2, wire.size)
+            val candidate = wire.copyOfRange(0, at) + byteArrayOf(0, 2) + signature + signature
+            if (PersonaStatement.decode(candidate)?.signatures?.size == 2) return candidate
+        }
+        fail("rig: no signer count of one found in the wire")
+    }
+
     private suspend fun mint(store: DeviceKeyStore, seed: Int = 1): Pair<PersonaStore, StoredPersona> {
         val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
         return personas to personas.mint(Random(seed))

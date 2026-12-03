@@ -83,11 +83,11 @@ class KeyAdmissionTest {
         return seam to room
     }
 
-    private fun hello(name: String, key: DidKey, nonce: Byte, deviceId: String? = null) = AdmitMessage.Hello(
+    private fun hello(name: String, key: DidKey, nonce: Byte, deviceId: String? = null, protocolVersion: Int = ProtocolVersion.CURRENT) = AdmitMessage.Hello(
         displayName = name,
         sessionId = "session-$name",
         deviceId = deviceId,
-        protocolVersion = ProtocolVersion.CURRENT,
+        protocolVersion = protocolVersion,
         key = key,
         joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { nonce },
     )
@@ -115,8 +115,9 @@ class KeyAdmissionTest {
         joinerPeerId: String = challenge.joinerPeerId,
         deviceId: String? = null,
         roomId: String = challenge.roomId,
+        version: Int = challenge.version,
     ): AdmitMessage.Proof = AdmitMessage.Proof(
-        if (challenge.version == 1) {
+        if (version == 1) {
             AdmissionProof.sign(joiner, roomId, hostKey, hostPeerId, joinerPeerId, deviceId, challenge.hostNonce)
         } else {
             AdmissionProof.signV2(joiner, null, roomId, hostKey, challenge.hostPersona, hostPeerId, joinerPeerId, deviceId, challenge.hostNonce)
@@ -422,6 +423,44 @@ class KeyAdmissionTest {
      * signature is Bob's and good, so only the host's joiner-peer check can refuse it, and the
      * refusal's reason names that check.
      */
+    /**
+     * A proof answers in the version its challenge was asked in. A version-1 proof signs no target
+     * room and no persona, so taking one for a version-2 challenge would let a joiner, or a relay,
+     * step down to the weaker form the host never offered. Every other field is right.
+     */
+    @Test
+    fun aVersionTwoChallengeAnsweredInVersionOneIsRejected() = runTest {
+        val (seam, room) = hostRoom()
+        say(seam, bob, hello("Bob", bobKey.id, nonce = 1))
+        val challenge = seam.challengesTo(bob).single()
+        say(seam, bob, proof(challenge, joiner = bobKey, version = 1))
+
+        assertAll(
+            { assertEquals(2, challenge.version, "rig: the host asked in version 2") },
+            { assertEquals(listOf(RejectCode.BadProof), seam.rejectsTo(bob).map { it.code }, "a version-1 answer is refused") },
+            { assertTrue(seam.rejectsTo(bob).singleOrNull()?.reason.orEmpty().contains("WrongVersion"), "by the version check") },
+            { assertTrue(room.roster.value.isEmpty()) },
+        )
+        room.leave()
+    }
+
+    /** And the reverse: a joiner at version 10 is asked in version 1, and a version-2 answer is refused. */
+    @Test
+    fun aVersionOneChallengeAnsweredInVersionTwoIsRejected() = runTest {
+        val (seam, room) = hostRoom()
+        say(seam, bob, hello("Bob", bobKey.id, nonce = 1, protocolVersion = 10))
+        val challenge = seam.challengesTo(bob).single()
+        say(seam, bob, proof(challenge, joiner = bobKey, version = 2))
+
+        assertAll(
+            { assertEquals(1, challenge.version, "rig: the host asked in version 1") },
+            { assertEquals(listOf(RejectCode.BadProof), seam.rejectsTo(bob).map { it.code }, "a version-2 answer is refused") },
+            { assertTrue(seam.rejectsTo(bob).singleOrNull()?.reason.orEmpty().contains("WrongVersion"), "by the version check") },
+            { assertTrue(room.roster.value.isEmpty()) },
+        )
+        room.leave()
+    }
+
     @Test
     fun proofNamingAnotherJoinerIsRejected() = runTest {
         val (seam, room) = hostRoom()

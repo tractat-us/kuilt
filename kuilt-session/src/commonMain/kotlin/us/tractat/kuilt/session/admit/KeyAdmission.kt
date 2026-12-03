@@ -297,7 +297,12 @@ internal object KeyAdmission {
     suspend fun judgePersona(statement: ByteArray, key: DidKey, presented: List<ByteArray>, scheme: KeyScheme): PersonaJudgement {
         val claimed = AdmissionProof.decode(statement)?.joinerPersona ?: return PersonaJudgement.AsDevice
         if (presented.sumOf { it.size.toLong() } > MAX_PERSONA_PROOF_BYTES) return PersonaJudgement.TooLarge
-        val own = presented.mapNotNull(PersonaStatement::decode).filter { (it as? PersonaScopedStatement)?.persona == claimed }
+        val decoded = presented.mapNotNull(PersonaStatement::decode)
+        // A copy a graph stores, and so every copy `proofFor` sends, carries one signature. A copy
+        // carrying more is no honest joiner's, and each extra proposer signature on it is one more the
+        // merge may check, up to 65 535 a copy: refused whole, before any is checked.
+        if (decoded.any { it.signatures.size != 1 }) return PersonaJudgement.Unproven
+        val own = decoded.filter { (it as? PersonaScopedStatement)?.persona == claimed }
         val graph = own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
             ?: return PersonaJudgement.Unproven
         val judged = graph.merge(own.filterNot { it is Inception }, scheme).graph
