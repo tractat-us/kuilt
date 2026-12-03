@@ -660,18 +660,21 @@ class PersonaStoreTest {
 
     /**
      * A retirement voids every pass the persona issued or holds (spec Decided 23), so merging one erases
-     * them from the device's key store: the pass letting the persona back in and the pass issued in its
-     * name. The device's own pass and another persona's stay. The control is the same merge before the
-     * retirement, an endorsement, which leaves every pass where it is.
+     * them from the device's key store: the pass letting the persona back in, the pass a persona room
+     * keeps (to the persona's key on this device), the pass to a sibling key the persona endorsed, and
+     * the passes issued in its name or by its key. The device's own pass and another persona's, and its
+     * key's, stay. The control is the same merge before the retirement, the endorsement, which leaves
+     * every pass where it is.
      */
     @Test
     fun retirementPrunesPassesNamingThePersona() = runTest {
         val store = open()
         val retiring = store.mintOne(1)
         val other = store.mintOne(2)
-        val passes = keepPassesNaming(retiring.id, other.id)
+        val sibling = scheme.generate().id
+        val passes = keepPassesNaming(retiring, other, sibling)
         val graph = assertNotNull(store.graph(retiring.id))
-        store.merge(retiring.id, listOf(written(graph.endorse(retiring.key, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))))
+        store.merge(retiring.id, listOf(written(graph.endorse(retiring.key, sibling, newSealingKey(), DeviceRank.Ordinary))))
         val afterEndorsing = keys.grants().toSet()
 
         val retirement = written(assertNotNull(store.graph(retiring.id)).retire(retiring.key))
@@ -696,7 +699,7 @@ class PersonaStoreTest {
         val store = open(keys = failing)
         val retiring = store.mintOne(1)
         val other = store.mintOne(2)
-        val passes = keepPassesNaming(retiring.id, other.id)
+        val passes = keepPassesNaming(retiring, other)
         val retirement = written(assertNotNull(store.graph(retiring.id)).retire(retiring.key))
         failing.failNext = true
         val crash = try {
@@ -719,21 +722,28 @@ class PersonaStoreTest {
         )
     }
 
-    /** Passes in [keys] naming [persona], as subject and as issuer, and two naming neither. */
+    /**
+     * Passes in [keys] naming [persona], as subject and as issuer, by its id and by its keys (this
+     * device's, and [sibling] when given), and three naming neither.
+     */
     private class Passes(val all: Set<Grant>, val notNaming: Set<Grant>)
 
-    private suspend fun keepPassesNaming(persona: PersonaId, other: PersonaId): Passes {
+    private suspend fun keepPassesNaming(persona: StoredPersona, other: StoredPersona, sibling: DidKey? = null): Passes {
         val host = scheme.generate()
         val me = GrantSubject.Key(keys.deviceKey().id)
-        suspend fun pass(authority: GrantAuthority, subject: GrantSubject) =
-            Grant.issue(host, authority, subject, GrantScope.AnyRoomOfIssuer, issuedAt = 1, notAfter = Grant.NO_EXPIRY)
-        val naming = setOf(
-            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(persona)),
-            pass(GrantAuthority.Persona(persona, host.id), me),
+        suspend fun pass(authority: GrantAuthority, subject: GrantSubject, signer: DeviceKey = host) =
+            Grant.issue(signer, authority, subject, GrantScope.AnyRoomOfIssuer, issuedAt = 1, notAfter = Grant.NO_EXPIRY)
+        val naming = setOfNotNull(
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(persona.id)),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Key(persona.key.id)),
+            pass(GrantAuthority.Persona(persona.id, host.id), me),
+            pass(GrantAuthority.Key(persona.key.id), me, signer = persona.key),
+            sibling?.let { pass(GrantAuthority.Key(host.id), GrantSubject.Key(it)) },
         )
         val notNaming = setOf(
             pass(GrantAuthority.Key(host.id), me),
-            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(other)),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Persona(other.id)),
+            pass(GrantAuthority.Key(host.id), GrantSubject.Key(other.key.id)),
         )
         (naming + notNaming).forEach { keys.keepGrant(it) }
         check(keys.grants().toSet() == naming + notNaming) { "rig: every pass is held before the merge" }
@@ -746,12 +756,12 @@ class PersonaStoreTest {
     private class FailsNextForgetGrants(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
         var failNext = false
 
-        override suspend fun forgetGrants(persona: PersonaId) {
+        override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>) {
             if (failNext) {
                 failNext = false
                 throw IllegalStateException(MESSAGE)
             }
-            inner.forgetGrants(persona)
+            inner.forgetGrants(persona, keys)
         }
 
         companion object {

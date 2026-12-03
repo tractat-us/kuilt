@@ -46,11 +46,11 @@ internal object StoredGrants {
         }
 
         /**
-         * This record without the passes naming [persona] ([List.forgetting]), or this same record when
+         * This record without the passes naming [persona] or one of its [keys] ([List.forgetting]), or this same record when
          * none does. The passes this build cannot read are carried unchanged.
          */
-        fun forgetting(persona: PersonaId): Record {
-            val next = grants.forgetting(persona)
+        fun forgetting(persona: PersonaId, keys: Set<DidKey>): Record {
+            val next = grants.forgetting(persona, keys)
             return if (next === grants) this else Record(next, unread)
         }
 

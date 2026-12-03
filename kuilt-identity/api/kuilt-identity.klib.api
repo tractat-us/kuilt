@@ -64,7 +64,7 @@ abstract interface us.tractat.kuilt.identity/DeviceKeyStore : us.tractat.kuilt.i
 
     abstract suspend fun deviceKey(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/DeviceKeyStore.deviceKey|deviceKey(){}[0]
     abstract suspend fun forget() // us.tractat.kuilt.identity/DeviceKeyStore.forget|forget(){}[0]
-    abstract suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/DeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId){}[0]
+    abstract suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>) // us.tractat.kuilt.identity/DeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
     abstract suspend fun grants(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.identity/DeviceKeyStore.grants|grants(){}[0]
     abstract suspend fun keepGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/DeviceKeyStore.keepGrant|keepGrant(us.tractat.kuilt.identity.Grant){}[0]
     open suspend fun keepFreshGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/DeviceKeyStore.keepFreshGrant|keepFreshGrant(us.tractat.kuilt.identity.Grant){}[0]
@@ -807,7 +807,7 @@ final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.toString|toString(){}[0]
     final suspend fun deviceKey(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.deviceKey|deviceKey(){}[0]
     final suspend fun forget() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forget|forget(){}[0]
-    final suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId){}[0]
+    final suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
     final suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     final suspend fun grants(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.grants|grants(){}[0]
     final suspend fun keepFreshGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keepFreshGrant|keepFreshGrant(us.tractat.kuilt.identity.Grant){}[0]

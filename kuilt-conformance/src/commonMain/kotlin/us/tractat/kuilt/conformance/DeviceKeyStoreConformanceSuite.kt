@@ -681,11 +681,12 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
     }
 
     /**
-     * [DeviceKeyStore.forgetGrants] erases every pass naming one persona, as the subject it lets back in
-     * or as the issuer it was issued in the name of, and no other: a retired persona's passes are void
-     * wherever they are held (spec Decided 23). Another persona's passes and the device's own stay. On
-     * the durable arm the medium agrees after a restart. Forgetting again, or forgetting a persona no
-     * pass names, changes nothing and does not throw.
+     * [DeviceKeyStore.forgetGrants] erases every pass naming one persona or one of its device keys, as the
+     * subject it lets back in or as its issuer, and no other: a retired persona's passes are void
+     * wherever they are held (spec Decided 23). That includes the pass a persona room keeps today, which
+     * names the persona's key on this device and no persona at all. Another persona's passes, another
+     * key's and the device's own stay. On the durable arm the medium agrees after a restart. Forgetting
+     * again, or forgetting a persona and key no pass names, changes nothing and does not throw.
      */
     @Test
     public fun forgetGrantsErasesOnlyThePassesNamingThePersona(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -693,28 +694,35 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val store = fixture.open { }
         val me = GrantSubject.Key(store.deviceKey().id)
         val host = DeviceKey.generate()
+        val personasKey = DeviceKey.generate()
+        val othersKey = DeviceKey.generate()
         val asHost = GrantAuthority.Key(host.id)
         val toRetired = grant(host, asHost, GrantSubject.Persona(PERSONA_A), T)
         val fromRetired = grant(host, GrantAuthority.Persona(PERSONA_A, host.id), me, T)
+        val toRetiredsKey = grant(host, asHost, GrantSubject.Key(personasKey.id), T)
+        val byRetiredsKey = grant(personasKey, GrantAuthority.Key(personasKey.id), me, T)
         val toOther = grant(host, asHost, GrantSubject.Persona(PERSONA_B), T)
+        val toOthersKey = grant(host, asHost, GrantSubject.Key(othersKey.id), T)
         val toMe = grant(host, asHost, me, T)
-        listOf(toRetired, fromRetired, toOther, toMe).forEach { store.keepGrant(it) }
+        val held = setOf(toRetired, fromRetired, toRetiredsKey, byRetiredsKey, toOther, toOthersKey, toMe)
+        val kept = setOf(toOther, toOthersKey, toMe)
+        held.forEach { store.keepGrant(it) }
         val before = store.grants().toSet()
 
-        store.forgetGrants(PERSONA_A)
+        store.forgetGrants(PERSONA_A, setOf(personasKey.id))
         val after = store.grants().toSet()
-        val again = failureOf { store.forgetGrants(PERSONA_A) }
-        val nothingNamed = failureOf { store.forgetGrants(PERSONA_C) }
+        val again = failureOf { store.forgetGrants(PERSONA_A, setOf(personasKey.id)) }
+        val nothingNamed = failureOf { store.forgetGrants(PERSONA_C, setOf(DeviceKey.generate().id)) }
         val afterAgain = store.grants().toSet()
         val restarted = (fixture as? DeviceKeyStoreFixture.Durable)?.open { }?.grants()?.toSet()
 
         assertAll(
-            { assertEquals(setOf(toRetired, fromRetired, toOther, toMe), before, "precondition: all four passes were held") },
-            { assertEquals(setOf(toOther, toMe), after, "the passes to and from the persona are gone, and only those") },
+            { assertEquals(held, before, "precondition: all seven passes were held") },
+            { assertEquals(kept, after, "the passes to and from the persona and its key are gone, and only those") },
             { assertNull(again, "forgetting the persona's passes again does not throw") },
-            { assertNull(nothingNamed, "nor does forgetting a persona no pass names") },
-            { assertEquals(setOf(toOther, toMe), afterAgain, "and neither changes what is held") },
-            { if (restarted != null) assertEquals(setOf(toOther, toMe), restarted, "the medium agrees after a restart") },
+            { assertNull(nothingNamed, "nor does forgetting a persona and key no pass names") },
+            { assertEquals(kept, afterAgain, "and neither changes what is held") },
+            { if (restarted != null) assertEquals(kept, restarted, "the medium agrees after a restart") },
         )
     }
 

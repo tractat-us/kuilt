@@ -236,22 +236,22 @@ internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeySto
 }
 
 /** @suppress — sample only */
-internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId) {
+internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId, personasKey: DidKey) {
     val host = DeviceKey.generate()
     val now = 1_700_000_000_000L
     val room = GrantScope.Room("table-7")
 
-    // One host lets the device back in, and one of its personas too. The store keeps one pass per
-    // issuer, scope and subject, so neither replaces the other.
+    // One host lets the device back in, the persona, and the persona's key on this device, which is
+    // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
     val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
     val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
-    store.keepGrant(devicesPass)
-    store.keepGrant(personasPass)
-    check(store.grants().toSet() == setOf(devicesPass, personasPass))
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = now + 3_600_000)
+    listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
+    check(store.grants().size == 3)
 
     // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
-    // takes in the retirement; this is the call it makes.
-    store.forgetGrants(persona)
+    // takes in the retirement, naming every key the persona has had; this is the call it makes.
+    store.forgetGrants(persona, keys = setOf(personasKey))
     check(store.grants() == listOf(devicesPass))
 }
 

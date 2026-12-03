@@ -204,9 +204,9 @@ internal class AndroidKeystoreDeviceKeyStore(
         if (next !== current) store.write(GRANTS, next.encode())
     }
 
-    override suspend fun forgetGrants(persona: PersonaId): Unit = exclusively {
+    override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>): Unit = exclusively {
         val current = readGrants()
-        val next = current.forgetting(persona)
+        val next = current.forgetting(persona, keys)
         if (next !== current) store.write(GRANTS, next.encode())
     }
 

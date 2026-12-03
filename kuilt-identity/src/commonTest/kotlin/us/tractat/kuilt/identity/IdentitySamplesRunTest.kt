@@ -46,7 +46,7 @@ class IdentitySamplesRunTest {
     @Test
     fun passesPerPersonaSampleRuns(): TestResult = runTest {
         val persona = checkNotNull(PersonaId.parse("persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"))
-        samplePassesPerPersona(InMemoryDeviceKeyStore(), persona)
+        samplePassesPerPersona(InMemoryDeviceKeyStore(), persona, DeviceKey.generate().id)
     }
 
     @Test

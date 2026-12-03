@@ -642,26 +642,26 @@ internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeySto
 }
 ```
 
-**Passes for the device and each of its personas:** `DeviceKeyStore.keepGrant`, `grants()` and `forgetGrants(persona)`. You want one host to let back in both the device and the persona it plays as, and you are reaching for a pass map per profile, or a second store per persona. One store holds them all: it keeps the newest pass per issuer, scope and subject, so a persona's pass never replaces the device's, and two personas' passes never replace each other. A pass issued in a persona's name is kept under the persona, whichever of its devices signed it, so a newer one from a sibling device renews it. A room presents only the passes naming who it acts as (`ActAs`), and a `DeviceProofDialer` only the device's. When a persona is retired its passes are void: `PersonaStore.merge` calls `forgetGrants(persona)` as it takes the retirement in, dropping every pass to the persona or issued in its name, and `forget()` still erases every pass there is.
+**Passes for the device and each of its personas:** `DeviceKeyStore.keepGrant`, `grants()` and `forgetGrants(persona, keys)`. You want one host to let back in both the device and the persona it plays as, and you are reaching for a pass map per profile, or a second store per persona. One store holds them all: it keeps the newest pass per issuer, scope and subject, so a persona's pass never replaces the device's, and two personas' passes never replace each other. A pass issued in a persona's name is kept under the persona, whichever of its devices signed it, so a newer one from a sibling device renews it. A room presents only the passes naming who it acts as (`ActAs`), and a `DeviceProofDialer` only the device's. When a persona is retired its passes are void: `PersonaStore.merge` calls `forgetGrants(persona, keys)` as it takes the retirement in, with every key the persona has had, dropping every pass to or from the persona or one of those keys, and `forget()` still erases every pass there is.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#samplePassesPerPersona -->
 ```kotlin
-internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId) {
+internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId, personasKey: DidKey) {
     val host = DeviceKey.generate()
     val now = 1_700_000_000_000L
     val room = GrantScope.Room("table-7")
 
-    // One host lets the device back in, and one of its personas too. The store keeps one pass per
-    // issuer, scope and subject, so neither replaces the other.
+    // One host lets the device back in, the persona, and the persona's key on this device, which is
+    // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
     val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
     val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
-    store.keepGrant(devicesPass)
-    store.keepGrant(personasPass)
-    check(store.grants().toSet() == setOf(devicesPass, personasPass))
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = now + 3_600_000)
+    listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
+    check(store.grants().size == 3)
 
     // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
-    // takes in the retirement; this is the call it makes.
-    store.forgetGrants(persona)
+    // takes in the retirement, naming every key the persona has had; this is the call it makes.
+    store.forgetGrants(persona, keys = setOf(personasKey))
     check(store.grants() == listOf(devicesPass))
 }
 ```
