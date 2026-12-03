@@ -117,6 +117,12 @@ public interface PersonaDeviceKey : DeviceKey {
      * On such a store a `personaKey` read may also wait behind another process's whole [signNext] on
      * the same handle.
      *
+     * Nor may a [compose] call [DeviceKeyStore.deviceKey], [DeviceKeyStore.grants],
+     * [DeviceKeyStore.keepGrant] or [DeviceKeyStore.forget] on the store that keeps this key.
+     * [DeviceKeyStore.forget] takes each handle's lock while it holds the device key's lock, so a
+     * [compose] that waits for the device key's lock while its own handle's lock is held closes a cycle
+     * with a forget running at the same time, and both wait forever.
+     *
      * @throws IllegalArgumentException when [compose] returns a layout that is not a persona
      *   statement's: this key signs `kuilt/persona` layouts and nothing else.
      * @throws IllegalStateException when the key has been forgotten, its record is damaged, the store

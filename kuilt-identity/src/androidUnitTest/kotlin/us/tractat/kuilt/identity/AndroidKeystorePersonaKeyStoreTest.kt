@@ -28,6 +28,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,6 +97,75 @@ class AndroidKeystorePersonaKeyStoreTest {
             { assertTrue(rig.keystore.holds(rig.signingAlias(kept.handle)), "the kept key's signing key stays") },
             { assertTrue(rig.keystore.holds(rig.sealingAlias(kept.handle)), "the kept key's sealing key stays") },
             { assertNotNull(keptReadsBack, "the kept key still reads back") },
+        )
+    }
+
+    /**
+     * A sweep that listed a key while it was being made does not delete it once its maker commits the
+     * head. One store makes a key and parks just before its head file is renamed into place, holding the
+     * handle's lock, with both Keystore keys made and no head file. A second store's first listing then
+     * lists the Keystore's aliases, finds that handle with no head file, and waits on the handle's lock.
+     * Released, the maker commits the head, and the sweep's re-check under the lock finds it.
+     *
+     * Real threads, because the maker parks a thread inside the lock. The rig's two witnesses: there was
+     * no head file at all when the sweep listed, and the sweeping thread then went to wait.
+     */
+    @Test
+    fun aSweepNeverDeletesAKeyItListedWhileItWasBeingMade() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val listed = CountDownLatch(1)
+        val armed = AtomicBoolean(true)
+        val rig = Rig(beforeHeadRename = {
+            if (armed.getAndSet(false)) {
+                parked.countDown()
+                check(release.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: never released" }
+            }
+        })
+        val headsWhenListed = AtomicReference<List<String>?>(null)
+        val made = AtomicReference<PersonaDeviceKey?>(null)
+        val sweptListing = AtomicReference<List<PersonaKeyHandle>?>(null)
+        val failures = ConcurrentLinkedQueue<Throwable>()
+
+        val maker = thread(name = "maker") {
+            try {
+                runBlocking { made.set(rig.open().newPersonaKey()) }
+            } catch (e: Throwable) {
+                failures += e
+            }
+        }
+        check(parked.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: the maker never reached the rename" }
+        rig.keystore.onAliases = {
+            headsWhenListed.compareAndSet(null, rig.directory.list().orEmpty().filter { it.endsWith(AndroidKeystorePersonaKeys.SUFFIX) })
+            listed.countDown()
+        }
+        val sweeper = thread(name = "sweeper") {
+            try {
+                runBlocking { sweptListing.set(rig.open().personaKeyHandles()) }
+            } catch (e: Throwable) {
+                failures += e
+            }
+        }
+        check(listed.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: the sweep never listed the Keystore" }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REAL_TIME_BOUND.inWholeSeconds)
+        while (sweeper.state != Thread.State.WAITING && sweeper.state != Thread.State.TIMED_WAITING && sweeper.isAlive) {
+            check(System.nanoTime() < deadline) { "rig: the sweeper never waited" }
+            Thread.sleep(1)
+        }
+        val sweeperWaited = sweeper.isAlive
+        release.countDown()
+        maker.join(TimeUnit.SECONDS.toMillis(REAL_TIME_BOUND.inWholeSeconds))
+        sweeper.join(TimeUnit.SECONDS.toMillis(REAL_TIME_BOUND.inWholeSeconds))
+        val key = assertNotNull(made.get(), "the maker made a key: $failures")
+
+        assertAll(
+            { assertEquals(emptyList(), headsWhenListed.get(), "precondition: no head file existed when the sweep listed") },
+            { assertTrue(sweeperWaited, "precondition: the sweep waited on the handle's lock") },
+            { assertEquals(emptyList(), failures.toList(), "neither thread failed") },
+            { assertEquals(listOf(key.handle), sweptListing.get(), "the sweeping store lists the new key") },
+            { assertTrue(rig.keystore.holds(rig.signingAlias(key.handle)), "the signing key stays") },
+            { assertTrue(rig.keystore.holds(rig.sealingAlias(key.handle)), "the sealing key stays") },
+            { assertEquals(key.id, runBlocking { rig.open().personaKey(key.handle) }?.id, "the new key reads back") },
         )
     }
 
@@ -403,7 +473,10 @@ class AndroidKeystorePersonaKeyStoreTest {
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
-    internal class Rig(private val afterHeadRead: suspend () -> Unit = {}) {
+    internal class Rig(
+        private val afterHeadRead: suspend () -> Unit = {},
+        private val beforeHeadRename: () -> Unit = {},
+    ) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
         val directory: File = Files.createTempDirectory("kuilt-keystore-persona").toFile()
@@ -418,7 +491,10 @@ class AndroidKeystorePersonaKeyStoreTest {
             SDK,
             { NOW },
             beforeKeyIsMade = {},
-            beforePersonaHeadRename = { if (failWrite.getAndSet(false)) throw IOException("rig: the disk is full") },
+            beforePersonaHeadRename = {
+                if (failWrite.getAndSet(false)) throw IOException("rig: the disk is full")
+                beforeHeadRename()
+            },
             beforePersonaDirectoryForce = {
                 if (failNextForce.getAndSet(false)) {
                     forcesFailed.incrementAndGet()
