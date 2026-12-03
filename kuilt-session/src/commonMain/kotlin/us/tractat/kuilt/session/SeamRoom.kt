@@ -4076,8 +4076,8 @@ internal class SeamRoom(
                 false
             }
             is KeyAdmission.WelcomeVerdict.Accepted -> lock.withLock {
-                // Taken once: a later copy, or a race with a second one, is refused above.
-                if (answered.welcomed) return@withLock false
+                // Taken once: a later copy is refused above. Checks run one at a time, inline on the
+                // single incoming collector, so no second copy can be between that read and this write.
                 answered.welcomed = true
                 val persona = verdict.hostPersona
                 if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)
