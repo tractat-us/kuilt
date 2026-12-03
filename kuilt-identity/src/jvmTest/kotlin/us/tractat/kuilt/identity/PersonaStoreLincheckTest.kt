@@ -1,13 +1,18 @@
 package us.tractat.kuilt.identity
 
+import org.jetbrains.lincheck.datastructures.DSLScenarioBuilder
 import org.jetbrains.lincheck.datastructures.Operation
 import org.jetbrains.lincheck.datastructures.Validate
 import kotlin.test.Test
+import kotlin.test.assertFails
+import kotlin.test.assertTrue
 
 /**
  * Mints, adopts of one key into two personas, merges, a forget of one persona, a reclaim and the
- * reads, in every pairing: the owner and busy checks (#4046) and the adopt racing a forget (#4061).
- * Whole-device forgets are [PersonaStoreWholeDeviceLincheckTest]'s.
+ * reads, in every pairing but one: the owner and busy checks (#4046) and an adopt racing a forget
+ * (#4061). The adopt of a key whose last statement names A never runs alongside a forget of A: that
+ * race is red on `main`, and is [PersonaStoreForgetRaceLincheckTest]'s. Whole-device forgets are
+ * [PersonaStoreWholeDeviceLincheckTest]'s.
  */
 class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
     @Operation override suspend fun mint() = super.mint()
@@ -16,11 +21,11 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
 
     @Operation override suspend fun adoptIntoB() = super.adoptIntoB()
 
-    @Operation override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+    @Operation(nonParallelGroup = SIGNER_AND_FORGET) override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
 
     @Operation override suspend fun mergeIntoA() = super.mergeIntoA()
 
-    @Operation override suspend fun forgetA() = super.forgetA()
+    @Operation(nonParallelGroup = SIGNER_AND_FORGET) override suspend fun forgetA() = super.forgetA()
 
     @Operation override suspend fun reclaimSpare() = super.reclaimSpare()
 
@@ -38,11 +43,16 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
         invocations = 300,
         custom = listOf(
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetA) } } },
-            { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::adoptIntoB) } } },
+            { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::adoptIntoA) } } },
             { parallel { thread { actor(::mint) }; thread { actor(::forgetA) } } },
         ),
     )
+
+    private companion object {
+        /** An adopt of the signer alongside a forget of A leaves the signer naming A: red on `main`. */
+        const val SIGNER_AND_FORGET = "signerAndForget"
+    }
 }
 
 /**
@@ -94,8 +104,15 @@ class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
 }
 
 /**
- * A mint or an adopt that a whole-device forget runs inside binds the key the forget erased (#4069).
- * Red on `main`: the positive control for the harness.
+ * The positive controls: races Lincheck finds on `main`. Each test passes when Lincheck finds its race
+ * and the invariant it breaks, so the harness is shown to reach an interleaving that matters. When a
+ * fix lands, its test here goes red: move its scenario into the green classes above.
+ *
+ * - A mint whose passkey prompt a whole-device forget runs inside binds the key the forget erased
+ *   (#4069, whose forget epoch covers the mint and not the adopt).
+ * - An adopt in the same place binds its key the same way.
+ * - An adopt of a key whose last statement names A, refused by a forget of A's mark, leaves that key
+ *   naming A: the forget skipped it as busy, trusting the adopt to bind it.
  */
 class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
     @Operation override suspend fun mint() = super.mint()
@@ -104,6 +121,10 @@ class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
 
     @Operation override suspend fun adoptIntoB() = super.adoptIntoB()
 
+    @Operation override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+
+    @Operation override suspend fun forgetA() = super.forgetA()
+
     @Operation override suspend fun forgetPersonas() = super.forgetPersonas()
 
     @Operation override suspend fun forgetAll() = super.forgetAll()
@@ -111,30 +132,32 @@ class PersonaStoreForgetRaceLincheckTest : PersonaStoreLincheckHarness() {
     @Validate override fun checkInvariants() = super.checkInvariants()
 
     @Test
-    fun mintAgainstForgetPersonas() = runModelCheck(
-        PersonaStoreForgetRaceLincheckTest::class, setOf(Op.MINT, Op.FORGET_PERSONAS), 0, INVOCATIONS_PER_RACE,
-        listOf({ parallel { thread { actor(::mint) }; thread { actor(::forgetPersonas) } } }),
-    )
+    fun mintAgainstForgetPersonas() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::mint) }; thread { actor(::forgetPersonas) } } }
 
     @Test
-    fun mintAgainstForgetAll() = runModelCheck(
-        PersonaStoreForgetRaceLincheckTest::class, setOf(Op.MINT, Op.FORGET_ALL), 0, INVOCATIONS_PER_RACE,
-        listOf({ parallel { thread { actor(::mint) }; thread { actor(::forgetAll) } } }),
-    )
+    fun mintAgainstForgetAll() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::mint) }; thread { actor(::forgetAll) } } }
 
     @Test
-    fun adoptAgainstForgetPersonas() = runModelCheck(
-        PersonaStoreForgetRaceLincheckTest::class, setOf(Op.ADOPT_B, Op.FORGET_PERSONAS), 0, INVOCATIONS_PER_RACE,
-        listOf({ parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } } }),
-    )
+    fun adoptAgainstForgetPersonas() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } } }
 
     @Test
-    fun adoptAgainstForgetAll() = runModelCheck(
-        PersonaStoreForgetRaceLincheckTest::class, setOf(Op.ADOPT_A, Op.FORGET_ALL), 0, INVOCATIONS_PER_RACE,
-        listOf({ parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } } }),
-    )
+    fun adoptAgainstForgetAll() = findsRace(ERASED_KEY_BOUND) { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } } }
+
+    @Test
+    fun refusedAdoptAgainstForget() = findsRace(STILL_NAMES) { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } } }
+
+    /** Lincheck, on [scenario] alone, reports a broken invariant whose message holds [broken]. */
+    private fun findsRace(broken: String, scenario: DSLScenarioBuilder.() -> Unit) {
+        val failure = assertFails {
+            runModelCheck(PersonaStoreForgetRaceLincheckTest::class, emptySet(), 0, INVOCATIONS_PER_RACE, listOf(scenario))
+        }
+        val message = failure.message.orEmpty()
+        assertTrue("checkInvariants" in message && broken in message, "Lincheck failed, but not on the invariant: $failure")
+    }
 
     private companion object {
         const val INVOCATIONS_PER_RACE = 2_000
+        const val ERASED_KEY_BOUND = "is bound to erased key"
+        const val STILL_NAMES = "still names"
     }
 }
