@@ -421,11 +421,11 @@ class PersonaWritesTest {
     @Test
     fun twoProcessesOnOneKeyForkAndTheForkIsReported() = runTest {
         val sealing: suspend () -> PersonaSealingKey = { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
-        val first = InMemoryPersonaKeyStore.Medium()
-        val o = InMemoryPersonaKeyStore.over(first, scheme, sealing).newPersonaKey()
+        val first = InMemoryDeviceKeyStore.Medium()
+        val o = InMemoryDeviceKeyStore.over(first, scheme, sealing).newPersonaKey()
         val graph = incept(o)
-        val second = InMemoryPersonaKeyStore.Medium().apply { restore(first.snapshot()) }
-        val oAgain = InMemoryPersonaKeyStore.over(second, scheme, sealing).personaKey(o.handle) ?: fail("the restored medium holds the key")
+        val second = InMemoryDeviceKeyStore.Medium().apply { restore(first.snapshot()) }
+        val oAgain = InMemoryDeviceKeyStore.over(second, scheme, sealing).personaKey(o.handle) ?: fail("the restored medium holds the key")
         val a = keys.newPersonaKey()
         val b = keys.newPersonaKey()
         val one = written(graph.endorseTrusted(o, a))

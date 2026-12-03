@@ -4,7 +4,7 @@ import us.tractat.kuilt.store.DurableStore
 import kotlin.random.Random
 
 /** @suppress — sample only */
-internal suspend fun samplePersonaStore(durable: DurableStore, keys: PersonaKeyStore, secureRandom: Random): StoredPersona {
+internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
     // One store per device: which persona each key is for, and each persona's graph.
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
 

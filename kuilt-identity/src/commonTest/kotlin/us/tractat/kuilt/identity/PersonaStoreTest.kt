@@ -35,14 +35,14 @@ import kotlin.test.fail
  */
 class PersonaStoreTest {
     private val scheme = FakeKeyScheme(Random(3931))
-    private val medium = InMemoryPersonaKeyStore.Medium()
-    private val keys: PersonaKeyStore = keysOver(medium)
+    private val medium = InMemoryDeviceKeyStore.Medium()
+    private val keys: DeviceKeyStore = keysOver(medium)
     private val durable = FlakyDurableStore()
 
-    private fun keysOver(medium: InMemoryPersonaKeyStore.Medium): PersonaKeyStore =
-        InMemoryPersonaKeyStore.over(medium, scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
+    private fun keysOver(medium: InMemoryDeviceKeyStore.Medium): DeviceKeyStore =
+        InMemoryDeviceKeyStore.over(medium, scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
 
-    private suspend fun open(keys: PersonaKeyStore = this.keys, durable: DurableStore = this.durable): PersonaStore =
+    private suspend fun open(keys: DeviceKeyStore = this.keys, durable: DurableStore = this.durable): PersonaStore =
         PersonaStore.open(durable, keys, scheme)
 
     private suspend fun PersonaStore.mintOne(seed: Int = 1): StoredPersona = mint(Random(seed))
@@ -156,7 +156,7 @@ class PersonaStoreTest {
 
     @Test
     fun mergeIntoAPersonaNotHeldThrows() = runTest {
-        val elsewhere = PersonaStore.open(InMemoryDurableStore(), keysOver(InMemoryPersonaKeyStore.Medium()), scheme).mintOne()
+        val elsewhere = PersonaStore.open(InMemoryDurableStore(), keysOver(InMemoryDeviceKeyStore.Medium()), scheme).mintOne()
         val store = open()
         assertFailsWith<IllegalArgumentException> { store.merge(elsewhere.id, emptyList()) }
     }
@@ -470,7 +470,7 @@ class PersonaStoreTest {
         val xStore = open()
         val a = xStore.mintOne(1)
         val b = xStore.mintOne(2)
-        val yKeys = keysOver(InMemoryPersonaKeyStore.Medium())
+        val yKeys = keysOver(InMemoryDeviceKeyStore.Medium())
         val yDurable = FlakyDurableStore()
         val y = PersonaStore.open(yDurable, yKeys, scheme)
         val k = yKeys.newPersonaKey()
@@ -596,7 +596,7 @@ class PersonaStoreTest {
      * its own.
      */
     private inner class TwoDevices {
-        val yKeys = keysOver(InMemoryPersonaKeyStore.Medium())
+        val yKeys = keysOver(InMemoryDeviceKeyStore.Medium())
         val yDurable = FlakyDurableStore()
         lateinit var x: StoredPersona
         lateinit var xStore: PersonaStore
@@ -657,7 +657,7 @@ class PersonaStoreTest {
     }
 
     /** A key store whose next [personaKey] waits until [release], so a test can hold a call inside it. */
-    private class GatedRead(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+    private class GatedRead(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
         private val gate = CompletableDeferred<Unit>()
         private var armed = false
         var waited = false
@@ -715,7 +715,7 @@ class PersonaStoreTest {
     }
 
     /** A key store that lists nothing, as a degraded one can, and reads every key it holds. */
-    private class ListingNothing(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+    private class ListingNothing(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
         override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = emptyList()
     }
 
@@ -723,7 +723,7 @@ class PersonaStoreTest {
      * A key store whose keys' [PersonaDeviceKey.signNext] commits and then throws, as a caller's
      * `withTimeout` landing after the write would.
      */
-    private class ThrowingAfterCommit(private val inner: PersonaKeyStore) : PersonaKeyStore by inner {
+    private class ThrowingAfterCommit(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
         val made = ArrayList<PersonaDeviceKey>()
 
         override suspend fun newPersonaKey(): PersonaDeviceKey {

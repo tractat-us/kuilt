@@ -71,7 +71,7 @@ and `docs/usage.md` for how to consume it.
 
 | Module | Targets | Role |
 |--------|---------|------|
-| `:kuilt-conformance` | all | The TCKs — `SeamConformanceSuite` and `RoomConformanceSuite`. Every fabric/room impl is verified by subclassing these; stores likewise subclass `DurableStoreConformanceSuite`, `DeviceKeyStoreConformanceSuite` and `PersonaKeyStoreConformanceSuite`. |
+| `:kuilt-conformance` | all | The TCKs — `SeamConformanceSuite` and `RoomConformanceSuite`. Every fabric/room impl is verified by subclassing these; stores likewise subclass `DurableStoreConformanceSuite` and `DeviceKeyStoreConformanceSuite`, which runs the persona keys' `PersonaKeyStoreConformanceSuite` it extends. |
 | `:kuilt-test` | all | Shared test utilities/fakes built on `:kuilt-core`. |
 | `:kuilt-session-test` | all | Session test support (`FakeRoomFactory`, …). |
 | `:kuilt-raft-test` | all | Raft test harness (`FakeRaftNode`, …). |

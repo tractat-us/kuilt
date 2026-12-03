@@ -16,7 +16,7 @@ class PersonaStoreSamplesRunTest {
     @Test
     fun personaStoreSampleRuns() = runTest {
         val durable = InMemoryDurableStore()
-        val keys = InMemoryPersonaKeyStore()
+        val keys = InMemoryDeviceKeyStore()
         val me = samplePersonaStore(durable, keys, Random(3931))
         val reopened = PersonaStore.open(durable, keys, KeyScheme.P256).personas()
         assertAll(

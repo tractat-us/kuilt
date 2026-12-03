@@ -1111,7 +1111,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
-internal suspend fun samplePersonaWrites(keys: PersonaKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
     val phone = keys.newPersonaKey()
     var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
@@ -1159,7 +1159,7 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
-internal suspend fun samplePersonaStore(durable: DurableStore, keys: PersonaKeyStore, secureRandom: Random): StoredPersona {
+internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
     // One store per device: which persona each key is for, and each persona's graph.
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
 

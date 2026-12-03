@@ -976,7 +976,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
             final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
 
-        final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.identity/PersonaKeyStore, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaStore // us.tractat.kuilt.identity/PersonaStore.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.identity.PersonaKeyStore;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaStore // us.tractat.kuilt.identity/PersonaStore.Companion.open|open(us.tractat.kuilt.store.DurableStore;us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
     }
 }
 
