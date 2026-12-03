@@ -404,7 +404,8 @@ class PersonaStoreTest {
             "truncated" to good.copyOf(good.size - 1),
             "trailing byte" to good + byteArrayOf(0),
             "wrong magic" to good.copyOf().also { it[0] = 'X'.code.toByte() },
-            "next version" to good.copyOf().also { it[3] = 2 },
+            "next version" to good.copyOf().also { it[3] = 3 },
+            "unknown flags" to good.copyOf().also { it[4] = 2 },
             "empty" to ByteArray(0),
         )
         val results = cases.map { (name, bytes) ->
