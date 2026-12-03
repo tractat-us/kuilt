@@ -789,6 +789,21 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
     }
 }
 
+final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identity/PersonaCache|null[0]
+    final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaCache.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
+    final fun isRetired(us.tractat.kuilt.identity/PersonaId): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.isRetired|isRetired(us.tractat.kuilt.identity.PersonaId){}[0]
+    final suspend fun merge(kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin/Boolean): us.tractat.kuilt.identity/PersonaMerge? // us.tractat.kuilt.identity/PersonaCache.merge|merge(kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.Boolean){}[0]
+    final suspend fun recordPassIssuedTo(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaCache.recordPassIssuedTo|recordPassIssuedTo(us.tractat.kuilt.identity.PersonaId){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PersonaCache.Companion|null[0]
+        final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
+            final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
+
+        final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.KeyScheme){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/PersonaFork { // us.tractat.kuilt.identity/PersonaFork|null[0]
     final val first // us.tractat.kuilt.identity/PersonaFork.first|{}first[0]
         final fun <get-first>(): us.tractat.kuilt.identity/PersonaScopedStatement // us.tractat.kuilt.identity/PersonaFork.first.<get-first>|<get-first>(){}[0]

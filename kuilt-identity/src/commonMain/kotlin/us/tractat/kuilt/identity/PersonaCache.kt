@@ -47,6 +47,8 @@ import us.tractat.kuilt.store.StoreKey
  * is held, and one [Mutex] serialises every change with its write, so concurrent merges lose
  * nothing and the store never ends on an older snapshot than one already written. That also means
  * merges run one at a time, signature checks included.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaCache
  */
 public class PersonaCache private constructor(
     private val bound: Int,

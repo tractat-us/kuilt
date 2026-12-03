@@ -57,9 +57,15 @@ class PersonaCacheTest {
     /** O's revocation of B, signed after [h]'s last statement. */
     private suspend fun revokeB(h: History, first: Int = 1): Revocation = revoke(h.persona, key(first), device(key(first), h.ob), b.id)
 
-    /** Admits [count] fresh personas, each with nothing but its inception: the flood that makes the bound evict. */
-    private suspend fun PersonaCache.flood(count: Int, from: Int = 500) {
+    /**
+     * Admits [count] fresh personas, each with nothing but its inception: the flood that makes the
+     * bound evict. Returns whether the flood's first persona is gone, the rig's witness: the
+     * eviction counter alone would still count under an eviction that removes nothing.
+     */
+    private suspend fun PersonaCache.flood(count: Int, from: Int = 500): Boolean {
+        val first = incept(from).persona
         repeat(count) { assertNotNull(merge(listOf(incept(from + it)), admittedOrIssued = true), "flood persona $it was not cached") }
+        return graph(first) == null
     }
 
     @Test
@@ -159,7 +165,7 @@ class PersonaCacheTest {
         val before = assertNotNull(cache.graph(p))
         cache.merge(listOf(retired), admittedOrIssued = false)
         val tomb = assertNotNull(cache.graph(p))
-        cache.flood(6)
+        val floodEvicted = cache.flood(6)
         val afterFlood = cache.graph(p)
         val live = incept(505).persona
         cache.merge(listOf(ab, endorse(p, a, device(a, null, listOf(oa)), c.id)), admittedOrIssued = true)
@@ -167,7 +173,7 @@ class PersonaCacheTest {
             { assertEquals(setOf(inception.hash, oa.hash, ab.hash), before.statements.map { it.hash }.toSet()) },
             { assertTrue(tomb.isRetired) },
             { assertEquals(setOf(inception.hash, oa.hash, retired.hash), tomb.statements.map { it.hash }.toSet(), "the tombstone replaces the rest") },
-            { assertTrue(cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
+            { assertTrue(floodEvicted && cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
             { assertNotNull(afterFlood, "the tombstone outlived the flood") },
             { assertTrue(cache.isRetired(p)) },
             { assertEquals(tomb.statements.map { it.hash }, assertNotNull(cache.graph(p)).statements.map { it.hash }, "nothing grows on a tombstone") },
@@ -186,10 +192,10 @@ class PersonaCacheTest {
         cache.recordPassIssuedTo(issued.persona)
         cache.merge(listOf(revokeB(issued, first = 1)), admittedOrIssued = false)
         cache.merge(listOf(revokeB(other, first = 5)), admittedOrIssued = false)
-        cache.flood(6)
+        val floodEvicted = cache.flood(6)
         val kept = cache.graph(issued.persona)
         assertAll(
-            { assertTrue(cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
+            { assertTrue(floodEvicted && cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
             { assertNull(cache.graph(other.persona), "the control: the same history, no pass issued, is evicted") },
             { assertNotNull(kept, "a persona the host issued a pass to is kept past the bound") },
             { assertEquals(false, kept?.isValid(b.id), "and so is its revocation") },
@@ -204,13 +210,13 @@ class PersonaCacheTest {
         PersonaCache.open(store, bound = 2, scheme).recordPassIssuedTo(h.persona)
         val reopened = PersonaCache.open(store, bound = 2, scheme)
         val merged = reopened.merge(h.all, admittedOrIssued = false)
-        reopened.flood(5)
+        val floodEvicted = reopened.flood(5)
         val control = PersonaCache.open(InMemoryDurableStore(), bound = 2, scheme).merge(h.all, admittedOrIssued = false)
         val again = PersonaCache.open(store, bound = 2, scheme)
         assertAll(
             { assertNotNull(merged, "a persona with an issued pass is cached even from a joiner not yet admitted") },
             { assertNull(control, "the control: on an empty store the same merge caches nothing") },
-            { assertTrue(reopened.evictions >= 3, "the rig: the flood evicted ${reopened.evictions}") },
+            { assertTrue(floodEvicted && reopened.evictions >= 3, "the rig: the flood evicted ${reopened.evictions}") },
             { assertNotNull(reopened.graph(h.persona), "and it is never evicted") },
             { assertEquals(h.all.map { it.hash }.toSet(), again.graph(h.persona)?.statements?.map { it.hash }?.toSet(), "its graph survives a second reopen") },
         )
@@ -281,10 +287,10 @@ class PersonaCacheTest {
         revocation.join()
         issue.join()
         val reopened = PersonaCache.open(store, bound = 1, scheme)
-        reopened.flood(2)
+        val floodEvicted = reopened.flood(2)
         assertAll(
             { assertTrue(gateHeld, "the rig: the revocation's write was held at the gate") },
-            { assertTrue(reopened.evictions >= 1, "the rig: the flood evicted ${reopened.evictions}") },
+            { assertTrue(floodEvicted && reopened.evictions >= 1, "the rig: the flood evicted ${reopened.evictions}") },
             { assertEquals(false, reopened.graph(h.persona)?.isValid(b.id), "the revocation reached the store") },
             { assertNotNull(reopened.graph(h.persona), "and so did the issued pass, which pins it past the flood") },
         )
