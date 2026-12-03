@@ -1,7 +1,13 @@
 # Expected TLC 1.7.4 verdict of each grace-window config: <config.cfg> <holds|violated>.
 # Checked by check-grace.sh. "violated" prints a trace; for the controls it is the wanted result.
+#
+# Under F3's ruling: P10 inside the window, at two bounds.
 grace_p10_window.cfg holds
+grace_p10_window_thief3.cfg holds
+# Non-vacuity: the race P10 speaks of is reached.
+grace_race_reachable.cfg violated
+# Positive controls: F3 before the ruling, and N3 (an answer receipted past the window).
 grace_f3_control.cfg violated
 grace_n3_past_window.cfg violated
-grace_race_reachable.cfg violated
-grace_p10_window_deep.cfg holds
+# Finding G1, open: two owner answers, the second voided by a later receipt.
+grace_g1_two_answers.cfg violated
