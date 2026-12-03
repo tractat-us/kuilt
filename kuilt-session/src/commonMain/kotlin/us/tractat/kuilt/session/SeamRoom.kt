@@ -1546,7 +1546,9 @@ internal class SeamRoom(
     /**
      * One answered [challenge], and whether a direct `Welcome` over it has been [welcomed] already:
      * an exchange admits once, so any later direct `Welcome` for it is refused before a byte of it is
-     * decoded (personas Task 5.3). Guarded by [lock], as the map holding it is.
+     * decoded (personas Task 5.3). A record a Welcome admitted is never replaced by a challenge for
+     * the same Hello ([answerChallenge]), so a replayed challenge cannot reset [welcomed]: single use
+     * belongs to the Hello. Guarded by [lock], as the map holding it is.
      */
     private class AnsweredChallenge(val challenge: Challenge) {
         var welcomed: Boolean = false
@@ -3918,7 +3920,27 @@ internal class SeamRoom(
                 return
             }
         }
-        lock.withLock { answeredChallenges[sender] = AnsweredChallenge(answer.challenge) }
+        // Single use belongs to the Hello, not to the record (personas Task 5.3): a challenge for a
+        // Hello this sender's Welcome already admitted, the host's own replayed, is not answered again,
+        // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
+        // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
+        // lock at the write, since the latest Hello can move while the challenge is verified.
+        val unanswerable = lock.withLock {
+            val held = answeredChallenges[sender]
+            when {
+                !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
+                held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
+                    "a Welcome from it already admitted that Hello"
+                else -> {
+                    answeredChallenges[sender] = AnsweredChallenge(answer.challenge)
+                    null
+                }
+            }
+        }
+        if (unanswerable != null) {
+            logger.info { "room.challenge.ignored from=${sender.value}: $unanswerable" }
+            return
+        }
         val passes = passesFrom(answer.hostKey, answer.proof.roomId, signer = device.key.id)
         // Only a version-2 proof names a persona; a device answering a version-1 host shows none.
         val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
@@ -4076,8 +4098,10 @@ internal class SeamRoom(
                 false
             }
             is KeyAdmission.WelcomeVerdict.Accepted -> lock.withLock {
-                // Taken once: a later copy is refused above. Checks run one at a time, inline on the
-                // single incoming collector, so no second copy can be between that read and this write.
+                // Taken once: a later copy is refused above, before it is read. Checked again here, at
+                // the write: a collector restarted while this one verified can re-deliver the same
+                // Welcome to a check of its own, and a newer challenge can have replaced the record.
+                if (answered.welcomed || answeredChallenges[sender] !== answered) return@withLock false
                 answered.welcomed = true
                 val persona = verdict.hostPersona
                 if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)

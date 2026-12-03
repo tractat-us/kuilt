@@ -173,8 +173,10 @@ package us.tractat.kuilt.session.admit
  * version 1.
  *
  * A signed `Welcome` admits once: the joiner takes it only against the challenge that answered its
- * latest Hello, only when it signs the nonce it answers, and only the first time, so one recorded from
- * an earlier exchange cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
+ * latest Hello, only when it signs the nonce it answers, and only the first time for that Hello from
+ * that sender. A challenge for a Hello that sender's `Welcome` already admitted, such as the host's own
+ * replayed, goes unanswered, so it cannot make the exchange new. One recorded from an earlier exchange
+ * cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
  * refuses the joiner with [RejectCode.HostFailed] before it seats it.
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the

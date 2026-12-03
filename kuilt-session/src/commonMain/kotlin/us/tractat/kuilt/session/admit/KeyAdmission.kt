@@ -381,8 +381,10 @@ internal object KeyAdmission {
      *   the challenge named a host persona, [judgeStatements] must find the challenge key valid in it
      *   now. A host acting as its device shows none, and anything beside its `Welcome` is not read.
      *
-     * The caller ties [challenge] to the joiner's latest Hello, and takes one `Welcome` per Hello, so
-     * a signed `Welcome` from an earlier exchange cannot be replayed under a later Hello's nonce.
+     * This check alone does not make a `Welcome` single-use. The caller ties [challenge] to the
+     * joiner's latest Hello, takes one `Welcome` per Hello from each sender, and answers no second
+     * challenge for a Hello that sender's `Welcome` already admitted. So a signed `Welcome` from an
+     * earlier exchange cannot be replayed under a later Hello's nonce, nor taken twice for one Hello.
      *
      * A refused `Welcome` admits nothing and ends nothing: anyone who can put a frame on the link could
      * send one, so the joiner keeps waiting, and the real host's `Welcome`, or the admit deadline, ends
