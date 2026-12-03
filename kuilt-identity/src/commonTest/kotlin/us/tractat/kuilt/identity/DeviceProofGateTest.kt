@@ -317,7 +317,7 @@ class DeviceProofGateTest {
             { assertNull(rig.personas.graph(world.g.persona), "the rig: the server holds nothing about G") },
             { assertEquals(rig.proven(pass = null, persona = world.g.persona), proven, "the device presenting G's graph") },
             { assertEquals(rig.proven(pass = null), noGraph, "with no graph and none cached, the key alone") },
-            { assertEquals(DeviceProofVerdict.Proven(fakeDidKey(STRANGER), null), stranger, "a key G's graph does not hold proves only itself") },
+            { assertEquals(DeviceProofVerdict.Proven(fakeDidKey(STRANGER), null, null), stranger, "a key G's graph does not hold proves only itself") },
             { assertNull(rig.personas.graph(world.g.persona), "and the gate cached nothing it was shown") },
         )
     }

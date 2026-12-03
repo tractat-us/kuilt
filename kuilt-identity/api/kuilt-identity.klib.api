@@ -166,6 +166,8 @@ sealed interface us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.ku
             final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.key.<get-key>|<get-key>(){}[0]
         final val pass // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.pass|{}pass[0]
             final fun <get-pass>(): us.tractat.kuilt.identity/GrantVerdict? // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.pass.<get-pass>|<get-pass>(){}[0]
+        final val persona // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.persona|{}persona[0]
+            final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.persona.<get-persona>|<get-persona>(){}[0]
 
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.hashCode|hashCode(){}[0]
@@ -673,6 +675,8 @@ final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity
         final fun <get-audience>(): kotlin/String // us.tractat.kuilt.identity/DeviceProof.audience.<get-audience>|<get-audience>(){}[0]
     final val nonce // us.tractat.kuilt.identity/DeviceProof.nonce|{}nonce[0]
         final fun <get-nonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProof.nonce.<get-nonce>|<get-nonce>(){}[0]
+    final val persona // us.tractat.kuilt.identity/DeviceProof.persona|{}persona[0]
+        final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/DeviceProof.persona.<get-persona>|<get-persona>(){}[0]
     final val resource // us.tractat.kuilt.identity/DeviceProof.resource|{}resource[0]
         final fun <get-resource>(): kotlin/String // us.tractat.kuilt.identity/DeviceProof.resource.<get-resource>|<get-resource>(){}[0]
     final val subject // us.tractat.kuilt.identity/DeviceProof.subject|{}subject[0]
@@ -688,15 +692,18 @@ final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity
     final object Companion { // us.tractat.kuilt.identity/DeviceProof.Companion|null[0]
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/DeviceProof? // us.tractat.kuilt.identity/DeviceProof.Companion.decode|decode(kotlin.ByteArray){}[0]
         final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlin/String, kotlin/ByteArray): us.tractat.kuilt.identity/DeviceProof // us.tractat.kuilt.identity/DeviceProof.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlin.String;kotlin.ByteArray){}[0]
+        final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlin/String, kotlin/ByteArray, us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/DeviceProof // us.tractat.kuilt.identity/DeviceProof.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlin.String;kotlin.ByteArray;us.tractat.kuilt.identity.PersonaId){}[0]
     }
 }
 
 final class us.tractat.kuilt.identity/DeviceProofGate { // us.tractat.kuilt.identity/DeviceProofGate|null[0]
     constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/RevocationList, kotlin.collections/Set<kotlin/String>, us.tractat.kuilt.identity/ProofNonces, kotlin/String) // us.tractat.kuilt.identity/DeviceProofGate.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.RevocationList;kotlin.collections.Set<kotlin.String>;us.tractat.kuilt.identity.ProofNonces;kotlin.String){}[0]
+    constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/RevocationList, us.tractat.kuilt.identity/PersonaCache, kotlin.collections/Set<kotlin/String>, us.tractat.kuilt.identity/ProofNonces, kotlin/String) // us.tractat.kuilt.identity/DeviceProofGate.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.RevocationList;us.tractat.kuilt.identity.PersonaCache;kotlin.collections.Set<kotlin.String>;us.tractat.kuilt.identity.ProofNonces;kotlin.String){}[0]
 
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DeviceProofGate.toString|toString(){}[0]
     final suspend fun issueNonce(): kotlin/ByteArray // us.tractat.kuilt.identity/DeviceProofGate.issueNonce|issueNonce(){}[0]
     final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long){}[0]
+    final suspend fun verify(kotlin/ByteArray, us.tractat.kuilt.identity/Grant?, kotlin/String, kotlin/Long, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/DeviceProofVerdict // us.tractat.kuilt.identity/DeviceProofGate.verify|verify(kotlin.ByteArray;us.tractat.kuilt.identity.Grant?;kotlin.String;kotlin.Long;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
 }
 
 final class us.tractat.kuilt.identity/EchoedTarget { // us.tractat.kuilt.identity/EchoedTarget|null[0]
