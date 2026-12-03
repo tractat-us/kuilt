@@ -1,6 +1,7 @@
 package us.tractat.kuilt.identity
 
 import dev.whyoleg.cryptography.random.CryptographyRandom
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -13,6 +14,8 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
 import kotlin.random.Random
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStore")
 
 /**
  * One persona this device holds: its [id], the [key] this device speaks for it with, that key's
@@ -409,8 +412,10 @@ public class PersonaStore private constructor(
     private suspend fun finishForgetting(persona: PersonaId) {
         val marked = state.value
         val entry = marked.entries[persona]?.takeIf { it.forgetting } ?: return
-        keys.forgetGrants(persona, marked.keysOf(persona))
-        (entry.handles + unboundHandlesNaming(persona)).distinct().forEach { keys.forgetPersonaKey(it) }
+        // The unbound keys first, so a pass issued to one the graph does not hold goes with the rest.
+        val unbound = unboundKeysNaming(persona)
+        keys.forgetGrants(persona, marked.keysOf(persona) + unbound.map { it.id })
+        (entry.handles + unbound.map { it.handle }).distinct().forEach { keys.forgetPersonaKey(it) }
         change(whileMarked = true) { current ->
             val now = current.entries[persona]?.takeIf { it.forgetting } ?: return@change current to Unit
             current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null) to Unit
@@ -418,13 +423,16 @@ public class PersonaStore private constructor(
     }
 
     /**
-     * The handles [keys] lists that no persona here names, no call here is working on, and whose key's
-     * last statement is about [persona]. A key that cannot be read is left out: what it names is unknown.
+     * The keys [keys] lists that no persona here names, no call here is working on, and whose last
+     * statement is about [persona]. A key that cannot be read is left out: what it names is unknown.
+     * One an [adopt] is working on is left to it: that adopt commits after this forget, and binds it.
      */
-    private suspend fun unboundHandlesNaming(persona: PersonaId): List<PersonaKeyHandle> {
+    private suspend fun unboundKeysNaming(persona: PersonaId): List<PersonaDeviceKey> {
         val bound = state.value.boundHandles()
         val working = busyLock.withLock { busy.toSet() }
-        return keys.personaKeyHandles().filter { it !in bound && it !in working && headOf(it)?.persona == persona }
+        return keys.personaKeyHandles().filter { it !in bound && it !in working }
+            .mapNotNull { readKey(it) }
+            .filter { headOf(it)?.persona == persona }
     }
 
     /**
@@ -439,7 +447,7 @@ public class PersonaStore private constructor(
         val bound = state.value.boundHandles()
         for (handle in keys.personaKeyHandles().filter { it !in bound }) {
             val key = readKey(handle)
-            val head = key?.let { headOf(handle) }
+            val head = key?.let { headOf(it) }
             if (key != null && head != null) keys.forgetGrants(head.persona, setOf(key.id))
             keys.forgetPersonaKey(handle)
         }
@@ -456,8 +464,9 @@ public class PersonaStore private constructor(
         null
     }
 
-    private suspend fun headOf(handle: PersonaKeyHandle): PersonaScopedStatement? = try {
-        keys.personaKey(handle)?.lastSigned()?.let { PersonaStatement.decode(it) as? PersonaScopedStatement }
+    /** The statement [key] last signed, or `null` when there is none or it cannot be read. */
+    private suspend fun headOf(key: PersonaDeviceKey): PersonaScopedStatement? = try {
+        key.lastSigned()?.let { PersonaStatement.decode(it) as? PersonaScopedStatement }
     } catch (_: IllegalStateException) {
         currentCoroutineContext().ensureActive()
         null
@@ -636,14 +645,16 @@ public class PersonaStore private constructor(
          * retired persona or one of its keys is erased from [keys] ([DeviceKeyStore.forgetGrants]), finishing a [merge] a
          * crash cut short.
          *
-         * Opening also finishes what a crash cut short of [forget], [forgetPersonas] and [forgetAll]. Bytes the first
-         * build of this store wrote are read, and written back in the current layout.
+         * Opening also finishes what a crash cut short of [forget], [forgetPersonas] and [forgetAll].
+         * One the key store refuses keeps its mark, and its personas stay hidden, while the store opens
+         * with every other persona; the next open, or calling the forget again, retries it. Bytes the
+         * first build of this store wrote are read, and written back in the current layout.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
          *   their statements do not check out in [scheme]. They are left as they are: opening a damaged
          *   store as empty would lose every persona on the device.
-         * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles],
-         *   [DeviceKeyStore.forgetGrants], or the erases of a forget being finished, throw, unchanged.
+         * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles] or
+         *   [DeviceKeyStore.forgetGrants] throws, unchanged.
          */
         public suspend fun open(
             store: DurableStore,
@@ -661,7 +672,7 @@ public class PersonaStore private constructor(
             if (decoded?.wiping == true) {
                 // A forgetAll a crash cut short: finish it, as forgetAll does.
                 val wiped = PersonaStore(store, key, keys, scheme, State.WIPING)
-                wiped.forgetAll()
+                finishOrKeepMark("every persona and the device key") { wiped.forgetAll() }
                 return wiped
             }
             val entries = LinkedHashMap<PersonaId, Entry>()
@@ -691,13 +702,30 @@ public class PersonaStore private constructor(
             // A merge that retired a persona erases its passes after its write; finish one a crash cut short.
             state.entries.values.filter { it.graph.isRetired }.forEach { keys.forgetGrants(it.persona, state.keysOf(it.persona)) }
             val opening = PersonaStore(store, key, keys, scheme, state)
-            // A forget or forgetPersonas a crash cut short: finish it.
+            // A forget or forgetPersonas a crash cut short: finish it, each on its own.
             if (state.clearing) {
-                opening.finishClearing()
+                finishOrKeepMark("every persona") { opening.finishClearing() }
             } else {
-                state.entries.values.filter { it.forgetting }.forEach { opening.finishForgetting(it.persona) }
+                state.entries.values.filter { it.forgetting }.forEach { entry ->
+                    finishOrKeepMark(entry.persona.value) { opening.finishForgetting(entry.persona) }
+                }
             }
             return opening
+        }
+
+        /**
+         * Runs [finish], a forget [open] finishes. When the key store refuses it (a locked iPhone's
+         * Keychain, a Keystore that keeps failing), the mark stays and its persona stays hidden; the
+         * next [open], or calling the forget again, retries it. The store still opens, so one forget
+         * that cannot finish does not make every other persona unreachable.
+         */
+        private suspend fun finishOrKeepMark(what: String, finish: suspend () -> Unit) {
+            try {
+                finish()
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                logger.warn(failure) { "could not finish forgetting $what; the mark is kept, and the next open or forget retries it" }
+            }
         }
 
         private fun unchecked(key: StoreKey, persona: PersonaId, scheme: KeyScheme) = IllegalStateException(

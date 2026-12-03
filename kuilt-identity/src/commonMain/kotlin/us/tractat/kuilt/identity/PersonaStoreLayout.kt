@@ -25,6 +25,9 @@ package us.tractat.kuilt.identity
  * the bytes. Methods are sorted by `did:key`, with no repeats. A tombstone is its statements, written
  * as judged statements are: exactly one inception, sorted by hash.
  *
+ * `PersonaStoreLayoutGoldenTest` holds fixed bytes of version 2, held, being forgotten, a tombstone and
+ * both marks.
+ *
  * Version 1, which the first build of [PersonaStore] wrote, has no flags byte, no state, no recovery
  * index and no tombstones; [decode] reads it as a store with none.
  *

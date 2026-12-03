@@ -524,6 +524,171 @@ class PersonaStoreForgetTest {
         )
     }
 
+    // ── What a forget races, and a forget that cannot finish ─────────────────
+
+    /** An adopt that lands between the mark and the erase is refused, rather than bound to a persona being erased. */
+    @Test
+    fun anAdoptWhileAForgetIsUnderWayIsRefused() = runTest {
+        val store = open()
+        val p = store.mint(Random(1))
+        val k = keys.newPersonaKey()
+        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
+        val graph = assertNotNull(store.graph(p.id))
+        var adopted: Result<StoredPersona?>? = null
+        keys.beforeForgetGrants = {
+            adopted = try {
+                Result.success(store.adopt(k, graph))
+            } catch (failure: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
+                Result.failure(failure)
+            }
+        }
+
+        store.forget(p.id)
+
+        val refusal = adopted?.exceptionOrNull()
+        val reopened = open()
+        assertAll(
+            { assertNotNull(adopted, "rig: the adopt ran inside the forget") },
+            { assertTrue("being forgotten" in refusal?.message.orEmpty(), "the adopt is refused: $adopted") },
+            { assertEquals(emptyList(), store.personas()) },
+            { assertEquals(emptyList(), reopened.personas(), "nothing is bound to the forgotten persona") },
+        )
+    }
+
+    /**
+     * An adopt already working on an unbound key that signed for the persona keeps it: the adopt commits
+     * after the forget, and binds it, so the forget must not erase a key the adopt is about to bind.
+     */
+    @Test
+    fun forgetLeavesAKeyAnAdoptIsWorkingOn() = runTest {
+        val store = open()
+        val p = store.mint(Random(1))
+        val k = keys.newPersonaKey()
+        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
+        written(assertNotNull(store.graph(p.id)).endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
+        val graph = assertNotNull(store.graph(p.id))
+        var forgotten = false
+        keys.beforeRead = k.handle to {
+            store.forget(p.id)
+            forgotten = true
+        }
+
+        val adopted = store.adopt(k, graph)
+
+        val handles = keys.personaKeyHandles()
+        assertAll(
+            { assertTrue(forgotten, "rig: the forget ran while the adopt held the key") },
+            { assertEquals(k.handle, adopted?.key?.handle, "the adopt binds the key after the forget") },
+            { assertEquals(listOf(k.handle), handles, "the key it bound is still kept") },
+        )
+    }
+
+    /** A pass issued to a key that signed for the persona, but that its graph never held, goes too. */
+    @Test
+    fun forgetErasesAPassToAKeyTheGraphNeverHeld() = runTest {
+        val store = open()
+        val p = store.mint(Random(1))
+        val stray = keys.newPersonaKey()
+        // Endorsed in a copy only, so the store's graph never holds it; then it signs for the persona.
+        val copy = assertNotNull(store.graph(p.id)).let { g ->
+            g.merge(listOf(written(g.endorse(p.key, stray.id, stray.sealingKey, DeviceRank.Trusted))), scheme).graph
+        }
+        written(copy.endorse(stray, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
+        val host = scheme.generate()
+        val pass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(stray.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY)
+        keys.keepGrant(pass)
+        val heldBefore = assertNotNull(store.graph(p.id)).statements.any { (it as? Endorsement)?.key == stray.id }
+
+        store.forget(p.id)
+
+        val handles = keys.personaKeyHandles()
+        val grants = keys.grants()
+        assertAll(
+            { assertFalse(heldBefore, "rig: the graph never held the key") },
+            { assertEquals(emptyList(), handles, "rig: the key is erased") },
+            { assertEquals(emptyList(), grants, "and so is the pass issued to it") },
+        )
+    }
+
+    /** The second of two racing forgetAll calls leaves alone a persona minted after the first finished. */
+    @Test
+    fun aForgetAllThatFindsTheWipeFinishedKeepsWhatCameAfter() = runTest {
+        val store = open()
+        store.mint(Random(1))
+        var minted: StoredPersona? = null
+        keys.afterForget = {
+            store.forgetAll()
+            minted = store.mint(Random(2))
+        }
+
+        store.forgetAll()
+
+        // Read the store, not a reopen: a reopen re-binds the minted key from its inception, hiding a lost record.
+        val decoded = durable.peek()?.let { PersonaStoreLayout.decode(it) }
+        assertAll(
+            { assertNotNull(minted, "rig: a persona was minted after the inner wipe") },
+            { assertEquals(listOf(minted?.id), store.personas().map { it.id }, "the outer wipe does not erase it") },
+            { assertEquals<List<PersonaId?>?>(listOf(minted?.id), decoded?.records?.map { it.persona }, "nor its record") },
+        )
+    }
+
+    /**
+     * A forget the key store refuses at open (a locked iPhone's Keychain) keeps its mark: open succeeds,
+     * every other persona is reachable, and the next open finishes it.
+     */
+    @Test
+    fun aForgetTheKeyStoreRefusesAtOpenHidesOnlyItsPersona() = runTest {
+        val store = open()
+        val p = store.mint(Random(1))
+        val other = store.mint(Random(2))
+        keys.failNextForgetPersonaKey = true
+        val crash = runCatchingIse { store.forget(p.id) }
+        keys.failNextForgetPersonaKey = true
+
+        val first = open()
+        val firstPersonas = first.personas().map { it.id }
+        val stillKept = keys.personaKeyHandles().toSet()
+        first.recordRecovery(other.id, method())
+        val second = open()
+        val after = keys.personaKeyHandles()
+
+        assertAll(
+            { assertEquals(Rigged.MESSAGE, crash?.message, "rig: the forget was cut short") },
+            { assertFalse(keys.failNextForgetPersonaKey, "rig: the open's erase was refused") },
+            { assertEquals(setOf(p.key.handle, other.key.handle), stillKept, "rig: so the key was still kept") },
+            { assertEquals(listOf(other.id), firstPersonas, "the open succeeds, with only the other persona") },
+            { assertEquals(1, second.recoveryMethods(other.id).size, "the other persona can be written") },
+            { assertEquals(listOf(other.key.handle), after, "the next open finishes the forget") },
+            { assertEquals(listOf(other.id), second.personas().map { it.id }) },
+        )
+    }
+
+    /** The same for a forgetPersonas: the store opens with its mark kept, and the next open finishes it. */
+    @Test
+    fun aForgetPersonasTheKeyStoreRefusesAtOpenIsFinishedLater() = runTest {
+        val store = open()
+        store.mint(Random(1))
+        keys.failNextForgetPersonaKey = true
+        val crash = runCatchingIse { store.forgetPersonas() }
+        keys.failNextForgetPersonaKey = true
+
+        val first = open()
+        val stillKept = keys.personaKeyHandles()
+        val refused = runCatchingIse { first.mint(Random(2)) }
+        val second = open()
+        val minted = runCatchingIse { second.mint(Random(3)) }
+
+        assertAll(
+            { assertEquals(Rigged.MESSAGE, crash?.message, "rig: the forgetPersonas was cut short") },
+            { assertFalse(keys.failNextForgetPersonaKey, "rig: the open's erase was refused") },
+            { assertEquals(1, stillKept.size, "rig: so the key was still kept") },
+            { assertEquals(emptyList(), first.personas(), "the open succeeds, with the mark kept") },
+            { assertTrue("forgetPersonas" in refused?.message.orEmpty(), "and the mark still refuses changes: $refused") },
+            { assertNull(minted, "the next open finishes it and lifts the mark") },
+        )
+    }
+
     // ── Tombstones and the layout ────────────────────────────────────────────
 
     /**
@@ -622,7 +787,30 @@ class PersonaStoreForgetTest {
 
         override suspend fun newPersonaKey(): PersonaDeviceKey = counting(inner.newPersonaKey())
 
-        override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = inner.personaKey(handle)?.let(::counting)
+        /** Runs once, before the next read of its handle, and is cleared before it runs. */
+        var beforeRead: Pair<PersonaKeyHandle, suspend () -> Unit>? = null
+
+        /** Runs once, before the next [forgetGrants], and is cleared before it runs. */
+        var beforeForgetGrants: (suspend () -> Unit)? = null
+
+        /** Runs once, after the next [forget] erased, and is cleared before it runs. */
+        var afterForget: (suspend () -> Unit)? = null
+
+        override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
+            beforeRead?.takeIf { it.first == handle }?.let { (_, hook) ->
+                beforeRead = null
+                hook()
+            }
+            return inner.personaKey(handle)?.let(::counting)
+        }
+
+        override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>) {
+            beforeForgetGrants?.let { hook ->
+                beforeForgetGrants = null
+                hook()
+            }
+            inner.forgetGrants(persona, keys)
+        }
 
         override suspend fun forgetPersonaKey(handle: PersonaKeyHandle) {
             if (failNextForgetPersonaKey) {
@@ -638,6 +826,10 @@ class PersonaStoreForgetTest {
                 throw IllegalStateException(MESSAGE)
             }
             inner.forget()
+            afterForget?.let { hook ->
+                afterForget = null
+                hook()
+            }
         }
 
         private fun counting(key: PersonaDeviceKey): PersonaDeviceKey = object : PersonaDeviceKey by key {
