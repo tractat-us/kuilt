@@ -94,16 +94,24 @@ names the device's key and is useless without it.
 
 A pass can also name a person's persona rather than one device, a `GrantSubject.Persona`, so any of
 that persona's devices can come back on it. A host acting as its persona issues one in the persona's
-name, a `GrantAuthority.Persona`, signed by its own device key. A host checking as its own key does
-not trust either kind yet.
+name, a `GrantAuthority.Persona`, signed by its own device key.
 
 ### The check, and revoking a pass
 
 When a device shows a grant, `GrantTrust` decides whether it is good in this room now: issued and
 signed by this host's own key, naming the device that proved it holds that key, for this room, not
 revoked, not dated more than five minutes ahead of the host's clock, not run out. The answer is a
-`GrantVerdict`, `Valid` or the first thing wrong. A host that no longer wants a device back on an
-old pass revokes it in its `RevocationList`: every grant issued to that key before the cutoff stops
+`GrantVerdict`, `Valid` or the first thing wrong.
+
+A host that hosts as its persona checks as a `GrantHost.Persona`. It trusts a pass any of its
+devices issued in the persona's name, but only while that device still speaks for the persona in
+the host's `PersonaCache`: a sibling revoked since, or a retired persona, and the pass is refused. A
+pass to a persona lets in a device presenting as a `GrantPresenter.PersonaKey` with that persona's
+graph, while the graph holds its key valid. A host that hosts as its key checks as a `GrantHost.Key`,
+and a device presenting as itself is a `GrantPresenter.Key`, which is how every pass was checked
+before personas.
+
+A host that no longer wants a device back on an old pass revokes it in its `RevocationList`: every grant issued to that key before the cutoff stops
 working, and a fresh one issued after works again. Revoking voids passes; it is not a ban. A revoked
 device that knocks again is a newcomer, and the host decides it like any other, so an app that wants
 a device kept out keeps its own blocked set, which it can undo. Revoking does not remove a device
@@ -115,8 +123,8 @@ returns once the write is committed. `RevocationList.inMemory()` keeps nothing, 
 forgets every revocation.
 
 A pass can name a persona instead of a key, and `revoke(GrantSubject.Persona(id), notBefore)` records
-a cutoff for it. `GrantTrust` does not read that cutoff yet; it will once it checks passes to a
-persona. A key and a persona each have their own cutoff. A stored list that holds keys alone is written in the layout builds from before
+a cutoff for it, which `GrantTrust` reads for a pass to that persona. A key and a persona each have
+their own cutoff, so revoking one device's key voids no pass to its persona. A stored list that holds keys alone is written in the layout builds from before
 personas read, so a host that never revokes a persona can roll back to one. The first persona it
 revokes moves the list to a later layout, which such a build refuses to open rather than open empty.
 

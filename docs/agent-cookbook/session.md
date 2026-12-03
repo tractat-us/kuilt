@@ -817,7 +817,7 @@ internal suspend fun sampleIssueGrant() {
 }
 ```
 
-**A pass for a person, not a device:** `GrantSubject.Persona`. Do not keep a list of a person's device keys beside each pass, or issue one pass per device. `Grant.issue(key, authority, subject, scope, issuedAt, notAfter)` names who issued it, a `GrantAuthority`, and who it lets back in, a `GrantSubject`. The authority is `GrantAuthority.Key(key.id)` for a host acting as itself, or `GrantAuthority.Persona(persona, key.id)` for a host acting as its persona, and `key` must be the authority's signer. The subject is `GrantSubject.Key(deviceKey)` or `GrantSubject.Persona(persona)`. The five-argument `issue` above is the key-to-key case. `issue` writes a key-to-key pass as version 1, which a build from before personas still reads, and a pass naming a persona as version 2; `decode` reads both. A host checking as its own key, through `GrantTrust`, trusts no persona pass yet: one in a persona's name is `UntrustedIssuer`, and one to a persona is `WrongSubject`.
+**A pass for a person, not a device:** `GrantSubject.Persona`. Do not keep a list of a person's device keys beside each pass, or issue one pass per device. `Grant.issue(key, authority, subject, scope, issuedAt, notAfter)` names who issued it, a `GrantAuthority`, and who it lets back in, a `GrantSubject`. The authority is `GrantAuthority.Key(key.id)` for a host acting as itself, or `GrantAuthority.Persona(persona, key.id)` for a host acting as its persona, and `key` must be the authority's signer. The subject is `GrantSubject.Key(deviceKey)` or `GrantSubject.Persona(persona)`. The five-argument `issue` above is the key-to-key case. `issue` writes a key-to-key pass as version 1, which a build from before personas still reads, and a pass naming a persona as version 2; `decode` reads both. `GrantTrust` checks both kinds: see *Is a persona's pass good here*, below.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIssuePersonaGrant -->
 ```kotlin
@@ -845,7 +845,7 @@ internal suspend fun sampleIssuePersonaGrant() {
 }
 ```
 
-**Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` does not read a persona's cutoff yet, and will once it checks passes to a persona. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
+**Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` reads the cutoff of the pass's subject, a key or a persona, so revoking one device's key voids no pass to its persona. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleGrantTrust -->
 ```kotlin
@@ -880,6 +880,46 @@ internal suspend fun sampleGrantTrust() {
     // A fresh pass, issued after the cutoff, works again.
     val fresh = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = lostAt + 120_000, notAfter = lostAt + 3_720_000)
     check(trust.verify(fresh, phone.id, "table-7", lostAt + 180_000) == GrantVerdict.Valid)
+}
+```
+
+**Is a persona's pass good here:** `GrantHost` and `GrantPresenter`. Do not hand-roll a list of a person's device keys beside each pass, or trust a pass because the device that signed it once spoke for the persona. `GrantTrust(GrantHost.Persona(persona, cache), revocations)` is a host hosting as its persona: it trusts a pass in that persona's name (`GrantAuthority.Persona`) only while `cache.graph(persona)?.isValid(signer)` holds at the check, so a sibling revoked since, a retired persona and a persona the cache has never heard of are all `UntrustedIssuer`. The cache must hold the host's own persona. `verify(grant, presenter, roomId, now)` takes a `GrantPresenter`: `Key(key)` for a device presenting as itself, or `PersonaKey(key, graph)` for one presenting as a persona, with the graph the host built from statements it checked, never one the presenter handed over. A pass to a persona (`GrantSubject.Persona`) is `Valid` only for a `PersonaKey` whose graph is that persona's and holds the key valid now; as a bare `Key`, from a revoked device, or from a retired persona, it is `WrongSubject`. A host hosting as its key is `GrantHost.Key(key)`, and trusts a pass it issued to a persona on the same terms. The `GrantTrust(hostKey, revocations)` and `verify(grant, subject, …)` forms are those two `Key` arms. The order of the checks is unchanged, and `NotYetValid`'s five minutes also cover the drift between two of a persona's devices' clocks.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#samplePersonaGrantTrust -->
+```kotlin
+internal suspend fun samplePersonaGrantTrust() {
+    // The host hosts as its persona from this device; the guest comes back from a device of hers.
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val hostDevice = DeviceKey.generate()
+    val host = Inception.create(hostDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val guestDevice = DeviceKey.generate()
+    val guest = Inception.create(guestDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val now = 1_700_000_000_000L
+
+    // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
+    val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
+    cache.merge(host.persona, listOf(host), presenterAdmitted = true)
+    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true)
+    val trust = GrantTrust(GrantHost.Persona(host.persona, cache), RevocationList.inMemory())
+
+    // A pass in the host's persona's name, to every device of the guest's persona.
+    val pass = Grant.issue(
+        hostDevice,
+        GrantAuthority.Persona(host.persona, hostDevice.id),
+        GrantSubject.Persona(guest.persona),
+        GrantScope.Room("table-7"),
+        issuedAt = now,
+        notAfter = Grant.NO_EXPIRY,
+    )
+    val asGuest = GrantPresenter.PersonaKey(guestDevice.id, checkNotNull(cache.graph(guest.persona)))
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Valid)
+
+    // The same device presenting as its key alone is not the persona the pass names.
+    check(trust.verify(pass, GrantPresenter.Key(guestDevice.id), "table-7", now) == GrantVerdict.WrongSubject)
+
+    // Revoking the persona voids every pass to it issued before the cutoff, on every device of hers.
+    trust.revocations.revoke(GrantSubject.Persona(guest.persona), notBefore = now + 1)
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Revoked)
 }
 ```
 

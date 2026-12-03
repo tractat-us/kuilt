@@ -47,6 +47,9 @@ class IdentitySamplesRunTest {
     fun grantTrustSampleRuns(): TestResult = runTest { sampleGrantTrust() }
 
     @Test
+    fun personaGrantTrustSampleRuns(): TestResult = runTest { samplePersonaGrantTrust() }
+
+    @Test
     fun durableRevocationsSampleRuns(): TestResult = runTest { sampleDurableRevocations() }
 
     @Test

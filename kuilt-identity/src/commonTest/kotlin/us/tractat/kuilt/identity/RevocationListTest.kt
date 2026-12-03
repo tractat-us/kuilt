@@ -71,7 +71,7 @@ class RevocationListTest {
     @Test
     fun revokingAPersonaCutsOffItsPasses() = runTest {
         // A pass to a persona names the person's face, not a device, so the cutoff is the persona's.
-        // This checks what the list records; GrantTrust does not read a persona's cutoff yet.
+        // This checks what the list records; PersonaGrantTrustTest checks GrantTrust reads it.
         val list = RevocationList.inMemory()
         val host = DeviceKey.generate()
         val issuedAt = 1_700_000_000_000L
