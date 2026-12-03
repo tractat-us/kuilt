@@ -308,6 +308,38 @@ class PersonaProofTest {
     }
 
     @Test
+    fun aReasonTheProofAlreadyHoldsCostsNothing() = runTest {
+        // Two revocations kill O→C: O's own, behind a run of O's statements that B's path carries
+        // anyway, and D's, small on its own but not on the path. Counted against what the proof
+        // already holds, O's costs nothing, so it is the reason and D's never rides.
+        val inception = incept(1)
+        val p = inception.persona
+        val d = key(5)
+        val oc = endorse(p, o, device(o, inception), c.id)
+        val od = endorse(p, o, device(o, oc), d.id)
+        var lastOfO: PersonaScopedStatement = od
+        val side = ArrayList<PersonaScopedStatement>()
+        for (i in 0 until 4) {
+            lastOfO = endorse(p, o, device(o, lastOfO), key(30 + i).id, DeviceRank.Ordinary)
+            side += lastOfO
+        }
+        val revokeC = revoke(p, o, device(o, lastOfO), c.id)
+        val ob = endorse(p, o, device(o, revokeC), b.id)
+        val byD = revoke(p, d, device(d, null, listOf(od)), c.id)
+        val graph = graphOf(inception).merge(listOf(oc, od) + side + listOf(revokeC, ob, byD), scheme).graph
+        val closureSize = { s: PersonaStatement -> ThiefChains.closureOf(graph, listOf(s)).sumOf { it.wire.size } }
+        val unseen = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val proof = graph.proofFor(b.id, setOf(c.id), budgetBytes = 0)
+        assertAll(
+            { assertEquals(setOf(revokeC.hash, byD.hash), graph.killedBy(oc.hash).toSet(), "the rig: both revocations kill O→C") },
+            { assertTrue(closureSize(byD) < closureSize(revokeC), "the rig: on its own, D's is the smaller") },
+            { assertTrue(revokeC in unseen.statements, "the rig: B's path carries O's revocation already") },
+            { assertEquals(unseen.statements, proof.statements, "having seen C adds nothing") },
+            { assertFalse(byD in proof.statements, "D's revocation does not ride") },
+        )
+    }
+
+    @Test
     fun aSignerTwoHopsFromACarrierIsShownToCarryNothing() = runTest {
         // O endorses A1, A1 endorses A2, A2 endorses J; then O revokes A1. J's signer A2 carries
         // nothing because A1 carries nothing, which only O's revocation of A1, two hops up, shows.
