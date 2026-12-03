@@ -2,7 +2,8 @@
 
 package us.tractat.kuilt.identity
 
-import org.jetbrains.lincheck.datastructures.ModelCheckingOptions
+import org.jetbrains.lincheck.Lincheck
+import org.jetbrains.lincheck.LincheckSettings
 import org.jetbrains.lincheck.datastructures.Operation
 import org.jetbrains.lincheck.datastructures.Validate
 import org.jetbrains.lincheck.datastructures.forClasses
@@ -233,22 +234,31 @@ class PersonaStoreLincheckTest {
 
     @Test
     fun modelCheck() {
-        ModelCheckingOptions()
-            .iterations(ITERATIONS)
-            .invocationsPerIteration(INVOCATIONS_PER_ITERATION)
-            .threads(2)
-            .actorsPerThread(2)
-            .actorsBefore(1)
-            .actorsAfter(0)
-            .verifier(EpsilonVerifier::class.java)
-            // Pure computation over immutable values: no thread switch inside it can matter.
-            .addGuarantee(forClasses(FakeKeyScheme::class).allMethods().treatAsAtomic())
-            .addGuarantee(forClasses(History::class).allMethods().ignore())
-            .check(this::class)
+        Lincheck.runConcurrentTest(settings(), this::class)
         val ran = OPS_RUN.map { it.get() }
         println("PersonaStoreLincheckTest: ${INVOCATIONS.get()} invocations, ${VALIDATIONS.get()} validations; per operation ${Op.entries.zip(ran)}")
-        assertTrue(INVOCATIONS.get() >= ITERATIONS, "rig: Lincheck ran ${INVOCATIONS.get()} invocations")
+        assertTrue(VALIDATIONS.get() >= RANDOM_SCENARIOS, "rig: the invariants were checked ${VALIDATIONS.get()} times")
         assertTrue(ran.all { it > 0 }, "rig: every operation ran at least once: ${Op.entries.zip(ran)}")
+    }
+
+    private fun settings() = LincheckSettings {
+        scenarioGeneration {
+            randomScenarios = RANDOM_SCENARIOS
+            invocationsPerScenario = INVOCATIONS_PER_SCENARIO
+            threads = 2
+            operationsPerThread = 2
+            operationsBefore = 1
+            operationsAfter = 0
+            verifier = EpsilonVerifier::class.java
+        }
+        modelChecking {
+            analyzeStdLib = false
+            // Pure computation over immutable values (statement codecs, graph merges, hashes, the
+            // fake scheme): a thread switch inside one cannot change what it returns, and tracing
+            // every array write in a SHA-512 trips Lincheck's livelock bound.
+            addGuarantee(forClasses { it in PURE || PURE_PREFIXES.any(it::startsWith) }.allMethods().treatAsAtomic())
+            addGuarantee(forClasses(History::class).allMethods().ignore())
+        }
     }
 
     /** What one operation call did: its interval on [History]'s clock, and its outcome. */
@@ -305,8 +315,38 @@ class PersonaStoreLincheckTest {
     }
 
     private companion object {
-        const val ITERATIONS = 30
-        const val INVOCATIONS_PER_ITERATION = 200
+        const val RANDOM_SCENARIOS = 30
+        const val INVOCATIONS_PER_SCENARIO = 200
+
+        /**
+         * Classes Lincheck runs as one step. None of them holds a lock, reads the key store or the
+         * durable store, or publishes state: each computes a value from immutable inputs. The store,
+         * its key store, the durable store and the coroutine `Mutex` stay analysed.
+         */
+        val PURE = setOf(
+            "us.tractat.kuilt.identity.PersonaStore\$State",
+            "us.tractat.kuilt.identity.PersonaStore\$Entry",
+            "us.tractat.kuilt.identity.PersonaStoreLayout",
+            "us.tractat.kuilt.identity.StoredGrants",
+        )
+        val PURE_PREFIXES = listOf(
+            "us.tractat.kuilt.identity.PersonaGraph",
+            "us.tractat.kuilt.identity.PersonaStatement",
+            "us.tractat.kuilt.identity.PersonaRules",
+            "us.tractat.kuilt.identity.StatementSignature",
+            "us.tractat.kuilt.identity.StatementCodec",
+            "us.tractat.kuilt.identity.StatementHash",
+            "us.tractat.kuilt.identity.Inception",
+            "us.tractat.kuilt.identity.Endorsement",
+            "us.tractat.kuilt.identity.Commitment",
+            "us.tractat.kuilt.identity.CausalFields",
+            "us.tractat.kuilt.identity.DidKey",
+            "us.tractat.kuilt.identity.Sha256",
+            "us.tractat.kuilt.identity.Base58",
+            "us.tractat.kuilt.identity.Layout",
+            "us.tractat.kuilt.identity.test.",
+            "org.kotlincrypto.",
+        )
 
         val INVOCATIONS = AtomicInteger()
         val VALIDATIONS = AtomicInteger()
