@@ -208,6 +208,34 @@ class PersonaProofTest {
     }
 
     @Test
+    fun aSeenKeyTheFirstKeysReplacementCutsStaysCut() = runTest {
+        // O endorses A and C; A replaces O, keeping only itself (rule 5), so O→C is cut and C is
+        // invalid with no revocation of C anywhere. B is endorsed by the recovery method, so nothing
+        // on B's path is O: only the host's having seen C brings the replacement.
+        val recovery = key(70)
+        val inception = incept(1, recovery = listOf(CommittedKey(recovery.id, SignatureKind.P256, "")))
+        val p = inception.persona
+        val oa = endorse(p, o, device(o, inception), a.id)
+        val oc = endorse(p, o, device(o, oa), c.id)
+        val replaceO = revoke(p, a, device(a, null, listOf(oa)), o.id, keep = listOf(a.id))
+        val rb = endorse(p, recovery, CausalFields.Recovery(recovery.id, listOf(Graphs.entryOf(inception))), b.id)
+        val graph = graphOf(inception).with(oa, oc, replaceO, rb)
+        val held = ThiefChains.closureOf(graph, listOf(oc))
+        val unseen = graph.proofFor(b.id, emptySet(), budgetBytes = 0)
+        val proof = graph.proofFor(b.id, setOf(c.id), budgetBytes = 0)
+        val host = graphOf(inception).merge(proof.statements + held, scheme).graph
+        val onHeldAlone = graphOf(inception).merge(held, scheme).graph
+        assertAll(
+            { assertTrue(replaceO.hash in graph.counted && !graph.isValid(c.id) && graph.isValid(b.id), "the rig: O is replaced, C is cut, B stands") },
+            { assertTrue(onHeldAlone.isValid(c.id), "the rig: on O→C alone the host holds C valid") },
+            { assertEquals(setOf(inception.hash, rb.hash), unseen.statements.map { it.hash }.toSet(), "the rig: B's own proof is its path alone") },
+            { assertTrue(replaceO in proof.statements, "the replacement that cuts O→C is carried") },
+            { assertFalse(host.isValid(c.id), "beside O→C, the host holds C invalid") },
+            { assertTrue(host.isValid(b.id)) },
+        )
+    }
+
+    @Test
     fun aRevocationThatKillsNothingIsNoReason() = runTest {
         // C is invalid because O revoked it after a run of other statements: a costly reason. A,
         // removed by O, also revoked C, cheaply, from a context that never saw O→C, so A's
