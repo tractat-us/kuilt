@@ -160,14 +160,16 @@ The engine does not implement it, and nothing here changes the six rules.
 ### Results (2026-12-03, Alloy 6.2.0, glucose)
 
 Scope for every command: 5 statements, 4 keys (devices and recovery methods together), 17 points,
-6 pairs. The condition check (`short_underCondition`) at 6 statements and 5 keys did not finish in
-580 s on a 16-core laptop at a 5-minute load near 13, so it stays at 5. The condition's soundness
+6 pairs. Run by hand, the condition check (`short_underCondition`) is also UNSAT at 5 statements
+and 5 keys (70 s), but at 6 statements and 5 keys it did not finish in 580 s on a 16-core laptop at
+a 5-minute load near 13, so the gated scope stays at 5 and 4. Each new command takes under 90 s
+here, and the earlier commands have scope `0 Short`, so their times do not move. The condition's soundness
 does not rest on the scope: the argument below is general, and the check confirms it at the scope.
 
 | Command | Result | Meaning |
 |---|---|---|
 | `short_sound` | SAT | **Question 1: no.** Judging a revocation in part of its context can make it stand when the whole graph says it does not |
-| `short_selfCut` | SAT | positive control, the counterexample that matters: T revokes the first key and keeps neither itself nor H, which cuts T's own chain (rule 5); then T revokes H. H stays valid through a recovery method's endorsement, and T's second revocation does not stand. A short reason that leaves out T's first revocation shows the second standing and killing H's endorsement, so the host believes H is dead |
+| `short_selfCut` | SAT | positive control, the counterexample that matters: T first cuts its own chain, then revokes H. The solver has found both ways to cut it: T revokes itself (rule 3), or T revokes the first key without keeping itself (rule 5). H stays valid through a recovery method's endorsement, and T's revocation of H does not stand. A short reason that leaves out the cut shows that revocation standing and killing H's endorsement, so the host believes H is dead |
 | `short_revokedSignerElided` | SAT | the owner revoked T, and T's context saw it. Leaving the owner's revocation out makes T's revocation of H stand |
 | `short_ownRetirement` | SAT | T retired the persona (no recovery method), then revoked a key. Harmless for H: in the whole graph a retirement leaves no key valid anyway |
 | `short_underCondition` | UNSAT | **Question 2.** The short reason never counts more than the whole graph when nothing it leaves out is a standing retirement, or a standing revocation of a key `smem` mentions |
