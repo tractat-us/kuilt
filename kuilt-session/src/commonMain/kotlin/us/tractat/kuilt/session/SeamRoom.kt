@@ -4179,7 +4179,11 @@ internal class SeamRoom(
                 deviceId = welcome.deviceId,
             )
             // The host's assertion, like the key (personas Task 5.2): a malformed id names no persona.
-            val persona = welcome.persona?.let(PersonaId::parse)
+            val persona = welcome.persona?.let { named ->
+                PersonaId.parse(named).also { parsed ->
+                    if (parsed == null) logger.warn { "room.welcome.persona-malformed peer=${assignedId.value}: the host named a persona id that does not parse; seated as its device" }
+                }
+            }
             val member = Member(id = assignedId, identity = identity, key = welcome.key, liveness = Liveness.Connected, persona = persona)
             // The host marks a device let back in on its pass on the roster copy it fans out (#3222);
             // a burst's member Welcomes name members already seated, and carry no mark.
