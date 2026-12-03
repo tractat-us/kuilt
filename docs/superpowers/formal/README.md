@@ -56,7 +56,9 @@ means none exists within the scope.
   whole graph. A statement stands when its signer had authority in its own context (rules 1, 2).
   A standing revocation kills an endorsement of its key that it saw, any endorsement when a
   recovery method signed it, or one whose contexts joined leave the revoker trusted (rule 3). Rules
-  4–6 then give validity. Recovery methods are roots, never valid keys.
+  4–6 then give validity. Recovery methods are roots, never valid keys. `Device` and `Recovery`
+  are disjoint by construction, and since the ruling on #4019 the implementation enforces it too:
+  an inception that commits its own first key as a recovery method is refused.
 - **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks,
   holding, and the appearance rule for a revoked key (a thief may name a key before it sees it).
 - **The honest write** is a union: the writer's own path, with authority, and maximal against
