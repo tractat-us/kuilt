@@ -724,10 +724,13 @@ jobs:
   #
   # One test JVM on one thread, about 1.2M states. 4g of heap: a 2g run measured 7.5 s of GC.
   # The Gradle task fails when the class matches no test, and on any failed row.
+  #
+  # 20 minutes, about 3x the measured job: a branch dispatch took 6 min 8 s end to end, 254 s of it
+  # the class, on a cache it could only read (run 47033425253). The class took 138 s on a laptop.
   persona-model-check:
     if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 

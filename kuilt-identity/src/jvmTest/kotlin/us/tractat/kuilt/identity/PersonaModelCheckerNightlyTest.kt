@@ -12,8 +12,8 @@ import kotlin.test.assertTrue
  * 15-minute `jvmTest` budget, so `jvmTest` excludes this class (#4010). Every row must pass:
  * `apple-nightly.yml`'s `persona-model-check` job runs the class each night through
  * `personaModelCheckDeep` (#4022). The by-hand measurements stay in [PersonaModelCheckerDeepTest].
- * One run is about 150 s on a laptop, most of it the 1,180,098-state run every row but the
- * mutant's shares.
+ * The class takes about 140 s on a laptop and 250 s on a GitHub runner, most of it the
+ * 1,180,098-state run that every row but the mutant's shares.
  */
 class PersonaModelCheckerNightlyTest {
     /** The default bound and every scenario under [TenRules]: the enumerator's coverage. */
