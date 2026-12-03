@@ -69,6 +69,7 @@ abstract class PersonaStoreLincheckHarness {
     private val a: StoredPersona
     private val b: StoredPersona
     private val spare: PersonaDeviceKey
+    private val signer: PersonaDeviceKey
     private val graphA: PersonaGraph
     private val graphB: PersonaGraph
     private val keysOfA: Set<DidKey>
@@ -79,9 +80,18 @@ abstract class PersonaStoreLincheckHarness {
         a = runNow { store.mint(Random(1)) }
         b = runNow { store.mint(Random(2)) }
         spare = runNow { keys.newPersonaKey() }
-        graphA = runNow { endorsed(a, spare) }
+        signer = runNow { keys.newPersonaKey() }
         graphB = runNow { endorsed(b, spare) }
-        keysOfA = setOf(a.key.id, spare.id)
+        graphA = runNow {
+            endorsed(a, spare)
+            val withSigner = endorsed(a, signer)
+            // The signer endorses a key of its own, so its last statement names A while no persona
+            // here holds it: the shape of a key a forget must erase and an adopt may be working on.
+            val fresh = scheme.generate().id
+            check(withSigner.endorse(signer, fresh, PersonaSealingKey(fresh.compressedPoint()), DeviceRank.Ordinary) is PersonaWrite.Written)
+            withSigner
+        }
+        keysOfA = setOf(a.key.id, spare.id, signer.id)
         runNow {
             val host = scheme.generate()
             for (subject in keysOfA) {
@@ -107,9 +117,11 @@ abstract class PersonaStoreLincheckHarness {
 
     open suspend fun adoptIntoB() = record(Op.ADOPT_B) { adopted(store.adopt(spare, graphB), graphB) }
 
-    private fun adopted(result: StoredPersona?, graph: PersonaGraph): Outcome {
+    open suspend fun adoptSignerIntoA() = record(Op.ADOPT_SIGNER) { adopted(store.adopt(signer, graphA), graphA, signer) }
+
+    private fun adopted(result: StoredPersona?, graph: PersonaGraph, key: PersonaDeviceKey = spare): Outcome {
         result ?: return Outcome.Done
-        check(result.id == graph.persona && result.key.handle == spare.handle) { "adopt answered $result for ${graph.persona.value}" }
+        check(result.id == graph.persona && result.key.handle == key.handle) { "adopt answered $result for ${graph.persona.value}" }
         return Outcome.Persona(result.id, result.key.handle)
     }
 
@@ -253,7 +265,7 @@ abstract class PersonaStoreLincheckHarness {
     }
 
     enum class Op(val forgets: Boolean = false, val adopts: Boolean = false) {
-        MINT, ADOPT_A(adopts = true), ADOPT_B(adopts = true), MERGE_A, FORGET_A(forgets = true),
+        MINT, ADOPT_A(adopts = true), ADOPT_B(adopts = true), ADOPT_SIGNER(adopts = true), MERGE_A, FORGET_A(forgets = true),
         FORGET_PERSONAS(forgets = true), FORGET_ALL(forgets = true), RECLAIM, PERSONAS, PENDING,
     }
 

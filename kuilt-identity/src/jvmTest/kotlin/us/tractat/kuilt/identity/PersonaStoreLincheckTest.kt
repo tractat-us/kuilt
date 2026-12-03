@@ -16,6 +16,8 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
 
     @Operation override suspend fun adoptIntoB() = super.adoptIntoB()
 
+    @Operation override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+
     @Operation override suspend fun mergeIntoA() = super.mergeIntoA()
 
     @Operation override suspend fun forgetA() = super.forgetA()
@@ -31,11 +33,12 @@ class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
     @Test
     fun modelCheck() = runModelCheck(
         PersonaStoreLincheckTest::class,
-        expected = setOf(Op.MINT, Op.ADOPT_A, Op.ADOPT_B, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
+        expected = setOf(Op.MINT, Op.ADOPT_A, Op.ADOPT_B, Op.ADOPT_SIGNER, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING),
         randomScenarios = 40,
         invocations = 300,
         custom = listOf(
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetA) } } },
+            { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::adoptIntoA) }; thread { actor(::adoptIntoB) } } },
             { parallel { thread { actor(::mint) }; thread { actor(::forgetA) } } },
         ),
