@@ -31,7 +31,16 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
  * The HKDF salt is empty (RFC 5869's all-zero default) and its info is the ASCII label
  * `kuilt-seal/v1 P-256 HKDF-SHA-256 AES-256-GCM` followed by the ephemeral and then the recipient
  * public key, so a box is bound to the key it was sealed for. The associated data is the AEAD's, as
- * given. A box is `plaintext.size + `[OVERHEAD] bytes.
+ * given. A box is `plaintext.size + `[overhead]`(recipient)` bytes: 94 for version 1.
+ *
+ * **The first byte names the format, and the format names the algorithm.** It is versioned so that
+ * a later algorithm, such as a hybrid post-quantum box, is added beside version 1 rather than
+ * replacing it: a later version takes a new first byte and a layout of its own, chosen by the kind
+ * of recipient key, while every version-1 box written today still opens. [open] reads the version
+ * before it measures, so a box from a later build is refused as
+ * [SealedBoxException.Reason.UNSUPPORTED_VERSION], never as malformed. A box opened with a private
+ * key of another algorithm than the one it was sealed for fails as
+ * [SealedBoxException.Reason.NOT_AUTHENTIC], like any other wrong key.
  *
  * **No compression, deliberately.** Compressing before encrypting makes the length depend on the
  * content. A caller that must hide the length pads the plaintext to a fixed size itself.
@@ -43,14 +52,33 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
 public object SealedBox {
     private const val VERSION: Byte = 1
     private const val VERSION_SIZE = 1
-    private const val HEADER_SIZE = VERSION_SIZE + SealPublicKey.ENCODED_SIZE
+    private const val HEADER_SIZE = VERSION_SIZE + P256_ENCODED_SIZE
     private const val NONCE_SIZE = 12
     private const val TAG_SIZE = 16
     private const val AES_KEY_SIZE = 32
+    private const val V1_OVERHEAD = VERSION_SIZE + P256_ENCODED_SIZE + NONCE_SIZE + TAG_SIZE
     private val LABEL = "kuilt-seal/v1 P-256 HKDF-SHA-256 AES-256-GCM".encodeToByteArray()
 
-    /** Bytes a box adds to its plaintext: version, ephemeral key, nonce and tag. */
-    public const val OVERHEAD: Int = VERSION_SIZE + SealPublicKey.ENCODED_SIZE + NONCE_SIZE + TAG_SIZE
+    /**
+     * Bytes a version-1 box adds to its plaintext: version, ephemeral key, nonce and tag. A `const`
+     * is copied into a caller's code when it compiles, so this stays 94 in that code whatever box a
+     * later build seals. Ask [overhead] for the key in hand instead.
+     */
+    @Deprecated(
+        "A version-1 box's overhead, fixed into the caller at compile time. Use overhead(recipient).",
+        ReplaceWith("SealedBox.overhead(recipient)"),
+    )
+    public const val OVERHEAD: Int = V1_OVERHEAD
+
+    /**
+     * Bytes a box sealed to [recipient] adds to its plaintext, so a box is
+     * `plaintext.size + overhead(recipient)` bytes. To size a box you will open, pass the private
+     * key's [SealPrivateKey.publicKey].
+     *
+     * Every key this build reads is P-256 and seals as version 1: the version byte, an ephemeral key
+     * the size of the recipient's, a nonce and a tag, 94 bytes in all.
+     */
+    public fun overhead(recipient: SealPublicKey): Int = VERSION_SIZE + recipient.encodedSize + NONCE_SIZE + TAG_SIZE
 
     /**
      * Seals [plaintext] to [recipient], binding [associatedData] (which is authenticated, not
@@ -87,13 +115,15 @@ public object SealedBox {
      * for a wrong key, different associated data or altered bytes, alike.
      */
     public suspend fun open(recipient: SealPrivateKey, sealed: ByteArray, associatedData: ByteArray): ByteArray {
-        if (sealed.size < OVERHEAD) {
+        // The version before the length: a later build's box is unknown here, not too short.
+        val version = sealed.firstOrNull() ?: throw SealedBoxException(SealedBoxException.Reason.MALFORMED, "no bytes")
+        if (version != VERSION) throw SealedBoxException(SealedBoxException.Reason.UNSUPPORTED_VERSION)
+        if (sealed.size < V1_OVERHEAD) {
             throw SealedBoxException(
                 SealedBoxException.Reason.MALFORMED,
-                "${sealed.size} bytes, the minimum is $OVERHEAD",
+                "${sealed.size} bytes, the minimum is $V1_OVERHEAD",
             )
         }
-        if (sealed[0] != VERSION) throw SealedBoxException(SealedBoxException.Reason.UNSUPPORTED_VERSION)
         // Outside the guard below: an unusable provider is the environment's fault, not the box's.
         val algorithms = algorithms()
         return providerCall({ SealedBoxException(SealedBoxException.Reason.NOT_AUTHENTIC, it) }) {
