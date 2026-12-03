@@ -46,6 +46,19 @@ internal object DeviceShell {
 }
 
 /**
+ * A fresh, uniquely named directory for a device fixture, under the target app's `noBackupFilesDir`,
+ * where the store itself writes. `Files.createTempDirectory` puts it in `cacheDir`, which `installd`
+ * purges when `/data` runs low, so a full device failed rows with `NoSuchFileException` (#4030). The
+ * caller deletes it recursively in teardown.
+ */
+internal fun deviceFixtureDirectory(prefix: String): File {
+    val parent = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+    val directory = File(parent, "$prefix-${java.util.UUID.randomUUID()}")
+    check(directory.mkdirs()) { "rig: could not create $directory" }
+    return directory
+}
+
+/**
  * Everything a [Throwable] chain says that [judge] reads, one link per line: the class, the message, and
  * for an `android.security.KeyStoreException` its public code and flags. What a device run records.
  */
