@@ -1,4 +1,8 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
+    us.tractat.kuilt.identity.IdentityInternalApi::class,
+)
 
 package us.tractat.kuilt.cluster
 
@@ -28,8 +32,11 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -40,10 +47,12 @@ import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.raft.test.FakeRaftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -437,6 +446,34 @@ class ClusterClientCloseTest {
             assertIs<SeamState.Torn>(rig.loom.seams.single().state.value)
         }
 
+    /**
+     * A client made to act as a persona joins as it, and so does every join its reconnect loop makes
+     * after a tear: the server sees the persona's key both times, never the device store's.
+     */
+    @Test
+    fun clusterClientCarriesItsActAs(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val scheme = FakeKeyScheme(Random(9))
+            val persona = PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme).mint(Random(9))
+            val rig = rig()
+            rig.client(ActAs.Persona(persona))
+            joined()
+            val firstKeys = rig.server.roster.value.map { it.key }
+
+            rig.loom.seams.single().close(CloseReason.Unreachable)
+            advanceTimeBy(settle)
+            runCurrent()
+            val rejoinedKeys = rig.server.roster.value.map { it.key }
+            val deviceKey = fakeKeyStore(1).deviceKey().id
+
+            assertAll(
+                { assertEquals(2, rig.loom.dials, "rig: the tear made the loop join again") },
+                { assertEquals(listOf(persona.key.id), firstKeys, "the first join is the persona") },
+                { assertEquals(listOf(persona.key.id), rejoinedKeys, "and so is the join after the tear") },
+                { assertFalse(deviceKey in firstKeys + rejoinedKeys, "never the device's own key") },
+            )
+        }
+
     // ── Harness ───────────────────────────────────────────────────────────────
 
     private fun TestScope.joined() {
@@ -448,7 +485,7 @@ class ClusterClientCloseTest {
     private suspend fun TestScope.rig(): Rig {
         val inMemory = InMemoryLoom()
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0), deviceId = { "device-0" }).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
         return Rig(DialRecordingLoom(inMemory), server, backgroundScope, clock)
     }
 
@@ -483,7 +520,7 @@ class ClusterClientCloseTest {
         private val scope: CoroutineScope,
         private val clock: () -> Instant,
     ) {
-        fun client(): ClusterClient = scope.client()
+        fun client(actAs: ActAs = ActAs.Device): ClusterClient = scope.client(actAs)
 
         /** A client in a scope of its own, returned with that scope's job so a test can read its children. */
         fun clientInOwnScope(): Pair<ClusterClient, Job> {
@@ -491,13 +528,14 @@ class ClusterClientCloseTest {
             return CoroutineScope(scope.coroutineContext + job).client() to job
         }
 
-        fun CoroutineScope.client(): ClusterClient = clusterClient(
+        fun CoroutineScope.client(actAs: ActAs = ActAs.Device): ClusterClient = clusterClient(
             loom = loom,
             clusterEndpoints = ClusterEndpoints(listOf(InMemoryTag(SERVER))),
             clientNodeId = CLIENT,
             clusterConfig = CLUSTER_CONFIG,
             raftConfig = RaftConfig(random = Random(0)),
             deviceKeyStore = fakeKeyStore(1),
+            actAs = actAs,
             deviceId = { "device-1" },
             clock = clock,
         )

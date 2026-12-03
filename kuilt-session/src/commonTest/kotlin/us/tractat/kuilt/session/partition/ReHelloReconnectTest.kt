@@ -13,13 +13,19 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdmissionFailure
 import us.tractat.kuilt.session.AdmitTap
 import us.tractat.kuilt.session.AdoptRole
@@ -40,11 +46,13 @@ import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.session.describe
 import us.tractat.kuilt.session.virtualClock
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.FlakyLifecycleSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -228,8 +236,8 @@ class ReHelloReconnectTest {
         }
     }
 
-    /** A joiner room that has said its first Hello and been answered nothing yet. */
-    private suspend fun TestScope.unadmitted(): Scripted {
+    /** A joiner room that has said its first Hello and been answered nothing yet, acting as [actAs] gives. */
+    private suspend fun TestScope.unadmitted(actAs: () -> ActAs = { ActAs.Device }): Scripted {
         val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId, eve))
         val link = FlakyLifecycleSeam(fake, backgroundScope)
         val joiner = SeamRoomFactory(
@@ -237,6 +245,7 @@ class ReHelloReconnectTest {
             scope = backgroundScope,
             clock = virtualClock(),
             deviceKeyStore = fakeKeyStore(1),
+            actAs = actAs,
             deviceId = { "device-1" },
             heartbeatConfig = joinerConfig,
             admitTimeout = 1.seconds,
@@ -248,8 +257,8 @@ class ReHelloReconnectTest {
     }
 
     /** A joiner room the scripted host has admitted under [FIRST_MEMBERSHIP], alongside [others]. */
-    private suspend fun TestScope.scripted(others: List<PeerId> = emptyList()): Scripted {
-        val s = unadmitted()
+    private suspend fun TestScope.scripted(others: List<PeerId> = emptyList(), actAs: () -> ActAs = { ActAs.Device }): Scripted {
+        val s = unadmitted(actAs)
         val first = s.broadcastHellos().single()
         s.challenge(first)
         s.welcome(first, FIRST_MEMBERSHIP, others = others)
@@ -260,6 +269,57 @@ class ReHelloReconnectTest {
     }
 
     private fun List<MembershipEvent>.render(): String = joinToString { it.describe() }
+
+    /** The key a joiner's last Proof to the host is signed by, checked against [key]. */
+    private suspend fun Scripted.lastProofIsSignedBy(key: DidKey): Boolean {
+        val proof = assertNotNull(sentToHost().filterIsInstance<AdmitMessage.Proof>().lastOrNull(), "rig: the joiner sent a Proof")
+        return assertNotNull(AdmissionProof.decode(proof.statement), "rig: the Proof decodes").isSignedBy(key, FakeKeyScheme(Random(0)))
+    }
+
+    /**
+     * The app switches the factory's [ActAs] to a persona while the room runs. The room keeps the one it
+     * was made with: the reconnect after a drop, answered as a restore, and the next, answered as a
+     * fresh admission, both say Hello and sign their Proofs with the device's key, and neither reads
+     * the provider again (spec § Rooms, *Choosing a persona*).
+     */
+    @Test
+    fun switchingPersonaMidRoomNeverReadmitsTheSeatAsSomeoneElse() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val scheme = FakeKeyScheme(Random(7))
+        val persona = PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme).mint(Random(7))
+        var reads = 0
+        var current: ActAs = ActAs.Device
+        val s = scripted(actAs = { reads++; current })
+        val deviceKey = fakeDidKey(1)
+        val firstHello = s.broadcastHellos().single()
+        current = ActAs.Persona(persona)
+
+        val mark = s.log.mark()
+        val restoreHello = assertNotNull(s.dropAndHeal(), "rig: the first reconnect says Hello again")
+        s.challenge(restoreHello)
+        val restoreSigned = s.lastProofIsSignedBy(deviceKey)
+        s.welcome(restoreHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.advance(TICK)
+        val readmitHello = assertNotNull(s.dropAndHeal(), "rig: the second reconnect says Hello again")
+        s.challenge(readmitHello)
+        val readmitSigned = s.lastProofIsSignedBy(deviceKey)
+        s.welcome(readmitHello, SECOND_MEMBERSHIP)
+        s.advance(TICK)
+        val since = s.log.since(mark)
+        val personaSigned = s.lastProofIsSignedBy(persona.key.id)
+
+        assertAll(
+            { assertEquals(deviceKey, firstHello.key, "rig: the room was admitted as the device") },
+            { assertFalse(personaSigned, "rig: a Proof by the device's key is not the persona's") },
+            { assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == bob }, "rig: the first came back as a restore: ${since.render()}") },
+            { assertEquals(1, since.count { it is MembershipEvent.Readmitted }, "rig: the second as a readmission: ${since.render()}") },
+            { assertEquals(deviceKey, restoreHello.key, "the restore says Hello as the device") },
+            { assertTrue(restoreSigned, "and proves the device's key") },
+            { assertEquals(deviceKey, readmitHello.key, "the readmission says Hello as the device") },
+            { assertTrue(readmitSigned, "and proves the device's key") },
+            { assertEquals(1, reads, "the room read the provider once, when it was made") },
+        )
+        s.room.leave()
+    }
 
     @Test
     fun reconnectLoopSendsHelloNotResume() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -964,10 +1024,11 @@ class ReHelloReconnectTest {
         val link = FlakyLifecycleSeam(path, backgroundScope)
         val hold = ObservedHold()
         val host = SeamRoomFactory(
-            base, backgroundScope, virtualClock(), fakeKeyStore(0), deviceId = { "device-0" },
+            base, backgroundScope, virtualClock(), fakeKeyStore(0),
+            actAs = { ActAs.Device }, deviceId = { "device-0" },
             heartbeatConfig = hostConfig, reconnectControllerFactory = hold.factory,
         ).adopt(hostTap, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = roomId), memberName = "Host")
-        val joiner = SeamRoomFactory(base, backgroundScope, virtualClock(), fakeKeyStore(1), deviceId = { "device-1" }, heartbeatConfig = joinerConfig)
+        val joiner = SeamRoomFactory(base, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, heartbeatConfig = joinerConfig)
             .adopt(link, AdoptRole.Joiner, memberName = "Bob", reweave = { link })
         testScheduler.runCurrent()
         assertEquals(1, host.roster.value.size, "rig: the joiner was admitted")
