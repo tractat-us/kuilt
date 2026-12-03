@@ -1,9 +1,11 @@
 package us.tractat.kuilt.websocket
 
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
-import io.ktor.server.application.hooks.ResponseSent
+import io.ktor.server.application.hooks.ResponseBodyReadyForSend
 import io.ktor.server.application.install
 import io.ktor.server.engine.EngineConnectorConfig
 import io.ktor.server.plugins.origin
@@ -85,13 +87,20 @@ internal class HandshakeForensics(
     /**
      * Install the request recorder on [application]. Call it inside the `embeddedServer` module
      * lambda, **before** the loom, so a request the loom's route never sees is still recorded.
+     *
+     * The response is recorded in [ResponseBodyReadyForSend], the last step of the send pipeline
+     * before the engine writes the status line, so the record exists before the client can see the
+     * answer. It was recorded in `ResponseSent` until #4075, which runs once the bytes are written: a
+     * client could take the 404, fail the dial and snapshot this record before the line existed. A
+     * 404 for a path no route matches passes through the same hook, since the engine's fallback
+     * answers it with `call.respond`.
      */
     fun install(application: Application) {
         application.install(
             createApplicationPlugin("HandshakeForensics") {
                 onCall { call -> record(Kind.SERVER_REQUEST, "server.request ${call.describe()}") }
-                on(ResponseSent) { call ->
-                    record(Kind.OTHER, "server.response ${call.request.uri} status=${call.response.status()}")
+                on(ResponseBodyReadyForSend) { call, content ->
+                    record(Kind.OTHER, "server.response ${call.request.uri} status=${content.effectiveStatus(call)}")
                 }
             },
         )
@@ -244,6 +253,15 @@ internal class ForensicLoom(
 
     override fun availability(): FabricAvailability = delegate.availability()
 }
+
+/**
+ * The status the engine will commit for this content, decided the way the engine decides it when it
+ * writes the headers: the content's own status, else the one set on the response, else 200. At
+ * [ResponseBodyReadyForSend] the response's status is not yet committed, and a bare
+ * `call.respond(HttpStatusCode.NotFound)` carries its 404 only on the content.
+ */
+private fun OutgoingContent.effectiveStatus(call: ApplicationCall): HttpStatusCode =
+    status ?: call.response.status() ?: HttpStatusCode.OK
 
 private fun ApplicationCall.describe(): String =
     "${request.httpMethod.value} ${request.uri} from=${request.origin.remoteAddress}:${request.origin.remotePort}"
