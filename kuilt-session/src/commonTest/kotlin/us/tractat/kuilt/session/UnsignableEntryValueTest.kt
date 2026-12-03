@@ -69,7 +69,7 @@ class UnsignableEntryValueTest {
     @Test
     fun lobbyAwaitRoomRefusesAnUnsignableDeviceId() = runTest {
         for (bad in UNSIGNABLE) {
-            val lobby = factory(deviceId = bad).electLobby(Pattern("game"))
+            val lobby = factory(deviceId = bad).electLobby(Pattern("game"), priority = 0)
             refusal("deviceId") { lobby.awaitRoom() }
             lobby.leave()
         }
@@ -85,7 +85,7 @@ class UnsignableEntryValueTest {
             val e = assertFailsWith<IllegalArgumentException> { block() }
             assertTrue(e.message.orEmpty().startsWith("deviceId: the provider returned an empty id"), "refused for its empty id: ${e.message}")
         }
-        val lobby = factory(deviceId = "").electLobby(Pattern("game"))
+        val lobby = factory(deviceId = "").electLobby(Pattern("game"), priority = 0)
         emptyRefusal { factory(deviceId = "").join(InMemoryTag("room")) }
         emptyRefusal { factory(deviceId = "").adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner) }
         emptyRefusal { lobby.awaitRoom() }

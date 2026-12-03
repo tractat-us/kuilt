@@ -22,6 +22,26 @@ import us.tractat.kuilt.session.admit.HostAdmission
 public fun electHost(peers: Set<PeerId>): PeerId =
     requireNotNull(peers.minByOrNull { it.value }) { "electHost requires a non-empty peer set" }
 
+/**
+ * The elected host when peers carry an election priority: the peer with the highest priority, and
+ * among peers tied at the top, the lowest [PeerId] value, which is [electHost]'s rule for a set
+ * where every priority is equal. A peer missing from [priorities] counts as 0.
+ *
+ * Pure and deterministic like [electHost]: the answer depends on what [peers] and [priorities] hold,
+ * never on the order they were built in, so every peer holding the same two inputs elects the same
+ * host. An entry for a peer not in [peers] is ignored.
+ *
+ * An app biased the old rule by choosing a low peer id. A peer id derived from a key cannot be
+ * chosen, so the priority is the lever instead. [us.tractat.kuilt.session.SeamRoomFactory.electLobby]
+ * takes it and tells every peer its own.
+ *
+ * @sample us.tractat.kuilt.session.election.electHostWithPrioritySample
+ */
+public fun electHost(peers: Set<PeerId>, priorities: Map<PeerId, Int>): PeerId =
+    requireNotNull(
+        peers.minWithOrNull(compareByDescending<PeerId> { priorities[it] ?: 0 }.thenBy { it.value }),
+    ) { "electHost requires a non-empty peer set" }
+
 /** Thrown by [ElectionLobby.start] when this peer is not the currently-elected host. */
 public class NotElectedHostException(message: String) : Exception(message)
 
@@ -113,7 +133,27 @@ public interface ElectionLobby {
      */
     public val peers: StateFlow<Set<PeerId>>
 
-    /** The elected host — `electHost(peers)` — reactive. Every peer computes the same value. */
+    /**
+     * The election priority each peer has announced, this peer's own included. The lobby tells every
+     * peer it sees its own priority, the one given to
+     * [us.tractat.kuilt.session.SeamRoomFactory.electLobby], and records the first priority each peer
+     * tells it. A peer missing here counts as 0: either its announcement has not arrived yet, or it runs
+     * a build from before the priority and never sends one.
+     *
+     * So a peer that has joined but not yet announced can still move [host] when its priority lands.
+     * An app that wants the answer settled before showing a Start button can wait until this holds an
+     * entry for every peer in [peers], as long as it knows every peer runs a build that announces.
+     */
+    public val priorities: StateFlow<Map<PeerId, Int>>
+
+    /**
+     * The elected host, `electHost(peers, priorities)`, reactive: the highest priority, and the lowest
+     * peer id among peers tied at it. Every peer computes the same value once it holds the same peers
+     * and priorities.
+     *
+     * An announcement can only raise a peer above the 0 it counted as, so one arriving never makes
+     * this peer the host. Only a peer leaving does that.
+     */
     public val host: StateFlow<PeerId>
 
     /**

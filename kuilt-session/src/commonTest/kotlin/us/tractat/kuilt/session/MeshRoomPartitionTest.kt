@@ -80,6 +80,7 @@ class MeshRoomPartitionTest {
                 clock = clock,
                 roomKey = null,
                 actAs = ActAs.Device,
+                priority = 0,
             )
 
             // Weave a 3-peer mesh (links[0..2] in weave order = peer-1..peer-3 on InMemoryLoom).

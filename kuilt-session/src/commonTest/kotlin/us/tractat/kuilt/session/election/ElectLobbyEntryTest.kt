@@ -25,7 +25,7 @@ class ElectLobbyEntryTest {
                 actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             )
-            val lobby = factory.electLobby(Pattern("game"))
+            val lobby = factory.electLobby(Pattern("game"), priority = 0)
             // Alone on the mesh → this peer is the elected host.
             assertEquals(lobby.selfId, lobby.host.first())
             lobby.leave()

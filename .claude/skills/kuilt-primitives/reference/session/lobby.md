@@ -8,3 +8,4 @@ Rows pair `;`-separated groups in order.
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
 |a `host == selfId` check, re-electing a host that left mid-lobby|`SeamRoomFactory.electLobby` → `awaitRoom` → `ElectionOutcome.BecameHost` → `start()`|`session.md#host-election--the-lobby`|
+|a low peer id to make one peer host|`electLobby(pattern, priority)`; highest wins, ties to lowest id|`session.md#host-election--the-lobby`|

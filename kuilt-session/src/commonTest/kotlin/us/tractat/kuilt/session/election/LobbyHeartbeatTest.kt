@@ -56,6 +56,7 @@ class LobbyHeartbeatTest {
             clock = clock,
             roomKey = null,
             actAs = ActAs.Device,
+            priority = 0,
         )
     }
 
@@ -322,14 +323,17 @@ class LobbyHeartbeatTest {
             e
         }
 
-    /** A [Seam] whose send to [wedged] never returns, the way a stuck link's can. */
+    /**
+     * A [Seam] whose send to [wedged] never returns, the way a stuck link's can. [wedgedSends] counts
+     * the pongs among them: the lobby's priority announcement to that peer wedges too, but is not a pong.
+     */
     private class WedgedSendSeam(private val delegate: FakeSeam, private val wedged: PeerId) : Seam by delegate {
         var wedgedSends: Int = 0
             private set
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (peer == wedged) {
-                wedgedSends++
+                if (payload.decodeToString().startsWith(HeartbeatPartitionDetector.PONG_PREFIX)) wedgedSends++
                 awaitCancellation()
             }
             delegate.sendTo(peer, payload)

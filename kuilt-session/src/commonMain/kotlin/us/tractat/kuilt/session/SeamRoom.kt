@@ -321,8 +321,22 @@ public class SeamRoomFactory(
     /**
      * Symmetric lobby entry both peers call identically: weave the mesh via
      * [us.tractat.kuilt.core.Rendezvous.New] (a constant session name), then return an
-     * [ElectionLobby] over the woven seam. Every peer elects the same host (`min(peers)`);
-     * on Start the elected host runs the freeze round and each peer adopts a [Room] once (#1439).
+     * [ElectionLobby] over the woven seam. Every peer elects the same host: the highest [priority],
+     * and among peers tied at it the lowest peer id (`electHost(peers, priorities)`). On Start the
+     * elected host runs the freeze round and each peer adopts a [Room] once (#1439).
+     *
+     * **[priority] is required, and 0 is the neutral value.** Pass 0 everywhere and the election is
+     * the lowest peer id, as it was before the priority existed. Pass more on the peer that should
+     * host, such as a tablet in the middle of the table or a device on mains power: a peer id derived
+     * from a key cannot be chosen, so this is the way to bias the election. The lobby tells every peer
+     * its priority ([ElectionLobby.priorities]); a peer that has not told this one yet, or runs a build
+     * from before the priority, counts as 0. Such an older peer elects by id alone, so in a room with
+     * one, give every peer 0: a nonzero priority there leaves the two rules naming different hosts,
+     * and the election stays open, though never split, until that peer leaves.
+     *
+     * @param priority this peer's election priority, never negative, since a silent peer counts as 0.
+     * @throws IllegalArgumentException if [priority] is negative, before anything is woven.
+     * @sample us.tractat.kuilt.session.election.electLobbyWithPrioritySample
      *
      * The seam's lifetime belongs to the lobby until a [Room] adopts it (or [ElectionLobby.leave]).
      *
@@ -334,7 +348,8 @@ public class SeamRoomFactory(
      * configure the fabric's weave timeout generously for a "wait for players" lobby. The lobby's
      * live membership always reads from [ElectionLobby.peers] (the woven seam), never a discovery roster.
      */
-    public suspend fun electLobby(pattern: Pattern): ElectionLobby {
+    public suspend fun electLobby(pattern: Pattern, priority: Int): ElectionLobby {
+        require(priority >= 0) { "electLobby: an election priority is never negative, got $priority" }
         val acting = actAs()
         val seam = loom.weave(Rendezvous.New(pattern))
         return SeamElectionLobby(
@@ -344,6 +359,7 @@ public class SeamRoomFactory(
             clock = clock,
             roomKey = pattern.roomKey,
             actAs = acting,
+            priority = priority,
         )
     }
 

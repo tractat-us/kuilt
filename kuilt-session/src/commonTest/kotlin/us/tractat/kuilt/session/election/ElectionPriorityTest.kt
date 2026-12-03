@@ -242,6 +242,27 @@ class ElectionPriorityTest {
         assertEquals(0, weaves)
     }
 
+    /** The two samples do what their KDoc says: the tablet hosts, and the lobby on mains power hosts. */
+    @Test
+    fun samplesElectThePeerThatAskedToHost() = runTest {
+        val loom = InMemoryLoom()
+        val joinsExisting = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag("table-7")))
+        }
+        fun factory(weaving: Loom, device: Int) =
+            SeamRoomFactory(weaving, backgroundScope, clock, fakeKeyStore(85 + device), actAs = { ActAs.Device }, deviceId = { "device-$device" })
+        val onBattery = electLobbyWithPrioritySample(factory(loom, 0), onMains = false)
+        val onMains = electLobbyWithPrioritySample(factory(joinsExisting, 1), onMains = true)
+        val hosts = settle(listOf(onBattery, onMains))
+        assertAll(
+            { assertEquals(PeerId("tablet"), electHostWithPrioritySample()) },
+            { assertEquals(listOf(onMains.selfId, onMains.selfId), hosts, "the higher id on mains power hosts") },
+            { assertEquals(true, onMains.selfId.value > onBattery.selfId.value, "rig: the id rule alone would pick the other") },
+        )
+        onBattery.leave()
+        onMains.leave()
+    }
+
     private fun TestScope.lobbyOver(seam: Seam, priority: Int) =
         SeamElectionLobby(
             seam = seam,

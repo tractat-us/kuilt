@@ -19,6 +19,10 @@ import kotlin.time.Instant
  * masked with [maskRandomBytes]: a `..` is a byte that differed between runs, drawn from the platform's
  * random source (the nonces, the pass's id, and the signatures over them). Every other byte was the
  * same in all eight, and must be the same here.
+ *
+ * One byte has moved since, on purpose: the Hello's `protocolVersion` (after `…56657273696f6e`), `09`
+ * on `main` then and `0a` since the election priority took `ProtocolVersion` to 10 (#3951). A later
+ * bump moves it again, and nothing else in these frames.
  */
 class ActAsDeviceWireTest {
     private val clock = { Instant.fromEpochMilliseconds(1_000L) }
@@ -47,7 +51,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e09636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0a636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +

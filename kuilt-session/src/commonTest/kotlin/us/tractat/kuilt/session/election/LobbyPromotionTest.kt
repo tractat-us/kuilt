@@ -69,6 +69,7 @@ class LobbyPromotionTest {
             clock = { Instant.fromEpochMilliseconds(0L) },
             roomKey = null,
             actAs = ActAs.Device,
+            priority = 0,
         )
 
     // ── 1. Promotion ──────────────────────────────────────────────────────────

@@ -159,6 +159,8 @@ abstract interface us.tractat.kuilt.session.election/ElectionLobby { // us.tract
         abstract fun <get-host>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.session.election/ElectionLobby.host.<get-host>|<get-host>(){}[0]
     abstract val peers // us.tractat.kuilt.session.election/ElectionLobby.peers|{}peers[0]
         abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.session.election/ElectionLobby.peers.<get-peers>|<get-peers>(){}[0]
+    abstract val priorities // us.tractat.kuilt.session.election/ElectionLobby.priorities|{}priorities[0]
+        abstract fun <get-priorities>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PeerId, kotlin/Int>> // us.tractat.kuilt.session.election/ElectionLobby.priorities.<get-priorities>|<get-priorities>(){}[0]
     abstract val selfId // us.tractat.kuilt.session.election/ElectionLobby.selfId|{}selfId[0]
         abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.session.election/ElectionLobby.selfId.<get-selfId>|<get-selfId>(){}[0]
     abstract val state // us.tractat.kuilt.session.election/ElectionLobby.state|{}state[0]
@@ -702,6 +704,32 @@ sealed interface us.tractat.kuilt.session.election/LobbyMessage { // us.tractat.
 
         final object Companion { // us.tractat.kuilt.session.election/LobbyMessage.FreezeAck.Companion|null[0]
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.election/LobbyMessage.FreezeAck> // us.tractat.kuilt.session.election/LobbyMessage.FreezeAck.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class Priority : us.tractat.kuilt.session.election/LobbyMessage { // us.tractat.kuilt.session.election/LobbyMessage.Priority|null[0]
+        constructor <init>(kotlin/Int) // us.tractat.kuilt.session.election/LobbyMessage.Priority.<init>|<init>(kotlin.Int){}[0]
+
+        final val priority // us.tractat.kuilt.session.election/LobbyMessage.Priority.priority|{}priority[0]
+            final fun <get-priority>(): kotlin/Int // us.tractat.kuilt.session.election/LobbyMessage.Priority.priority.<get-priority>|<get-priority>(){}[0]
+
+        final fun component1(): kotlin/Int // us.tractat.kuilt.session.election/LobbyMessage.Priority.component1|component1(){}[0]
+        final fun copy(kotlin/Int = ...): us.tractat.kuilt.session.election/LobbyMessage.Priority // us.tractat.kuilt.session.election/LobbyMessage.Priority.copy|copy(kotlin.Int){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.election/LobbyMessage.Priority.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.election/LobbyMessage.Priority.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.session.election/LobbyMessage.Priority.toString|toString(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.election/LobbyMessage.Priority> { // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.election/LobbyMessage.Priority // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.election/LobbyMessage.Priority) // us.tractat.kuilt.session.election/LobbyMessage.Priority.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.election.LobbyMessage.Priority){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.session.election/LobbyMessage.Priority.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.election/LobbyMessage.Priority> // us.tractat.kuilt.session.election/LobbyMessage.Priority.Companion.serializer|serializer(){}[0]
         }
     }
 
@@ -1408,7 +1436,7 @@ final class us.tractat.kuilt.session/SeamRoomFactory : us.tractat.kuilt.session/
     constructor <init>(us.tractat.kuilt.core/Loom, kotlinx.coroutines/CoroutineScope, kotlin/Function0<kotlin.time/Instant>, us.tractat.kuilt.identity/DeviceKeyStore, kotlin/Function0<us.tractat.kuilt.session/ActAs>, kotlin/Function0<kotlin/String>, us.tractat.kuilt.liveness/HeartbeatConfig = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin/Function3<us.tractat.kuilt.session.partition/RoomId, kotlinx.coroutines/CoroutineScope, kotlin/Function0<kotlin.time/Instant>, us.tractat.kuilt.session.partition/JoinerReconnectController>? = ...) // us.tractat.kuilt.session/SeamRoomFactory.<init>|<init>(us.tractat.kuilt.core.Loom;kotlinx.coroutines.CoroutineScope;kotlin.Function0<kotlin.time.Instant>;us.tractat.kuilt.identity.DeviceKeyStore;kotlin.Function0<us.tractat.kuilt.session.ActAs>;kotlin.Function0<kotlin.String>;us.tractat.kuilt.liveness.HeartbeatConfig;kotlin.time.Duration;kotlin.Int;kotlin.Function3<us.tractat.kuilt.session.partition.RoomId,kotlinx.coroutines.CoroutineScope,kotlin.Function0<kotlin.time.Instant>,us.tractat.kuilt.session.partition.JoinerReconnectController>?){}[0]
 
     final suspend fun adopt(us.tractat.kuilt.core/Seam, us.tractat.kuilt.session/AdoptRole, kotlin/String? = ..., kotlin/String? = ..., kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.core/Seam>? = ...): us.tractat.kuilt.session/Room // us.tractat.kuilt.session/SeamRoomFactory.adopt|adopt(us.tractat.kuilt.core.Seam;us.tractat.kuilt.session.AdoptRole;kotlin.String?;kotlin.String?;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.core.Seam>?){}[0]
-    final suspend fun electLobby(us.tractat.kuilt.core/Pattern): us.tractat.kuilt.session.election/ElectionLobby // us.tractat.kuilt.session/SeamRoomFactory.electLobby|electLobby(us.tractat.kuilt.core.Pattern){}[0]
+    final suspend fun electLobby(us.tractat.kuilt.core/Pattern, kotlin/Int): us.tractat.kuilt.session.election/ElectionLobby // us.tractat.kuilt.session/SeamRoomFactory.electLobby|electLobby(us.tractat.kuilt.core.Pattern;kotlin.Int){}[0]
     final suspend fun host(us.tractat.kuilt.core/Pattern, kotlin/String?, us.tractat.kuilt.session.partition/RoomId?, us.tractat.kuilt.session.admit/HostAdmission): us.tractat.kuilt.session/Room // us.tractat.kuilt.session/SeamRoomFactory.host|host(us.tractat.kuilt.core.Pattern;kotlin.String?;us.tractat.kuilt.session.partition.RoomId?;us.tractat.kuilt.session.admit.HostAdmission){}[0]
     final suspend fun join(us.tractat.kuilt.core/Tag, kotlin/String?): us.tractat.kuilt.session/Room // us.tractat.kuilt.session/SeamRoomFactory.join|join(us.tractat.kuilt.core.Tag;kotlin.String?){}[0]
 
@@ -1463,3 +1491,4 @@ final fun (us.tractat.kuilt.core/Seam).us.tractat.kuilt.session/withPrincipal(us
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.session/RoomReplicator(us.tractat.kuilt.session/Room, kotlin/String, #A, kotlinx.serialization/KSerializer<#A>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.quilter/QuilterConfig = ...): us.tractat.kuilt.quilter/Quilter<#A> // us.tractat.kuilt.session/RoomReplicator|RoomReplicator(us.tractat.kuilt.session.Room;kotlin.String;0:0;kotlinx.serialization.KSerializer<0:0>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.quilter.QuilterConfig){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.session/RoomReplicator(us.tractat.kuilt.session/Room, kotlin/String, #A, kotlinx.serialization/KSerializer<#A>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.quilter/QuilterConfig = ..., us.tractat.kuilt.quilter/MonotonicMillis = ..., kotlin.random/Random = ...): us.tractat.kuilt.quilter/Quilter<#A> // us.tractat.kuilt.session/RoomReplicator|RoomReplicator(us.tractat.kuilt.session.Room;kotlin.String;0:0;kotlinx.serialization.KSerializer<0:0>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.quilter.QuilterConfig;us.tractat.kuilt.quilter.MonotonicMillis;kotlin.random.Random){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun us.tractat.kuilt.session.election/electHost(kotlin.collections/Set<us.tractat.kuilt.core/PeerId>): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.session.election/electHost|electHost(kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
+final fun us.tractat.kuilt.session.election/electHost(kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Map<us.tractat.kuilt.core/PeerId, kotlin/Int>): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.session.election/electHost|electHost(kotlin.collections.Set<us.tractat.kuilt.core.PeerId>;kotlin.collections.Map<us.tractat.kuilt.core.PeerId,kotlin.Int>){}[0]
