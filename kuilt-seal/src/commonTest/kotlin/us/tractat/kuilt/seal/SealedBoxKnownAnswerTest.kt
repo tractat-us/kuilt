@@ -65,11 +65,12 @@ class SealedBoxKnownAnswerTest {
         val recipient = SealPrivateKey.decodePkcs8(RECIPIENT_PKCS8.hexToByteArray())
         val plaintext = PLAINTEXT.hexToByteArray()
         val sealed = SealedBox.seal(SealPublicKey.decode(RECIPIENT_PUBLIC.hexToByteArray()), plaintext, ByteArray(0))
+        val opened = SealedBox.open(recipient, sealed, ByteArray(0))
         assertAll(
             { assertEquals(0x01.toByte(), sealed[0]) },
             { assertEquals(0x04.toByte(), sealed[1]) },
             { assertEquals(plaintext.size + 94, sealed.size) },
-            { assertContentEquals(plaintext, SealedBox.open(recipient, sealed, ByteArray(0))) },
+            { assertContentEquals(plaintext, opened) },
         )
     }
 
