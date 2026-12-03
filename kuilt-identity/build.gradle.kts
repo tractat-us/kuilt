@@ -197,6 +197,8 @@ kotlin {
             // DeviceProofGateConstructionTest reads the gate's builders through Kotlin reflection,
             // which sees a defaulted parameter and a suspend factory where Java reflection does not.
             implementation(kotlin("reflect"))
+            // PersonaStoreLincheckTest: Lincheck model-checks the store's interleavings on the JVM (#4072).
+            implementation(libs.lincheck)
         }
         // For the WebKit run above, declared whatever the flag so the shared yarn.lock does not
         // change with it. playwright-core downloads no browser on install; its version fixes which
