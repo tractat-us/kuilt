@@ -110,7 +110,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
         // throwaway `ServerSocket(0).use { it.localPort }` and re-binding the number is a TOCTOU:
         // the probe closes before Netty binds, so another process on a loaded box can take the port
         // in that window (`BindException: Address already in use` — #1590). Binding 0 has no window.
-        val accepted = AcceptedChannels().also { this.accepted = it }
+        val accepted = AcceptedChannels().also { this@WebSocketVoterMeshFormationTimeoutTest.accepted = it }
         val srv = embeddedServer(
             Netty,
             configure = {
