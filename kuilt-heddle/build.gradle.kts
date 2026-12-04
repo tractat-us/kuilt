@@ -54,7 +54,9 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-raft-test"))
-            implementation(project(":kuilt-conformance"))
+            // No :kuilt-conformance (#4132): nothing here uses it since the ledger moved to
+            // :kuilt-heddle-core, and it put identity, session and store on this test classpath,
+            // so a change to any of them re-ran every heddle test.
             implementation(libs.kotlinx.serialization.json)
         }
         jvmTest.dependencies {
