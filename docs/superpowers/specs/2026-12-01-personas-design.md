@@ -592,9 +592,18 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   therefore voids the passes it signed. That is the safe direction, and phase 2 lets the surviving
   devices re-sign them.
 - **A persona hosts (Decided 22).** `GrantTrust` trusts a pass whose issuer is the hosting device's
-  persona, signed by a key valid for it now. Today it trusts one key (`GrantTrust.kt:113`), and the
-  host's tables are keyed by one `DidKey` (`SeamRoom.kt:1158`, `RevocationList.kt:58`,
-  `DepartedMembers.kt:54`, `RoomDevice.kt:30`). Each becomes keyed by persona when hosting as one.
+  persona, signed by a key valid for it now. The host's tables are keyed three ways. Its trust in
+  passes (`GrantTrust`) is keyed by the host's persona when it hosts as one, and by its key
+  otherwise. Departed-member records and revocation cutoffs are keyed by the member's persona when it
+  was admitted as one, and by its key otherwise. A v12 member admitted as a persona keeps only a pass
+  naming its key; the host remembers which persona it signed that key's pass as, so revoking the
+  persona voids the key pass too, even when the device comes back claiming no persona. That memory is
+  in-memory, so after a host restart such a pass is checked against the key's own cutoff.
+  A joiner picks the passes it presents by the host persona the challenge claims, before anything
+  proves the host holds that persona: the host's persona statements are checked only with the
+  `Welcome`. Someone posing as the host therefore sees which of the persona's passes the joiner
+  holds. That leaks metadata only. Every pass names the joiner as its subject, so none admits
+  anyone else, and the joiner shows them to whoever it dials as that persona anyway.
   Pass expiry and revocation cutoffs then compare two devices' clocks, which the existing
   future-dating allowance (admission spec, Decided 24) must cover. The `RevocationList` reaches every
   device that hosts as the persona only once phase 2 syncs it, so until then a persona hosts from
@@ -650,7 +659,10 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   personas' passes from one host would overwrite each other. It becomes keyed by issuer, scope and
   subject. `passesFrom` and the dialer's `subject == signer` filters (`SeamRoom.kt:3703`,
   `DeviceProofDialer.kt:100`) learn about persona subjects. A retirement prunes passes naming the
-  retired persona.
+  retired persona. A persona host's passes are kept one per signing device (#3949), so the slots
+  are bounded by every device of the persona that has hosted this one and whose pass has not run out,
+  revoked ones included: the store cannot see the graph. A revoked device's pass that never expires
+  keeps its slot for good; the host sets it aside, unchecked, before its signature-check cap.
 - **A local recovery index**, on the person's devices only, records which recovery methods serve
   which personas. It is how kuilt answers "the recovery methods that served only this persona"
   (Decided 23) without a shared key appearing in any inception (Decided 26).
@@ -918,7 +930,8 @@ fields:
 Layout tag "kuilt/welcome", version 2, eleven fields in this order:
   room id ‖ host key ‖ joiner key ‖ host persona ‖ joiner persona ‖ joiner nonce ‖ host nonce ‖
   membership (UTF-8; empty when the Welcome names none) ‖
-  return kind (empty for an ordinary admission; one byte otherwise, one value per ReturnKind) ‖
+  return kind (empty for an ordinary admission; one byte otherwise: Restored = 0x01,
+    Returning = 0x02) ‖
   previous peer id (empty, or 0x01 then UTF-8, as StatementCodec.optionalText writes it) ‖
   grant digest (empty when no grant rides; else SHA-256 of the grant's wire, 32 bytes)
 then the signer list, as in version 1.

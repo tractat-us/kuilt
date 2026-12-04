@@ -52,8 +52,11 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * own revocation, can hand this device a later-dated pass; it then sits beside a valid sibling's
      * pass instead of replacing it, and the room presents both, so the host still finds the good one.
      * That holds even when this device never hears of the revocation. The slots are bounded by the
-     * persona's devices that ever hosted this one, and each goes once its pass runs out. A key's pass
-     * and a persona's pass signed by that same key are two issuers.
+     * persona's devices that ever hosted this one and whose pass has not run out, revoked ones
+     * included: the store cannot read the persona's graph, so it cannot tell a revoked signer from a
+     * valid one. A revoked device's pass that never expires ([Grant.NO_EXPIRY]) keeps its slot for good,
+     * and the room goes on presenting it; the host sets it aside unchecked. A key's pass and a
+     * persona's pass signed by that same key are two issuers.
      *
      * A grant that is not newer — older, or issued at the same instant — is ignored,
      * so a replayed or reordered copy can never displace the grant already held (Decided 21).
@@ -232,8 +235,10 @@ private fun Grant.hasRunOutAt(now: Long): Boolean {
  * revoked or stale sibling's later-dated pass would otherwise replace a valid sibling's in a single
  * slot, the host would refuse it, and the device would come back a stranger. Kept per signer, the two
  * sit side by side and the room presents both, which works even when this device has not heard of the
- * revocation. The cost is one slot per persona device that ever hosted this one, each dropped once its
- * pass runs out. A key's pass and a persona's pass signed by that same key are different issuers.
+ * revocation. The cost is one slot per persona device that ever hosted this one and whose pass has not
+ * run out. Revoked signers count: the store cannot see the persona's graph, so a revoked device's slot
+ * goes only when its pass runs out, and one that never expires ([Grant.NO_EXPIRY]) stays for good. A
+ * key's pass and a persona's pass signed by that same key are different issuers.
  */
 private fun Grant.keptUnder(): Slot = Slot(issuer, scope, subject)
 
