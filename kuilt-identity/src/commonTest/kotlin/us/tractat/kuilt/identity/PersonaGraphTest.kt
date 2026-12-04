@@ -485,8 +485,8 @@ class PersonaGraphTest {
         val ownPasskey = FakePasskey(1, "a.example")
         val otherPasskey = FakePasskey(60, "a.example")
         val graph = graphOf(incept(1, recovery = listOf(ownPasskey.committed, otherPasskey.committed)))
-        val own = graph.endorseAsRecovery(ownPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted)
-        val other = graph.endorseAsRecovery(otherPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted)
+        val own = graph.endorseAsRecovery(ownPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted, recoveryIndex = emptyList())
+        val other = graph.endorseAsRecovery(otherPasskey, c.id, Graphs.sealing(4), DeviceRank.Trusted, recoveryIndex = emptyList())
         val otherCounts = (other as? PersonaWrite.Written)?.let { graph.with(it.statement).isValid(c.id) }
         assertAll(
             { assertTrue("first key" in assertIs<PersonaWrite.Refused>(own).reason, own.toString()) },

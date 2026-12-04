@@ -9,8 +9,10 @@ internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Ran
     var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
 
     // The phone adds a laptop. Every write signs through the key, which keeps it as its head first.
+    // An endorsement reads this device's recovery index (PersonaStore.recoveryMethods) to refuse a
+    // passkey's key; this persona's one method is a written-down key, not a passkey, so it is empty.
     val laptop = keys.newPersonaKey()
-    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
+    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted, recoveryIndex = emptyList())) {
         is PersonaWrite.Written -> graph = graph.merge(listOf(write.statement), KeyScheme.P256).graph
         is PersonaWrite.Refused -> error(write.reason)
     }

@@ -18,7 +18,7 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     // Merge every write into the store, so the next launch reads it back.
     val laptop = keys.newPersonaKey()
     val graph = checkNotNull(personas.graph(me.id))
-    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)
+    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted, recoveryIndex = personas.recoveryMethods(me.id))
     personas.merge(me.id, listOf((write as PersonaWrite.Written).statement))
 
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
@@ -33,8 +33,8 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
     val home = personas.mint(secureRandom)
 
     // Note which recovery method serves which persona, on this device only.
-    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
-    personas.recordRecovery(home.id, passkey)
+    personas.recordRecovery(board.id, passkey, rpId = "example.com", credentialId = byteArrayOf(1, 2, 3))
+    personas.recordRecovery(home.id, passkey, rpId = "example.com")
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
     check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too

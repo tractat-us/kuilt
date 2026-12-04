@@ -135,15 +135,15 @@ class PersonaStoreOverlappingForgetsTest {
         val store = open()
         val a = store.mint(Random(1))
         val other = InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium(), scheme) { newSealingKey() }.newPersonaKey()
-        val endorsed = assertNotNull(store.graph(a.id)).endorse(a.key, other.id, other.sealingKey, DeviceRank.Trusted)
+        val endorsed = assertNotNull(store.graph(a.id)).endorse(a.key, other.id, other.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
         store.merge(a.id, listOf(written(endorsed)))
         val graph = assertNotNull(store.graph(a.id))
         lateinit var writer: Paused<StoredPersona?>
         keys.beforeHandles = {
             store.forget(a.id)
             val k = keys.newPersonaKey()
-            val withK = graph.merge(listOf(written(graph.endorse(other, k.id, k.sealingKey, DeviceRank.Trusted))), scheme).graph
-            val signedByK = withK.merge(listOf(written(withK.endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))), scheme).graph
+            val withK = graph.merge(listOf(written(graph.endorse(other, k.id, k.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))), scheme).graph
+            val signedByK = withK.merge(listOf(written(withK.endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary, recoveryIndex = emptyList()))), scheme).graph
             writer = paused({ keys.afterLastSigned = it }) { store.adopt(k, signedByK) }
             keys.afterForgetKey = k.handle to { writer.finish() }
         }
@@ -281,7 +281,7 @@ class PersonaStoreOverlappingForgetsTest {
         /** [persona]'s graph with [key] endorsed by this other device. */
         suspend fun endorse(key: PersonaDeviceKey): PersonaGraph {
             val graph = assertNotNull(store.graph(persona.id))
-            return store.merge(persona.id, listOf(written(graph.endorse(persona.key, key.id, key.sealingKey, DeviceRank.Trusted)))).graph
+            return store.merge(persona.id, listOf(written(graph.endorse(persona.key, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())))).graph
         }
     }
 

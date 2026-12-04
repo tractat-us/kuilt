@@ -347,7 +347,7 @@ class PersonaStoreMintRetryTest {
         val adopted = adoptUnfinished(store, failed)
         val next = keys.newPersonaKey()
         val graph = store.graph(adopted.id) ?: fail("no graph")
-        val endorsement = (graph.endorse(adopted.key, next.id, next.sealingKey, DeviceRank.Trusted) as? PersonaWrite.Written)?.statement ?: fail("not endorsed")
+        val endorsement = (graph.endorse(adopted.key, next.id, next.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()) as? PersonaWrite.Written)?.statement ?: fail("not endorsed")
         val moved = store.adopt(next, store.merge(adopted.id, listOf(endorsement)).graph) ?: fail("not moved")
         val retried = store.mint(Random(2))
         val pendingAfter = store.pending()

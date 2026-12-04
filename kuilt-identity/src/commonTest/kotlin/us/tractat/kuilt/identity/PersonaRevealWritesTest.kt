@@ -132,7 +132,7 @@ class PersonaRevealWritesTest {
             val n = keys.newPersonaKey()
             val endorsedK = r.graph.endorsed(r.o, r.k)
             val ok = endorsedK.lastOf(r.o.id)?.hash ?: fail("no endorsement of K")
-            val signed = written(endorsedK.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val signed = written(endorsedK.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val after = endorsedK.with(signed)
             val sawIt = signed.causal.context.any { it.hash == ok }
             return listOf(
@@ -168,7 +168,7 @@ class PersonaRevealWritesTest {
             val tk = thiefs.lastOf(t.id)?.hash ?: fail("no thief endorsement")
             val revokeT = written(thiefs.revokeAsRecovery(r.method, t.id))
             val revoked = thiefs.with(revokeT)
-            val endorseN = written(revoked.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val endorseN = written(revoked.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val after = revoked.with(endorseN)
             return listOf(
                 { assertTrue(thiefs.isValid(r.k.id), "the rig, passkey=$passkey: the thief's endorsement of K stands") },
@@ -200,11 +200,11 @@ class PersonaRevealWritesTest {
             val e = keys.newPersonaKey()
             val n = keys.newPersonaKey()
             val endorsedK = r.graph.endorsed(r.o, r.k)
-            val before = endorsedK.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted)
+            val before = endorsedK.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
             val withD = endorsedK.with(before)
-            val after = withD.with(withD.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val after = withD.with(withD.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val writes = listOf(
-                after.endorse(r.k, e.id, e.sealingKey, DeviceRank.Trusted),
+                after.endorse(r.k, e.id, e.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()),
                 after.revoke(r.k, d.id),
                 after.retire(r.k),
             )
@@ -226,7 +226,7 @@ class PersonaRevealWritesTest {
             val layout = Endorsement.layout(endorsedK.persona, CausalFields.Recovery(r.method.key, endorsedK.authorityContext(r.o.id)), n.id, n.sealingKey, DeviceRank.Trusted)
             val overIt = PersonaStatement.decode(PersonaStatementCodec.wire(layout, listOf(r.method.sign(layout)))) as? PersonaScopedStatement ?: fail("no recovery statement")
             val after = endorsedK.with(overIt)
-            val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted)
+            val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
             val signed = (write as? PersonaWrite.Written)?.statement
             val merged = signed?.let { after.with(it) }
             return listOf(
@@ -249,8 +249,8 @@ class PersonaRevealWritesTest {
     fun aProofCarriesTheRevealThatKillsAnEndorsement() = runTest {
         val r = rig(passkey = true)
         val n = keys.newPersonaKey()
-        val ok = written(r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted))
-        val reveal = written(r.graph.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+        val ok = written(r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
+        val reveal = written(r.graph.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
         val graph = r.graph.with(ok, reveal)
         val proof = graph.proofFor(r.o.id, hostHasSeen = setOf(r.k.id), budgetBytes = 0)
         val inception = graph.inceptionStatement
