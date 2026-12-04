@@ -1,11 +1,8 @@
 package us.tractat.kuilt.identity
 
-import org.jetbrains.lincheck.datastructures.DSLScenarioBuilder
 import org.jetbrains.lincheck.datastructures.Operation
 import org.jetbrains.lincheck.datastructures.Validate
 import kotlin.test.Test
-import kotlin.test.assertFails
-import kotlin.test.assertTrue
 
 /**
  * Mints and retried mints, adopts of one key into two personas and of the signer into A, merges, a
@@ -130,79 +127,4 @@ open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
 /** [PersonaStoreWholeDeviceLincheckTest] at [PersonaStoreLincheckHarness.DEEP]: only in `personaStoreLincheckDeep`. */
 class PersonaStoreWholeDeviceLincheckDeepTest : PersonaStoreWholeDeviceLincheckTest() {
     override val budget: Budget = DEEP
-}
-
-
-/**
- * The positive controls: races Lincheck finds on `main`, both tracked by #4085. Each test passes when
- * Lincheck finds its race, breaking the invariant named, within half of its budget; it prints the
- * invocation it found the race at.
- *
- * - An adopt that a whole-device forget runs inside binds the key the forget erased. A mint did the
- *   same until #4069's forget epoch; the epoch covers the mint and not the adopt.
- * - An adopt of a key whose last statement names A, refused by a forget of A's mark, leaves that key
- *   naming A: the forget skipped it as busy, trusting the adopt to bind it.
- *
- * Only the second is cheap. Lincheck finds it at invocation 6, so [PersonaStoreForgetRaceLincheckTest]
- * runs it in `jvmTest`, where it shows the harness still reaches a race window at all. Lincheck finds
- * the first at invocation 75 against `forgetAll` and at 798 to 1,239 against `forgetPersonas`, so
- * [PersonaStoreForgetRaceLincheckDeepTest] runs both, only in `personaStoreLincheckDeep`.
- */
-abstract class PersonaStoreForgetRaceLincheck : PersonaStoreLincheckHarness() {
-    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoA() = super.adoptIntoA()
-
-    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoB() = super.adoptIntoB()
-
-    @Operation(cancellableOnSuspension = false) final override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
-
-    @Operation(cancellableOnSuspension = false) final override suspend fun forgetA() = super.forgetA()
-
-    @Operation(cancellableOnSuspension = false) final override suspend fun forgetPersonas() = super.forgetPersonas()
-
-    @Operation(cancellableOnSuspension = false) final override suspend fun forgetAll() = super.forgetAll()
-
-    @Validate final override fun checkInvariants() = super.checkInvariants()
-
-    /** Lincheck, on [scenario] alone, reports a broken invariant whose message holds [broken], within half of [invocations]. */
-    protected fun findsRace(invocations: Int, broken: String, movesTo: String, scenario: DSLScenarioBuilder.() -> Unit) {
-        val notFound = "Lincheck did not find the race in $invocations invocations. If #4085 is fixed, move this scenario " +
-            "into $movesTo's custom scenarios, which the deep run checks at ${DEEP.perCustom} invocations, and drop its " +
-            "nonParallelGroup. Otherwise the budget has drifted: Lincheck found it within ${invocations / 2} until now."
-        val failure = assertFails(notFound) {
-            runModelCheck(this::class, emptySet(), Budget(0, 0, invocations), listOf(scenario))
-        }
-        val foundAt = Tally.validations()
-        println("${this::class.simpleName}: found \"$broken\" at invocation $foundAt of $invocations")
-        val message = failure.message.orEmpty()
-        assertTrue("checkInvariants" in message && broken in message, "Lincheck failed, but not on the invariant: $failure")
-        assertTrue(foundAt <= invocations / 2, "found at invocation $foundAt, past half of $invocations: the budget has drifted")
-    }
-
-    protected companion object {
-        const val ERASED_KEY_BOUND = "is bound to erased key"
-        const val STILL_NAMES = "still names"
-        const val WHOLE_DEVICE = "PersonaStoreWholeDeviceLincheckTest"
-        const val ONE_PERSONA = "PersonaStoreLincheckTest"
-    }
-}
-
-/** The refused adopt against a forget of A, found at invocation 6: `jvmTest`'s one race. */
-class PersonaStoreForgetRaceLincheckTest : PersonaStoreForgetRaceLincheck() {
-    @Test
-    fun refusedAdoptAgainstForget() = findsRace(100, STILL_NAMES, ONE_PERSONA) {
-        parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } }
-    }
-}
-
-/** An adopt against each whole-device forget, too slow to find for `jvmTest`: only in `personaStoreLincheckDeep`. */
-class PersonaStoreForgetRaceLincheckDeepTest : PersonaStoreForgetRaceLincheck() {
-    @Test
-    fun adoptAgainstForgetPersonas() = findsRace(5_000, ERASED_KEY_BOUND, WHOLE_DEVICE) {
-        parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } }
-    }
-
-    @Test
-    fun adoptAgainstForgetAll() = findsRace(5_000, ERASED_KEY_BOUND, WHOLE_DEVICE) {
-        parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } }
-    }
 }

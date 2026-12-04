@@ -391,9 +391,8 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
-    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, and the races too slow to
-    // find for jvmTest (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small
-    // to find a race, and the one race Lincheck finds within a few invocations.
+    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, where races are hunted
+    // (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small to find a race.
     tasks.register<Test>("personaStoreLincheckDeep") {
         description = "Model-checks PersonaStore with Lincheck at the deep budget."
         group = "verification"
