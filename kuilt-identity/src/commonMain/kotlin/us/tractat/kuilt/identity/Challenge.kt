@@ -108,9 +108,10 @@ public class Challenge internal constructor(
 
     override fun hashCode(): Int = wireBytes.contentHashCode()
 
+    /** Says whether [targetRoom] is set, never what it is: it is the room key, on kuilt-nw the TLS bearer secret (#4122). */
     override fun toString(): String =
         "Challenge(version=$version, hostKey=${hostKey.value}, hostPersona=$hostPersona, roomId=$roomId, " +
-            "targetRoom=$targetRoom, hostPeerId=$hostPeerId, joinerPeerId=$joinerPeerId)"
+            "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, hostPeerId=$hostPeerId, joinerPeerId=$joinerPeerId)"
 
     public companion object {
         /** The width of both nonces, in bytes. */
