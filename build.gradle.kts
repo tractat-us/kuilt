@@ -6449,6 +6449,10 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
 //     ReentrantLock`), which is also what makes it readable. Zero sites need this today.
 //   * A capitalised identifier before `{` is read as a SAM constructor and masked, so a suspend call
 //     inside a capitalised INLINE helper's lambda would be missed. No such helper exists in tree.
+//   * A thread-bound WRAPPER is known by name: `ReplicatorLock` (`:kuilt-quilter`) and `NodeLock`
+//     (`:kuilt-heddle`), each a `reentrantLock` behind an inline body call that publishes on release
+//     (#4128). A new wrapper whose body call is not named `with…Lock` is neither scanned nor reported
+//     until its type joins the two regexes below: `ReplicatorLock`'s `section` was missed that way.
 object LockBodyScanner {
     /** One offending site: the suspend-shaped call, and the lock whose body it sits in. */
     data class Violation(val line: Int, val call: String, val holder: String, val lockLine: Int)
@@ -6461,12 +6465,12 @@ object LockBodyScanner {
     private val threadBoundInit =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
-                """(?:reentrantLock|ReentrantLock|SynchronizedObject)\s*\(""",
+                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock)\s*\(""",
         )
     private val threadBoundTyped =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
-                """(?:ReentrantLock|SynchronizedObject)(?![A-Za-z0-9_])""",
+                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock)(?![A-Za-z0-9_])""",
         )
     private val coroutineBoundInit =
         Regex(
@@ -6501,7 +6505,12 @@ object LockBodyScanner {
      * cold-flow builders (run on collection). A SAM constructor is handled separately, by the
      * capitalised-identifier test — it is stored and invoked by its consumer.
      */
-    private val deferring = setOf("launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy")
+    private val deferring = setOf(
+        "launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy",
+        // `Quilter`'s: a coroutine created under its lock and started after release, and an effect run
+        // after release (#4128). Neither body runs in the critical section.
+        "launchAfterRelease", "afterRelease",
+    )
 
     /**
      * Calls the scanner can see are suspending. Over-approximate by design; the two exceptions where
@@ -6797,6 +6806,22 @@ object LockBodyControls {
         }
     """.trimIndent()
 
+    /**
+     * `Quilter`'s wrapper (#4128): its body call is `section`, which no `with…Lock` pattern names, so
+     * only the wrapper's type marks it thread-bound. A suspend call in the section must fire, and one
+     * in a coroutine it creates to start after release must not.
+     */
+    private val wrapper = """
+        class Quilter(private val seam: Seam) {
+            private val lock: ReplicatorLock<S> = ReplicatorLock(initial, snapshot, null)
+
+            suspend fun bad() = lock.section {
+                seam.broadcast(frame)
+                launchAfterRelease { seam.sendTo(peer, frame) }
+            }
+        }
+    """.trimIndent()
+
     /** A lock this file does not declare: judged by nobody, so it must be REPORTED, not skipped. */
     private val unresolvable = """
         class Downstream {
@@ -6833,6 +6858,7 @@ object LockBodyControls {
         expect("typedProperty (lock as a constructor property)", typedProperty, 1, listOf(".broadcast("))
         expect("aliased (NearbySeam's inverted alias: only the atomicfu one fires)", aliased, 1, listOf(".send("))
         expect("synchronized (JVM monitor, inline forEach)", synchronized, 1, listOf(".emit("))
+        expect("wrapper (ReplicatorLock's section; a send started after release)", wrapper, 1, listOf(".broadcast("))
         // The unresolved-receiver report is the guard's silent-miss detector, so it gets both arms too.
         arms++
         val unresolved = LockBodyScanner.unresolvedLockReceivers(KotlinCodeScanner.stripNonCode(unresolvable))
@@ -6907,7 +6933,9 @@ val forbidSuspendCallUnderLock by tasks.registering {
             val path = file.relativeTo(rootPath).invariantSeparatorsPath
             scanned += path
             val raw = file.readText()
-            if ("withLock" !in raw && "synchronized(" !in raw && "withMutex" !in raw) return@forEach
+            // The wrappers' names too: `Quilter`'s sections are `lock.section`, with no `withLock` in the file.
+            val mayLock = listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock")
+            if (mayLock.none { it in raw }) return@forEach
             val code = KotlinCodeScanner.stripNonCode(raw)
             regions++
             LockBodyScanner.violations(code).takeIf { it.isNotEmpty() }?.let { found[path] = it }
