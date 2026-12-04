@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -10,13 +11,18 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.election.ElectionOutcome
+import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
@@ -24,6 +30,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.time.Instant
 
@@ -110,11 +117,67 @@ class PersonaDeviceIdTest {
             { assertEquals(homeMe.localDeviceId, atHome.identity.deviceId) },
             { assertNotEquals(atWork.identity.deviceId, atHome.identity.deviceId, "two personas, two ids") },
             { assertEquals(0, id.reads, "neither join called the provider") },
+            // The peer id still links them: both Hellos carry it as their sessionId. Task 6.3 (#3954)
+            // derives a peer id per persona and room, and flips this to assertNotEquals.
+            { assertEquals(atWork.identity.sessionId, atHome.identity.sessionId, "today one peer id under both personas") },
         )
         inHome.leave()
         inWork.leave()
         home.leave()
         work.leave()
+    }
+
+    /**
+     * A lobby member acting as a persona sends the persona's id too: `awaitRoom` reads it through the
+     * same path as `join`. Both peers act as personas, so whichever the election makes host, the
+     * member's id is its own persona's.
+     */
+    @Test
+    fun lobbyMemberAsPersonaSendsItsLocalDeviceId() = runTest {
+        val loom = InMemoryLoom()
+        val id = CountingId("the-phone")
+        class Peer(val personas: PersonaStore, val persona: StoredPersona, val store: DeviceKeyStore)
+        suspend fun peer(device: Int, seed: Int): Peer {
+            val store = fakeKeyStore(device)
+            val personas = personasOn(store)
+            return Peer(personas, personas.mint(Random(seed)), store)
+        }
+        val peers = mapOf(66 to peer(66, 4), 67 to peer(67, 5))
+        fun lobby(seam: Seam, device: Int): SeamElectionLobby {
+            val p = peers.getValue(device)
+            val acting = ActAs.Persona(p.persona, p.personas)
+            return SeamElectionLobby(
+                seam = seam,
+                factory = joining(loom, p.store, { acting }, id),
+                scope = backgroundScope,
+                clock = clock,
+                roomKey = null,
+                actAs = acting,
+                priority = 0,
+            )
+        }
+        val lobbies = mapOf(
+            66 to lobby(loom.weave(Rendezvous.New(Pattern("lobby"))), device = 66),
+            67 to lobby(loom.weave(Rendezvous.Existing(InMemoryTag("lobby"))), device = 67),
+        )
+        val elected = lobbies.getValue(66).host.first { lobbies.getValue(66).peers.value.size == 2 }
+        lobbies.getValue(67).host.first { lobbies.getValue(67).peers.value.size == 2 }
+        val hostLobby = lobbies.values.single { it.selfId == elected }
+        val (memberDevice, memberLobby) = lobbies.entries.single { it.value.selfId != elected }
+
+        val memberOutcome = async { memberLobby.awaitRoom(memberName = "Bob") }
+        val hostRoom = hostLobby.start(memberName = "Alice", admission = open)
+        val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
+        val admitted = hostRoom.roster.first { it.size == 1 }.single()
+
+        val member = peers.getValue(memberDevice).persona
+        assertAll(
+            { assertEquals(member.id, admitted.persona, "rig: the host admitted the lobby member as its persona") },
+            { assertEquals(member.localDeviceId, admitted.identity.deviceId) },
+            { assertEquals(0, id.reads, "no provider was called") },
+        )
+        memberRoom.leave()
+        hostRoom.leave()
     }
 
     /** The control: a room acting as the device still sends the provider's id, read once at the join. */

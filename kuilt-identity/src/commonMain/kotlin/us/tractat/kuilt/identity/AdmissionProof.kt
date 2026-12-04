@@ -58,7 +58,11 @@ public class AdmissionProof internal constructor(
     public val hostPeerId: String,
     /** The joiner's own peer id. */
     public val joinerPeerId: String,
-    /** The app's own id for this device, or the empty string when the app supplied none. */
+    /**
+     * The app's own id for this device, or the empty string when the app supplied none. A proof that
+     * names a [joinerPersona] carries that persona's id on this device instead, so one device signs a
+     * different id under each persona.
+     */
     public val deviceId: String,
     hostNonce: ByteArray,
     /**

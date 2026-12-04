@@ -108,7 +108,7 @@ or mDNS fabrics in production:
 
 ```kotlin
 // loom = any Loom; scope owns the room's coroutines; the store holds this device's key, and
-// deviceId gives the app's own id for the device, read at every join.
+// deviceId gives the app's own id for the device, read at every join (a persona room sends its own).
 val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device }, deviceId = { appDeviceId() })
 
 // Host a room (this peer becomes the Host) or join one (becomes a Joiner).
@@ -141,7 +141,7 @@ a new device every run. That suits tests, and apps that choose not to be
 remembered.
 
 **A factory that joins also needs a device id.** `deviceId` is a provider of
-the app's own id for the device. Each join reads it, so a join after the app
+the app's own id for the device (a persona room sends its own). Each join reads it, so a join after the app
 mints a new id sends the new one. The host records it as the member's
 `MemberIdentity.deviceId`. A device that only hosts, such as a server, builds a
 `SeamHostRoomFactory` instead. It takes no device id and cannot join.

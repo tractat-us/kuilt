@@ -59,7 +59,9 @@ public sealed interface ActAs {
      * The room sends the persona's own device id, [StoredPersona.localDeviceId], in its `Hello` and
      * proof, never the factory's `deviceId`, whose provider it does not call. Each persona's id is
      * random and kept only in [personas], so a host cannot link two personas on this device, or a
-     * persona to the device as itself, by the id they send.
+     * persona to the device as itself, by their device id. The peer id still links them: every
+     * `Hello` carries it as its `sessionId`, and one peer id under two personas ties them together
+     * until a peer id is derived per persona and room (#3954).
      */
     public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
         init {

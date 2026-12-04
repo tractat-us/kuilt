@@ -395,14 +395,16 @@ public class SeamRoomFactory(
      */
     internal suspend fun joiningDevice(actAs: ActAs): JoiningDevice {
         val id = when (actAs) {
-            ActAs.Device -> deviceId()
+            ActAs.Device -> deviceId().also { id ->
+                require(id.isNotEmpty()) {
+                    "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
+                        "a factory that joins must name its device"
+                }
+                KeyAdmission.requireSignable(deviceId = id)
+            }
+            // 32 lowercase hex characters, made by the persona store: never empty, always signable.
             is ActAs.Persona -> actAs.persona.localDeviceId
         }
-        require(id.isNotEmpty()) {
-            "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
-                "a factory that joins must name its device"
-        }
-        KeyAdmission.requireSignable(deviceId = id)
         return JoiningDevice(id, rooms.device(actAs))
     }
 
@@ -549,8 +551,9 @@ public class SeamHostRoomFactory(
 }
 
 /**
- * A joining device as one read: the app's [id] for it and its [device] key, taken together by
- * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
+ * A joining device as one read: the [id] it sends (the app's for the device itself, a persona's own
+ * for a persona) and its [device] key, taken together by [SeamRoomFactory.joiningDevice] so a room
+ * never pairs one with the other's successor.
  */
 internal class JoiningDevice(val id: String, val device: RoomDevice)
 
@@ -1038,10 +1041,11 @@ internal class SeamRoom(
      */
     private val memberName: String? = null,
     /**
-     * **Joiner only, and required for a joiner.** The app's id for this device, which this peer
-     * sends in its [AdmitMessage.Hello] and the host records as the member's
-     * [MemberIdentity.deviceId]. Null for a host, which sends no `Hello`. [SeamRoomFactory] reads it
-     * from its required provider for every joining entry point, and [SeamHostRoomFactory] cannot
+     * **Joiner only, and required for a joiner.** The id this peer sends in its
+     * [AdmitMessage.Hello], which the host records as the member's [MemberIdentity.deviceId]: the
+     * app's id for the device, or a persona's own id for a room acting as a persona. Null for a host,
+     * which sends no `Hello`. [SeamRoomFactory] picks it in [SeamRoomFactory.joiningDevice] for every
+     * joining entry point, and [SeamHostRoomFactory] cannot
      * join, so a caller outside this module cannot build a joiner without one (#3868). Defaulted
      * only so the tests here that build a room directly still compile.
      */
