@@ -17,7 +17,9 @@ package us.tractat.kuilt.identity
  * because that is the build that meets the newer pass after a rollback.
  *
  * A skipped pass is still carried: [Record.keeping] keeps its bytes, so a store that adds a pass to
- * the record writes the skipped ones back as they were, and the newer build finds them again.
+ * the record writes the skipped ones back as they were, and the newer build finds them again. It is
+ * carried even when the readable passes beside it are dropped for having run out, since this build
+ * cannot read when it runs out.
  */
 internal object StoredGrants {
     private const val VERSION: Byte = 1
@@ -37,11 +39,13 @@ internal object StoredGrants {
         val unreadCount: Int get() = unread.size
 
         /**
-         * This record with [grant] kept by [List.keeping]'s rule, or this same record when that rule
-         * leaves the grants as they were. The passes this build cannot read are carried unchanged.
+         * This record with [grant] kept by [List.keeping]'s rule at [now], the store's clock in epoch
+         * milliseconds, or this same record when that rule leaves the grants as they were. The passes
+         * this build cannot read are carried unchanged: their [Grant.notAfter] cannot be read either, so
+         * a kept pass never drops one for having run out, and the newer build that wrote it judges it.
          */
-        fun keeping(grant: Grant, fresh: Boolean): Record {
-            val next = grants.keeping(grant, fresh)
+        fun keeping(grant: Grant, now: Long, fresh: Boolean): Record {
+            val next = grants.keeping(grant, now, fresh)
             return if (next === grants) this else Record(next, unread)
         }
 

@@ -359,8 +359,15 @@ tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
     // DeviceProofGateConstructionTest reads every module's committed ABI dumps for a builder of a
     // device-proof gate. They are inputs here, so a builder added in another module re-runs it
-    // rather than being served the cached green of a classpath that never changed.
-    inputs.files(fileTree(rootDir) { include("*/api/jvm/*.api", "*/api/*.klib.api") })
+    // rather than being served the cached green of a classpath that never changed. One tree per
+    // module's own `api/` directory, never one at the repo root: a root tree also fingerprints every
+    // top-level directory its leading `*` can enter, so the root `.kotlin` or `build` appearing
+    // between two runs re-ran this test and redded the stamp-invariance check (#4112).
+    inputs.files(
+        rootProject.subprojects.map { module ->
+            fileTree(module.projectDir.resolve("api")) { include("jvm/*.api", "*.klib.api") }
+        },
+    )
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("abiDumps")
 }

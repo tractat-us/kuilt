@@ -338,6 +338,15 @@ it copies: the extras are discarded before anything is judged (§ Statements), s
 co-signature can neither void a statement nor change a verdict. Their meaning when amendments
 exist is in § Phase 4, below.
 
+**What refusing amendments costs.** An amendment is the only statement that adds or removes a
+recovery commitment after the inception, so until phase 4 a persona's recovery methods are fixed
+when it is minted. A lost passkey cannot be replaced, and the persona goes on without recovery. A
+compromised one cannot be removed, since nothing revokes a recovery method (rule 2): its holder
+keeps recovery authority, which outranks every device, and when the inception commits a recovery
+method only a recovery method can retire the persona. The owner's only remedy is to stop using it
+and mint a new one. An app should
+say so where it offers recovery. P6 (§ Phase 4) is the property that closes this.
+
 The **context** of a statement is, for each entry `(r, n, h)`, replica `r`'s statements 1 to `n`,
 where the statement at `n` must hash to `h`; with the per-key chain, that names one exact prefix.
 A statement is **held** until every statement its context names, and its `prev`, has arrived and
