@@ -115,6 +115,34 @@ class PersonaHostTablesTest {
     }
 
     /**
+     * A revoked sibling's passes do not use up the host's signature checks. Bob holds more passes from
+     * the laptop, all newer, than the host checks per proof, and one older pass from the phone, which
+     * he presents last. Once the laptop is revoked its passes are set aside before any signature is
+     * checked, so the phone's is reached and lets him in unvetted. The control is the same pile before
+     * the revocation, where the laptop's newest lets him in.
+     */
+    @Test
+    fun aRevokedSiblingsNewerPassesDoNotCrowdOutAValidOne() = runTest {
+        val p = hostPersona()
+        val phonePass = passFrom(p.phoneStore, p.phoneActs())
+        val laptopPasses = (1..checkedPerProof + 1).map {
+            testScheduler.advanceTimeBy(1_000)
+            passFrom(p.laptopStore, p.laptopActs())
+        }.reversed()
+        val pile = laptopPasses + phonePass
+        val before = phoneHostSees(p, grants = pile)
+        p.revokeLaptop()
+        val after = phoneHostSees(p, grants = pile)
+        assertAll(
+            { assertTrue(laptopPasses.all { it.issuedAt > phonePass.issuedAt }, "rig: every laptop pass is newer than the phone's") },
+            { assertEquals(checkedPerProof + 1, laptopPasses.size, "rig: more laptop passes than the host checks") },
+            { assertNotNull(before.seated, "control: before the revocation the pile lets Bob in") },
+            { assertEquals(emptyList(), after.asked, "after it, the phone's pass is still reached, and Bob is not vetted") },
+            { assertNotNull(after.seated, "but let back in") },
+        )
+    }
+
+    /**
      * The phone is already hosting, and its cache already holds the persona from an earlier joiner's
      * check, when it revokes the laptop. The next pass the laptop issued is void at once: the host
      * reads its own persona again before every check, so the cache it judges by gains the revocation
@@ -307,6 +335,9 @@ class PersonaHostTablesTest {
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
     private val erin = PeerId("erin")
+
+    // How many passes a host checks per proof: SeamRoom's MAX_PRESENTED_PASSES.
+    private val checkedPerProof = 8
 
     // Dave's own device, distinct from every other key here.
     private val davesDevice: DeviceKey = fakeDeviceKey(102)
