@@ -31,7 +31,8 @@ package us.tractat.kuilt.identity
  * tombstone, both marks, and in version 3 a passkey's rpId.
  *
  * Version 2 is version 3 without the rpIds; [decode] reads its methods as having none, which the
- * writer then guards only once they reveal (#4105). Version 1, which the first build of
+ * writer then guards only once a statement shows their rpId (#4105). A passkey read back that way,
+ * one with a credential id, is [RecordedRecovery.missingRpId]. Version 1, which the first build of
  * [PersonaStore] wrote, also has no flags byte, no state, no recovery index and no tombstones;
  * [decode] reads it as a store with none.
  *
@@ -225,24 +226,37 @@ internal object PersonaStoreLayout {
                 }
                 else -> return null
             }
-            val rpId = if (withRpIds) (rpId() ?: return null).ifEmpty { null } else null
+            val rpId = if (!withRpIds) {
+                null
+            } else {
+                when (val field = rpId() ?: return null) {
+                    RpIdField.Absent -> null
+                    is RpIdField.Present -> field.rpId
+                }
+            }
             out += RecordedRecovery(method, credentialId, rpId)
         }
         if (out.zipWithNext().any { (a, b) -> a.method.value >= b.method.value }) return null
         return out
     }
 
+    /** A recovery method's rpId field as read: [Absent] for a method that is not a passkey, or [Present]. */
+    private sealed interface RpIdField {
+        object Absent : RpIdField
+
+        class Present(val rpId: String) : RpIdField
+    }
+
     /**
-     * The next rpId field: the rpId, an empty string for a method that is not a passkey, or `null`
-     * when the field is damaged (a flag other than 0 or 1, a length outside 1 to 255, a cut, or
-     * bytes that are not well-formed UTF-8).
+     * The next rpId field, or `null` when it is damaged (a flag other than 0 or 1, a length outside 1
+     * to 255, a cut, or bytes that are not well-formed UTF-8).
      */
-    private fun Input.rpId(): String? = when (take(1).singleOrNull()) {
-        ABSENT -> ""
+    private fun Input.rpId(): RpIdField? = when (take(1).singleOrNull()) {
+        ABSENT -> RpIdField.Absent
         PRESENT -> {
             val field = take(U16_SIZE)
             val size = if (field.size == U16_SIZE) Layout.u16At(field, 0) else -1
-            if (size !in 1..CommittedKey.MAX_RP_ID_SIZE || size > remaining) null else StatementCodec.textOrNull(take(size))
+            if (size !in 1..CommittedKey.MAX_RP_ID_SIZE || size > remaining) null else StatementCodec.textOrNull(take(size))?.let(RpIdField::Present)
         }
         else -> null
     }
