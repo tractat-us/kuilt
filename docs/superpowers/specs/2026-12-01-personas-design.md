@@ -865,8 +865,9 @@ behind a hash preimage, where a quantum computer's best known attack (Grover's) 
 attacker can sign as it. Recovery methods outrank devices, and nothing revokes one (rule 2), so P5
 read from the attacker's side applies: that attacker can *keep* a persona whose P-256 or passkey
 recovery method was ever used. (Not model-checked: `personas.als` gives the attacker no inception
-recovery method, by its adversary fact.) Removing a commitment is an amendment, which phase 4
-designs. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
+recovery method, by its adversary fact.) It is the quantum form of the compromised recovery method
+in § Persona graph, *What refusing amendments costs*: until phase 4's amendments, nothing removes
+it, and the remedy is the same, a new persona. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
 hybrid key from it, but only for personas that commit to that hybrid key.
 
 ### A8. The formal models
@@ -908,7 +909,7 @@ direct `AdmitMessage.Welcome` also carries `membership`, `returnKind`, `previous
 outside it. Someone on the path can rewrite `membership` to flip the joiner between resumed and
 readmitted, and the joiner then keeps a false membership id.
 
-**Proposed: `HostWelcome` version 2 signs them,** in 5.5 (#3949), which already bumps
+**`HostWelcome` version 2 signs them,** in 5.5 (#3949), which already bumps
 `ProtocolVersion` to 13. The host signs version 2 for a joiner that declared 13 or later and
 version 1 for one that declared 12, until 10.1 drops both older versions. After version 1's seven
 fields:
@@ -941,17 +942,13 @@ then the signer list, as in version 1.
   It is one edit and a short run, and a query that a rewritten membership is refused.
 - **Size.** About 150–250 lines plus tests in `:kuilt-identity` and `:kuilt-session`, inside 5.5.
 
-**Rejected (proposed):** *leave them unsigned and say why that is safe.* It is not safe for
-`membership`, which the joiner persists and acts on. *Sign the grant's whole wire.* That repeats
-it, and the digest binds it just as firmly.
-
 ### Summary of what lands before the freeze
 
 | Change | Bytes changed today | Slice | Size |
 |---|---|---|---|
-| A1: lead-byte key rule, typed `UnsupportedAlgorithm` decode reason, `0x01` reserved | none | new 1.4, no `ProtocolVersion` | ~150–250 lines with tests |
+| A1: lead-byte key rule, typed `UnsupportedAlgorithm` decode reason, `0x01` reserved | none | 1.4 (#4104), no `ProtocolVersion` | ~150–250 lines with tests |
 | A1: `RejectCode.UnsupportedAlgorithm` | one new reject id | 5.5 (#3949) | small |
-| A2: sealing-key field under A1's rule | none | inside 1.4 | — |
+| A2: sealing-key field under A1's rule | none | inside 1.4 (#4104) | — |
 | A9: `HostWelcome` version 2 | new version beside version 1 | 5.5 (#3949) | ~150–250 lines with tests |
 | A3, A4, A5, A7: nothing | — | — | — |
 | A8: the Alloy run | — | done here (`formal/personas-crqc.als.txt`) | — |
