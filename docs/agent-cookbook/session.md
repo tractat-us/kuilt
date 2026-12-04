@@ -1228,6 +1228,16 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
 }
 ```
 
+**A room that remembers what a persona's devices told it:** `HostAdmission.personas`. A guest revoked her stolen laptop from her phone, the phone has been in your room since, and the laptop comes back showing statements that never mention the revocation; you are reaching for a "revoked keys" set beside the room, or a re-check of every member's persona on a timer. Pass the host's `PersonaCache` as the third argument of `HostAdmission(policy, revocations, personas)`, kept as you keep the revocations. The room judges every persona joiner on what it shows beside what the cache holds of that persona, so a revocation or retirement any device carried there refuses a key whose own statements leave it out (`RejectCode.PersonaUnproven`). It reads the cache when it decides the seat, never at the Hello, and judges again if a merge changed the entry while the policy was deciding. Only once it has decided does it merge what the joiner showed: whole for one it admitted, and only the standing revocations and retirements for one it refused, so nothing is cached before it is judged. The cache checks signatures in its own `KeyScheme`, which must be the one the host's keys sign in: P-256, unless a test builds both on a fake.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#hostAdmissionSample -->
+```kotlin
+    // What the room has heard of the personas its joiners act as, kept for the same reason: a cache
+    // that forgets on restart lets a device someone revoked from their persona back in.
+    val personas = PersonaCache.open(store, bound = 1024)
+    return HostAdmission(policy, revocations, personas)
+```
+
 **A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Merge every write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
