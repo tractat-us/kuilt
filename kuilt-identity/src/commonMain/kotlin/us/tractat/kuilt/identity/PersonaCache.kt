@@ -122,16 +122,30 @@ public class PersonaCache private constructor(
         }
         val stored = if (merge.graph.isRetired && merge.graph !== current) merge.graph.tombstone(scheme) else merge.graph
         val changed = current == null || !current.sameContentAs(stored)
+        // An entry is replaced only when its content changed, so a reader holding it can tell a change
+        // by identity alone: a merge that adds nothing moves only the persona's place in the order.
+        val kept = if (changed) stored else checkNotNull(current) { "an unchanged entry was cached" }
         val entries = LinkedHashMap(now.entries)
         if (presenterAdmitted) entries.remove(persona)
-        entries[persona] = stored
+        entries[persona] = kept
         val evictedNow = evictOverBound(entries, now.issued)
         if (changed || evictedNow > 0 || presenterAdmitted) commit(State(entries, now.issued, now.evicted + evictedNow))
-        PersonaMerge(stored, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
+        PersonaMerge(kept, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
-    /** The graph cached for [persona], or `null` when none is. */
+    /**
+     * The graph cached for [persona], or `null` when none is. The same object until a [merge] changes
+     * what is known of [persona]: a merge that adds nothing leaves it in place.
+     */
     public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { state.entries[persona] }
+
+    /**
+     * Whether this cache checks signatures in the same kind of [KeyScheme] as [other], compared by
+     * class. A room asks it of its own device's scheme when it is built: a cache in another scheme
+     * refuses every statement the room's joiners sign, so it would cache nothing, and say nothing.
+     */
+    @IdentityInternalApi
+    public fun checksSignaturesLike(other: KeyScheme): Boolean = scheme::class == other::class
 
     /**
      * Records that the host issued [persona] a pass, so its entry is never evicted, and a refused

@@ -11,6 +11,7 @@ import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaSealingKey
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -214,6 +215,18 @@ public fun fakePersonaKeyStore(scheme: FakeKeyScheme): DeviceKeyStore = fakePers
 @TestOnlyKeyScheme
 private fun fakePersonaKeyStoreOn(scheme: FakeKeyScheme, clock: Clock): DeviceKeyStore =
     InMemoryDeviceKeyStore(scheme, { PersonaSealingKey(scheme.generate().id.compressedPoint()) }, clock)
+
+/**
+ * A host's persona cache for a room on a [fakeKeyStore]: [PersonaCache.inMemory] in a [FakeKeyScheme],
+ * since a room refuses a cache in another kind of scheme than its device's. A cache in
+ * [KeyScheme.P256] beside a fake room would refuse every statement its joiners sign, and cache nothing.
+ *
+ * Every fake scheme checks every other's signatures, so the cache need not share the room's scheme
+ * object, nor its `before` hook: [scheme] runs for the cache's own checks alone.
+ */
+@TestOnlyKeyScheme
+public fun fakePersonaCache(bound: Int = 64, scheme: FakeKeyScheme = FakeKeyScheme(Random(0))): PersonaCache =
+    PersonaCache.inMemory(bound, scheme)
 
 /**
  * The fixed fake key numbered [index], made without suspending: the same key in every run and on every
