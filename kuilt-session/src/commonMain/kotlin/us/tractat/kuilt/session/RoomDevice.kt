@@ -117,8 +117,9 @@ internal class RoomDevice private constructor(
  *
  * A room acting as the device or a stored persona keeps them in the device's store, beside every other
  * room's ([Kept]). An ephemeral persona keeps none ([None]): the only store there is to keep one in is
- * the device's, which the persona promised to leave alone. So an ephemeral member whose seat a host
- * has reaped comes back as a newcomer, vetted again, rather than on a pass.
+ * the device's, which the persona promised to leave alone. So an ephemeral member whose seat is gone
+ * presents nothing: it comes back on the last pass the host signed it while the host's departure
+ * record holds that, and as a newcomer, vetted again, once the host has forgotten it.
  */
 internal sealed interface RoomPasses {
     /** The passes this device holds, to filter for the one host and subject a proof presents to. */

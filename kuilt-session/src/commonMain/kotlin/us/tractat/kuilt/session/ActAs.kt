@@ -81,8 +81,9 @@ public sealed interface ActAs {
      * id: the factory's `deviceId` provider is never called, and the host's roster shows none. It
      * writes nothing to any store on this device: a pass a host hands it is dropped rather than kept,
      * since the device's store is the only place to keep one, and the device store's passes are never
-     * read. So once a host has reaped its seat it comes back as a newcomer, vetted again, not on a pass;
-     * a resume within the host's seat hold needs no pass and is unchanged. Hosting, it issues passes as
+     * read. So once its seat is gone it comes back on nothing of its own: on the last pass the host
+     * signed it, while the host's record of its departure keeps that, and as a newcomer, vetted again,
+     * once the host has forgotten it, after a restart or when that pass runs out. Hosting, it issues passes as
      * its one key rather than in its name, and keeps nothing of itself in its persona cache. A host that
      * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to.
      *
