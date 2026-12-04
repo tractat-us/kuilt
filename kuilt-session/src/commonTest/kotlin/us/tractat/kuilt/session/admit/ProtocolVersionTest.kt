@@ -37,27 +37,32 @@ import kotlin.test.assertTrue
  * v12 (personas Task 5.3) signs the direct Welcome to a v12 joiner and shows the host's persona
  * statements beside it. A v11 joiner is still admitted, on the unsigned Welcome it reads.
  *
+ * v13 (personas Task 5.5) signs version 2 of that Welcome, over the membership, return kind,
+ * previous peer id and pass beside it, and issues persona passes. A v12 joiner is still admitted, on
+ * the version-1 Welcome and the key passes it reads.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 12 and still admits 9`() {
+    fun `the version line is 13 and still admits 9`() {
         assertAll(
-            { assertEquals(12, ProtocolVersion.CURRENT) },
+            { assertEquals(13, ProtocolVersion.CURRENT) },
             { assertEquals(9, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(12, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(13, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only versions 9 to 12 are admitted`() {
+    fun `only versions 9 to 13 are admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
             { assertTrue(ProtocolVersion.isSupported(9)) },
             { assertTrue(ProtocolVersion.isSupported(10)) },
             { assertTrue(ProtocolVersion.isSupported(11)) },
             { assertTrue(ProtocolVersion.isSupported(12)) },
+            { assertTrue(ProtocolVersion.isSupported(13)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -67,7 +72,7 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(6), "a v6 peer checks no answer against its Hello") },
             { assertFalse(ProtocolVersion.isSupported(7), "a v7 peer keeps no pass, and retries an app's terminal refusal") },
             { assertFalse(ProtocolVersion.isSupported(8), "a v8 peer presents no pass") },
-            { assertFalse(ProtocolVersion.isSupported(13)) },
+            { assertFalse(ProtocolVersion.isSupported(14)) },
         )
     }
 }
