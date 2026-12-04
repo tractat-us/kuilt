@@ -49,10 +49,19 @@ public sealed interface PersonaStatement {
          *
          * Checks the bytes only. Whether the signatures are good is [verifiedSigners]'s question.
          */
-        public fun decode(wire: ByteArray): PersonaStatement? {
+        @OptIn(IdentityInternalApi::class)
+        public fun decode(wire: ByteArray): PersonaStatement? = (decodeOrRefusal(wire) as? StatementDecoding.Decoded)?.statement
+
+        /**
+         * What [decode] decides about [wire], with the reason when it refuses: [StatementRefusal.Malformed],
+         * or [StatementRefusal.UnsupportedAlgorithm] when a key or signature names an algorithm this
+         * build does not know ([PersonaStatementCodec] gives the rule). Never throws.
+         */
+        @IdentityInternalApi
+        public fun decodeOrRefusal(wire: ByteArray): StatementDecoding {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
-            return when (Layout.tagOrNull(bytes)) {
+            val statement = when (Layout.tagOrNull(bytes)) {
                 Inception.TAG -> Inception.decode(bytes)
                 Endorsement.TAG -> Endorsement.decode(bytes)
                 Revocation.TAG -> Revocation.decode(bytes)
@@ -61,8 +70,32 @@ public sealed interface PersonaStatement {
                 Abandoned.TAG -> Abandoned.decode(bytes)
                 else -> null
             }
+            return statement?.let(StatementDecoding::Decoded) ?: StatementDecoding.Refused(StatementRefusal.Malformed)
         }
     }
+}
+
+/** Why [PersonaStatement.decodeOrRefusal] refused a wire. */
+@IdentityInternalApi
+public enum class StatementRefusal {
+    /** The bytes are not a statement: no version of the format writes them. */
+    Malformed,
+
+    /**
+     * A key's first byte names an algorithm this build does not know, or the reserved digest
+     * reference `0x01`, or a signature's kind byte is one it does not know. A later build may decode it.
+     */
+    UnsupportedAlgorithm,
+}
+
+/** What [PersonaStatement.decodeOrRefusal] decided: the statement, or why there is none. */
+@IdentityInternalApi
+public sealed interface StatementDecoding {
+    /** [wire][PersonaStatement.wire] decoded as [statement]. */
+    public class Decoded(public val statement: PersonaStatement) : StatementDecoding
+
+    /** The wire was refused, for [reason]. */
+    public class Refused(public val reason: StatementRefusal) : StatementDecoding
 }
 
 /**
