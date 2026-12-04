@@ -778,7 +778,7 @@ read the compressed P-256 form, which #4090 already reserves for exactly that. S
 
 `Challenge`, `AdmissionProof`, `Grant` and `DeviceProof` each end in a fixed 64-byte signature,
 which `Layout.split` cuts off the end; `HostWelcome` already uses the signer-list form, whose value
-is framed. **Proposed: no change before the freeze.** A post-quantum version of each is a new
+is framed. **No change before the freeze.** A post-quantum version of each is a new
 layout version, chosen by a `ProtocolVersion` bump, exactly as version 2 was added beside version 1
 in 5.2. Changing version 2 now would itself need a bump, because snapshot builds at protocol 11 and
 12 already speak it (Decided 30), and it would buy nothing that the later bump does not.
@@ -792,13 +792,9 @@ Three consequences to record:
 - **A Hello carrying a post-quantum key is dropped by today's builds, not refused.**
   `AdmitMessage.decode` returns `null` when CBOR decoding throws, and `DidKey`'s `init` throws on
   any multicodec but `p256-pub`. So a new joiner meets an old host's silence, and its admission
-  timeout ends the wait. *Proposed: accept this.* Making `DidKey` read other algorithms is a public
-  API change across every `compressedPoint()` caller, which a pre-1.0 minor release can make when
+  timeout ends the wait. This is accepted. Making `DidKey` read other algorithms is a public API
+  change across every `compressedPoint()` caller, which a pre-1.0 minor release can make when
   post-quantum keys arrive, and the old host could only answer "upgrade" anyway.
-
-**Rejected (proposed):** *give `Challenge` and `AdmissionProof` version 2 a framed signature now.*
-It costs a `ProtocolVersion` bump today to save one later, while the version-2 readers stay until
-10.1 anyway.
 
 ### A4. Size budgets: keep them in bytes
 
@@ -818,7 +814,7 @@ measured 37,986 for the churn shape, where real contexts vary):
 | News budget (16 KiB) holds | 42 endorsements | 2 | 2 |
 | Ceiling (256 KiB) holds, after the inception | 674 endorsements | 38 | 37 |
 
-**Proposed: keep both budgets in bytes, and change neither now.** They bound a host's memory and
+**Both budgets stay in bytes, and neither changes now.** They bound a host's memory and
 frame size, and they are internal constants (`KeyAdmission.MAX_PERSONA_PROOF_BYTES`,
 `KeyAdmission.PERSONA_PROOF_BUDGET_BYTES`, in an `internal object`), so a later build can retune
 them without an ABI change. Hybrid costs 2% more than ML-DSA-65 alone. A post-quantum persona's
@@ -829,10 +825,6 @@ reserved compaction statement (§ Storage) far sooner than a P-256 one. #4084's 
 way: 674 statements in a ceiling become 37, and the rules engine's O(n²) down-closure shrinks with
 them, while each statement takes one ML-DSA verification.
 
-**Rejected (proposed):** *count statements, not bytes.* A statement is 260 B to 6.8 KB by
-algorithm, so 674 hybrid statements would be 4.6 MB through a bound meant to protect a host's
-memory. *A budget per algorithm* is the same bound in more code.
-
 ### A5. Naming a post-quantum key
 
 `did:key` names a key by multicodec. The multicodec table (checked 2026-12-03) lists `mldsa-65-pub`
@@ -840,8 +832,8 @@ as `0x1211`, with `mldsa-44-pub` `0x1210` and `mldsa-87-pub` `0x1212`, all at st
 the private-key seed form `mldsa-65-priv-seed` as `0x131b`. It lists no composite or hybrid key.
 An ML-DSA-65 `did:key` is about 2,680 characters.
 
-**Proposed: decide the string name when post-quantum keys arrive; the freeze does not depend on
-it.** Layouts name keys by A1's bytes, never by a `did:key` string. A pure ML-DSA-65 key would take
+**The string name is decided when post-quantum keys arrive; the freeze does not depend on it.**
+Layouts name keys by A1's bytes, never by a `did:key` string. A pure ML-DSA-65 key would take
 `0x1211`. A hybrid key has no registered name, and the ruling forbids asking upstream for one
 today. **Open:** a kuilt-local name for a hybrid key, or a registered composite code later.
 
@@ -855,7 +847,7 @@ today. **Open:** a kuilt-local name for a hybrid key, or a registered composite 
 | JVM | JDK 24+ has ML-DSA (JEP 497). A software key either way. |
 | Library | cryptography-kotlin 0.6.0 has no ML-DSA (#4089). |
 
-**Proposed: hybrid device keys, with the halves kept apart.** The P-256 half stays where it lives
+**Device keys go hybrid, with the halves kept apart.** The P-256 half stays where it lives
 today: hardware-bound or non-extractable. The ML-DSA half is a 32-byte seed, kept by the same
 store and wrapped at rest by a key the platform keeps non-extractable (Android Keystore AES,
 WebCrypto AES-GCM, a this-device-only Keychain item). Before a quantum computer exists, stealing
@@ -863,9 +855,6 @@ the software seed forges nothing, because the P-256 half is still needed. After 
 seed is the only barrier, so malware that reads process memory can forge. That residual is
 accepted. The key, both halves and its chain head are written together, as § Storage already
 requires of a key and its head.
-
-**Rejected (proposed):** *ML-DSA alone, in software.* It gives up today's non-extractability for
-every device, years before the threat it answers.
 
 ### A7. Passkeys and recovery methods (residual)
 
@@ -884,8 +873,8 @@ hybrid key from it, but only for personas that commit to that hybrid key.
 
 - **ProVerif** (`admission-v2.pv`). Signatures are one abstract scheme: `sign`, `verify`, and
   `altpk`, which models ECDSA's weak key binding (a second key that verifies a given signature).
-  Nothing in it is P-256 in particular, and the model is conservative for ML-DSA. No change is
-  proposed for the freeze. When a second algorithm exists, the confusion between kinds is the
+  Nothing in it is P-256 in particular, and the model is conservative for ML-DSA. It does not
+  change for the freeze. When a second algorithm exists, the confusion between kinds is the
   codec's rule (A1), checked by golden vectors rather than by the model.
 - **Alloy** (`personas.als`). Keys are abstract, so the rules assume no algorithm. **The adversary
   does:** `fact adversary` (`personas.als:222–225`) holds `no Inception.(first + incRec) & Adv` in
