@@ -4274,13 +4274,17 @@ internal class SeamRoom(
 
     /**
      * Whether this pass could be good here at all, read from its fields alone, with no signature
-     * checked: this host issued it, as its key or, hosting as a persona, in that persona's name by any
-     * signer; to [presenter]'s key, or to the persona it presents as; for [roomId] or every room of the
+     * checked: this host issued it, as its key or, hosting as a persona, in that persona's name by a
+     * signer the cached persona holds valid now; to [presenter]'s key, or to the persona it presents as; for [roomId] or every room of the
      * issuer's; and it has not run out at [now]. [GrantTrust.verify] checks all of it again; this only
      * spares a signature check on a pass that cannot apply.
      */
     private fun Grant.mayApply(presenter: GrantPresenter, roomId: String, now: Long): Boolean =
         trustFor(issuer) != null &&
+            // A sibling the persona no longer holds valid signs nothing good here, and a pile of its
+            // newer passes must not use up the checks before a valid sibling's older one: read from
+            // the cache, which [cacheOwnPersona] has just brought up to date, at no signature's cost.
+            (issuer !is GrantAuthority.Persona || hostPersonas().graph(issuer.persona)?.isValid(issuer.signer) == true) &&
             (subject == GrantSubject.Key(presenter.key) || (presenter is GrantPresenter.PersonaKey && subject == GrantSubject.Persona(presenter.persona))) &&
             coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
 
