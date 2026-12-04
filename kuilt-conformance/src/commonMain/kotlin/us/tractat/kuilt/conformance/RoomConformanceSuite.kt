@@ -2154,6 +2154,44 @@ public abstract class RoomConformanceSuite {
             host.leave()
         }
 
+    // ── (2a′) a joiner that names a room is admitted only by that room's host (#4086) ──
+
+    /**
+     * A joiner whose [Tag.roomKey] names a room is admitted only by a host whose [Pattern.roomKey] is
+     * that room. A host that declares no room cannot vouch for the one named, so the joiner is not
+     * admitted (ProVerif finding F4, #4086): otherwise a joiner whose frames reach another session's
+     * host would be admitted believing it was in the room it asked for.
+     *
+     * The absence is measured over a window in which admission does complete: the control, the same
+     * joiner against a host of that room, is admitted within it. Without the control a harness that
+     * admits nobody, or admits slower than the window, would pass.
+     */
+    @Test
+    public fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val window = awaitBudget ?: 5.seconds
+
+            val c = newHarness(backgroundScope)
+            val roomHost = c.hostFactory.host(Pattern("Alice", roomKey = "room-A"), admission = c.openAdmission())
+            val control = c.joinerFactory.join(InMemoryTag("Alice", roomKey = "room-A"))
+            val controlAdmitted = withTimeoutOrNull(window) { control.roster.first { it.isNotEmpty() } } != null
+            control.leave()
+            roomHost.leave()
+
+            val h = newHarness(backgroundScope)
+            val host = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
+            val joiner = h.joinerFactory.join(InMemoryTag("Alice", roomKey = "room-A"))
+            val admittedInto = withTimeoutOrNull(window) { joiner.roster.first { it.isNotEmpty() } }
+
+            assertAll(
+                { assertTrue(controlAdmitted, "control: the same joiner is admitted by a host of room-A within $window") },
+                { assertNull(admittedInto, "a host with no room key admitted a joiner that named room-A") },
+                { assertEquals(emptySet(), host.roster.value, "the host with no room key seated nobody") },
+            )
+            joiner.leave()
+            host.leave()
+        }
+
     // ── (2b) a member's roster identity is its own member name, never the ──
     // ── discovered session name (#1177) ──────────────────────────────────────
 
