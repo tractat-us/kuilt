@@ -629,7 +629,7 @@ class KtorPersonaHubAcceptTest {
             val owner = InMemoryDeviceKeyStore().newPersonaKey()
             val phoneKey = InMemoryDeviceKeyStore().newPersonaKey()
             val incepted = incept(owner, recovery = emptyList(), random = Random(3L))
-            val endorsement = assertIs<PersonaWrite.Written<*>>(incepted.endorse(owner, phoneKey.id, phoneKey.sealingKey, DeviceRank.Trusted))
+            val endorsement = assertIs<PersonaWrite.Written<*>>(incepted.endorse(owner, phoneKey.id, phoneKey.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val graph = incepted.merge(listOf(endorsement.statement), server.store.keyScheme).graph
             server.personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
             val revocation = assertIs<PersonaWrite.Written<*>>(graph.revoke(owner, phoneKey.id)).statement
