@@ -92,7 +92,7 @@ class RealKeychainDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite
         val applicationSupport = freshDirectory("kuilt-real-keychain")
         val service = KEYCHAIN_SERVICE_PREFIX + appId
         return DeviceKeyStoreFixture.Durable(
-            reopen = { clock, beforeKeyIsMade -> keychainDeviceKeyStore(appId, applicationSupport, keychain, clock, beforeKeyIsMade) },
+            reopen = { clock, beforeKeyIsMade -> keychainDeviceKeyStore(appId, applicationSupport, keychain, clock = clock, beforeKeyIsMade = beforeKeyIsMade) },
             corruptKey = {
                 val held = heldKey(service)
                 checkStatus(SecItemKeychain.update(service, KEYCHAIN_ACCOUNT, held.copyOf(held.size / 2)), "corrupting the key")

@@ -58,10 +58,6 @@ internal fun macosDeviceKeyStore(
 internal fun fileDeviceKeyStore(directory: String, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
     fileDeviceKeyStore(directory, SelfTestVerifier.Provider, beforeKeyIsMade)
 
-/** [fileDeviceKeyStore] reading [clock]: the conformance suite's way in. */
-internal fun fileDeviceKeyStore(directory: String, clock: Clock, beforeKeyIsMade: suspend () -> Unit): MacosFileKeyStore =
-    macosFileKeyStore(directory, beforeKeyIsMade = beforeKeyIsMade, clock = clock)
-
 /** [fileDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
 internal fun fileDeviceKeyStore(
     directory: String,

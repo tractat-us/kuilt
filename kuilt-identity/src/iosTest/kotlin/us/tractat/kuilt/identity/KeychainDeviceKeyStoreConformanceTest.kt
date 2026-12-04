@@ -48,7 +48,7 @@ class KeychainDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         val applicationSupport = freshDirectory("kuilt-keychain")
         val service = KEYCHAIN_SERVICE_PREFIX + appId
         return DeviceKeyStoreFixture.Durable(
-            reopen = { clock, beforeKeyIsMade -> keychainDeviceKeyStore(appId, applicationSupport, keychain, clock, beforeKeyIsMade) },
+            reopen = { clock, beforeKeyIsMade -> keychainDeviceKeyStore(appId, applicationSupport, keychain, clock = clock, beforeKeyIsMade = beforeKeyIsMade) },
             corruptKey = {
                 val held = checkNotNull(keychain.held(service, KEYCHAIN_ACCOUNT)) { "precondition: a key to corrupt" }
                 keychain.plant(service, KEYCHAIN_ACCOUNT, held.copyOf(held.size / 2))

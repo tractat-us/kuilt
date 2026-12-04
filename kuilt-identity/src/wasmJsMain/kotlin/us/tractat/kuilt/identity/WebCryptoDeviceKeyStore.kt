@@ -130,12 +130,8 @@ internal class WebCryptoDeviceKeyStore(
     private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
     private val clock: Clock = Clock.System,
 ) : DeviceKeyStore {
-    /** A store holding the mutex every store over [database] in this page shares, reading the system clock. */
-    constructor(database: String, grantMedium: GrantMedium, beforeKeyIsMade: suspend () -> Unit) :
-        this(database, grantMedium, mutexFor(database), beforeKeyIsMade)
-
-    /** A store holding the mutex every store over [database] in this page shares, reading [clock]: the conformance suite's way in. */
-    constructor(database: String, grantMedium: GrantMedium, clock: Clock, beforeKeyIsMade: suspend () -> Unit) :
+    /** A store holding the mutex every store over [database] in this page shares, reading [clock]. */
+    constructor(database: String, grantMedium: GrantMedium, clock: Clock = Clock.System, beforeKeyIsMade: suspend () -> Unit) :
         this(database, grantMedium, mutexFor(database), beforeKeyIsMade, clock = clock)
 
     /** Read and written only inside [exclusively] or as a plain read: wasmJs runs one thread per page. */
