@@ -90,10 +90,16 @@ means none exists within the scope.
   an owner device, written honestly. Every other statement is the thief's, who holds every key the
   owner never made but forges no owner signature. The check: no thief key is valid.
 - **Recovery (P5, restated):** in any graph `X` that is not retired, a recovery method the thief
-  does not hold revokes every adversary key valid in `X`, from all of `X`, then endorses a key
-  nobody has named. The check: that key is trusted, and no thief key is valid.
-- **K3:** the recovery method revokes T, then endorses N; the thief may name N afterwards. The
-  check: N stays valid.
+  does not hold revokes every adversary key valid in `X`, then endorses a key nobody has named,
+  each written honestly from all it has seen (option B). The check: that key is trusted, and no
+  thief key is valid.
+- **K3:** the recovery method revokes T, then endorses N, each written honestly; the thief may
+  name N afterwards. The check: N stays valid.
+- **The owner's passkey misuse.** Theft, recovery and K3 assume the owner commits no passkey to
+  its first key, since #4025 refuses that passkey's every reveal. Under option B they need no
+  other assumption: the owner, like the thief, may endorse the key behind a committed passkey.
+- **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
+  owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
   a recovery method no device retirement stands.
 - **Fixed graphs from #3971:** item 2 (the honest write on the union), Q2's four-key graph and Q3
