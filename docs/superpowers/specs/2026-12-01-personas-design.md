@@ -450,14 +450,20 @@ fails loudly instead.
   where the rpId comes from, 2026-12-04 on #4105).** Endorsing a key, as a device or as a recovery
   method, is refused when the persona commits a passkey over that key, so an honest app never pays
   the cost above. A passkey's commitment covers its rpId, and the key alone does not open it, so the
-  writer reads the rpIds in this device's local recovery index, where the device that recorded the
-  passkey keeps it. It also refuses once a statement the passkey signed has revealed the key, with
-  or without a record. This is local storage only, with no wire or statement change, and it guards
-  only the devices that hold the record: a device that never recorded the passkey, before the
-  passkey first signs, endorses its key unrefused. A graph from a peer that bypassed the guard is
-  still judged by the rules alone, and the reveal still wins there. In the theft above, the
-  owner's device that answers a stolen T is no device once its passkey reveals, so T stays trusted.
-  Option B accepts that for a peer that bypassed the guard.
+  writer tries every rpId it knows: those in this device's local recovery index, where the device
+  that recorded the passkey keeps it (checked against the commitment when recorded, since the
+  device holds the salt), and the rpId of every passkey signature in the graph, whether that
+  statement counts or not. A passkey whose reveal was refused still proves whose key it is. The
+  persona store's writer reads its own graph and index, so no caller can hand the guard the wrong
+  one. This is local storage only, with no wire or statement change, and it has three limits. It
+  guards only a device that holds the record or has seen an rpId: a device that never recorded the
+  passkey, before any passkey under that rpId signs, endorses its key unrefused. The record can
+  arrive after the endorsement it would have refused, here or on another device, and nothing
+  checks a signed endorsement again. And a graph from a peer that bypassed the guard is judged by
+  the rules alone, where the reveal still wins. In the theft above, the owner's device that answers
+  a stolen T is then no device once its passkey reveals, so T stays trusted. Option B accepts that
+  limitation; `PersonaRevealRulesTest` pins it, and a rule change that closes it updates this
+  paragraph.
 - **A device that cuts its own chain (#4010 ruling D).** Ruling A stands as written. A device that
   revokes a key on its own chain, the first key included, and keeps nothing cuts that chain. If a
   recovery method then re-endorses that ancestor, the device is valid again in the whole set, but
