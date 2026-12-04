@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.assertAll
@@ -78,6 +79,7 @@ class RoomConformanceGapDeclarationTest {
                     faults = FaultInjection.Unsupported(trackingUrl),
                     clock = clock,
                     advanceClock = { ms -> clockMs += ms },
+                    newPersonaCache = { PersonaCache.inMemory(64) },
                 )
             }
 

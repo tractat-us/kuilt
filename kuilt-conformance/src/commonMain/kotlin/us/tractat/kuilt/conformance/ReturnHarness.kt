@@ -280,6 +280,11 @@ public class ReturnHarness(
     public val reusedIdLaunch: ReusedIdLaunch,
     /** Whether the harness can lose a pass renewal on a link that stays up: the lost-renewal rows. */
     public val renewalLoss: RenewalLoss,
+    /**
+     * A new persona cache for the host's room, checking signatures in the host device's key scheme: a
+     * room refuses a cache in another. The rows call it once per host they open.
+     */
+    public val newPersonaCache: () -> PersonaCache,
     private val device: suspend () -> ReturnDevice,
     private val hostTab: suspend () -> RoomFactory,
 ) {
@@ -432,7 +437,7 @@ internal class EventTape(room: Room, scope: CoroutineScope) {
  * second live process are new memberships, which it asks about once each (plan Amendments C, H and
  * J). The rows read [keys] before and after their return to say which happened.
  */
-internal class VettingCount(readmitFor: Duration = 1.hours) {
+internal class VettingCount(personas: PersonaCache, readmitFor: Duration = 1.hours) {
     private val lock = reentrantLock()
     private val asked = mutableListOf<DidKey>()
     private val open = AdmissionPolicy.open(readmitFor)
@@ -447,7 +452,7 @@ internal class VettingCount(readmitFor: Duration = 1.hours) {
             open.decide(request)
         },
         revocations = revocations,
-        personas = PersonaCache.inMemory(64),
+        personas = personas,
     )
 
     /** The key of every newcomer the policy was asked about so far, oldest first. */
