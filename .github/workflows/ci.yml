@@ -228,7 +228,10 @@ jobs:
     # 60, not 45 (#3529): on Kotlin 2.4.21 a heddle-only PR's build-jvm runs ~38m, and a PR touching
     # :kuilt-otel ran past 45 three times on 2026-11-16 (#3515 twice, #3527), each a re-run of
     # identical code, not a hang (no silent gap over 4 min in the log).
-    timeout-minutes: 60
+    # 90, not 60 (#4132): with a cold or partial build cache the build step alone took 50-58 min on
+    # 2026-12-04, and #4121's run was cancelled at 60 in the ABI control after the build had passed.
+    # A stopgap while #4132 finds where the time goes; it does not reduce the cost.
+    timeout-minutes: 90
     env:
       # Shared S3 build cache (Fly Tigris). Read on every build; pushed only from
       # main (gated in settings.gradle.kts). Absent ⇒ off. Build scans auto-publish
