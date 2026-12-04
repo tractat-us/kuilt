@@ -807,6 +807,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun incomingFromRefusesAConcurrentCollectorAndResumesASequentialOne ()V
 	public final fun joinFactoryAssignsJoinerRole ()V
 	public final fun joinerLearnsHostRoomIdOnAdmission ()V
+	public final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey ()V
 	public final fun leaveDoesNotMintACancellationWhenTeardownIsSlow ()V
 	public final fun leaveDoesNotReportFailureAsCancellation ()V
 	public final fun leaveEmptiesAHostsRosterBeforeItCompletesAMembersReader ()V
