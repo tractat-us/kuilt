@@ -36,15 +36,17 @@ public class DotContext private constructor(
     /**
      * Returns the next [Dot] for [replica] to mint for a new local operation.
      *
-     * **Precondition — one DotContext per logical replica.** The returned dot
-     * is globally unique *within the causal history of this DotContext*. Two
-     * independently-constructed `DotContext` instances for the same replica will
-     * both compute `seq = 1` for their first dot — producing a collision. Every
-     * causal CRDT that depends on dot uniqueness ([ORSet], [MVRegister], [ORMap])
-     * will produce wrong results if two events share the same `(replica, seq)`.
+     * **Precondition — this context holds every dot [replica] has minted into it.** The
+     * returned dot is one past [replica]'s gap-free high-water in *this* context, and
+     * nothing else remembers how far [replica] has counted. A context that lacks dots
+     * already minted under [replica] reissues them: two independently built contexts
+     * both answer `seq = 1`, and so does one restored from a snapshot older than
+     * [replica]'s last mint. Every causal CRDT that depends on dot uniqueness ([ORSet],
+     * [MVRegister], [ORMap]) then produces wrong results with no runtime error.
      *
-     * In practice: create exactly **one** `DotContext` per logical replica and
-     * thread it through all of that replica's operations for its lifetime.
+     * In practice: thread each object's mutations through that object's one context,
+     * and let only one live holder mint for [replica] at a time. [ReplicaId] states
+     * when an id may be reused.
      *
      * @throws ArithmeticException if [replica]'s contiguous seq is already [Long.MAX_VALUE], as it
      *   can be in a decoded context (#3417). The next seq would wrap and collide.
