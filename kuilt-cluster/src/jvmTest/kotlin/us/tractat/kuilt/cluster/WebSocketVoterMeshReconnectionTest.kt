@@ -28,7 +28,6 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
@@ -126,9 +125,6 @@ class WebSocketVoterMeshReconnectionTest {
 
     /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
     private var accepted: AcceptedChannels? = null
-
-    /** How many connections [accepted] recorded: [acceptedLeak]'s witness that its check saw any. */
-    private val acceptedCount = AtomicInteger()
 
     @Test
     fun aDroppedEdgeHealsAndRaftCommitsAcrossIt() = runMeshTest {
@@ -267,7 +263,7 @@ class WebSocketVoterMeshReconnectionTest {
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
             val leak = accepted?.let { channels ->
-                acceptedLeak(channels, acceptedCount.get()) {
+                acceptedLeak(channels) {
                     "seams=${voterMesh?.voterSeams?.mapValues { (_, seam) -> seam.state.value }}"
                 }
             }
@@ -304,10 +300,7 @@ class WebSocketVoterMeshReconnectionTest {
                     port = 0
                     host = "127.0.0.1"
                 }
-                channelPipelineConfig = {
-                    acceptedCount.incrementAndGet()
-                    accepted.record(this)
-                }
+                channelPipelineConfig = { accepted.record(this) }
             },
         ) {
             sources = mountSources(this, specs)

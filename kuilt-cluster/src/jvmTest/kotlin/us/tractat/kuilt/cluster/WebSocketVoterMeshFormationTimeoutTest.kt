@@ -19,7 +19,6 @@ import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.websocket.KtorConnectionSource
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
@@ -87,9 +86,6 @@ class WebSocketVoterMeshFormationTimeoutTest {
     /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
     private var accepted: AcceptedChannels? = null
 
-    /** How many connections [accepted] recorded: [acceptedLeak]'s witness that its check saw any. */
-    private val acceptedCount = AtomicInteger()
-
     /**
      * Self-skip unless `-Pcluster.realsocket.tests=true` was forwarded to the test JVM (see the build
      * script). Shared with [WebSocketVoterMeshReconnectionTest] — one flag for the whole real-socket
@@ -122,10 +118,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
                     port = 0
                     host = "127.0.0.1"
                 }
-                channelPipelineConfig = {
-                    acceptedCount.incrementAndGet()
-                    accepted.record(this)
-                }
+                channelPipelineConfig = { accepted.record(this) }
             },
         ) {
             KtorConnectionSource(this, "/higher", pingPeriod = pingPeriod)
@@ -218,7 +211,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
             val leak = accepted?.let { channels ->
-                acceptedLeak(channels, acceptedCount.get()) { "formation failed, so no seam handle was returned" }
+                acceptedLeak(channels) { "formation failed, so no seam handle was returned" }
             }
             if (leak != null) bodyFailure?.addSuppressed(leak) ?: throw leak
         }

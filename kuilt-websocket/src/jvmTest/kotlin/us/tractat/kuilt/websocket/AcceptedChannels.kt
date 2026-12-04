@@ -38,6 +38,12 @@ internal class AcceptedChannels {
     }
 
     /**
+     * How many connections [record] has seen. A check over none passes by absence, so a rig that relies
+     * on [requireAllClosed] asserts this is not zero.
+     */
+    val recorded: Int get() = channels.size
+
+    /**
      * Closes every accepted connection that is still open, and waits up to [CLOSE_WAIT_MILLIS] for each.
      * Returns how many were open, so the rig can assert it severed the connection it meant to.
      */
