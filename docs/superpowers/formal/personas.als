@@ -476,6 +476,11 @@ run theftAnswerStands { sixRules and
 run recoveryAgainstAThief { sixRules and some (Adv & Device) and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and some xp.valid & Adv }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+// Option B in play: the thief has endorsed the key behind the passkey, and recovery still holds (P5_six).
+run recoveryPastAThiefsEndorsement { sixRules and
+  some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and
+    some e: X & Standing & Endorse | e.proposer in Adv and e.ekey = rm.pk }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 run k3ThiefNamesN { sixRules and
   some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and
     some r: Revoke | r.proposer in Adv and r.rkey = en.ekey and r in Top.counted }
