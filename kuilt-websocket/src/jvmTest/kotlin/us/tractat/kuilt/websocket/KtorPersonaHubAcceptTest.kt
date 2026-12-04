@@ -388,8 +388,8 @@ class KtorPersonaHubAcceptTest {
     /**
      * Pins today's limit, for the follow-up that lets a hub host as a persona: the gate checks a pass
      * as the hub's device key, so a pass issued in the hub's persona's name is not this hub's, and
-     * its holder is a newcomer. When a hub hosts as a persona this pass is valid, and this test
-     * changes on purpose.
+     * its holder is a newcomer. When a hub hosts as a persona (#4148) this pass is valid, and this
+     * test changes on purpose.
      */
     @Test
     fun aPassInAHubPersonasNameMakesANewcomerUntilAHubHostsAsAPersona() =
