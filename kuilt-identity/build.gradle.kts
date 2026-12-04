@@ -357,7 +357,12 @@ val proofGateClass = "us.tractat.kuilt.identity.DeviceProofGateConstructionTest"
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
-    // PersonaStore's Lincheck classes at their deep budget (#4072): personaStoreLincheckDeep, below.
+    // PersonaStore's Lincheck classes run in no build and no nightly while #4116 refines their model;
+    // personaStoreLincheckDeep, below, runs them by hand. At their default budget they guarded no
+    // forget race: with the forget check removed, for mints or for every write, both stayed green,
+    // and the deterministic PersonaStoreMintRetryTest and PersonaStoreOverlappingForgetsTest red.
+    filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaStoreLincheckTest")
+    filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaStoreWholeDeviceLincheckTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
     // Runs in sixRulesModelCheck, below, under its own timeout (#4097).
     filter.excludeTestsMatching(sixRulesClass)
@@ -438,14 +443,16 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
-    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, where races are hunted
-    // (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small to find a race.
+    // PersonaStore's Lincheck classes, by hand only (#4116): at PersonaStoreLincheckHarness.DEEP by
+    // default, or the classes -Ppersona.lincheck.tests names, such as the DEFAULT-budget
+    // us.tractat.kuilt.identity.PersonaStoreLincheckTest. No build and no nightly runs this task. It
+    // has no Kover agent, which changes what Lincheck instruments (#4116).
     tasks.register<Test>("personaStoreLincheckDeep") {
-        description = "Model-checks PersonaStore with Lincheck at the deep budget."
+        description = "Model-checks PersonaStore with Lincheck, by hand (#4116)."
         group = "verification"
         testClassesDirs = jvmTest.get().testClassesDirs
         classpath = jvmTest.get().classpath
-        filter.includeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
+        filter.includeTestsMatching(providers.gradleProperty("persona.lincheck.tests").orElse("us.tractat.kuilt.identity.*LincheckDeepTest").get())
         timeout.set(Duration.ofMinutes(providers.gradleProperty("persona.modelcheck.minutes").orElse("90").get().toLong()))
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
