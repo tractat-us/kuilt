@@ -24,7 +24,7 @@ A spec-only `.md` edit to the persona rules is docs-only and does not run the mo
 model in the same PR as the rule. A full solve takes about 4 minutes
 on CI and about 70 s on a 16-core laptop. The script downloads the pinned Alloy jar and checks its
 SHA-256. It fails on a changed verdict, a timeout, or a command missing from either file. It also
-fails when any of the four positive controls below is missing or not SAT, which it checks apart
+fails when any of the six positive controls below is missing or not SAT, which it checks apart
 from the file. It needs Java 17 or newer.
 
 ```bash
@@ -59,13 +59,18 @@ means none exists within the scope.
   whole graph. A statement stands when its signer had authority in its own context (rules 1, 2).
   A standing revocation kills an endorsement of its key that it saw, any endorsement when a
   recovery method signed it, or one whose contexts joined leave the revoker trusted (rule 3). Rules
-  4–6 then give validity. Recovery methods are roots, never valid keys. `Device` and `Recovery`
-  are disjoint by construction. The implementation enforces it for the first key only: since the
-  ruling on #4019 an inception that commits its own first key as a recovery method is refused, and
-  since #4025 the first key's passkey assertion opens no commitment, because a passkey commitment
-  hides its key. An endorsed key whose passkey the inception commits can still be both (#4066).
-  The model has no reveals: a recovery method is known from the inception on, so the first-key
-  refusal is the implementation's to keep, and the Kotlin tests gate it.
+  4–6 then give validity. Recovery methods are roots, never valid keys.
+- **Reveals (#4066).** A recovery method committed as a passkey hides the device key behind it
+  (`pk`) until a statement it signs reveals it. The roles are disjoint by the rules: a reveal of
+  the first key opens nothing (#4025); a reveal does not stand when a standing endorsement of its
+  key is in its context; an endorsement does not stand when a standing reveal of its key is in its
+  context; and a standing reveal kills every endorsement of its key, which is the only way two
+  concurrent statements resolve in either arrival order.
+- **Option B (ruled 2026-12-03 on #4066).** A passkey's honest write (`writable`) leaves out every
+  standing endorsement of the key behind it, and everything that saw one, as a revoked device's
+  write leaves out its revoker. Without it a thief's endorsement of that key, made before the
+  passkey's first reveal, refuses every later reveal, and recovery is dead. The accepted cost:
+  after the owner's own endorse-then-reveal, the reveal wins and the key stops being a device.
 - **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks,
   holding, and the appearance rule for a revoked key (a thief may name a key before it sees it).
 - **The honest write** is a union: the writer's own path, with authority, and maximal against
@@ -104,6 +109,8 @@ Each `Flag` weakens one rule; with none set the model is the six rules.
 | `RecoveryKillsOnlyWhatItSaw` | rule 3 loses "a recovery method signed it" |
 | `PerStatementWrite` | the honest write checks each statement alone, with its own path |
 | `DeviceRetires` | rule 2 lets a trusted device retire when a recovery method is committed |
+| `RevealUnchecked` | today's engine: a device key may reveal as a recovery method and stays a device, and a passkey writes all it saw |
+| `RecoveryWritesAll` | option A: the #4066 rules, but a passkey's honest write keeps the endorsements of its own key |
 
 ## Scope
 
