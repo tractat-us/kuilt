@@ -882,6 +882,15 @@ sealed interface us.tractat.kuilt.session.partition/ResumeResult { // us.tractat
 }
 
 sealed interface us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs|null[0]
+    final class Ephemeral : us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs.Ephemeral|null[0]
+        constructor <init>(us.tractat.kuilt.identity/EphemeralPersona) // us.tractat.kuilt.session/ActAs.Ephemeral.<init>|<init>(us.tractat.kuilt.identity.EphemeralPersona){}[0]
+
+        final val persona // us.tractat.kuilt.session/ActAs.Ephemeral.persona|{}persona[0]
+            final fun <get-persona>(): us.tractat.kuilt.identity/EphemeralPersona // us.tractat.kuilt.session/ActAs.Ephemeral.persona.<get-persona>|<get-persona>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.session/ActAs.Ephemeral.toString|toString(){}[0]
+    }
+
     final class Persona : us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs.Persona|null[0]
         constructor <init>(us.tractat.kuilt.identity/StoredPersona, us.tractat.kuilt.identity/PersonaStore) // us.tractat.kuilt.session/ActAs.Persona.<init>|<init>(us.tractat.kuilt.identity.StoredPersona;us.tractat.kuilt.identity.PersonaStore){}[0]
 

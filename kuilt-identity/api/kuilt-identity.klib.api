@@ -811,6 +811,24 @@ final class us.tractat.kuilt.identity/Endorsement : us.tractat.kuilt.identity/Pe
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/Endorsement.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/EphemeralPersona { // us.tractat.kuilt.identity/EphemeralPersona|null[0]
+    final val graph // us.tractat.kuilt.identity/EphemeralPersona.graph|{}graph[0]
+        final fun <get-graph>(): us.tractat.kuilt.identity/PersonaGraph // us.tractat.kuilt.identity/EphemeralPersona.graph.<get-graph>|<get-graph>(){}[0]
+    final val id // us.tractat.kuilt.identity/EphemeralPersona.id|{}id[0]
+        final fun <get-id>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/EphemeralPersona.id.<get-id>|<get-id>(){}[0]
+    final val key // us.tractat.kuilt.identity/EphemeralPersona.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/EphemeralPersona.key.<get-key>|<get-key>(){}[0]
+    final val keyScheme // us.tractat.kuilt.identity/EphemeralPersona.keyScheme|{}keyScheme[0]
+        final fun <get-keyScheme>(): us.tractat.kuilt.identity/KeyScheme // us.tractat.kuilt.identity/EphemeralPersona.keyScheme.<get-keyScheme>|<get-keyScheme>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/EphemeralPersona.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/EphemeralPersona.Companion|null[0]
+        final suspend fun mint(kotlin.random/Random): us.tractat.kuilt.identity/EphemeralPersona // us.tractat.kuilt.identity/EphemeralPersona.Companion.mint|mint(kotlin.random.Random){}[0]
+        final suspend fun mint(kotlin.random/Random, us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>): us.tractat.kuilt.identity/EphemeralPersona // us.tractat.kuilt.identity/EphemeralPersona.Companion.mint|mint(kotlin.random.Random;us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/Grant { // us.tractat.kuilt.identity/Grant|null[0]
     final val id // us.tractat.kuilt.identity/Grant.id|{}id[0]
         final fun <get-id>(): kotlin/ByteArray // us.tractat.kuilt.identity/Grant.id.<get-id>|<get-id>(){}[0]
