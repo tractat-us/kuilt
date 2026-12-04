@@ -1,8 +1,8 @@
 /**
  * [Quilter.isLockHeldByThisThread] answers `true` only on the stack of one of the replicator's
- * locked sections (#3820): inside a transform, and inside a collector of [Quilter.state] that a
- * write resumed inline on `UnconfinedTestDispatcher`. Everywhere else, before and after, it answers
- * `false`. That it answers `false` to another thread while a section runs is a real-thread property,
+ * locked sections (#3820): inside a transform. A collector of [Quilter.state] that a write resumes
+ * inline on `UnconfinedTestDispatcher` runs after the section has let go (#4128), so it reads
+ * `false` there, as it does before and after. That it answers `false` to another thread while a section runs is a real-thread property,
  * pinned in `:kuilt-heddle`'s `HeddleNodeAwaitReserveMergeOnAnotherThreadTest`.
  */
 @file:OptIn(QuilterInternalApi::class)
@@ -25,7 +25,7 @@ import kotlin.test.assertFalse
 class QuilterLockHeldByThisThreadTest {
 
     @Test
-    fun itIsHeldOnlyOnTheStackOfALockedSection() = runTest(UnconfinedTestDispatcher()) {
+    fun itIsHeldOnlyInsideALockedSectionAndNeverAtACollector() = runTest(UnconfinedTestDispatcher()) {
         val seam = InMemoryLoom().host(Pattern("lock-held-by-this-thread"))
         val quilter = Quilter(
             replica = ReplicaId(seam.selfId.value),
@@ -51,7 +51,7 @@ class QuilterLockHeldByThisThreadTest {
         assertAll(
             { assertFalse(before, "not held before any section") },
             { assertEquals(true, inTransform, "held inside the transform") },
-            { assertEquals(listOf(0L to false, 1L to true), collected, "the collector's first look is its own, and the write's resume is inside the lock") },
+            { assertEquals(listOf(0L to false, 1L to false), collected, "the collector's first look is its own, and the write's resume is outside the lock") },
             { assertFalse(after, "not held once the write has returned") },
         )
     }

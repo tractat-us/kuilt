@@ -1,0 +1,148 @@
+/**
+ * The two-thread arms of #4128's publication tests: what needs a real second thread or a real
+ * immediate dispatcher, which a single-threaded `runTest` cannot give.
+ */
+@file:OptIn(QuilterInternalApi::class)
+
+package us.tractat.kuilt.quilter
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.Rga
+import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class QuilterPublicationThreadsTest {
+
+    /**
+     * Thread a leaves its section first and is parked before it publishes; thread b then writes
+     * and publishes. When a lands, its older view must not replace b's: the max-register keeps the
+     * higher version. With a plain set the flow goes back to a's view, without b's write.
+     */
+    @Test
+    fun aLaterPublicationOfAnEarlierViewDoesNotGoBack() {
+        val pool = Executors.newFixedThreadPool(2) { r -> Thread(r).apply { isDaemon = true } }
+        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
+        try {
+            val seam = runBlocking { InMemoryLoom().host(Pattern("never-backwards")) }
+            val q = Quilter(seam, GCounter.ZERO, GCounter.serializer(), scope)
+            val parked = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            lateinit var threadA: Thread
+            q.beforePublishForTest {
+                if (Thread.currentThread() === threadA) {
+                    parked.countDown()
+                    resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                }
+            }
+            threadA = Thread { q.mutate { it.inc(q.replica, 1L) } }.apply { isDaemon = true; name = "writer-a" }
+            threadA.start()
+            assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "a parked between release and publish")
+            q.mutate { it.inc(q.replica, 1L) }
+            val afterB = q.state.value.value
+            resume.countDown()
+            threadA.join(TEST_WEDGE_BACKSTOP.inWholeMilliseconds)
+            assertAll(
+                { assertEquals(2L, afterB, "b's publication carries both writes") },
+                { assertEquals(2L, q.state.value.value, "a's later publication of its earlier view did not take the flow back") },
+                { assertEquals(q.truthForTest().version, q.publishedForTest.version, "published equals the truth at rest") },
+            )
+        } finally {
+            scope.cancel()
+            pool.shutdownNow()
+        }
+    }
+
+    /**
+     * [QuilterPublishesUnlockedTest]'s matrix on an immediate dispatcher, `Main.immediate`'s shape:
+     * every replica on one thread, which resumes inline from that thread and dispatches from any other.
+     */
+    @Test
+    fun onAnImmediateDispatcherEveryPublicationAndSendIsMadeWithNoLockHeld() {
+        val main = Immediate("publication-immediate")
+        val scope = CoroutineScope(SupervisorJob() + main)
+        try {
+            val rig = PublicationRig()
+            val loom = InMemoryLoom()
+            fun replicator(name: String, seam: us.tractat.kuilt.core.Seam) =
+                Quilter(rig.seam(name, seam), Rga.empty(), Rga.wireSerializer(kotlinx.serialization.serializer<String>()), scope)
+            val a = main.onMain { replicator("a", runBlocking { loom.host(Pattern("publication-immediate")) }).also { rig.watch("a", it, scope) } }
+            val b = main.onMain { replicator("b", runBlocking { loom.join(InMemoryTag("b")) }).also { rig.watch("b", it, scope) } }
+            main.settle()
+            main.onMain {
+                rig.phase = "apply"
+                a.apply(PublicationRig.insert(a, a.state.value, "x"))
+            }
+            main.settle()
+            main.onMain {
+                rig.phase = "mutate"
+                a.mutate { PublicationRig.insert(a, it, "y") }
+            }
+            main.settle()
+            main.onMain {
+                rig.phase = "mutateOrSkip"
+                a.mutateOrSkip { PublicationRig.insert(a, it, "z") }
+            }
+            main.settle()
+            val inboundOpen = CompletableDeferred<Unit>()
+            main.onMain {
+                rig.phase = "join"
+                replicator("c", rig.seam("c", runBlocking { loom.join(InMemoryTag("c")) }, inboundOpen)).also { rig.watch("c", it, scope) }
+                inboundOpen.complete(Unit)
+            }
+            main.settle()
+            val sightings = main.onMain { rig.sightings.toList() }
+            val sends = main.onMain { rig.sends.toList() }
+            assertAll(
+                { assertEquals(emptyList(), sightings.filter { it.held }, "collectors resumed with a lock held") },
+                { assertEquals(emptyList(), sends.filter { it.held }, "frames sent with a lock held") },
+                {
+                    assertEquals(
+                        setOf("a", "b", "c"),
+                        sightings.filter { it.view == PublicationRig.Published.STATE }.map { it.replica }.toSet(),
+                        "the writer, the delta merge and the whole-state merge each published (the rig fired)",
+                    )
+                },
+                { assertTrue(sends.any { it.kind == "broadcast" } && sends.any { it.kind == "sendTo" }, "both kinds of send happened") },
+            )
+        } finally {
+            scope.cancel()
+            main.executor.shutdownNow()
+        }
+    }
+
+    /** `Main.immediate`'s shape: dispatches only from another thread. */
+    private class Immediate(name: String) : CoroutineDispatcher() {
+        val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, name).apply { isDaemon = true } }
+        private val thread: Thread = executor.submit(Callable { Thread.currentThread() }).get()
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = Thread.currentThread() !== thread
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = executor.execute(block)
+
+        fun <T> onMain(block: () -> T): T =
+            executor.submit(Callable(block)).get(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+
+        /** Lets whatever the last step queued on the thread run out. */
+        fun settle() = repeat(50) { onMain {} }
+    }
+}
