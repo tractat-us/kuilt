@@ -160,7 +160,7 @@ at a 5-minute load of about 25.
 | `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead. `P5_recoveryWritesAll` assumes the owner endorses no passkey's key, so the hole is the thief's. K3 has no seen set, so `K3_recoveryWritesAll` shows only that a context keeping the endorsement is refused |
 | `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | today's engine (`RevealUnchecked`): a key holds both roles (#4066's gap) |
 
-Run one at a time, every command finished in under 110 s; the suite took about 6 minutes.
+Run one at a time, every command finished in under 130 s; the suite took about 5 to 7 minutes.
 
 Known gaps:
 - The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
