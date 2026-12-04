@@ -302,6 +302,8 @@ public class GovernedHeddleNode internal constructor(
      * wait, and the id to [complete] or [cancel] exactly once. Prefer [withReservation].
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to the node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as [HeddleNode.awaitReserve] says.
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): GovernedTimedReserveOutcome =
         node.awaitReserve(leaf, maximumCost, timeout, ::readGate)
@@ -329,6 +331,9 @@ public class GovernedHeddleNode internal constructor(
      * taken while the gate was open.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to the node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as [HeddleNode.awaitReserve] says; or from the
+     *   charge that settles the id, on a node whose seam has torn.
      * @sample us.tractat.kuilt.heddle.sampleGovernedWithReservation
      */
     public suspend fun <T> withReservation(

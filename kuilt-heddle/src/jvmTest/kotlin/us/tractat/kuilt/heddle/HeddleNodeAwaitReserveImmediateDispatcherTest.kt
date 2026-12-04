@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.InMemoryLoom
@@ -82,6 +84,24 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
         rig.queueWaiter()
         rig.write { node.complete(hold, actualCost = 30L) }
         rig.awaitResumed()
+        rig.assertResumedOutsideTheWrite(expected = "resumed Reserved")
+    }
+
+    /**
+     * A fresh call, not a woken waiter (#4080): a collector of the node's ledger, resumed inline by a
+     * `schedule` on the main thread, calls [HeddleNode.awaitReserve] there, inside the write, with g1
+     * just funded and nobody queued. It yields off the write's stack and reserves once the write has
+     * returned, rather than reserving inside it or refusing as it does on `UnconfinedTestDispatcher`.
+     */
+    @Test
+    fun aFreshCallFromALedgerCollectorOnTheNodesOwnThreadReservesOnlyAfterTheWriteReturns() = immediateRig { rig ->
+        rig.callFromALedgerCollector()
+        rig.write {
+            node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+            node.schedule(root)
+        }
+        rig.awaitResumed()
+        rig.assertCalledInsideTheWrite()
         rig.assertResumedOutsideTheWrite(expected = "resumed Reserved")
     }
 
@@ -200,6 +220,42 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
                 }
             }
             drainUntil("the waiter queued") { node.waitersForTest == 1 }
+        }
+
+        /** What each fresh call from [callFromALedgerCollector] saw as it was made. */
+        private val calls = CopyOnWriteArrayList<Seen>()
+
+        /**
+         * From the main thread, collect the ledger and, the first time g1 can cover 10, call
+         * [HeddleNode.awaitReserve] for it from inside the collector: a fresh call, made wherever the
+         * ledger's change resumed the collector.
+         */
+        fun callFromALedgerCollector() {
+            onMain {
+                scope.launch {
+                    node.ledger.collect { s ->
+                        if (calls.isNotEmpty() || s.holdings(g1, node.self) < 10L) return@collect
+                        calls += look("called")
+                        val what = try {
+                            "resumed ${node.awaitReserve(g1, 10L)::class.simpleName}"
+                        } catch (refused: IllegalStateException) {
+                            currentCoroutineContext().ensureActive()
+                            "threw: ${refused.message}"
+                        }
+                        seen += look(what)
+                        resumed.set(true)
+                    }
+                }
+            }
+        }
+
+        /** The rig: the fresh call was made inside the write, under both of the node's locks. */
+        fun assertCalledInsideTheWrite() {
+            val calls = calls.toList()
+            assertAll(
+                { assertEquals(1, calls.size, "the rig: one fresh call: $calls") },
+                { assertTrue(calls.all { it.insideWrite && it.nodeLock && it.quilterLock }, "the rig: it was made inside the write: $calls") },
+            )
         }
 
         /** Run [block] on the main thread as one plain task, marked as a write for its whole duration. */

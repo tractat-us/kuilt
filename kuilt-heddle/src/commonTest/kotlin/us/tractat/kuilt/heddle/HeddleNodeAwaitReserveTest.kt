@@ -608,7 +608,7 @@ class HeddleNodeAwaitReserveTest {
             c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
             assertIs<ScheduleOutcome.Delegated>(c.node.schedule(root), "the outer write finished")
         }
-        seen.assertThrewNamingTheDispatcher(c)
+        seen.assertRefusedInsideTheWrite(c)
     }
 
     @Test
@@ -618,7 +618,7 @@ class HeddleNodeAwaitReserveTest {
         val seen = resumedInside(c) {
             assertTrue(c.node.prepare(under) && c.node.activate(under.id), "the outer write finished")
         }
-        seen.assertThrewNamingTheDispatcher(c)
+        seen.assertRefusedInsideTheWrite(c)
     }
 
     /** A complete that charges writes the ledger too, inside its own lock, and wakes the waiter from there. */
@@ -628,13 +628,50 @@ class HeddleNodeAwaitReserveTest {
         c.fundG1(50L)
         val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
         val seen = resumedInside(c) { c.node.complete(hold, actualCost = 30L) }
-        seen.assertThrewNamingTheDispatcher(c)
+        seen.assertRefusedInsideTheWrite(c)
+    }
+
+    /**
+     * A fresh call, not a woken waiter (#4080). A collector of the node's [HeddleNode.ledger] on
+     * `UnconfinedTestDispatcher` runs on the stack of the write that moved the ledger, so an
+     * [HeddleNode.awaitReserve] it makes there arrives inside the write, with nobody queued at g1 and
+     * g1's holdings already raised. It throws, as a woken waiter does, instead of reserving there.
+     */
+    @Test
+    fun aFreshCallFromALedgerCollectorInsideAScheduleThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        var writeReturned = false
+        val calls = mutableListOf<String>()
+        var failure: Throwable? = null
+        backgroundScope.launch {
+            c.node.ledger.collect { s ->
+                if (calls.isNotEmpty() || s.holdings(g1, c.node.self) < 10L) return@collect
+                val inside = "writeReturned=$writeReturned writing=${c.node.isWritingLedgerOnThisThreadForTest}"
+                try {
+                    calls += "$inside answered ${c.node.awaitReserve(g1, 10L)::class.simpleName}"
+                } catch (e: IllegalStateException) {
+                    currentCoroutineContext().ensureActive()
+                    failure = e
+                    calls += "$inside threw"
+                }
+            }
+        }
+        c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+        assertIs<ScheduleOutcome.Delegated>(c.node.schedule(root), "the outer write finished")
+        writeReturned = true
+        assertAll(
+            { assertEquals(50L, c.heldAtG1(), "the rig: the schedule delegated 50 to g1") },
+            { assertEquals(listOf("writeReturned=false writing=true threw"), calls, "the call arrived inside the write, and refused there") },
+            { assertTrue(failure?.message.orEmpty().contains("awaitReserve was called inside a write"), "the fresh call refused, by its own message: $failure") },
+            { assertEquals(0L, c.node.earmarked(g1), "nothing was earmarked") },
+            { assertEquals(0, c.node.waitersForTest, "and nothing queued") },
+        )
     }
 
     private class Resumed(val outcome: AwaitReserveOutcome?, val failure: Throwable?) {
-        fun assertThrewNamingTheDispatcher(c: StaticCluster) = assertAll(
+        fun assertRefusedInsideTheWrite(c: StaticCluster) = assertAll(
             { assertEquals(null, outcome, "the waiter took no answer from inside the write") },
-            { assertTrue(failure?.message.orEmpty().contains("UnconfinedTestDispatcher"), "it named the dispatcher: $failure") },
+            { assertTrue(failure?.message.orEmpty().contains("awaitReserve resumed inside a write"), "the woken waiter refused, by its own message: $failure") },
             { assertEquals(0L, c.peers[0].node.earmarked(GroupId("g1"))) },
             { assertEquals(0, c.peers[0].node.waitersForTest, "and left its queue") },
         )
