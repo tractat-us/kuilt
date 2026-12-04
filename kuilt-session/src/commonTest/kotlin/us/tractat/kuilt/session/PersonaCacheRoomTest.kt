@@ -25,7 +25,6 @@ import us.tractat.kuilt.identity.Retirement
 import us.tractat.kuilt.identity.Revocation
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
-import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.retire
 import us.tractat.kuilt.identity.revoke

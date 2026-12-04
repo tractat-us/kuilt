@@ -13,7 +13,6 @@ import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
-import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs

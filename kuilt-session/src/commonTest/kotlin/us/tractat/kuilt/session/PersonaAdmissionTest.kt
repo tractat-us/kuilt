@@ -27,7 +27,6 @@ import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
-import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
