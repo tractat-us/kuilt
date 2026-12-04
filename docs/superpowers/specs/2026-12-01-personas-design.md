@@ -890,14 +890,27 @@ hybrid key from it, but only for personas that commit to that hybrid key.
 - **Alloy** (`personas.als`). Keys are abstract, so the rules assume no algorithm. **The adversary
   does:** `fact adversary` (`personas.als:222–225`) holds `no Inception.(first + incRec) & Adv` in
   every command, so neither the first key nor an inception recovery method is ever the thief's. A
-  quantum computer breaks exactly that assumption for every P-256 persona. **Proposed model run, not
-  yet run:** a variant of the model whose adversary fact lets the first key into `Adv`, and a
-  command in which the first key and every P-256 device are in `Adv`, the owner holds hybrid keys
-  endorsed before a revocation of the first key with `keep`, and P3 (never kept) is checked. Ruling C
-  predicts "destroyed, not kept" when the persona has no recovery method, and that is the answer to
-  confirm. A short run under `timeout 900`, one command. If it holds, a P-256 persona's migration
-  is: endorse hybrid keys, revoke the first key keeping the hybrid chain, then revoke every P-256
-  device.
+  quantum computer breaks exactly that assumption for every P-256 persona.
+
+  **Run on 2026-12-03** (`formal/personas-crqc.als.txt`: the fact relaxed to let the first key in,
+  five commands, Alloy 6.2.0, 6 statements). The attacker holds the first key and every device but
+  the owner's hybrid key `h`. The owner endorsed `h` from the first key, and `h` then revoked the
+  first key, keeping `h`. Every other statement is the attacker's, with any context.
+
+  | Command | Verdict | Meaning |
+  |---|---|---|
+  | `CRQC_neverKept` | UNSAT | No attacker key is ever valid: never kept. |
+  | `CRQC_ownerHolds` | SAT | Not vacuous: `h` can survive the attacker's statements. |
+  | `CRQC_destroyed` | SAT | With no recovery method, a retirement signed by the first key from the inception's context destroys the persona: ruling C's known limit, open now to anyone. |
+  | `CRQC_rec_neverKept` | UNSAT | Never kept with an unused inception recovery method either. |
+  | `CRQC_rec_retired` | UNSAT | With one, no retirement stands (P8). |
+
+  So within this bound the six rules hold against a quantum attacker. Its added power is to destroy
+  a persona that has no recovery method, which a thief holding a trusted key can do already. The
+  migration of a P-256 persona is: endorse hybrid keys, revoke the first key keeping the hybrid
+  chain, then revoke every P-256 device. An unused recovery method in the inception, or a witness
+  (phase 4), keeps the persona from being destroyed as well. The relaxed fact changes what every
+  other command means, so the run stays outside the gated model and its CI job.
 
 ### A9. What the signed `Welcome` covers (#4094)
 
