@@ -325,11 +325,15 @@ public class PersonaCache private constructor(
             PersonaCache(bound, revocationCap, scheme, Keeping.InMemory, emptyList(), emptySet())
 
         /** [inMemory], checking signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
-        public fun inMemory(bound: Int): PersonaCache = inMemory(bound, KeyScheme.P256)
+        public fun inMemory(bound: Int, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache = inMemory(bound, KeyScheme.P256, revocationCap)
 
         /** [open], checking signatures in [KeyScheme.P256]: what a server outside kuilt opens. */
-        public suspend fun open(store: DurableStore, bound: Int, key: StoreKey = DEFAULT_STORE_KEY): PersonaCache =
-            open(store, bound, KeyScheme.P256, key)
+        public suspend fun open(
+            store: DurableStore,
+            bound: Int,
+            key: StoreKey = DEFAULT_STORE_KEY,
+            revocationCap: Int = DEFAULT_REVOCATION_CAP,
+        ): PersonaCache = open(store, bound, KeyScheme.P256, key, revocationCap)
 
         /**
          * The cache kept in [store] under [key], with every persona it held when the host last wrote

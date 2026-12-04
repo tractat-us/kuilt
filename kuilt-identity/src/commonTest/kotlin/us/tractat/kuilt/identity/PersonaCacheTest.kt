@@ -265,6 +265,69 @@ class PersonaCacheTest {
         )
     }
 
+    /**
+     * The entries kept only for their revocations count against the revocation cap. Reaching it warns
+     * once; going past it does not warn again; falling below it, here by two personas retiring, and
+     * reaching it again warns again. Nothing is evicted or refused for it: every revocation is still
+     * held after a flood that evicts others.
+     */
+    @Test
+    fun revocationCapWarnsOncePerCrossingAndKeepsEveryRevocation() = runTest {
+        val cache = PersonaCache.inMemory(bound = 1, scheme, revocationCap = 2)
+        /** A persona whose first key is [first], admitted, whose owner then revokes B: its history and the revocation. */
+        suspend fun revokedIn(first: Int): Pair<History, Revocation> {
+            val h = history(first)
+            cache.merge(h.persona, h.all, presenterAdmitted = true)
+            val rev = revokeB(h, first)
+            cache.merge(h.persona, listOf(rev), presenterAdmitted = false)
+            return h to rev
+        }
+        val firsts = listOf(1, 5, 9)
+        val revoked = mutableListOf<Pair<History, Revocation>>()
+        val alerts = mutableListOf<Int>()
+        for (first in firsts) {
+            revoked += revokedIn(first)
+            alerts += cache.revocationCapAlerts
+        }
+        val floodEvicted = cache.flood(4)
+        val stillHeld = revoked.map { (h, _) -> cache.graph(h.persona)?.isValid(b.id) }
+        for ((i, entry) in revoked.take(2).withIndex()) {
+            val (h, rev) = entry
+            val owner = key(firsts[i])
+            cache.merge(h.persona, listOf(retire(h.persona, owner, device(owner, rev))), presenterAdmitted = false)
+        }
+        val afterRetiring = cache.revocationCapAlerts
+        revokedIn(13)
+        assertAll(
+            { assertEquals(listOf(0, 1, 1), alerts, "reaching the cap warns once, and going past it does not warn again") },
+            { assertTrue(floodEvicted && cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
+            { assertEquals(listOf<Boolean?>(false, false, false), stillHeld, "every revocation is still held past the cap") },
+            { assertTrue(revoked.take(2).all { (h, _) -> cache.isRetired(h.persona) }, "the rig: two of them retired, so one is left below the cap") },
+            { assertEquals(1, afterRetiring, "falling below the cap does not warn") },
+            { assertEquals(2, cache.revocationCapAlerts, "reaching it again does") },
+        )
+    }
+
+    @Test
+    fun revocationHeldEntrySurvivesReopenAndACacheOpenedAtTheCapWarns() = runTest {
+        val h = history()
+        val store = InMemoryDurableStore()
+        val cache = PersonaCache.open(store, bound = 1, scheme, revocationCap = 1)
+        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false)
+        val alertsWhenHeard = cache.revocationCapAlerts
+        val atCap = PersonaCache.open(store, bound = 1, scheme, revocationCap = 1)
+        val belowCap = PersonaCache.open(store, bound = 1, scheme, revocationCap = 2)
+        val floodEvicted = belowCap.flood(3)
+        assertAll(
+            { assertEquals(1, alertsWhenHeard, "the rig: the one revocation reached a cap of one") },
+            { assertEquals(1, atCap.revocationCapAlerts, "a cache that opens at its cap warns once") },
+            { assertEquals(0, belowCap.revocationCapAlerts, "the control: below its cap it does not") },
+            { assertTrue(floodEvicted && belowCap.evictions >= 2, "the rig: the flood evicted ${belowCap.evictions}") },
+            { assertEquals(false, belowCap.graph(h.persona)?.isValid(b.id), "the reopened revocation outlived the flood") },
+        )
+    }
+
     @Test
     fun issuedSetSurvivesReopen() = runTest {
         val h = history()
