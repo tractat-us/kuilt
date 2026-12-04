@@ -191,7 +191,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
     private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean, val insideWrite: Boolean)
 
     private inner class Rig(val main: ImmediateDispatcher, val scope: CoroutineScope, val node: HeddleNode) {
-        private val nodeLock = node.field("lock") as ReentrantLock
+        private val nodeLock = node.field("lock").field("lock") as ReentrantLock
         private val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
         private val writing = AtomicBoolean(false)
         private val seen = CopyOnWriteArrayList<Seen>()

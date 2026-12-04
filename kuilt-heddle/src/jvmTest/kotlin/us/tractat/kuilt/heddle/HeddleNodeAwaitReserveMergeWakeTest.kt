@@ -128,7 +128,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             gateA = GatedSeam(seamA).apply { connected.value = false }
             a = HeddleNode(scope, gateA, idA, minted, clock, replicationClock, configA, epoch = 1L)
             HeddleNode(scope, seamB, idB, delegated, clock, replicationClock, configB, epoch = 0L)
-            nodeLock = a.field("lock") as ReentrantLock
+            nodeLock = a.field("lock").field("lock") as ReentrantLock
             quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             a.beforeLedgerWakeForTest = { wakes += look("ledger wake") }
         }

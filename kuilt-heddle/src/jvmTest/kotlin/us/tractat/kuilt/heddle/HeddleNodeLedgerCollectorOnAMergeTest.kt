@@ -94,7 +94,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
         try {
             val rig = main.onMain { Merge(scope) }
             val a = rig.a
-            val nodeLock = a.field("lock") as ReentrantLock
+            val nodeLock = a.field("lock").field("lock") as ReentrantLock
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             val witness = Witness()
             main.onMain {

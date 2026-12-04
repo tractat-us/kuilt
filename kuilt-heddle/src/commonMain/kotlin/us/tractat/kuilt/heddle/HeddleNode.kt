@@ -1,8 +1,6 @@
 package us.tractat.kuilt.heddle
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -182,7 +180,7 @@ public class HeddleNode internal constructor(
     public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
-    private val lock = reentrantLock()
+    private val lock = NodeLock(publish = { ledgerReplicator.publish() })
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
@@ -203,7 +201,7 @@ public class HeddleNode internal constructor(
 
     /** The allocator's view of [ledgerReplicator]: it reads the converged ledger and writes through it. */
     private val ledgerCell = object : LedgerCell {
-        override val current: EntitlementLedger get() = ledgerReplicator.state.value
+        override val current: EntitlementLedger get() = ledgerReplicator.current
         override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
             ledgerReplicator.mutateOrSkip(transform)
     }
@@ -459,7 +457,7 @@ public class HeddleNode internal constructor(
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
         flushBufferedCharges()
-        ledger.value.baseFinalsOn(edge, self)
+        ledgerReplicator.current.baseFinalsOn(edge, self)
     }
 
     /**
@@ -546,7 +544,7 @@ public class HeddleNode internal constructor(
             overBudgetParents.remove(parent)
         } else if (overBudgetParents.add(parent)) {
             weightBudgetWarningsForTest++
-            val s = ledger.value
+            val s = ledgerReplicator.current
             val edges = s.activeChildren(parent).joinToString { c -> "${c.attachment.value} (${s.record(c.attachment)?.weight})" }
             logger.warn {
                 "heddle: no pick at ${parent.value} can be computed, its active children's weights put a " +
@@ -581,11 +579,11 @@ public class HeddleNode internal constructor(
      */
     @Deprecated("A Rational read sticks at the ceiling once nothing rebases (design §7.1); read parentVirtualTimeWide(parent), a VirtualTime, instead.", ReplaceWith("parentVirtualTimeWide(parent)"))
     public fun parentVirtualTime(parent: GroupId): Rational? =
-        lock.withLock { @Suppress("DEPRECATION") allocator.virtualTime(ledger.value, parent, demand = ::liveDemand) }
+        lock.withLock { @Suppress("DEPRECATION") allocator.virtualTime(ledgerReplicator.current, parent, demand = ::liveDemand) }
 
     /** [parentVirtualTime] as a [VirtualTime], exact and never held (design §7.1). */
     public fun parentVirtualTimeWide(parent: GroupId): VirtualTime? =
-        lock.withLock { allocator.virtualTimeWide(ledger.value, parent, demand = ::liveDemand) }
+        lock.withLock { allocator.virtualTimeWide(ledgerReplicator.current, parent, demand = ::liveDemand) }
 
     /**
      * The current §8.2 bound metrics at [parent], from the merged ledger, the roster (live
@@ -648,7 +646,7 @@ public class HeddleNode internal constructor(
      * Always under [lock].
      */
     private fun attempt(leaf: GroupId, maximumCost: Long): Attempt {
-        val s = ledger.value
+        val s = ledgerReplicator.current
         // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
         // hand down (`schedule`), and work reserved there would bypass the split. This is the
         // predicate `spend` gates on, and it is false exactly when `activeChildren` (the
@@ -1116,7 +1114,7 @@ public class HeddleNode internal constructor(
      * re-home has nowhere to land yet. Always called under [lock].
      */
     private fun charge(capturedPath: List<AttachmentId>, amount: Long) {
-        val path = rehomedPath(ledger.value, capturedPath)
+        val path = rehomedPath(ledgerReplicator.current, capturedPath)
         if (path == null) {
             bufferedCharges += BufferedCharge(capturedPath, amount)
             return
@@ -1268,10 +1266,24 @@ public class HeddleNode internal constructor(
          */
         fun isWritingOnThisThread(): Boolean = quilter.isLockHeldByThisThread()
 
-        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock { quilter.mutate { patch } }
+        /**
+         * The ledger with this node's own writes in it, published or not. Read it under [lock], where
+         * [state] can lag a write the same hold made: that write is published only once [lock] lets go.
+         */
+        val current: EntitlementLedger get() = quilter.current
 
-        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            lock.withLock { quilter.mutateOrSkip(transform) }
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock {
+            lock.wrote()
+            quilter.writeWithoutPublishing { quilter.mutate { patch } }
+        }
+
+        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean = lock.withLock {
+            lock.wrote()
+            quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
+        }
+
+        /** Publishes what this node wrote, and starts the sends it left. With no lock held: [NodeLock]. */
+        fun publish(): Unit = quilter.publish()
     }
 
     /**

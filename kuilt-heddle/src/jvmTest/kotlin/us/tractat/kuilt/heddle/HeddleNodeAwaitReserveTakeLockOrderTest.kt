@@ -87,7 +87,7 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
                 config(),
                 epoch = 1L,
             )
-            val nodeLock = node.field("lock") as ReentrantLock
+            val nodeLock = node.field("lock").field("lock") as ReentrantLock
             val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
             val waiterScope = CoroutineScope(waiterJob + waiterExecutor.asCoroutineDispatcher())
