@@ -7,8 +7,10 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.http.encodeURLParameter
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -18,8 +20,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
@@ -30,6 +34,8 @@ import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DeviceProofGate
+import us.tractat.kuilt.identity.DeviceProofVerdict
+import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
@@ -41,9 +47,12 @@ import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaGraph
+import us.tractat.kuilt.identity.PersonaWrite
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.incept
+import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
@@ -54,7 +63,9 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -145,7 +156,9 @@ class KtorPersonaHubAcceptTest {
     /**
      * Mallory proves her own key, claims Ada's persona, and shows Ada's whole graph, which never
      * lists Mallory's key: closed unproven, and nothing is emitted. The next link the hub emits is
-     * Ada's own, so a hub that emitted Mallory's link before closing it would fail on order.
+     * Ada's own, so a hub that emitted Mallory's link before closing it would fail on order. The
+     * hub's `newcomer` admits anyone and is never asked, since a newcomer is asked about only once
+     * its persona is proven, and Ada holds a pass.
      */
     @Test
     fun aKeyThePersonasGraphDoesNotHoldIsClosedUnproven() =
@@ -153,7 +166,8 @@ class KtorPersonaHubAcceptTest {
             val server = Server.create()
             val ada = Phone.create()
             val mallory = Phone.create()
-            val source = server.personaSource(this, HUB_PATH) { true }
+            val asked = mutableListOf<GrantPresenter>()
+            val source = server.personaSource(this, HUB_PATH) { asked += it; true }
             val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
             val dialer = HandRolledDialer(wsClient())
 
@@ -174,6 +188,7 @@ class KtorPersonaHubAcceptTest {
                             "the first link emitted is Ada's: Mallory's never was",
                         )
                     },
+                    { assertEquals(emptyList<GrantPresenter>(), asked, "nobody was asked about: Mallory's claim was never proven") },
                 )
             } finally {
                 accepted.close()
@@ -208,8 +223,9 @@ class KtorPersonaHubAcceptTest {
         }
 
     /**
-     * The size checks. A frame past the bound, and statements past the gate's limit in a frame within
-     * it, are closed too large before any statement is read. A frame whose statements come to exactly
+     * The size checks within the frame bound; Ktor's own limit refuses a frame past it
+     * ([ktorRefusesAFramePastTheBoundAndAnAttestedLinkCarriesALargeFrame]). Statements past the gate's
+     * limit in a frame within the bound are closed too large before any statement is read. A frame whose statements come to exactly
      * the limit is judged, and closed unproven since they are junk: the bound left room for the
      * encoding, so the limit is the statements', not the frame's.
      */
@@ -229,12 +245,10 @@ class KtorPersonaHubAcceptTest {
             val max = DeviceProofGate.MAX_PRESENTED_BYTES
 
             try {
-                val overBound = closedWith(ByteArray(PersonaGraphFrame.MAX_FRAME_BYTES + 1) { 0x80.toByte() })
                 val overLimit = closedWith(PersonaGraphFrame.encode(listOf(ByteArray(max + 1))))
                 val atLimit = closedWith(PersonaGraphFrame.encode(listOf(ByteArray(max - 1), ByteArray(1))))
                 assertAll(
-                    { assertEquals(3, dialer.sent.size, "rig: each link sent its frame") },
-                    { assertEquals(HubCloseCode.GraphTooLarge, overBound, "a frame past the bound") },
+                    { assertEquals(2, dialer.sent.size, "rig: each link sent its frame") },
                     { assertEquals(HubCloseCode.GraphTooLarge, overLimit, "statements past the gate's limit") },
                     { assertEquals(HubCloseCode.PersonaUnproven, atLimit, "statements at the limit are judged") },
                     { assertEquals(null, accepted.poll(), "no link was emitted") },
@@ -422,6 +436,261 @@ class KtorPersonaHubAcceptTest {
             }
         }
 
+    /**
+     * A proof that names a persona and is refused, here over a nonce already spent, closes the link
+     * unproven: the dialer learns its persona was not proven, rather than meeting a mesh-level drop
+     * when the hub hands its graph frame to the mesh. The hub reads no frame to decide it. The control
+     * arm is a device proof refused the same way, which is unattested, as before personas.
+     */
+    @Test
+    fun aRefusedPersonaProofIsClosedUnprovenAndARefusedDeviceProofIsUnattested() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val device = server.deviceHoldingAPass().deviceKey()
+            val source = server.personaSource(this, HUB_PATH) { false }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+            val graph = phone.graph.statements.map { it.wire }
+            val persona = HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona))
+
+            try {
+                val personaProof = phone.proof(server)
+                dialer.upgrade(server, personaProof, server.passFor(phone.key.id)).also { dialer.sendGraph(it, graph) }
+                val first = accepted.principal()
+                val replayed = dialer.upgrade(server, personaProof, server.passFor(phone.key.id))
+                dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id)).also { dialer.sendGraph(it, graph) }
+                val next = accepted.principal()
+                val closed = replayed.closeCodeWithin(2.seconds)
+                val deviceProof = DeviceProof.sign(device, AUDIENCE, HUB_PATH, server.nonce())
+                dialer.upgrade(server, deviceProof, server.passFor(device.id))
+                val deviceFirst = accepted.principal()
+                dialer.upgrade(server, deviceProof, server.passFor(device.id))
+                val deviceReplayed = accepted.principal()
+                assertAll(
+                    { assertEquals(persona, first, "rig: the proof was good the first time") },
+                    { assertEquals(HubCloseCode.PersonaUnproven, closed, "the replayed persona proof is closed unproven") },
+                    { assertEquals(persona, next, "the next link emitted is the fresh one: the replayed one never was") },
+                    { assertEquals(Principal(device.id.value), deviceFirst, "control rig: the device proof was good the first time") },
+                    { assertNull(deviceReplayed, "a replayed device proof is unattested, as before") },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /**
+     * Ktor itself refuses a graph frame one byte past the bound, before any of it is buffered: the
+     * hub lowers the session's own frame limit while it decides the link. A frame of exactly the
+     * bound reaches the hub's checks, and is closed malformed since it is junk. Once the link is
+     * attested the limit is the host's again, and the link carries a frame four times the bound.
+     */
+    @Test
+    fun ktorRefusesAFramePastTheBoundAndAnAttestedLinkCarriesALargeFrame() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val source = server.personaSource(this, HUB_PATH) { false }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+            suspend fun link() = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+            val bound = PersonaGraphFrame.MAX_FRAME_BYTES
+
+            try {
+                val overBound = link().also { dialer.send(it, ByteArray(bound + 1) { 0x80.toByte() }) }.rawCloseCode()
+                val atBound = link().also { dialer.send(it, ByteArray(bound) { 0x80.toByte() }) }.rawCloseCode()
+                val attested = link().also { dialer.sendGraph(it, phone.graph.statements.map { statement -> statement.wire }) }
+                val hubSide = accepted.next()
+                val large = ByteArray(4 * bound) { it.toByte() }
+                dialer.send(attested, large)
+                val received = withTimeout(5_000) { hubSide.incoming.first() }
+                assertAll(
+                    { assertEquals(CloseReason.Codes.TOO_BIG.code, overBound, "Ktor's own limit refused the frame") },
+                    { assertEquals(HubCloseCode.GraphMalformed.code, atBound, "a frame at the bound is read and judged") },
+                    {
+                        assertEquals(
+                            HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)),
+                            (hubSide as? PrincipalAttested)?.principal,
+                            "rig: the large frame rides an attested link",
+                        )
+                    },
+                    { assertContentEquals(large, received, "the attested link carries a frame past the graph bound") },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /**
+     * Pins what makes a persona dialer safe against a hub from before personas (risk 13). Such a hub
+     * attests the bare key and hands the graph frame to the mesh, which refuses its lead byte as no
+     * frame type, so the link drops before the `MeshHello` behind it is read and the spoke never
+     * reaches the roster. The control arm is the same old hub and the same proof with no graph
+     * frame: admitted, so the drop is the graph frame's doing.
+     */
+    @Test
+    fun anOldHubNeverAttestsAPersonaDialerThatSendsItsGraph() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val oldExtractor: suspend (ApplicationCall) -> Principal? = { call ->
+                (call.deviceProof(server.gate, server.wall) as? DeviceProofVerdict.Proven)?.let { Principal(it.key.value) }
+            }
+            val oldSource = KtorConnectionSource(application, OLD_PATH, principalExtractor = oldExtractor)
+            val controlSource = KtorConnectionSource(application, CONTROL_PATH, principalExtractor = oldExtractor)
+            val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
+            val oldHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
+            val controlHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(2L), admission = LinkAdmission.keyed())
+            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            scope.launch { oldHub.addLink(oldSource.accept()) }
+            scope.launch { controlHub.addLink(controlSource.accept()) }
+            val dialer = HandRolledDialer(wsClient())
+            val spokeId = KeyedPeerId(phone.key.id, "tab-1").peerId
+
+            try {
+                val atOld = dialer.upgrade(server, phone.proof(server, OLD_PATH), server.passFor(phone.key.id), OLD_PATH)
+                dialer.sendGraph(atOld, phone.graph.statements.map { it.wire })
+                scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atOld)), dispatcher, Random(7L)) }
+                withTimeout(5_000) { atOld.closeReason.await() }
+                val atControl = dialer.upgrade(server, phone.proof(server, CONTROL_PATH), server.passFor(phone.key.id), CONTROL_PATH)
+                scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atControl)), dispatcher, Random(8L)) }
+                val controlRoster = withTimeout(5_000) { controlHub.attestedPrincipals.first { spokeId in it } }
+                assertAll(
+                    { assertEquals(1, dialer.sent.size, "rig: the old hub was sent the graph frame") },
+                    { assertNull(oldHub.attestedPrincipals.value[spokeId], "the old hub never attested the persona dialer") },
+                    { assertEquals(Principal(phone.key.id.value), controlRoster[spokeId], "control: with no graph frame it is admitted") },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /**
+     * A pass to a persona is valid on this hub only through the persona verdict. The same device,
+     * holding a pass issued to its persona, is a newcomer dialling as itself, and known dialling as
+     * the persona's device.
+     */
+    @Test
+    fun aPassToAPersonaIsValidOnlyThroughThePersonaVerdict() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            server.personas.merge(phone.graph.persona, phone.graph.statements, presenterAdmitted = true)
+            val hubKey = server.store.deviceKey()
+            val personaPass = Grant.issue(
+                hubKey, GrantAuthority.Key(hubKey.id), GrantSubject.Persona(phone.graph.persona),
+                GrantScope.AnyRoomOfIssuer, issuedAt = NOW, notAfter = Grant.NO_EXPIRY,
+            )
+            val asked = mutableListOf<GrantPresenter>()
+            val source = server.personaSource(this, HUB_PATH) { asked += it; false }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+
+            try {
+                dialer.upgrade(server, DeviceProof.sign(phone.key, AUDIENCE, HUB_PATH, server.nonce()), personaPass)
+                val asItself = accepted.principal()
+                dialer.upgrade(server, phone.proof(server), personaPass).also { dialer.sendGraph(it, emptyList()) }
+                val asPersona = accepted.principal()
+                assertAll(
+                    { assertNull(asItself, "dialling as itself, a pass to its persona is no pass") },
+                    { assertEquals(listOf<GrantPresenter>(GrantPresenter.Key(phone.key.id)), asked, "a newcomer as itself, and only then") },
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)), asPersona) },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /**
+     * A revocation the hub hears while it waits for the graph frame refuses the device, though the
+     * graph the device then sends leaves the revocation out: the hub judges on its own cache with
+     * the frame merged in. The control arm is the same dial with no revocation: attested.
+     */
+    @Test
+    fun aRevocationThatLandsDuringTheWaitStillRefuses() =
+        testApplication {
+            val server = Server.create()
+            val owner = InMemoryDeviceKeyStore().newPersonaKey()
+            val phoneKey = InMemoryDeviceKeyStore().newPersonaKey()
+            val incepted = incept(owner, recovery = emptyList(), random = Random(3L))
+            val endorsement = assertIs<PersonaWrite.Written<*>>(incepted.endorse(owner, phoneKey.id, phoneKey.sealingKey, DeviceRank.Trusted))
+            val graph = incepted.merge(listOf(endorsement.statement), server.store.keyScheme).graph
+            server.personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
+            val revocation = assertIs<PersonaWrite.Written<*>>(graph.revoke(owner, phoneKey.id)).statement
+            val waiting = Channel<Unit>(Channel.UNLIMITED)
+            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.wall)
+            val source = KtorConnectionSource(application, HUB_PATH, DEFAULT_PING_PERIOD) { call, frame ->
+                inner(call, HubFirstFrame { waiting.send(Unit); frame.read() })
+            }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+            suspend fun dial(): DefaultClientWebSocketSession {
+                val proof = DeviceProof.sign(phoneKey, AUDIENCE, HUB_PATH, server.nonce(), persona = graph.persona)
+                val link = dialer.upgrade(server, proof, server.passFor(phoneKey.id))
+                withTimeout(5_000) { waiting.receive() }
+                return link
+            }
+
+            try {
+                dialer.sendGraph(dial(), graph.statements.map { it.wire })
+                val control = accepted.principal()
+                val revoked = dial()
+                server.personas.merge(graph.persona, listOf(revocation), presenterAdmitted = true)
+                dialer.sendGraph(revoked, graph.statements.map { it.wire })
+                val closed = revoked.closeCode()
+                val sentWires = PersonaGraphFrame.decode(dialer.sent.last()).orEmpty()
+                assertAll(
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phoneKey.id, graph.persona)), control, "control: attested") },
+                    { assertTrue(sentWires.none { it.contentEquals(revocation.wire) }, "rig: the graph sent leaves the revocation out") },
+                    { assertEquals(HubCloseCode.PersonaUnproven, closed, "the revocation heard during the wait refuses") },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /**
+     * A link cancelled while the hub waits for its graph frame, here by cancelling the session's
+     * handler, closes and is never emitted. Real time: `testApplication` runs its engine on its own
+     * dispatchers, which a test scheduler does not drive, so the rig waits on the hub's signal
+     * rather than on a clock.
+     */
+    @Test
+    fun aCancelDuringTheWaitClosesTheLinkAndEmitsNothing() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val handlers = Channel<Job>(Channel.UNLIMITED)
+            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.wall)
+            val source = KtorConnectionSource(application, HUB_PATH, DEFAULT_PING_PERIOD) { call, frame ->
+                inner(call, HubFirstFrame { handlers.send(currentCoroutineContext().job); frame.read() })
+            }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+
+            try {
+                val link = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                val handler = withTimeout(5_000) { handlers.receive() }
+                handler.cancel()
+                withTimeout(5_000) { link.closeReason.await() }
+                val after = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                dialer.sendGraph(after, phone.graph.statements.map { it.wire })
+                val next = accepted.principal()
+                assertAll(
+                    { assertTrue(handler.isCancelled, "rig: the handler was cancelled while it waited") },
+                    {
+                        assertEquals(
+                            HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)),
+                            next,
+                            "the first link emitted is the next one: the cancelled one never was",
+                        )
+                    },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
     /** A persona: a device key in a fresh store, the graph that endorses it. */
     private class Phone(val key: PersonaDeviceKey, val graph: PersonaGraph) {
         suspend fun proof(server: Server, path: String = HUB_PATH): DeviceProof =
@@ -515,6 +784,9 @@ class KtorPersonaHubAcceptTest {
         /** The next emitted link's principal, waiting for it. */
         suspend fun principal(): Principal? = (withTimeout(5_000) { links.receive() } as? PrincipalAttested)?.principal
 
+        /** The next emitted link, waiting for it. */
+        suspend fun next(): Connection = withTimeout(5_000) { links.receive() }
+
         /** A link emitted already, or `null`. */
         fun poll(): Connection? = links.tryReceive().getOrNull()
 
@@ -526,6 +798,13 @@ class KtorPersonaHubAcceptTest {
     private suspend fun DefaultClientWebSocketSession.closeCode(): HubCloseCode? =
         withTimeout(5_000) { closeReason.await() }?.code?.let(HubCloseCode::fromCode)
 
+    /** The close code the link closed with within [wait], or `null` when it is still open then. */
+    private suspend fun DefaultClientWebSocketSession.closeCodeWithin(wait: Duration): HubCloseCode? =
+        withTimeoutOrNull(wait) { closeReason.await() }?.code?.let(HubCloseCode::fromCode)
+
+    /** The close code on the wire, whoever chose it. */
+    private suspend fun DefaultClientWebSocketSession.rawCloseCode(): Short? = withTimeout(5_000) { closeReason.await() }?.code
+
     private companion object {
         const val NOW = 1_700_000_000_000L
         const val ROOM = "board-1"
@@ -535,6 +814,8 @@ class KtorPersonaHubAcceptTest {
         const val STRANGER_PATH = "/stranger"
         const val REFUSE_PATH = "/refuse"
         const val ADMIT_PATH = "/admit"
+        const val OLD_PATH = "/old"
+        const val CONTROL_PATH = "/control"
         val HUB_ID = PeerId("hub")
     }
 }
