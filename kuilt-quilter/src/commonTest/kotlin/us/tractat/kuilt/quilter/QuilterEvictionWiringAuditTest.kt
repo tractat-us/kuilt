@@ -54,12 +54,6 @@ private class AuditFakeClock(private var t: Long = 0L) : MonotonicMillis {
     fun advanceBy(ms: Long) { t += ms }
 }
 
-/** Wraps a real seam but lets the test override [Seam.peers] (drop a peer without closing). */
-private class AuditControllableSeam(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate
-
 private fun auditRep(
     seam: Seam,
     scope: CoroutineScope,
@@ -127,7 +121,7 @@ class QuilterEvictionWiringAuditTest {
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, clock)
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, clock)
         controlledPeers.value = loom.peers.value
 
         // B gossips it witnessed (c,1). A relay-knows the dot but never delivered it.
@@ -179,7 +173,7 @@ class QuilterEvictionWiringAuditTest {
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, clock)
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, clock)
         controlledPeers.value = loom.peers.value
 
         // D and B both witness (c,1). Evict D → retained captures, then R2 (B live) discharges.
@@ -230,7 +224,7 @@ class QuilterEvictionWiringAuditTest {
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, clock)
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, clock)
         controlledPeers.value = loom.peers.value
 
         craftDelivered(rawB, VersionVector.of(mapOf(c to 1L)))
@@ -274,7 +268,7 @@ class QuilterEvictionWiringAuditTest {
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, clock)
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, clock)
         controlledPeers.value = loom.peers.value
 
         craftDelivered(rawB, VersionVector.of(mapOf(c to 1L)))
@@ -324,7 +318,7 @@ class QuilterEvictionWiringAuditTest {
         val seamA = loom.host(Pattern("h4-churn"))
         val rawB = loom.join(InMemoryTag("b"))
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
         val a = repA.replica
         controlledPeers.value = loom.peers.value
 
@@ -375,7 +369,7 @@ class QuilterEvictionWiringAuditTest {
         val seamA = loom.host(Pattern("h5-compact"))
         val rawB = loom.join(InMemoryTag("b"))
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
         val a = repA.replica
         controlledPeers.value = loom.peers.value
 
@@ -454,7 +448,7 @@ class QuilterEvictionWiringAuditTest {
         val seamA = loom.host(Pattern("h6-confine"))
         loom.join(InMemoryTag("b"))
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, AuditFakeClock())
         val a = repA.replica
         controlledPeers.value = loom.peers.value
         testScheduler.advanceUntilIdle()
@@ -502,7 +496,7 @@ class QuilterEvictionWiringAuditTest {
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
-        val repA = auditRep(AuditControllableSeam(seamA, controlledPeers), backgroundScope, clock)
+        val repA = auditRep(PeersOverrideSeam(seamA, controlledPeers), backgroundScope, clock)
         controlledPeers.value = loom.peers.value
 
         val seenByB = mutableListOf<QuiltMessage<Rga<String>>>()
@@ -573,7 +567,7 @@ class QuilterEvictionWiringAuditTest {
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = AuditFakeClock()
         val repA = auditRep(
-            AuditControllableSeam(seamA, controlledPeers),
+            PeersOverrideSeam(seamA, controlledPeers),
             backgroundScope,
             clock,
             // fullStateRetryLimit = 0 isolates the tick: a first-contact retry would otherwise put

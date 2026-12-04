@@ -75,12 +75,6 @@ private suspend fun craftDelivered(from: Seam, vector: VersionVector) {
     from.broadcast(Cbor.encodeToByteArray(RGA_MSG_SER, msg))
 }
 
-/** Wraps a real seam but lets a test override [Seam.peers] (to drop a peer without closing). */
-private class CutControllableSeam(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate
-
 private class FakeClock(private var t: Long = 0L) : MonotonicMillis {
     override fun now(): Long = t
     fun advanceBy(ms: Long) { t += ms }
@@ -153,7 +147,7 @@ class QuilterStableCutTest {
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = FakeClock()
         val repA = rgaRep(
-            CutControllableSeam(seamA, controlledPeers),
+            PeersOverrideSeam(seamA, controlledPeers),
             backgroundScope,
             config = QuilterConfig(
                 expectVirtualTime = true,
@@ -200,7 +194,7 @@ class QuilterStableCutTest {
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = FakeClock()
         val repA = rgaRep(
-            CutControllableSeam(seamA, controlledPeers),
+            PeersOverrideSeam(seamA, controlledPeers),
             backgroundScope,
             config = QuilterConfig(
                 expectVirtualTime = true,
