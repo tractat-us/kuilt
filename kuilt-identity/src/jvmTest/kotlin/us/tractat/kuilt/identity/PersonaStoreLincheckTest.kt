@@ -71,8 +71,10 @@ class PersonaStoreLincheckDeepTest : PersonaStoreLincheckTest() {
  * adopts (#4085), merges, a forget of one persona, a reclaim, the reads and each other. The random
  * scenarios sample pairs, the custom ones are the guarantee, and
  * [PersonaStoreWholeDeviceLincheckDeepTest] runs the class at [PersonaStoreLincheckHarness.DEEP].
- * The last custom scenario is there so an adopt answers and a merge runs at any budget: in 4 random
- * scenarios at 5 invocations each, no adopt answered.
+ * The `adoptIntoA; mergeIntoA ‖ mint` scenario is there so an adopt answers and a merge runs at any
+ * budget: in 4 random scenarios at 5 invocations each, no adopt answered. The last two pair an adopt
+ * with each whole-device forget (#4085). Two overlapping forgets with a write between them need three
+ * threads; `PersonaStoreOverlappingForgetsTest` forces those interleavings instead (#4117).
  */
 open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
     protected open val budget: Budget = DEFAULT
