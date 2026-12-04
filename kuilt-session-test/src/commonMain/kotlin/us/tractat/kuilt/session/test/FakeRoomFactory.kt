@@ -4,6 +4,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.Liveness
@@ -26,7 +27,7 @@ import us.tractat.kuilt.session.partition.RoomId
  *
  * ```kotlin
  * val factory = FakeRoomFactory()
- * val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+ * val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
  * // room.selfId == PeerId("alice"), room.role.value == SessionRole.Host
  * ```
  */

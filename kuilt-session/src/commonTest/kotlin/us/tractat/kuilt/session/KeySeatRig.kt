@@ -24,6 +24,7 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -369,7 +370,7 @@ internal suspend fun TestScope.rawHost(
     hold: ObservedHold = ObservedHold(),
     store: DeviceKeyStore = fakeKeyStore(HOST_DEVICE),
     clock: () -> Instant = virtualClock(),
-    admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
     roomId: RoomId? = KEY_SEAT_ROOM,
     adopted: (FakeSeam) -> Seam = { it },
     actAs: ActAs = ActAs.Device,
@@ -507,7 +508,7 @@ internal suspend fun TestScope.boardRoom(
     seam: Seam = board.plug(id),
     reweave: (suspend () -> Seam)? = null,
     name: String = id.value,
-    admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
     actAs: ActAs = ActAs.Device,
 ): Room = SeamRoomFactory(
     loom = InMemoryLoom(),

@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -35,7 +36,7 @@ class LoomRoomHostTest {
     @Test
     fun `drives the admit handshake over an in-memory loom under virtual time`() = runTest {
         val loom = InMemoryLoom()
-        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val hostRoomReady = CompletableDeferred<Room>()
 
         val hostJob = backgroundScope.launch {
@@ -67,7 +68,7 @@ class LoomRoomHostTest {
 
     @Test
     fun `start a second time on the same host throws`() = runTest {
-        val host = LoomRoomHost(InMemoryLoom(), Pattern("dup"), fakeKeyStore(2), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = LoomRoomHost(InMemoryLoom(), Pattern("dup"), fakeKeyStore(2), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
         val firstStarted = CompletableDeferred<Unit>()
         val job = backgroundScope.launch {
@@ -103,7 +104,7 @@ class LoomRoomHostTest {
     fun `leaves the room on the way out even though the teardown is a cancellation`() =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val seam = SuspendingCloseSeam(FakeSeam(selfId = PeerId("host")))
-            val host = LoomRoomHost(SoleSeamLoom(seam), Pattern("shielded"), fakeKeyStore(3), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = LoomRoomHost(SoleSeamLoom(seam), Pattern("shielded"), fakeKeyStore(3), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             val hosting = CompletableDeferred<Unit>()
 
             val hostJob = backgroundScope.launch { host.start { hosting.complete(Unit) } }

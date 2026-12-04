@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -61,8 +62,8 @@ class RehostedRoomAdmissionTest {
                 deviceId = { "device-0" },
             )
 
-            hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())).leave()
-            val rehosted = hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))).leave()
+            val rehosted = hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
             val joinerFactory =
                 SeamRoomFactory(

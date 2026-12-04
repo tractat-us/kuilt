@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -61,7 +62,7 @@ class FakeKeyVirtualTimeTest {
         val factory = { device: Int ->
             SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), actAs = { ActAs.Device }, deviceId = { "device-$device" })
         }
-        val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val joiner = factory(2).join(InMemoryTag("Bob"))
         host.roster.first { it.size == 1 }
         joiner.roster.first { it.isNotEmpty() }
@@ -87,7 +88,7 @@ class FakeKeyVirtualTimeTest {
         val factory = { device: Int ->
             SeamRoomFactory(loom, backgroundScope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(device), actAs = { ActAs.Device }, deviceId = { "device-$device" })
         }
-        val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = factory(1).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val joiner = factory(2).join(InMemoryTag("Bob"))
         host.roster.first { it.size == 1 }
         val admittedAt = testScheduler.currentTime

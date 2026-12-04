@@ -21,6 +21,7 @@ import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.Inception
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
@@ -64,7 +65,7 @@ import kotlin.time.Instant
  */
 class PersonaHostTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
-    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
     private val bob = PeerId("bob")
 
     // ── What the host sends ───────────────────────────────────────────────────

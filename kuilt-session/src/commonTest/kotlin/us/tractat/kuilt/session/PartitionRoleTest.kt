@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -69,7 +70,7 @@ class PartitionRoleTest {
     @Test
     fun `host factory method assigns Host role`() = runTest {
         val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig)
-        val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()
     }
@@ -80,7 +81,7 @@ class PartitionRoleTest {
     @Test
     fun `join factory method assigns Joiner role`() = runTest {
         val loom = InMemoryLoom()
-        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig).join(InMemoryTag("Bob"))
         assertEquals(SessionRole.Joiner, joinerRoom.role.value)
         joinerRoom.leave()
@@ -112,7 +113,7 @@ class PartitionRoleTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         ).also { it.start() }
 
         // Joiner side: wrap the joiner's seam in FaultySeam so we can partition it.
@@ -178,7 +179,7 @@ class PartitionRoleTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -245,7 +246,7 @@ class PartitionRoleTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -324,7 +325,7 @@ class PartitionRoleTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         ).also { it.start() }
 
         SeamRoom(

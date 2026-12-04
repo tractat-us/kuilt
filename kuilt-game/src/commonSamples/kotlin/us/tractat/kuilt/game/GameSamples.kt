@@ -27,6 +27,7 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
@@ -534,7 +535,7 @@ internal fun sampleGameOverRoom(newDevice: () -> DeviceKeyStore) = runTest(Stand
     fun factory() = SeamRoomFactory(loom, backgroundScope, clock, newDevice(), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // Two peers form one room; the host hands its room to gameOverRoom.
-    val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+    val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
     backgroundScope.launch { factory().join(InMemoryTag("my-game")) }
     hostRoom.roster.first { it.size == 1 }
 

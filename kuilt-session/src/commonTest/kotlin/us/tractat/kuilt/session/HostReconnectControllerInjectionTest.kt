@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -107,7 +108,7 @@ class HostReconnectControllerInjectionTest {
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
                 reconnectControllerFactory = { _, _, _ -> spy },
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()

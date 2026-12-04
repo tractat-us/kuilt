@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.FakeKeyScheme
@@ -1036,7 +1037,7 @@ class ReHelloReconnectTest {
             base, backgroundScope, virtualClock(), fakeKeyStore(0),
             actAs = { ActAs.Device }, deviceId = { "device-0" },
             heartbeatConfig = hostConfig, reconnectControllerFactory = hold.factory,
-        ).adopt(hostTap, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = roomId), memberName = "Host")
+        ).adopt(hostTap, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), roomId = roomId), memberName = "Host")
         val joiner = SeamRoomFactory(base, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, heartbeatConfig = joinerConfig)
             .adopt(link, AdoptRole.Joiner, memberName = "Bob", reweave = { link })
         testScheduler.runCurrent()

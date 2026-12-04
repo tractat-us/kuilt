@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -57,8 +58,8 @@ class MultiRoomIsolationTest {
                 actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             )
-            val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-            val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
             // A joiner that targets ONLY room-1.
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L))

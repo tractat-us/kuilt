@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -77,6 +78,7 @@ class HostAdmissionPolicyTest {
                 answer(request)
             },
             revocations = revocations,
+            personas = PersonaCache.inMemory(64),
         )
 
         fun keys(): List<DidKey> = asked.map { it.key }

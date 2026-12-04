@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.quilter.MonotonicMillis
@@ -91,7 +92,7 @@ class TwoCrdtChannelIsolationTest {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Joiner"))
 
             hostRoom.roster.first { it.size == 1 }
@@ -157,7 +158,7 @@ class TwoCrdtChannelIsolationTest {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }).join(InMemoryTag("Joiner"))
 
             hostRoom.roster.first { it.size == 1 }

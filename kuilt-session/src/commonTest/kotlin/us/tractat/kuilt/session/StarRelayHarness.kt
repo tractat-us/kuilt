@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -259,7 +260,7 @@ internal suspend fun TestScope.relayStar(
 
     val hostWire = WireTapSeam(fabric.serverLoom.host(Pattern(ROOM)), backgroundScope)
     val hostRoom = SeamRoomFactory(fabric.serverLoom, hostRoomScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat)
-        .adopt(hostWire, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))
+        .adopt(hostWire, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))))
     val host = observe(hostRoom, hostWire)
 
     val joiners = mutableListOf<StarMember>()
@@ -377,7 +378,7 @@ internal suspend fun TestScope.meshTrio(): MeshTrio {
     // One factory per device, each with its own key store, so the three rooms are three devices.
     fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, relayHeartbeat)
 
-    val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+    val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
     val originRoom = device(3).join(InMemoryTag("origin"))
     hostRoom.roster.first { it.size == 1 }
 

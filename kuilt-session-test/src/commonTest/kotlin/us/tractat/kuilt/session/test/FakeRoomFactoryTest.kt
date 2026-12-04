@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.Liveness
 import us.tractat.kuilt.session.MembershipEvent
@@ -29,7 +30,7 @@ class FakeRoomFactoryTest {
     @Test
     fun `host seeds selfId from pattern displayName and role is Host`() = runTest {
         val factory = FakeRoomFactory()
-        val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) as FakeRoom
+        val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) as FakeRoom
         assertAll(
             { assertEquals(PeerId("alice"), room.selfId) },
             { assertEquals(SessionRole.Host, room.role.value) },
@@ -57,15 +58,15 @@ class FakeRoomFactoryTest {
     @Test
     fun `host mints a different room id per call`() = runTest {
         val factory = FakeRoomFactory()
-        val first = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-        val second = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val first = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val second = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         assertNotEquals(first.roomId.value, second.roomId.value)
     }
 
     @Test
     fun `host uses the caller-supplied room id verbatim`() = runTest {
         val supplied = RoomId("table-7")
-        val room = FakeRoomFactory().host(Pattern("alice"), roomId = supplied, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val room = FakeRoomFactory().host(Pattern("alice"), roomId = supplied, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         assertEquals(supplied, room.roomId.value)
     }
 

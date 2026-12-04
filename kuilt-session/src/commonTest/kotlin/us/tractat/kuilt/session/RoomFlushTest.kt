@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -318,7 +319,7 @@ class RoomFlushTest {
         val hostEnd = HoldableConnection(hostConnection)
         val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to HoldableConnection(joinerConnection))
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val host = SeamRoomFactory(hostLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat).host(Pattern("table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = SeamRoomFactory(hostLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat).host(Pattern("table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val joiner = SeamRoomFactory(
             joinerLoom,
             backgroundScope,

@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -79,7 +80,7 @@ class LobbyHeartbeatTest {
             runCurrent()
             assertFalse(outcome.isCompleted, "a host that is alive and waiting must not read as unreachable")
 
-            val hostRoom = hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostRoom = hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             val memberOutcome = outcome.await()
             assertAll(
                 { assertIs<ElectionOutcome.Adopted>(memberOutcome, "the wait ends in the room the host opened") },
@@ -155,7 +156,7 @@ class LobbyHeartbeatTest {
             val lobby = lobbyOver(seam)
             var endedAt = -1L
             val started = backgroundScope.async {
-                runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }.also { endedAt = testScheduler.currentTime }
+                runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) }.also { endedAt = testScheduler.currentTime }
             }
             runCurrent()
 
@@ -197,7 +198,7 @@ class LobbyHeartbeatTest {
             val goes = PeerId("peer-c")
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, stays, goes))
             val lobby = lobbyOver(seam)
-            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) } }
+            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) } }
             runCurrent()
 
             seam.removePeer(goes)
@@ -246,7 +247,7 @@ class LobbyHeartbeatTest {
             runCurrent()
             assertEquals(hostLobby.selfId, memberLobby.host.value, "rig: the second peer is the member")
 
-            val started = backgroundScope.async { runCatchingForTest { hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) } }
+            val started = backgroundScope.async { runCatchingForTest { hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) } }
             // Several freeze timeouts, and far past the 6 s a silent member would take to be lost.
             advanceTimeBy(60.seconds)
             runCurrent()
@@ -301,7 +302,7 @@ class LobbyHeartbeatTest {
             val member = PeerId("peer-b")
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, member))
             val lobby = lobbyOver(seam)
-            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) } }
+            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) } }
             runCurrent()
 
             val ended = started.await()

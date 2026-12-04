@@ -20,6 +20,7 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.EchoedTarget
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStatement
@@ -63,7 +64,7 @@ import kotlin.time.Instant
  */
 class PersonaAdmissionTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
-    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
     private val bob = PeerId("bob")
 
     // ── The joiner's checks on the challenge ──────────────────────────────────
@@ -170,7 +171,7 @@ class PersonaAdmissionTest {
         val loom = InMemoryLoom()
         val asked = mutableListOf<AdmissionRequest>()
         val policy = AdmissionPolicy { asked += it; AdmissionDecision.Admit(GrantTerms(1.hours)) }
-        val host = hosting(loom, 30).host(Pattern("p"), admission = HostAdmission(policy, RevocationList.inMemory()))
+        val host = hosting(loom, 30).host(Pattern("p"), admission = HostAdmission(policy, RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val (personas, stored) = mint(fakeKeyStore(33))
         val b = joining(loom, fakeKeyStore(33), ActAs.Persona(stored, personas)).join(InMemoryTag("p"), memberName = "B")
         host.roster.first { it.size == 1 }

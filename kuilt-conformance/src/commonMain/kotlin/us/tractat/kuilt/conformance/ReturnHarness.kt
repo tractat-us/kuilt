@@ -15,6 +15,7 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.LeaveReason
@@ -446,6 +447,7 @@ internal class VettingCount(readmitFor: Duration = 1.hours) {
             open.decide(request)
         },
         revocations = revocations,
+        personas = PersonaCache.inMemory(64),
     )
 
     /** The key of every newcomer the policy was asked about so far, oldest first. */

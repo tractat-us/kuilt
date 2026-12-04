@@ -31,6 +31,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
@@ -202,7 +203,7 @@ class PausedFanOutOrderConcurrencyTest {
             heartbeatConfig = heartbeat,
             roomId = RoomId("room-3625"),
             reconnectControllerFactory = { _, _, _ -> policy },
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         )
         private val release = CountDownLatch(1)
         private val parked = CompletableDeferred<Unit>()

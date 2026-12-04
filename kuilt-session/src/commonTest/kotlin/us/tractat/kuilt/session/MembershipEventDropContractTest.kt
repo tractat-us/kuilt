@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -125,7 +126,7 @@ class MembershipEventDropContractTest {
         val factory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, config)
         val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, config)
 
-        val hostRoom = factory.host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = factory.host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         // Wrap the joiner's live seam so heartbeats can be dropped WITHOUT tearing it: state stays
         // Woven and peers intact, so both detectors fire Timeout, not TransportClosed.
         val joinerLink = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)

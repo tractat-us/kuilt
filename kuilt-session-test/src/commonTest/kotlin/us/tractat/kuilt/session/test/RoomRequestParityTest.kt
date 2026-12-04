@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs
@@ -38,7 +39,7 @@ class RoomRequestParityTest {
     fun theRoomAsksWithTheRequestTheFactoryBuilds() = runTest {
         val asked = mutableListOf<AdmissionRequest>()
         val open = AdmissionPolicy.open()
-        val admission = HostAdmission(AdmissionPolicy { request -> asked += request; open.decide(request) }, RevocationList.inMemory())
+        val admission = HostAdmission(AdmissionPolicy { request -> asked += request; open.decide(request) }, RevocationList.inMemory(), PersonaCache.inMemory(64))
         val loom = InMemoryLoom()
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val host = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" })

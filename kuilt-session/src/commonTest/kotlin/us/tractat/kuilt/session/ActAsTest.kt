@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
@@ -42,7 +43,7 @@ import kotlin.time.Instant
  */
 class ActAsTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
-    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
 
     /** A provider that counts its reads, and answers whatever [current] is at each one. */
     private class CountingActAs(var current: ActAs) {

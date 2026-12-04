@@ -24,6 +24,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
@@ -84,7 +85,7 @@ class GrantIssueTest {
     private fun TestScope.now(): Long = testScheduler.currentTime
 
     private fun admitting(terms: GrantTerms, revocations: RevocationList = RevocationList.inMemory()) =
-        HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(terms) }, revocations)
+        HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(terms) }, revocations, PersonaCache.inMemory(64))
 
     private fun RawHost.renewalsTo(peer: PeerId): Int = sentTo(peer).count { it is AdmitMessage.GrantRenewal }
 
@@ -481,6 +482,7 @@ class GrantIssueTest {
         val admission = HostAdmission(
             AdmissionPolicy { request -> AdmissionDecision.Admit(if (request.key == bobKey.id) friend else stranger) },
             RevocationList.inMemory(),
+            PersonaCache.inMemory(64),
         )
         val host = rawHost(joiners = setOf(bob, carol), admission = admission)
         host.admit(bob, bobKey, nonce = 1)
@@ -539,7 +541,7 @@ class GrantIssueTest {
     fun aTakeoverDoesNotLaunderARevocation() = runTest {
         val revocations = RevocationList.inMemory()
         val asked = mutableListOf<DidKey>()
-        val admission = HostAdmission(AdmissionPolicy { request -> asked += request.key; AdmissionDecision.Admit(GrantTerms(term)) }, revocations)
+        val admission = HostAdmission(AdmissionPolicy { request -> asked += request.key; AdmissionDecision.Admit(GrantTerms(term)) }, revocations, PersonaCache.inMemory(64))
         val host = rawHost(joiners = setOf(bob, bobTab, carol), admission = admission)
         val admittedAt = now()
         host.admit(bob, bobKey, nonce = 1)
@@ -702,7 +704,7 @@ class GrantIssueTest {
         }
         val loom = InMemoryLoom()
         val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE), actAs = { ActAs.Device }, deviceId = { "device-$HOST_DEVICE" })
-            .host(us.tractat.kuilt.core.Pattern("room"), memberName = "Host", admission = HostAdmission(AdmissionPolicy { AdmissionDecision.Reject(banned) }, RevocationList.inMemory()))
+            .host(us.tractat.kuilt.core.Pattern("room"), memberName = "Host", admission = HostAdmission(AdmissionPolicy { AdmissionDecision.Reject(banned) }, RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val joiner = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(us.tractat.kuilt.core.InMemoryTag("room"), memberName = "Bob")
 
         val failed = joiner.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()

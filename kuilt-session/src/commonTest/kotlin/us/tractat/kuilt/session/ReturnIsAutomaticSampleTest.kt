@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -54,7 +55,7 @@ class ReturnIsAutomaticSampleTest {
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
             actAs = { ActAs.Device },
             deviceId = { "device-$HOST_DEVICE" },
-        ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val hostLog = EventLog(host, backgroundScope)
         backgroundScope.launch { whoCameBackSample(host) }
         val store = fakeKeyStore(1)

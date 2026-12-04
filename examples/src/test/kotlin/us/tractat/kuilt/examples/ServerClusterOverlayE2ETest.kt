@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
@@ -72,7 +73,7 @@ class ServerClusterOverlayE2ETest {
                 pattern = roomPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val clientLoom = KtorClientLoom(createClient { install(WebSockets) })
 
@@ -162,7 +163,7 @@ class ServerClusterOverlayE2ETest {
                 pattern = Pattern("overlay-overload-room"),
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
 
             coroutineScope {

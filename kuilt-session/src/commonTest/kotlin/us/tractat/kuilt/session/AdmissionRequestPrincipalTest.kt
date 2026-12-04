@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -67,6 +68,7 @@ class AdmissionRequestPrincipalTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
+            PersonaCache.inMemory(64),
         )
     }
 
@@ -168,6 +170,7 @@ class AdmissionRequestPrincipalTest {
                     firstAnswer
                 },
                 RevocationList.inMemory(),
+                PersonaCache.inMemory(64),
             )
             val hostRoom = SeamRoomFactory(capturing, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" })
                 .host(Pattern("room"), admission = admission)
@@ -267,6 +270,7 @@ class AdmissionRequestPrincipalTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
+            PersonaCache.inMemory(64),
         )
         val host = rawHost(joiners = setOf(bob, carol), admission = admission, adopted = { RosteredSeam(it, roster) })
         host.admit(bob, bobKey, nonce = 1)
@@ -311,6 +315,7 @@ class AdmissionRequestPrincipalTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
+            PersonaCache.inMemory(64),
         )
         val host = rawHost(joiners = setOf(joiner), admission = admission, adopted = { RosteredSeam(it, roster) })
         val atFirstPass = mutableListOf<Principal?>()
@@ -393,6 +398,7 @@ class AdmissionRequestPrincipalTest {
                 error("the app's allow-list store is down")
             },
             RevocationList.inMemory(),
+            PersonaCache.inMemory(64),
         )
         val host = rawHost(joiners = setOf(joiner), admission = admission, adopted = { RosteredSeam(it, roster) })
 

@@ -2,6 +2,7 @@ package us.tractat.kuilt.session.admit
 
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.Principal
@@ -265,8 +266,9 @@ public data class GrantTerms(
 }
 
 /**
- * Everything a host needs to decide who comes in: the app's [policy] for newcomers, and the host's
- * [revocations] for devices whose passes it no longer honours.
+ * Everything a host needs to decide who comes in: the app's [policy] for newcomers, the host's
+ * [revocations] for devices whose passes it no longer honours, and its [personas], what it has heard
+ * about the personas its joiners act as.
  *
  * There is deliberately no host key here. The room checks every pass against its own device key,
  * the one it signs passes with, so the key that issues passes and the key that checks them cannot
@@ -278,12 +280,20 @@ public data class GrantTerms(
  *   but the room stops renewing its pass (Decided 14). A pass issued before its device's cutoff does not
  *   let it back in unvetted either (#3222). They void seats and passes; they do not keep a device out,
  *   which is the [policy]'s job.
+ * @property personas What the host knows of other people's personas: their statements, merged from
+ *   every joiner that showed them, so a revocation or retirement one device carried refuses every
+ *   other device it names, whatever that device shows (personas Task 5.4). Read when the host decides
+ *   a joiner, never at its Hello, and written only after the statements it merges are judged. Keep it
+ *   as you keep [revocations]: [PersonaCache.inMemory] forgets every revocation it heard on restart,
+ *   and [PersonaCache.open] does not. Its signatures are checked in the cache's own `KeyScheme`, which
+ *   must be the one the host's device keys sign in: P-256, unless a test builds both on a fake.
  * @sample us.tractat.kuilt.session.hostAdmissionSample
  * @sample us.tractat.kuilt.session.revokeALostDeviceSample
  */
 public class HostAdmission(
     public val policy: AdmissionPolicy,
     public val revocations: RevocationList,
+    public val personas: PersonaCache,
 ) {
     override fun toString(): String = "HostAdmission(policy=$policy)"
 }

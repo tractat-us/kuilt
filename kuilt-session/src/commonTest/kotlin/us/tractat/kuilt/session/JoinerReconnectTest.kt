@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -105,7 +106,7 @@ class JoinerReconnectTest {
                 device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -184,7 +185,7 @@ class JoinerReconnectTest {
                 device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -266,7 +267,7 @@ class JoinerReconnectTest {
                 device = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device),
                 heartbeatConfig = hostConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -602,7 +603,7 @@ class JoinerReconnectTest {
                 device = RoomDevice.of(fakeKeyStore(8), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             ).also { it.start() }
 
             // The joiner's live seam — torn to trigger the reconnect.
@@ -683,7 +684,7 @@ class JoinerReconnectTest {
             device = RoomDevice.of(fakeKeyStore(10), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = RoomId("room-1"),
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         ).also { it.start() }
 
         val clientId = PeerId("client")

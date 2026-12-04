@@ -128,7 +128,7 @@ val cluster = serverScope.serverCluster(
                         pattern = Pattern("cluster-room"),
                         deviceKeyStore = serverKeyStore,   // this server's key
                         actAs = { ActAs.Device },          // speaking as itself
-                        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())),
+                        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))),
     voterIds = listOf(NodeId("server-1")),
     raftConfig = RaftConfig(/* … */),
 )

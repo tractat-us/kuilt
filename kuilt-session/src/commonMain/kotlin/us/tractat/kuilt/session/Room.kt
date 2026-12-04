@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import kotlin.time.Duration
@@ -491,7 +492,7 @@ public interface HostRoomFactory {
      * that presents a good pass is let back in without the policy; the pass is checked against the
      * room's own device key and those revocations (#3222). It is required, and last, so a host is never opened without one and
      * a forwarding factory that drops it does not compile. `HostAdmission(AdmissionPolicy.open(),
-     * RevocationList.inMemory())` admits everyone.
+     * RevocationList.inMemory(), PersonaCache.inMemory(64))` admits everyone.
      */
     public suspend fun host(
         pattern: Pattern,

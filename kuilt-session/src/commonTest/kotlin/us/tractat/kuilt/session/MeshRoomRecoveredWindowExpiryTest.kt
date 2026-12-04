@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -98,7 +99,7 @@ class MeshRoomRecoveredWindowExpiryTest {
         // One factory per device: the host and both joiners each have their own key.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, config)
 
-        val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
         val dropped = device(1).adopt(droppedLink, AdoptRole.Joiner)
         val survivor = device(2).join(InMemoryTag("Survivor"))
@@ -368,7 +369,7 @@ class MeshRoomRecoveredWindowExpiryTest {
                 reconnectControllerFactory = controllerFactory,
             )
 
-            val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
             val dropped = device(1).adopt(droppedLink, AdoptRole.Joiner)
             val survivor = device(2).join(InMemoryTag("Survivor"))

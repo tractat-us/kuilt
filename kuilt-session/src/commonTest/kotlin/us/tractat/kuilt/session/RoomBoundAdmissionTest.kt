@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -48,7 +49,7 @@ class RoomBoundAdmissionTest {
         runTest {
             val loom = InMemoryLoom()
             val host = factory(loom, backgroundScope)
-                .host(Pattern("HostA", roomKey = "room-A"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+                .host(Pattern("HostA", roomKey = "room-A"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
             val joiner = factory(loom, backgroundScope)
                 .join(InMemoryTag("Bob", roomKey = "room-A"), memberName = "Bob")
@@ -76,7 +77,7 @@ class RoomBoundAdmissionTest {
     fun `joiner whose target room mismatches the host is rejected`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = factory(loom, backgroundScope).host(Pattern("HostA", roomKey = "room-A"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = factory(loom, backgroundScope).host(Pattern("HostA", roomKey = "room-A"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
             // Drive the joiner at the wire level so the Reject is directly observable.
             val joinerSeam = loom.join(InMemoryTag("Bob", roomKey = "room-B"))
@@ -118,7 +119,7 @@ class RoomBoundAdmissionTest {
         runTest {
             val loom = InMemoryLoom()
             val host = factory(loom, backgroundScope)
-                .host(Pattern("Alice", roomKey = "room-A"), memberName = "Alice", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+                .host(Pattern("Alice", roomKey = "room-A"), memberName = "Alice", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
             // roomKey defaults null
             val joiner = factory(loom, backgroundScope)

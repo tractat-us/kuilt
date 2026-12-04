@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -96,7 +97,7 @@ class SeamRoomCloseResurrectionTest {
                     clock = { Instant.fromEpochMilliseconds(0L) },
                     device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                     heartbeatConfig = HeartbeatConfig(),
-                    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
                 )
             room.start()
             advanceTimeBy(100)

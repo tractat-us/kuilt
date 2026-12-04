@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.ActAs
@@ -77,7 +78,7 @@ class NwFactoryJoinHostDropLoopbackTest {
                     actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeat,
                 )
                 val (host, joiner) = coroutineScope {
-                    val h = async { hostFactory.host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }
+                    val h = async { hostFactory.host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) }
                     val j = async { joinerFactory.join(InMemoryTag("host", peerKey = "nw-loopback-joiner")) }
                     h.await() to j.await()
                 }

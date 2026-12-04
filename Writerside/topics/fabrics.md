@@ -173,7 +173,7 @@ val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, devi
 val room: Room = factory.host(
     Pattern(sessionName = "alice", maxPeers = 4),
     // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
-    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
 )
 
 scope.launch { room.roster.collect { members -> render(members) } }

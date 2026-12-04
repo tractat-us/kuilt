@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
@@ -66,7 +67,7 @@ class KtorRoomHostTest {
                     pattern = serverPattern,
                     deviceKeyStore = InMemoryDeviceKeyStore(),
                     actAs = { ActAs.Device },
-                    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
                 )
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
             val firstRoom = CompletableDeferred<Room>()
@@ -176,7 +177,7 @@ class KtorRoomHostTest {
                 pattern = serverPattern,
                 deviceKeyStore = hostStore,
                 actAs = { ActAs.Persona(persona, personas) },
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
             val advertisement = WebSocketAdvertisement(url = "ws://localhost$serverPath", serverPeerId = serverPeerId, sessionName = "client")
@@ -203,7 +204,7 @@ class KtorRoomHostTest {
     @Test
     fun `start a second time on same host throws IllegalStateException`() =
         testApplication {
-            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             coroutineScope {
                 val job = launch { host.start { awaitCancellation() } }
                 // Yield twice so the launched coroutine reaches `withLock`.
@@ -222,7 +223,7 @@ class KtorRoomHostTest {
     @Test
     fun `accept loop tears down cleanly when scope is cancelled`() =
         testApplication {
-            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
             coroutineScope {
                 val job = launch { host.start { awaitCancellation() } }
                 yield()
@@ -255,7 +256,7 @@ class KtorRoomHostTest {
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
                 loom = FailingLoom(error),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val result = runCatchingCancellable {
                 coroutineScope {
@@ -303,7 +304,7 @@ class KtorRoomHostTest {
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
                 loom = SoleSeamLoom(seam),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val accepted = CompletableDeferred<Unit>()
 

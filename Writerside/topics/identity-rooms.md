@@ -55,14 +55,17 @@ public suspend fun hostAdmissionSample(
             else -> AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
         }
     }
-    return HostAdmission(policy, revocations)
+    // What the room has heard of the personas its joiners act as, kept for the same reason: a cache
+    // that forgets on restart lets a device someone revoked from their persona back in.
+    val personas = PersonaCache.open(store, bound = 1024)
+    return HostAdmission(policy, revocations, personas)
 }
 ```
 
 Pass the result to whichever host entry point you use:
 `RoomFactory.host(…, admission = …)`, `AdoptRole.Host(admission)` or
 `ElectionLobby.start(…, admission = …)`. To let everyone in, use
-`HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())`.
+`HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))`.
 
 ## Three ways back {id="tiers"}
 

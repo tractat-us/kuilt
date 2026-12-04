@@ -35,6 +35,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs
@@ -3334,7 +3335,7 @@ public abstract class RoomConformanceSuite {
      * An admission that lets everyone in, for the rows that are not about who gets in: every host
      * entry point needs one (#3220). A fresh one per call, so no row shares another's revocations.
      */
-    private fun openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private fun openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
 
     // ── Declared gaps ─────────────────────────────────────────────────────────
 
