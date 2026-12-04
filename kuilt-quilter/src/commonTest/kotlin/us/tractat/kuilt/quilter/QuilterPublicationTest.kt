@@ -84,7 +84,8 @@ class QuilterPublicationTest {
                     "each nested write is published when it returns",
                 )
             },
-            { assertEquals(2L, aAfterOuter, "the outer write returns with its nested write published") },
+            // b's nested write reaches a inline, during a's outer write, so a ends at 3, not 2.
+            { assertEquals(nested["a"]?.second, aAfterOuter, "the outer write returns with its nested write published") },
         )
     }
 
