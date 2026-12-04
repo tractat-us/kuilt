@@ -287,7 +287,7 @@ public class PersonaStore private constructor(
     }
 
     /** Runs [forgetting], a forget from its mark to its lift, as [Erases.counted] says. */
-    private suspend fun <T> counted(forgetting: suspend Forgetting.() -> T): T = erases.counted(forgetting)
+    private inline fun <T> counted(forgetting: Forgetting.() -> T): T = erases.counted(forgetting)
 
     /** [read], with a failure to read the key of a mint that threw named by its [handle]. */
     private suspend fun <T> readUnfinished(handle: PersonaKeyHandle, read: suspend () -> T): T = try {
@@ -748,8 +748,12 @@ public class PersonaStore private constructor(
          * write commits between this forget's erase and its own lift, whatever another forget's lift
          * does to the shared mark meanwhile. A forget that erased nothing leaves [ended] alone: no
          * write can have lost its key to it.
+         *
+         * Inline, like `Mutex.withLock`, so the `try`/`finally` sits in the forget's own frame: as a
+         * suspend function of its own, resumed after a suspension inside [forgetting], it broke
+         * Lincheck's trace ("Shadow stack cannot be empty") at the deep budget.
          */
-        suspend fun <T> counted(forgetting: suspend Forgetting.() -> T): T {
+        inline fun <T> counted(forgetting: Forgetting.() -> T): T {
             underWay.incrementAndGet()
             var erased = false
             val scope = object : Forgetting {
