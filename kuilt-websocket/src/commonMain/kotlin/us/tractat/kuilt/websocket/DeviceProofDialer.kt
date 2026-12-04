@@ -10,6 +10,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.session.ActAs
 import kotlin.io.encoding.Base64
 
 /**
@@ -91,6 +92,8 @@ public class DeviceProofDialer(
             },
         )
     }
+
+    public suspend fun hubDialContext(url: String, actAs: ActAs, label: String): HubDialContext = TODO("#3953 part two")
 
     /**
      * [issuer]'s newest pass covering [roomId] that names [signer], the key the proof beside it is
