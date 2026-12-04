@@ -42,17 +42,17 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  * known-to-exist dot, so any concurrent successor of a tombstone is already visible), the
  * tombstone is causally stable (`S.contains(I.dot)`), and it has no surviving local successor.
  *
- * [cutFrontier] is republished whenever [deliveredLocal] **or** the matrix clock changes, and
- * `_deliveredLocal` is updated *before* `cutFrontier` is published (see `recomputeCut`), so
- * reading [delivered]`.value` on each emission is consistent with the cut that triggered it.
+ * [cutFrontier] is republished whenever [deliveredLocal] **or** the matrix clock changes, and the
+ * two are published in one view with the state they were computed from (see `recomputeCut`), so
+ * reading [delivered]`.value` on each emission sees that cut's delivered vector or a later one,
+ * which only ever covers more.
  *
  * ## Loop-until-stable
  *
  * On each cut emission the coordinator calls [Rga.compact] in a loop until it returns `null`.
  * This handles the two-pass chain case: removing a tombstone may unblock a structural
- * predecessor, making it eligible on the next pass. [Quilter.apply] updates [state]
- * synchronously via `StateFlow.update`, so `state.value` reflects each [applyCompaction] before
- * the next loop iteration. A callback that leaves [state] unchanged fails the GC job instead of
+ * predecessor, making it eligible on the next pass. [Quilter.apply] publishes [state] before it
+ * returns, so `state.value` reflects each [applyCompaction] before the next loop iteration. A callback that leaves [state] unchanged fails the GC job instead of
  * repeating the same compaction forever; see `checkCompactionApplied` for why the loop ends.
  *
  * Each resulting [RgaOp.Compact] is bridged into a [Patch]`<`[Rga]`<V>>` via

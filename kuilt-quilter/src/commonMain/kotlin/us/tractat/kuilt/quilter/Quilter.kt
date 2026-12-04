@@ -688,8 +688,10 @@ public class Quilter<S : Quilted<S>>(
      * so [close] cancels these sends with everything else, and a [SupervisorJob] so that one failed
      * send takes no others with it.
      *
-     * Read and launched into only under [lock], which is what makes [drainAndClose]'s "nothing in
-     * flight, so close" one atomic step against a concurrent [apply].
+     * Read, and given children, only under [lock], which is what makes [drainAndClose]'s "nothing in
+     * flight, so close" one atomic step against a concurrent [apply]. A send is its child from the
+     * moment it is created under the lock, though it starts only once the lock is let go
+     * ([launchAfterRelease]): a drain that finds it unstarted joins it, which starts it.
      */
     private val writeSends: CompletableJob = SupervisorJob(ownJob)
 
@@ -785,7 +787,9 @@ public class Quilter<S : Quilted<S>>(
      * **Thread-safe.** Safe to call from any thread or coroutine context — the state mutation is
      * serialised against the inbound/peers/anti-entropy collectors by an internal reentrant
      * [lock] — and remains **synchronous** (non-suspending): it returns once [state] reflects the
-     * mutation, the broadcast having been handed off to a child coroutine.
+     * mutation, the broadcast having been handed off to a child coroutine. Both happen after the
+     * lock is let go (#4128), so a collector of [state] that this call resumes inline holds no lock
+     * of this replicator's.
      *
      * Returning therefore says nothing about the frame: a [close] straight after this call cancels
      * it. Use [drainAndClose] to tear down without losing it.
@@ -809,7 +813,7 @@ public class Quilter<S : Quilted<S>>(
      * Apply a local mutation expressed as a transform on the current state — the **atomic
      * read-modify-write** entry point.
      *
-     * The read of [state].value and the [transform] run inside the same internal reentrant
+     * The read of the state and the [transform] run inside the same internal reentrant
      * [lock] as the [apply], so the state the transform sees cannot change before its patch
      * lands. Two concurrent `mutate` calls therefore serialise instead of both reading the
      * same snapshot and max-joining each other's update away — the lost-update class that
@@ -1231,8 +1235,8 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Frees [peer]'s send slot and returns its sender, if it had one, **for the caller to cancel
-     * once it has released [lock]**. Under [lock].
+     * Frees [peer]'s send slot and cancels its sender, if it had one, **once [lock] is let go**
+     * ([ReplicatorLock.afterRelease]). Under [lock].
      *
      * The sender is usually parked in [Seam.sendTo], so cancelling it runs the seam's cancellation
      * handlers synchronously on the cancelling thread. Under the lock, a handler that waits on a

@@ -5,9 +5,11 @@ package us.tractat.kuilt.quilter
  * carries no stability promise for consumers.**
  *
  * `:kuilt-heddle` keeps its ledger in a [Quilter] and has to know when its own code is running
- * inside that replicator's lock, as it is when a merge from a peer resumed it inline
- * ([Quilter.isLockHeldByThisThread]). Kotlin's `internal` cannot cross a module boundary, so that
- * declaration is `public` in the binary and gated here instead.
+ * inside that replicator's lock ([Quilter.isLockHeldByThisThread]), and a type that writes a
+ * replicator under a lock of its own defers the publication to its own release
+ * ([Quilter.writeWithoutPublishing], [Quilter.publish], [Quilter.current]; #4128). Kotlin's
+ * `internal` cannot cross a module boundary, so those declarations are `public` in the binary and
+ * gated here instead.
  *
  * An annotated declaration may change shape or disappear in any release, patch releases included.
  * Opting in from outside kuilt means depending on that.
