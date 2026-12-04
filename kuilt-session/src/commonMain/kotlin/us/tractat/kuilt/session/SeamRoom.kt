@@ -4284,7 +4284,7 @@ internal class SeamRoom(
             // A sibling the persona no longer holds valid signs nothing good here, and a pile of its
             // newer passes must not use up the checks before a valid sibling's older one: read from
             // the cache, which [cacheOwnPersona] has just brought up to date, at no signature's cost.
-            (issuer !is GrantAuthority.Persona || hostPersonas().graph(issuer.persona)?.isValid(issuer.signer) == true) &&
+            ((issuer as? GrantAuthority.Persona)?.let { hostPersonas().graph(it.persona)?.isValid(it.signer) == true } ?: true) &&
             (subject == GrantSubject.Key(presenter.key) || (presenter is GrantPresenter.PersonaKey && subject == GrantSubject.Persona(presenter.persona))) &&
             coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
 
