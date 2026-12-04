@@ -27,6 +27,9 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
+One model here is not about personas: a TLA+ model of how a replicator publishes its state to
+collectors without holding a lock (#4128), in [`publish/`](publish/README.md).
+
 ## Running it
 
 `.github/scripts/alloy-personas.py` runs every command and checks each verdict against
