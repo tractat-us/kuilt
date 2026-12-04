@@ -96,10 +96,10 @@ public enum class StatementRefusal {
 @IdentityInternalApi
 public sealed interface StatementDecoding {
     /** [wire][PersonaStatement.wire] decoded as [statement]. */
-    public class Decoded(public val statement: PersonaStatement) : StatementDecoding
+    public class Decoded internal constructor(public val statement: PersonaStatement) : StatementDecoding
 
     /** The wire was refused, for [reason]. */
-    public class Refused(public val reason: StatementRefusal) : StatementDecoding
+    public class Refused internal constructor(public val reason: StatementRefusal) : StatementDecoding
 }
 
 /**

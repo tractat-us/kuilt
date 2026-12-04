@@ -43,6 +43,17 @@ final enum class us.tractat.kuilt.identity/SignatureKind : kotlin/Enum<us.tracta
     final fun values(): kotlin/Array<us.tractat.kuilt.identity/SignatureKind> // us.tractat.kuilt.identity/SignatureKind.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.identity/StatementRefusal : kotlin/Enum<us.tractat.kuilt.identity/StatementRefusal> { // us.tractat.kuilt.identity/StatementRefusal|null[0]
+    enum entry Malformed // us.tractat.kuilt.identity/StatementRefusal.Malformed|null[0]
+    enum entry UnsupportedAlgorithm // us.tractat.kuilt.identity/StatementRefusal.UnsupportedAlgorithm|null[0]
+
+    final val entries // us.tractat.kuilt.identity/StatementRefusal.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.identity/StatementRefusal> // us.tractat.kuilt.identity/StatementRefusal.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.identity/StatementRefusal // us.tractat.kuilt.identity/StatementRefusal.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.identity/StatementRefusal> // us.tractat.kuilt.identity/StatementRefusal.values|values#static(){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.identity/RecoveryKeySource { // us.tractat.kuilt.identity/RecoveryKeySource|null[0]
     abstract suspend fun keyFor(kotlin/ByteArray): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecoveryKeySource.keyFor|keyFor(kotlin.ByteArray){}[0]
 }
@@ -477,6 +488,7 @@ sealed interface us.tractat.kuilt.identity/PersonaStatement { // us.tractat.kuil
 
     final object Companion { // us.tractat.kuilt.identity/PersonaStatement.Companion|null[0]
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/PersonaStatement? // us.tractat.kuilt.identity/PersonaStatement.Companion.decode|decode(kotlin.ByteArray){}[0]
+        final fun decodeOrRefusal(kotlin/ByteArray): us.tractat.kuilt.identity/StatementDecoding // us.tractat.kuilt.identity/PersonaStatement.Companion.decodeOrRefusal|decodeOrRefusal(kotlin.ByteArray){}[0]
     }
 }
 
@@ -514,6 +526,18 @@ sealed interface us.tractat.kuilt.identity/PersonaVerdict { // us.tractat.kuilt.
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaVerdict.TooLarge.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.identity/StatementDecoding { // us.tractat.kuilt.identity/StatementDecoding|null[0]
+    final class Decoded : us.tractat.kuilt.identity/StatementDecoding { // us.tractat.kuilt.identity/StatementDecoding.Decoded|null[0]
+        final val statement // us.tractat.kuilt.identity/StatementDecoding.Decoded.statement|{}statement[0]
+            final fun <get-statement>(): us.tractat.kuilt.identity/PersonaStatement // us.tractat.kuilt.identity/StatementDecoding.Decoded.statement.<get-statement>|<get-statement>(){}[0]
+    }
+
+    final class Refused : us.tractat.kuilt.identity/StatementDecoding { // us.tractat.kuilt.identity/StatementDecoding.Refused|null[0]
+        final val reason // us.tractat.kuilt.identity/StatementDecoding.Refused.reason|{}reason[0]
+            final fun <get-reason>(): us.tractat.kuilt.identity/StatementRefusal // us.tractat.kuilt.identity/StatementDecoding.Refused.reason.<get-reason>|<get-reason>(){}[0]
     }
 }
 
