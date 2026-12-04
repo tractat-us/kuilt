@@ -1243,6 +1243,16 @@ internal class SeamRoom(
     private val departedMembers: DepartedMembers? = admission?.let { DepartedMembers(it.revocations) }
 
     /**
+     * **Host only.** The persona each key was admitted as when this host signed it a pass naming the
+     * key (personas Task 5.5): a v12 member admitted as a persona, which cannot keep a pass naming its
+     * persona. A revocation of that persona voids the key's passes ([memberCutoff]) even when the device
+     * comes back claiming no persona, which is how a v12 build returns on a key pass. Written before the
+     * pass is signed, so no such pass exists without its entry; overwritten by the next such pass; kept
+     * in memory alone, so a host restarted since checks the key's own cutoff only. Guarded by [lock].
+     */
+    private val keyPassPersonas = mutableMapOf<DidKey, PersonaId>()
+
+    /**
      * **Host only.** How this host checks a pass issued as itself: against its own device key, the one
      * it issues key passes with, its [HostAdmission.revocations] (Decided 17), and its
      * [HostAdmission.personas], which is how a pass naming a guest's persona is matched to the device
@@ -3370,13 +3380,16 @@ internal class SeamRoom(
 
     /**
      * **Host only.** The revocation cutoff that applies to a member with [key], admitted as [persona]:
-     * the later of the key's and the persona's, `null` when neither was revoked. The host revokes a
-     * member by its persona when it had one, and by its key otherwise (personas Task 5.5); a device
-     * the host revoked on its own stays revoked whichever persona it comes back as.
+     * the latest of the key's, the persona's, and that of the persona this host last signed [key] a key
+     * pass as ([keyPassPersonas]); `null` when none was revoked. The host revokes a member by its
+     * persona when it had one, and by its key otherwise (personas Task 5.5); a device the host revoked
+     * on its own stays revoked whichever persona it comes back as, and a v12 device admitted as a
+     * persona stays revoked with it when it comes back as its key alone.
      */
     private fun memberCutoff(key: DidKey, persona: PersonaId?): Long? {
         val revocations = checkNotNull(admission) { "only a host reads its revocations" }.revocations
-        return listOfNotNull(revocations.notBefore(key), persona?.let { revocations.notBefore(GrantSubject.Persona(it)) }).maxOrNull()
+        val personas = setOfNotNull(persona, lock.withLock { keyPassPersonas[key] })
+        return (listOfNotNull(revocations.notBefore(key)) + personas.mapNotNull { revocations.notBefore(GrantSubject.Persona(it)) }).maxOrNull()
     }
 
     /**
@@ -3744,6 +3757,7 @@ internal class SeamRoom(
         }
         val grant = try {
             form.persona?.let { hostPersonas().recordPassIssuedTo(it) }
+            if (form.persona != null && form.subject is GrantSubject.Key) lock.withLock { keyPassPersonas[key] = form.persona }
             if (form.authority is GrantAuthority.Persona) cacheOwnPersona()
             GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
@@ -4203,7 +4217,11 @@ internal class SeamRoom(
      */
     private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long): GrantVerdict? =
         try {
-            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
+            val verdict = trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
+            // [GrantTrust] reads the cutoff of the pass's own subject; a key pass to a member admitted
+            // as a persona is also void from that persona's cutoff on ([memberCutoff]).
+            val keySubject = (grant.subject as? GrantSubject.Key)?.key
+            if (verdict == GrantVerdict.Valid && keySubject != null && !grant.stillGood(memberCutoff(keySubject, null), now)) GrantVerdict.Revoked else verdict
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -7354,6 +7372,7 @@ internal class SeamRoom(
             grantRenewals.clear()
             supersededIds.clear()
             departedMembers?.clear()
+            keyPassPersonas.clear()
             _roster.value = emptySet()
             _rosterPeers.value = setOf(selfId)
             memberInboxes.values.toList().also { memberInboxes.clear() }
