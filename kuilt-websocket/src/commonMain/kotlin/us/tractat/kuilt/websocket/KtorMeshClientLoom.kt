@@ -1,7 +1,6 @@
 package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.header
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -100,6 +99,7 @@ public class KtorMeshClientLoom(
      * - [Rendezvous.Existing] — connects to the [WebSocketAdvertisement] URL and returns a mesh
      *   spoke [Seam] over one [WebSocketConnection], completing the `MeshHello` preamble.
      *
+     * @throws HubLinkRefusedException when the hub closed the link with one of its [HubCloseCode]s.
      * @throws UnsupportedOperationException for [Rendezvous.New].
      * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
      */
@@ -115,19 +115,7 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                val dialContext = weft()
-                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfPeerId)
-                val wsSession =
-                    httpClient.ownedWebSocketSession(urlWithPeer) {
-                        dialContext.headers.forEach { (key, value) -> header(key, value) }
-                    }
-                peerMesh(
-                    selfId = selfPeerId,
-                    connections = listOf(WebSocketConnection(wsSession)),
-                    dispatcher = dispatcher,
-                    random = random,
-                    policy = policy,
-                )
+                httpClient.dialHubLink(advertisement.url, HubDialContext(weft(), selfPeerId), dispatcher, random, policy)
             }
         }
 }

@@ -185,6 +185,8 @@ class KtorHubLinkLoomTest {
             val rig = Rig.create(this)
             val old = rig.phone()
             val new = rig.phone()
+            rig.knowsAndAdmits(old)
+            rig.knowsAndAdmits(new)
             val hub = rig.personaHub(this)
             try {
                 val dialer = DeviceProofDialer(old.store, rig.serverKey, ROOM) { rig.fetchNonce(old.http) }
@@ -261,7 +263,8 @@ class KtorHubLinkLoomTest {
 
     /**
      * A hub that cannot read the graph frame (the request-only accept, as every hub before part one
-     * had) never attests a persona dial, as the persona or as its bare key: it reads the graph as a
+     * had) never attests a persona dial, as the persona or as its bare key, though the dial presents
+     * that key's own valid pass and the hub's `newcomer` is never asked: it reads the graph as a
      * malformed `MeshHello` and drops the link, so the persona's id never reaches its roster. The
      * spoke's link ends torn. It is not a [HubLinkRefusedException]: such a hub says nothing a dialer
      * could tell from a hub that admitted the link and then dropped it. The control is a device dial
@@ -274,6 +277,8 @@ class KtorHubLinkLoomTest {
             val phone = rig.phone()
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
+            rig.passTo(phone, persona.persona.key.id)
+            rig.knowsAndAdmits(phone)
             val hub = rig.requestOnlyHub(this)
             try {
                 val personaLoom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
@@ -295,6 +300,7 @@ class KtorHubLinkLoomTest {
                     { assertNull(roster[personaId], "the persona's id never reached the roster") },
                     { assertEquals(Principal(deviceKey.value), roster[deviceId], "control: the device dial is let in") },
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
+                    { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "rig: nobody was put to newcomer") },
                 )
             } finally {
                 hub.close()
@@ -366,6 +372,15 @@ class KtorHubLinkLoomTest {
             personas.merge(persona.persona.id, graph.statements, presenterAdmitted = true)
             val now = Clock.System.now().toEpochMilliseconds()
             phone.store.keepGrant(Grant.issue(server.deviceKey(), GrantAuthority.Key(serverKey), GrantSubject.Persona(persona.persona.id), GrantScope.AnyRoomOfIssuer, now, Grant.NO_EXPIRY))
+        }
+
+        /** The hub has admitted [phone] as itself before, and has issued its key a pass. */
+        suspend fun knowsAndAdmits(phone: Phone) = passTo(phone, phone.store.deviceKey().id)
+
+        /** A pass from the hub to [key], kept in [phone]'s store, dated a moment after any before it. */
+        suspend fun passTo(phone: Phone, key: DidKey) {
+            val now = Clock.System.now().toEpochMilliseconds() + 1
+            phone.store.keepGrant(Grant.issue(server.deviceKey(), key, GrantScope.AnyRoomOfIssuer, now, Grant.NO_EXPIRY))
         }
 
         /** A keyed hub on part one's session-aware accept. */
