@@ -1580,7 +1580,7 @@ Native passkeys stay in phase 4.
 - Create: `docs/personas.md`.
 - Create in `docs/images/personas/`: `layers.svg`, `graph-dots-chains.svg`, `revocation-race.svg`.
 
-**Depends on:** 2.4, 5.5. It needs the shapes as built, not as planned.
+**Depends on:** 5.5. It needs the shapes as built, not as planned. Amendments (2.4) are phase 4's, so the doc describes them as planned, not as built.
 
 - [ ] **Step 1:** Write the doc in the "descent" shape from AGENTS.md, with [`docs/warp-vision.md`](../../warp-vision.md) as the exemplar:
   1. One idea in plain words: you, many faces, every device.
