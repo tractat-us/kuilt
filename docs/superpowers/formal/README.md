@@ -6,7 +6,7 @@
 the engine implements them, with the model's `RevealUnchecked` and `RecoveryWritesAll` as the
 engine's mutants of the same names. #4066's guard (no honest writer endorses a committed passkey's
 key) is in the engine's writer since #4105, but it sees a passkey only through the rpId the
-endorsing device recorded, or once the passkey has signed. So the theft scenario's assumption holds
+endorsing device recorded, or one a passkey signature shows. So the theft scenario's assumption holds
 in the engine only for an owner whose *endorsing* device recorded the passkey, and the model still
 assumes it. The engine's model checker (`SixRulesModelCheckTest`) enumerates a passkey recovery
 method in its `PasskeyRecovery` scenario (#4124), where the owner or a thief may endorse the key

@@ -7,7 +7,7 @@
  * honest write (ruled 2026-12-03). The spec states both (§ Persona graph: Reveals, and How a
  * recovery method writes), and since #4105 the engine implements both. #4066's guard, which refuses
  * an endorsement of a committed passkey's key, is in the engine's writer since #4105 too, but it
- * sees a passkey only through the rpId its device recorded, or once the passkey has signed. So the
+ * sees a passkey only through the rpId its device recorded, or one a passkey signature shows. So the
  * theft scenario's assumption below still holds only for an owner whose endorsing device recorded
  * the passkey, and stays an assumption here. Each Flag weakens one rule, so the holes
  * they close can be reproduced (the positive control); the engine's SixMutant has RevealUnchecked
