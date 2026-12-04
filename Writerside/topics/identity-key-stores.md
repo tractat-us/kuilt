@@ -46,6 +46,10 @@ of letters, digits, `.`, `_` and `-`.
 
 The browser store needs a secure context: `https:` or `localhost`.
 
+In a test on virtual time, build `InMemoryDeviceKeyStore(clock)` on a clock
+that reads that time. Keeping a pass drops the held passes that ran out, and
+the real clock calls a pass dated in virtual time long expired.
+
 ### When the store is damaged, or cannot answer {id="damage"}
 
 Two kinds of trouble get two different answers, on every platform.
