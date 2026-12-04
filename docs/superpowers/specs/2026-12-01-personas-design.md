@@ -658,6 +658,300 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   persona first nears the ceiling. The proof rides outside the signed `Layout`, so the 64 KiB field
   cap (`Layout.kt:30`) does not bind it.
 
+## Crypto agility (#4089, #4088 item 3, #4094)
+
+**Status: proposed, awaiting Iain.** Nothing in this section is decided. Each item below is a
+recommendation with the options it rejects; Iain's rulings move them into the rest of this spec,
+and the rejected options into § Rejected.
+
+**What a quantum computer changes.** Once a large enough one exists, anyone who knows a P-256
+public key can sign as it. A persona's graph publishes every device key it ever endorsed, and the
+first key sits in the inception, which can never change. So the question for the freeze is not how
+to sign with ML-DSA today. It is which bytes written today must keep one meaning for years, and
+whether a later algorithm can fit beside them.
+
+**The principle: agility goes where bytes persist.** Persona statements persist: they are named by
+the hash of their layout, a `PersonaId` is the hash of an inception, and a graph lasts as long as
+the person does. The exchange formats do not persist: `Challenge`, `AdmissionProof`, `HostWelcome`
+and `DeviceProof` live for one handshake, and `ProtocolVersion` already negotiates their versions,
+which is how version 2 of each was added beside version 1. So a later algorithm reaches the
+exchange formats as a new version under a `ProtocolVersion` bump, as version 2 did. The statements
+get the rule now.
+
+No persona format has reached Maven Central yet: `v0.7.8` (2026-11-29) holds no `PersonaStatement`,
+and every persona PR merged after it. So "keep v1 readable" binds only the formats already
+released: version 1 of `Challenge`, `AdmissionProof`, `Grant` and `DeviceProof`. The snapshots
+published since are a different matter: bee and fireworks-compose may run them (Decided 30), so a
+change to an exchange format's bytes still takes a `ProtocolVersion` bump.
+
+### A1. Keys in a statement: the first byte names the algorithm
+
+Every key in a persona layout is today a 33-byte SEC 1 compressed point, written by
+`StatementCodec.key` and read by `StatementCodec.keyOrNull`, which refuses any first byte other
+than `0x02` or `0x03`. That first byte is already an algorithm tag, by accident. **Proposed:** make
+it one on purpose, with no byte of today's encoding changed.
+
+- **Two kinds of key field.** A *reference* names a key and is always 33 bytes: the dot's key, each
+  context entry's key, a revocation's revoked key and its `keep` list, and the signer in each
+  signer-list entry. All of them sit at a fixed width inside a field, so the width never changes.
+  An *introduction* carries a key whole, in a field of its own, whose `u16` length frames it: the
+  inception's first key, an endorsement's endorsed key, a recovery-signed statement's signer (the
+  reveal), and every sealing key.
+- **The first byte of either is a tag**, from one registry shared with `:kuilt-seal`
+  (`SealPublicKey`'s KDoc, #4090):
+
+  | First byte | Meaning |
+  |---|---|
+  | `0x02`, `0x03` | P-256, compressed point, 33 bytes. Today's every key, as reference and as introduction. |
+  | `0x04` | P-256, uncompressed, 65 bytes: a `SealPublicKey`. Never a persona signing key. |
+  | `0x01` | Reserved: a digest reference, `0x01 ‖ SHA-256(the key's introduction bytes)`, for any key longer than 33 bytes. |
+  | `0x00`, `0x06`, `0x07` | Never a tag: SEC 1 and X9.62 point forms no key starts with, and a zero-filled buffer. Malformed. |
+  | anything else | Unassigned. A later algorithm takes one, with its own length. Refused today as an unknown algorithm. |
+
+  A later hybrid key (P-256 plus ML-DSA-65) is introduced whole once, in its endorsement or
+  inception, and referenced by digest everywhere else. A context entry then stays 73 bytes, rather
+  than growing to 2,026 with the key inline, and a hybrid endorsement is 6,835 bytes rather than
+  12,694 (computed below).
+- **A signature counts only in a kind its signer's algorithm allows.** Today
+  `PersonaStatement.proposerKind` (`StatementSignature.kt`) fixes a device-signed statement's
+  proposer to `SignatureKind.P256`, and `HostWelcome.isSignedByHost` counts only a P-256 value. The
+  rule generalises that: a hybrid key's statement stands only on a hybrid signature, so a P-256
+  signature alone, which a quantum computer could forge, never stands for a hybrid key. The kind
+  byte stays, since one P-256 key signs two ways (raw and WebAuthn).
+- **A commitment covers the key's introduction bytes.** `Commitment.of` hashes
+  `point(33) ‖ u16 rpId length ‖ rpId ‖ salt`; read as "the key's introduction bytes", it is
+  byte-identical for P-256 and covers any later key without a new rule.
+
+**What the freeze needs, and nothing more:** the rule written down (this section, then the
+`PersonaStatementCodec` KDoc), and today's decoders telling the two refusals apart. Today
+`PersonaStatement.decode` answers `null` for both, and so does an unknown signature kind byte
+(`PersonaStatementCodec.kindOrNull`). **Proposed:** an internal decode result with a typed reason,
+`Malformed` or `UnsupportedAlgorithm`, behind the unchanged public `decode`. An unknown key tag, an
+unknown kind byte, or a reserved `0x01` reference is `UnsupportedAlgorithm`. A host that refuses a
+joiner's proof for that reason answers with a new `RejectCode.UnsupportedAlgorithm`. An older peer
+decodes an id it does not know as `RejectCode.Unknown` (`RejectCode.fromId`), so adding the code
+breaks nobody. A build shipped without this can only say "malformed" to a persona that holds a
+newer key, and that build is the one that will meet such personas.
+
+- **Enforcer.** Golden vectors in `commonTest` that decode a statement with each unassigned lead
+  byte in each key field, an unknown kind byte, and a `0x01` reference, and assert the typed
+  reason. A codec test is the strongest tier here: the rule is about bytes, and a type cannot
+  forbid a byte value.
+- **Size.** About 150–250 lines with tests, almost all in `:kuilt-identity`. The `RejectCode` half
+  is a wire change, so it rides 5.5's bump (#3949). **Slice:** a new 1.4, before the freeze, with
+  no `ProtocolVersion` change. The reject code folds into 5.5.
+
+**Rejected (proposed):**
+- *A multicodec prefix on every key in a layout*, as `did:key` does. It adds 2 bytes to every key
+  mention, changes every golden vector and `PersonaId`, and needs a varint parse in each field. The
+  lead byte gives the same agility with no byte changed, and `:kuilt-seal` already chose it (#4090).
+- *Every key inline, at its own length, everywhere.* A hybrid key would repeat in the dot, every
+  context entry and the signer list, so a hybrid endorsement is 12,694 bytes, against 6,835 with
+  references.
+- *A hybrid key named by its P-256 half*, with the ML-DSA half bound in by its endorsement. A
+  quantum attacker holding an old P-256 key could introduce the same 33-byte name again without the
+  ML-DSA half, from a context before the honest introduction, and the two introductions would
+  disagree on what that name needs. A digest reference commits to both halves, so it has one
+  meaning.
+- *A hybrid as two signer entries by two keys.* A statement has one proposer, one dot and one hash
+  chain per key (Decided 27), and ruling B stores one signature per committed key.
+
+### A2. The persona's sealing key (#4088 item 3)
+
+`Inception` and `Endorsement` carry `PersonaSealingKey`, a bare 33-byte compressed point
+(`PersonaSealingKey.kt`). **The premise of #4088 item 3, "a persona minted today would be P-256-only
+for life", does not hold.** The sealing key belongs to a persona *device key*, not to the persona.
+An endorsement brings each new key's own sealing key, and a device moves to a new sealing key the
+way it moves to a new signing key: a new generation (§ Model), endorsed, with the old key revoked.
+The first key is replaced the same way, by rule 5's revocation with `keep`. A persona minted today
+can therefore move to hybrid sealing keys without changing its inception. It waits for phase 5,
+which seals to "the sealing keys of the persona's valid devices".
+
+**Proposed:** the sealing-key field is an introduction under A1, in the shared registry, so
+`0x02`/`0x03` already means compressed P-256 there: no byte changes. `PersonaSealingKey` refuses
+another lead byte with the typed reason. When phase 5 seals to one, `SealPublicKey.decode` must
+first learn to read the compressed P-256 form, which #4090 already reserves for exactly that. Size:
+inside A1's slice.
+
+**Rejected (proposed):** *an `Amendment` that rotates the persona's sealing key.* There is no
+persona-level sealing key to rotate, and amendments wait for phase 4 (#3971 S2).
+
+### A3. The exchange formats keep their trailing signature
+
+`Challenge`, `AdmissionProof`, `Grant` and `DeviceProof` each end in a fixed 64-byte signature,
+which `Layout.split` cuts off the end; `HostWelcome` already uses the signer-list form, whose value
+is framed. **Proposed: no change before the freeze.** A post-quantum version of each is a new
+layout version, chosen by a `ProtocolVersion` bump, exactly as version 2 was added beside version 1
+in 5.2. Changing version 2 now would itself need a bump, because snapshot builds at protocol 11 and
+12 already speak it (Decided 30), and it would buy nothing that the later bump does not.
+
+Three consequences to record:
+- **A P-256 pass stops being evidence once a large quantum computer exists.** The build that adds
+  post-quantum passes must stop honouring P-256 ones (`Grant` versions 1 and 2) at a cutover.
+- **A post-quantum `DeviceProof` cannot ride in the URL.** An ML-DSA-65 signature is 3,309 bytes,
+  4,412 characters in base64, against Netty's 4,096-byte initial line (§ Rooms, *Hub links*). Its
+  version moves the proof to the first frame after the upgrade, where the graph part already goes.
+- **A Hello carrying a post-quantum key is dropped by today's builds, not refused.**
+  `AdmitMessage.decode` returns `null` when CBOR decoding throws, and `DidKey`'s `init` throws on
+  any multicodec but `p256-pub`. So a new joiner meets an old host's silence, and its admission
+  timeout ends the wait. *Proposed: accept this.* Making `DidKey` read other algorithms is a public
+  API change across every `compressedPoint()` caller, which a pre-1.0 minor release can make when
+  post-quantum keys arrive, and the old host could only answer "upgrade" anyway.
+
+**Rejected (proposed):** *give `Challenge` and `AdmissionProof` version 2 a framed signature now.*
+It costs a `ProtocolVersion` bump today to save one later, while the version-2 readers stay until
+10.1 anyway.
+
+### A4. Size budgets: keep them in bytes
+
+Computed from the layouts (`Layout`, `PersonaStatementCodec`, `Inception`, `Endorsement`,
+`Revocation`), with FIPS 204's ML-DSA-65 (public key 1,952 bytes, signature 3,309) and FIPS 203's
+ML-KEM-768 (public key 1,184) for a hybrid sealing key, under A1's references. The P-256 column
+reproduces `PersonaProofSizeTest`'s measurements (260 and 1,812 exactly; 37,949 against the
+measured 37,986 for the churn shape, where real contexts vary):
+
+| | P-256 | ML-DSA-65 | Hybrid (P-256 + ML-DSA-65) |
+|---|---|---|---|
+| Inception, no recovery method | 260 B | 6,577 B | 6,707 B |
+| Endorsement at seq 2, one context entry | 388 B | 6,705 B | 6,835 B |
+| Revocation at seq 2, one context entry | 351 B | 3,596 B | 3,660 B |
+| Minimal proof, 5 devices in a star | 1,812 B | 33,397 B | 34,047 B |
+| Minimal proof, owner adds and revokes 50 (103 statements) | 37,949 B | 531,928 B | 541,952 B |
+| News budget (16 KiB) holds | 42 endorsements | 2 | 2 |
+| Ceiling (256 KiB) holds, after the inception | 674 endorsements | 38 | 37 |
+
+**Proposed: keep both budgets in bytes, and change neither now.** They bound a host's memory and
+frame size, and they are internal constants (`KeyAdmission.MAX_PERSONA_PROOF_BYTES`,
+`KeyAdmission.PERSONA_PROOF_BUDGET_BYTES`, in an `internal object`), so a later build can retune
+them without an ABI change. Hybrid costs 2% more than ML-DSA-65 alone. A post-quantum persona's
+minimal proof is its inception plus its path, 6.7 KB plus 6.8 KB per hop. News carries two
+statements, which is enough for a revocation or two, since news really travels by phase 2's sync.
+The ceiling holds about 24 endorse-and-revoke pairs, so a long-lived post-quantum persona needs the
+reserved compaction statement (§ Storage) far sooner than a P-256 one. #4084's cost moves the other
+way: 674 statements in a ceiling become 37, and the rules engine's O(n²) down-closure shrinks with
+them, while each statement takes one ML-DSA verification.
+
+**Rejected (proposed):** *count statements, not bytes.* A statement is 260 B to 6.8 KB by
+algorithm, so 674 hybrid statements would be 4.6 MB through a bound meant to protect a host's
+memory. *A budget per algorithm* is the same bound in more code.
+
+### A5. Naming a post-quantum key
+
+`did:key` names a key by multicodec. The multicodec table (checked 2026-12-03) lists `mldsa-65-pub`
+as `0x1211`, with `mldsa-44-pub` `0x1210` and `mldsa-87-pub` `0x1212`, all at status *draft*, and
+the private-key seed form `mldsa-65-priv-seed` as `0x131b`. It lists no composite or hybrid key.
+An ML-DSA-65 `did:key` is about 2,680 characters.
+
+**Proposed: decide the string name when post-quantum keys arrive; the freeze does not depend on
+it.** Layouts name keys by A1's bytes, never by a `did:key` string. A pure ML-DSA-65 key would take
+`0x1211`. A hybrid key has no registered name, and the ruling forbids asking upstream for one
+today. **Open:** a kuilt-local name for a hybrid key, or a registered composite code later.
+
+### A6. Key stores
+
+| Store | Holds ML-DSA in hardware or non-extractable? |
+|---|---|
+| Android Keystore | Not that we know of. *To verify.* |
+| Apple (CryptoKit, Secure Enclave) | ML-DSA in CryptoKit on the OS 26 releases, per #4089. *To verify*, and whether the Secure Enclave holds it. |
+| Browser (WebCrypto) | No: a WICG draft, a Chromium experiment and an Edge origin trial only (#4089). |
+| JVM | JDK 24+ has ML-DSA (JEP 497). A software key either way. |
+| Library | cryptography-kotlin 0.6.0 has no ML-DSA (#4089). |
+
+**Proposed: hybrid device keys, with the halves kept apart.** The P-256 half stays where it lives
+today: hardware-bound or non-extractable. The ML-DSA half is a 32-byte seed, kept by the same
+store and wrapped at rest by a key the platform keeps non-extractable (Android Keystore AES,
+WebCrypto AES-GCM, a this-device-only Keychain item). Before a quantum computer exists, stealing
+the software seed forges nothing, because the P-256 half is still needed. After one exists, the
+seed is the only barrier, so malware that reads process memory can forge. That residual is
+accepted. The key, both halves and its chain head are written together, as § Storage already
+requires of a key and its head.
+
+**Rejected (proposed):** *ML-DSA alone, in software.* It gives up today's non-extractability for
+every device, years before the threat it answers.
+
+### A7. Passkeys and recovery methods (residual)
+
+WebAuthn passkeys are P-256, and kuilt cannot change that (Decided 9, 31). A recovery commitment
+is `SHA-256` of the key, its rpId and the salt, so a recovery key that has never signed is hidden
+behind a hash preimage, which a quantum computer does not open. **Recorded residual:** after a
+recovery method's first signature reveals it, a quantum attacker can sign as it. Recovery methods
+outrank devices, and nothing revokes one (rule 2), so that attacker can *keep* a persona whose
+P-256 or passkey recovery method was ever used. Removing a commitment is an amendment, which phase
+4 designs. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
+hybrid key from it, but only for personas that commit to that hybrid key.
+
+### A8. The formal models
+
+- **ProVerif** (`admission-v2.pv`). Signatures are one abstract scheme: `sign`, `verify`, and
+  `altpk`, which models ECDSA's weak key binding (a second key that verifies a given signature).
+  Nothing in it is P-256 in particular, and the model is conservative for ML-DSA. No change is
+  proposed for the freeze. When a second algorithm exists, the confusion between kinds is the
+  codec's rule (A1), checked by golden vectors rather than by the model.
+- **Alloy** (`personas.als`). Keys are abstract, so the rules assume no algorithm. **The adversary
+  does:** its theft scenario requires `no Inception.(first + incRec) & Adv` (`personas.als:225`),
+  so neither the first key nor an inception recovery method is ever the thief's. A quantum computer
+  breaks exactly that assumption for every P-256 persona. **Proposed model run, not yet run:** add a
+  predicate in which the first key and every P-256 device are in `Adv`, the owner holds hybrid keys
+  endorsed before a revocation of the first key with `keep`, and check P3 (never kept). Ruling C
+  predicts "destroyed, not kept" when the persona has no recovery method, and that is the answer to
+  confirm. A short run under `timeout 900`, one predicate. If it holds, a P-256 persona's migration
+  is: endorse hybrid keys, revoke the first key keeping the hybrid chain, then revoke every P-256
+  device.
+
+### A9. What the signed `Welcome` covers (#4094)
+
+`HostWelcome` (`HostWelcome.kt`) signs the room, both keys, both personas and both nonces. The
+direct `AdmitMessage.Welcome` also carries `membership`, `returnKind`, `previousPeerId` and `grant`
+outside it. Someone on the path can rewrite `membership` to flip the joiner between resumed and
+readmitted, and the joiner then keeps a false membership id.
+
+**Proposed: `HostWelcome` version 2 signs them,** in 5.5 (#3949), which already bumps
+`ProtocolVersion` to 13. The host signs version 2 for a joiner that declared 13 or later and
+version 1 for one that declared 12, until 10.1 drops both older versions. After version 1's seven
+fields:
+
+```
+Layout tag "kuilt/welcome", version 2, eleven fields in this order:
+  room id ‖ host key ‖ joiner key ‖ host persona ‖ joiner persona ‖ joiner nonce ‖ host nonce ‖
+  membership (UTF-8; empty when the Welcome names none) ‖
+  return kind (empty for an ordinary admission; one byte otherwise, one value per ReturnKind) ‖
+  previous peer id (empty, or 0x01 then UTF-8, as StatementCodec.optionalText writes it) ‖
+  grant digest (empty when no grant rides; else SHA-256 of the grant's wire, 32 bytes)
+then the signer list, as in version 1.
+```
+
+- **The grant is signed by its digest, not its bytes.** A grant verifies on its own, but nothing
+  ties it to this exchange: someone on the path can remove it, or put in another grant the same host
+  gave the same subject, which is older or shorter-lived. The digest pins which grant this exchange
+  gave, or that it gave none, for 32 bytes.
+- **The joiner refuses a version-2 `Welcome` whose outer fields differ from the signed ones,** and
+  reads them only from the signed layout.
+- **Enforcer.** A `commonTest` reads `AdmitMessage.Welcome.serializer().descriptor`'s element names
+  and asserts they equal the fields `HostWelcome` signs, plus a listed set that stay unsigned on
+  purpose, each with its reason. A new `Welcome` field then fails the build until someone decides.
+  It runs on every target, and it is stronger than a text scan, since it reads the serializer the
+  wire uses. The 5.5 worker fills the unsigned list (`assignedPeerId`, `displayName`, `sessionId`,
+  `deviceId`, `key`, `persona`, `answers`, `hostWelcome`, `hostPersonaStatements`). The test does
+  not let a field in until it is either signed or justified.
+- **The model.** `welcomeSigned` in `admission-v2.pv` gains the membership and the grant digest.
+  It is one edit and a short run, and a query that a rewritten membership is refused.
+- **Size.** About 150–250 lines plus tests in `:kuilt-identity` and `:kuilt-session`, inside 5.5.
+
+**Rejected (proposed):** *leave them unsigned and say why that is safe.* It is not safe for
+`membership`, which the joiner persists and acts on. *Sign the grant's whole wire.* That repeats
+it, and the digest binds it just as firmly.
+
+### Summary of what lands before the freeze
+
+| Change | Bytes changed today | Slice | Size |
+|---|---|---|---|
+| A1: lead-byte key rule, typed `UnsupportedAlgorithm` decode reason, `0x01` reserved | none | new 1.4, no `ProtocolVersion` | ~150–250 lines with tests |
+| A1: `RejectCode.UnsupportedAlgorithm` | one new reject id | 5.5 (#3949) | small |
+| A2: sealing-key field under A1's rule | none | inside 1.4 | — |
+| A9: `HostWelcome` version 2 | new version beside version 1 | 5.5 (#3949) | ~150–250 lines with tests |
+| A3, A4, A5, A7: nothing | — | — | — |
+| A8: the Alloy run, and the ProVerif edit for A9 | — | beside 1.4 and 5.5 | one short run each |
+
 ## Phases 2–5: shape only
 
 These constrain phase 1; each gets its own design pass before building.
