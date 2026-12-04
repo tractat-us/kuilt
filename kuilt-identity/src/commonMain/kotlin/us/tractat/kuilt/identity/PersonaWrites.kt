@@ -81,6 +81,12 @@ public suspend fun incept(
  * [by] endorses [key], whose sealing key is [sealingKey], at [rank]: [key] speaks for the persona
  * once the endorsement is merged.
  *
+ * **Call [PersonaStore.endorse], not this.** This form reads the passkey guard's rpIds from
+ * [recoveryIndex], whatever the caller passes, so an empty list or another persona's index signs the
+ * endorsement the guard exists to refuse. The store reads its own graph and index for the persona,
+ * and keeps the statement before returning it. This form is for tests and harnesses that build a
+ * graph deliberately, and is behind [IdentityInternalApi] for that reason.
+ *
  * Signed through [PersonaDeviceKey.signNext] from [by]'s [authority context][PersonaGraph.authorityContext],
  * with [by] always read as a device. [Refused][PersonaWrite.Refused], with nothing signed, when the
  * persona is retired, [by] has no authority there (an ordinary device, a stranger, a device that cut
@@ -89,18 +95,18 @@ public suspend fun incept(
  * recovery methods or the key behind one of its passkeys, or this graph does not hold [by]'s last
  * statement (merge [PersonaDeviceKey.lastSigned] first).
  *
- * **The passkey guard (#4105).** A passkey's commitment hides its key behind its rpId, so the
- * writer reads the rpIds in [recoveryIndex], this device's record of the persona's recovery methods
- * (pass [PersonaStore.recoveryMethods]), and refuses [key] when the persona commits a passkey over
- * it under one of them. It also refuses [key] once a statement by its passkey counts here, record or
- * none. A device that endorses a passkey's key and then signs with the passkey loses that key as a
+ * **The passkey guard (#4105).** A passkey's commitment hides its key behind its rpId. The writer
+ * refuses [key] when the persona commits a passkey over it under an rpId it knows
+ * ([PersonaGraph.knownAsPasskey]): one in [recoveryIndex], this device's record of the persona's
+ * recovery methods, or one a passkey signature in the graph carries, whether that statement counts
+ * or not. A device that endorses a passkey's key and then signs with the passkey loses that key as a
  * device for good (#4066), and a theft that key answers stops being answered; the guard keeps an
- * honest app out of it. What it cannot see, a passkey this device never recorded that has not
- * signed yet, it does not refuse.
+ * honest app out of it. What it cannot see, a passkey this device never recorded under an rpId no
+ * statement here shows, it does not refuse.
  *
  * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
- * @sample us.tractat.kuilt.identity.samplePersonaWrites
  */
+@IdentityInternalApi
 public suspend fun PersonaGraph.endorse(
     by: PersonaDeviceKey,
     key: DidKey,
@@ -170,12 +176,16 @@ public suspend fun PersonaGraph.retire(by: PersonaDeviceKey): PersonaWrite<Retir
  * The recovery method [by] endorses [key] at [rank]: how a person who lost every device adds a new
  * one. Recovery-signed: the layout names [by] and carries no dot, so no counter is kept.
  *
+ * **Call [PersonaStore.endorseAsRecovery], not this**, for the reason [endorse] gives: this form
+ * trusts the caller's [recoveryIndex].
+ *
  * [Refused][PersonaWrite.Refused] when the persona is retired, [by] is not a recovery method the
  * inception commits, or [key] is one, or is the key behind one of the persona's passkeys as
- * [endorse]'s guard reads it from [recoveryIndex].
+ * [endorse]'s guard knows it.
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */
+@IdentityInternalApi
 public suspend fun PersonaGraph.endorseAsRecovery(
     by: StatementSigner,
     key: DidKey,
@@ -246,12 +256,13 @@ private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? 
 
 /**
  * Why [key] may not be endorsed, or `null`: it is one of the persona's P-256 recovery methods, which
- * nothing endorses (rule 2), or the key behind one of its passkeys (#4105's guard), which the writer
- * knows from a passkey's rpId in [recoveryIndex] or from a reveal of [key] that counts here.
+ * nothing endorses (rule 2), or the key behind one of its passkeys (#4105's guard), as far as the
+ * writer can know it from the rpIds in [recoveryIndex] and in the graph's passkey signatures
+ * ([PersonaGraph.knownAsPasskey]).
  */
 private fun PersonaGraph.refusedEndorsee(key: DidKey, recoveryIndex: Collection<RecordedRecovery>): PersonaWrite.Refused? = when {
     namesARecoveryMethod(key) -> PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
-    committedAsPasskey(key, recoveryIndex.mapNotNullTo(HashSet()) { it.rpId }) || revealedAsRecovery(key) -> PersonaWrite.Refused(
+    knownAsPasskey(key, recoveryIndex.mapNotNullTo(HashSet()) { it.rpId }) -> PersonaWrite.Refused(
         "${key.value} is the key behind one of the persona's recovery passkeys, which is never endorsed as a device: " +
             "its passkey's first statement would end that device role for good (#4066)",
     )

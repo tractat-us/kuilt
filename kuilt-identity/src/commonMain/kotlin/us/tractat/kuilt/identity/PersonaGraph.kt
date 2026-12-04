@@ -188,6 +188,27 @@ public class PersonaGraph private constructor(
         rpIds.any { rpId -> Commitment.of(CommittedKey(key, SignatureKind.WebAuthn, rpId), inception.salt) in inception.recoveryCommitments }
 
     /**
+     * Whether this device can know that [key] is the key behind one of the persona's passkeys: the
+     * persona commits it as a passkey under one of [recordedRpIds], the rpIds this device recorded
+     * ([PersonaStore.recordRecovery]), or under an rpId a passkey signature in this graph carries,
+     * judged or held, standing or refused (#4105's guard).
+     *
+     * It is keyed on knowledge, not standing. A statement by [key]'s own passkey proves [key] is a
+     * passkey's whether or not its reveal counts: a reveal refused because an endorsement of [key]
+     * stood (#4066's first rule) still carries the rpId that opens the commitment over [key]. And a
+     * second passkey under an rpId the first already showed is found before it signs. Reading an
+     * rpId from any signature is sound because the answer is a commitment match: a wrong rpId opens
+     * nothing, so it can make the writer refuse only a key the persona really commits as a passkey.
+     */
+    internal fun knownAsPasskey(key: DidKey, recordedRpIds: Set<String>): Boolean = committedAsPasskey(key, recordedRpIds + signedPasskeyRpIds)
+
+    /** The rpId of every passkey signature on a statement here, judged or held, whatever its standing. */
+    private val signedPasskeyRpIds: Set<String> by lazy {
+        (statements + heldInArrival).flatMap { it.signatures }.map { it.committedKey() }
+            .filter { it.kind == SignatureKind.WebAuthn }.mapTo(HashSet()) { it.rpId }
+    }
+
+    /**
      * The keys a statement signed from [context] may keep (rule 2): the first key and every key an
      * endorsement in [context]'s closure names.
      */
