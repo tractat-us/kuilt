@@ -179,12 +179,19 @@ public class PersonaStore private constructor(
     private val unfinished = LinkedHashSet<PersonaKeyHandle>()
 
     /**
-     * Bumped when a forget marks the store and again when it lifts its mark, both under [writes]. A
-     * [mint] or an [adopt] reads it before it makes or reads its key, and its write refuses if it
-     * moved: a forget that ran meanwhile may have erased that key, and binding an erased key would
-     * bring back a persona the app forgot.
+     * Bumped as each forget ends, before it leaves [forgetsUnderWay]. A [mint] or an [adopt] reads it
+     * before it makes or reads its key, and its write refuses if it moved, or while any forget is
+     * under way: a forget that overlapped the call may have erased that key, and binding an erased key
+     * would bring back a persona the app forgot.
      */
     private val forgets = atomic(0L)
+
+    /**
+     * How many [forget], [forgetPersonas] and [forgetAll] calls are running. A count, not the store's
+     * mark, because the mark is shared: when two forgets overlap, the first to lift it clears it while
+     * the other may still be erasing.
+     */
+    private val forgetsUnderWay = atomic(0)
 
     /**
      * A new persona, with a new key on this device as its first key, committing to the recovery
@@ -206,7 +213,8 @@ public class PersonaStore private constructor(
      *
      * **A forget that runs while a mint is under way wins.** [forget], [forgetPersonas] and
      * [forgetAll] may erase the key a mint is working on; the mint then throws, keeps nothing, and the
-     * next mint makes a new key.
+     * next mint makes a new key. Any forget that overlaps the mint refuses it, a forget of a persona
+     * the mint has nothing to do with included, and the caller pays a retry.
      *
      * [random] draws the inception's salt; pass a cryptographically secure source outside a test.
      *
@@ -286,9 +294,31 @@ public class PersonaStore private constructor(
         }
     }
 
-    /** Refuses a [call]'s write, a mint's or an adopt's, when a forget marked or lifted its mark since [epoch]. Under [writes]. */
+    /**
+     * Refuses a [call]'s write, a mint's or an adopt's, while a forget is under way or when one ended
+     * since [epoch]. Under [writes]. Reads the count first: a forget bumps [forgets] before it leaves
+     * the count, so a check that finds the count down also finds the bump.
+     */
     private fun checkNoForgetSince(epoch: Long, call: String) {
-        check(forgets.value == epoch) { "a forget ran while this $call was under way and may have erased its key; $call again" }
+        check(forgetsUnderWay.value == 0 && forgets.value == epoch) {
+            "a forget ran while this $call was under way and may have erased its key; $call again"
+        }
+    }
+
+    /**
+     * Runs [forgetting], counted in [forgetsUnderWay] from before its mark to after its lift, and
+     * bumps [forgets] as it ends, whether it returns or throws. So no [mint] or [adopt] write commits
+     * between this forget's erase and its own lift, whatever another forget's lift does to the shared
+     * mark meanwhile.
+     */
+    private suspend fun <T> counted(forgetting: suspend () -> T): T {
+        forgetsUnderWay.incrementAndGet()
+        try {
+            return forgetting()
+        } finally {
+            forgets.incrementAndGet()
+            forgetsUnderWay.decrementAndGet()
+        }
     }
 
     /** [read], with a failure to read the key of a mint that threw named by its [handle]. */
@@ -390,10 +420,9 @@ public class PersonaStore private constructor(
      *   [DeviceKeyStore.personaKeyHandles] throws, unchanged, with the mark kept.
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
-    public suspend fun forget(persona: PersonaId) {
+    public suspend fun forget(persona: PersonaId): Unit = counted {
         val marked = change { current ->
             val entry = current.entries[persona] ?: return@change current to false
-            forgets.incrementAndGet()
             if (entry.forgetting) current to true else current.with(entry.copy(forgetting = true)) to true
         }
         if (marked) finishForgetting(persona)
@@ -421,17 +450,15 @@ public class PersonaStore private constructor(
      *   with the mark kept.
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
-    public suspend fun forgetAll() {
+    public suspend fun forgetAll(): Unit = counted {
         change(whileMarked = true) { current ->
-            forgets.incrementAndGet()
             if (current.wiping) current to Unit else State.WIPING to Unit
         }
         keys.forget()
         writes.withLock {
             withContext(NonCancellable) {
-                // Only a wipe still under way: another forgetAll may have finished, and a persona been minted since.
+                // Only a wipe still under way: another forgetAll may have finished it.
                 if (state.value.wiping) {
-                    forgets.incrementAndGet()
                     // The empty store is what a delete the medium does not commit brings back: it names nothing.
                     store.write(storeKey, State.EMPTY.encode())
                     state.value = State.EMPTY
@@ -460,10 +487,9 @@ public class PersonaStore private constructor(
      * @throws Exception whatever the key store throws, unchanged, with the mark kept.
      * @sample us.tractat.kuilt.identity.sampleForgetPersonas
      */
-    public suspend fun forgetPersonas() {
+    public suspend fun forgetPersonas(): Unit = counted {
         change(whileMarked = true) { current ->
             check(!current.wiping) { "every persona and the device key are being forgotten; call forgetAll again to finish" }
-            forgets.incrementAndGet()
             current.clearingAll() to Unit
         }
         finishClearing()
@@ -502,7 +528,8 @@ public class PersonaStore private constructor(
      *
      * **A forget that runs while an adopt is under way wins**, as it does over a [mint]. [forget],
      * [forgetPersonas] and [forgetAll] may erase [key] meanwhile; the adopt then throws and keeps
-     * nothing. Adopt again with a key this store still holds.
+     * nothing. Adopt again with a key this store still holds. Any forget that overlaps the adopt
+     * refuses it, a forget of another persona included, and the caller pays a retry.
      *
      * @throws IllegalArgumentException when [key] is not one of this store's keys, is bound to another
      *   persona, or last signed a statement about another persona.
@@ -519,11 +546,11 @@ public class PersonaStore private constructor(
             "persona key ${key.handle.value} last signed for ${head?.persona?.value}, not ${graph.persona.value}"
         }
         change { current ->
-            checkNoForgetSince(epoch, ADOPT)
             val owner = current.ownerOf(key.handle)
             require(owner == null || owner == graph.persona) { "persona key ${key.handle.value} is bound to ${owner?.value}" }
             val entry = current.entries[graph.persona]
             check(entry?.forgetting != true) { "persona ${graph.persona.value} is being forgotten" }
+            checkNoForgetSince(epoch, ADOPT)
             val base = entry?.graph ?: current.tombstones[graph.persona]
             val merged = base?.merge(graph.statements + graph.held, scheme)?.graph ?: graph
             if (!merged.isValid(held.id)) return@change current to null
@@ -583,7 +610,6 @@ public class PersonaStore private constructor(
         keys.forgetGrants(persona, marked.keysOf(persona) + unbound.map { it.id })
         (entry.handles + unbound.map { it.handle }).distinct().forEach { keys.forgetPersonaKey(it) }
         change(whileMarked = true) { current ->
-            forgets.incrementAndGet()
             val now = current.entries[persona]?.takeIf { it.forgetting } ?: return@change current to Unit
             current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null) to Unit
         }
@@ -592,8 +618,9 @@ public class PersonaStore private constructor(
     /**
      * The keys [keys] lists that no persona here names and whose last statement is about [persona]. A
      * key that cannot be read is left out: what it names is unknown. One a call here is working on is
-     * in: a [mint]'s or an [adopt]'s write refuses once this forget has marked the store ([forgets]),
-     * so neither binds a key this erases, and a [reclaimPending] erases it anyway.
+     * in: a [mint]'s or an [adopt]'s write refuses while this forget is under way and after it ends
+     * ([forgetsUnderWay], [forgets]), so neither binds a key this erases, and a [reclaimPending] erases
+     * it anyway.
      */
     private suspend fun unboundKeysNaming(persona: PersonaId): List<PersonaDeviceKey> {
         val bound = state.value.boundHandles()
@@ -610,7 +637,6 @@ public class PersonaStore private constructor(
     private suspend fun finishClearing() {
         if (!state.value.clearing) return
         change(whileMarked = true) { current ->
-            forgets.incrementAndGet()
             current.clearingAll() to Unit
         }
         state.value.entries.keys.toList().forEach { finishForgetting(it) }
@@ -622,7 +648,6 @@ public class PersonaStore private constructor(
             keys.forgetPersonaKey(handle)
         }
         change(whileMarked = true) { current ->
-            forgets.incrementAndGet()
             if (current.clearing && current.entries.isEmpty()) current.cleared() to Unit else current to Unit
         }
     }

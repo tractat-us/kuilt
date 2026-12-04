@@ -619,25 +619,33 @@ class PersonaStoreForgetTest {
         )
     }
 
-    /** The second of two racing forgetAll calls leaves alone a persona minted after the first finished. */
+    /**
+     * Of two racing forgetAll calls, the second refuses a mint that runs after the first finished and
+     * before it lifts its own mark (#4117), finishes without throwing, and leaves alone a persona
+     * minted after it returns.
+     */
     @Test
     fun aForgetAllThatFindsTheWipeFinishedKeepsWhatCameAfter() = runTest {
         val store = open()
         store.mint(Random(1))
-        var minted: StoredPersona? = null
+        var refused: IllegalStateException? = null
+        var innerFinished = false
         keys.afterForget = {
             store.forgetAll()
-            minted = store.mint(Random(2))
+            innerFinished = true
+            refused = runCatchingIse { store.mint(Random(2)) }
         }
 
         store.forgetAll()
+        val minted = store.mint(Random(3))
 
         // Read the store, not a reopen: a reopen re-binds the minted key from its inception, hiding a lost record.
         val decoded = durable.peek()?.let { PersonaStoreLayout.decode(it) }
         assertAll(
-            { assertNotNull(minted, "rig: a persona was minted after the inner wipe") },
-            { assertEquals(listOf(minted?.id), store.personas().map { it.id }, "the outer wipe does not erase it") },
-            { assertEquals<List<PersonaId?>?>(listOf(minted?.id), decoded?.records?.map { it.persona }, "nor its record") },
+            { assertTrue(innerFinished, "rig: the inner wipe finished inside the outer one") },
+            { assertTrue("a forget ran while this mint was under way" in refused?.message.orEmpty(), "the mint inside is refused: $refused") },
+            { assertEquals(listOf(minted.id), store.personas().map { it.id }, "a persona minted after both is held") },
+            { assertEquals<List<PersonaId?>?>(listOf(minted.id), decoded?.records?.map { it.persona }, "and recorded") },
         )
     }
 
