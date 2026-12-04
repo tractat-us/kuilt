@@ -38,19 +38,18 @@ abstract sig Key {}
  * refuses that. The roles are disjoint by the rules, not by construction: a reveal of the first key
  * opens nothing (#4025), a reveal by a key holding a device role does not stand, a device
  * endorsement of a revealed key does not stand, and a standing reveal kills every endorsement of
- * its key (#4066). `RevealUnchecked` drops the last three. */
+ * its key (#4066). `RevealUnchecked` drops the last three, and option B's honest write below. */
 sig Device extends Key {}
 sig Recovery extends Key { pk: lone Device }
 
 /*
- * The owner's misuse of a passkey, which #4066 makes cost the owner: committing a passkey to the
- * first key (#4025), or endorsing the key behind a committed passkey as a device. The scenarios
- * below assume the owner does neither; the thief may do anything.
+ * The owner's misuse of a passkey, which #4025 makes cost the owner: committing a passkey to the
+ * first key, whose reveal never stands. The theft, recovery and K3 scenarios below assume the owner
+ * does not; the thief may do anything. Option B (#4066) makes a second assumption unnecessary, that
+ * the owner endorses no committed passkey's key: the passkey's honest write leaves that endorsement
+ * out, and its reveal then kills it.
  */
-pred noPasskeyMisuse {
-  no Inception.incRec.pk & Inception.first
-  no { e: Endorse | e.proposer not in Adv }.ekey & Inception.incRec.pk
-}
+pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
 
 /* The keys a thief holds. Every key outside it is the owner's. */
 sig Adv in Key {}
@@ -65,7 +64,8 @@ one sig
     RecoveryKillsOnlyWhatItSaw, // rule 3 without "a recovery method signed it"
     PerStatementWrite,  // the honest write checks each statement alone (with its own path), not the union
     DeviceRetires,      // rule 2: a trusted device retires even when the inception commits a recovery method
-    RevealUnchecked     // #4066 dropped: a device key may reveal as a recovery method, and stays a device
+    RevealUnchecked,    // #4066 dropped: a device key may reveal as a recovery method, and stays a device
+    RecoveryWritesAll   // #4066 option A: a passkey's honest write keeps the endorsements of its own key
   extends Flag {}
 
 one sig Cfg { on: set Flag }
@@ -219,6 +219,18 @@ fact judge {
 // The honest write (spec § How an honest device writes)
 // ---------------------------------------------------------------------------------------------
 
+/*
+ * Option B (#4066, ruled 2026-12-03): what writer k may put in a context, from what it has seen.
+ * A passkey leaves out every standing endorsement of the key behind it, and so everything that saw
+ * one, as a revoked device's write leaves out its revoker: otherwise its own reveal is refused. The
+ * set is down-closed. A device, or a recovery method with no key behind it, may write all it saw.
+ * `RevealUnchecked` (today) and `RecoveryWritesAll` (option A) drop the exclusion.
+ */
+fun writable[k: Key, seen: set Stmt]: set Stmt {
+  (flag[RevealUnchecked] or flag[RecoveryWritesAll]) => seen
+  else { s: seen | no ((s + s.ctx) & Standing & Endorse).ekey & k.pk }
+}
+
 /* Key k has authority at point p. */
 pred authority[k: Key, p: Point] { p not in Ret and (k in Inception.incRec or k in p.trusted) }
 
@@ -238,9 +250,9 @@ pred honestCtx[h: Stmt, k: Key, seen: set Stmt] {
       h.ctx = { t: remaining | t.ctx in remaining }
   } else {
     Own.path in h.ctx
-    h.ctx in seen
+    h.ctx in writable[k, seen]
     authority[k, h.cp]
-    all t: seen - h.ctx | some x: Ext | x.eh = h and x.et = t and not authority[k, x.ep]
+    all t: writable[k, seen] - h.ctx | some x: Ext | x.eh = h and x.et = t and not authority[k, x.ep]
   }
 }
 
@@ -266,7 +278,7 @@ fact adversary {
  * owner device, written honestly. Every other statement is the thief's.
  */
 pred theft[t: Device, ans: Revoke] {
-  noPasskeyMisuse
+  noFirstKeyPasskey
   t in Adv
   some e: Endorse | e.proposer not in Adv and e.ekey = t and e.rank = Trusted
   all e: Endorse | e.proposer not in Adv => {
@@ -296,11 +308,12 @@ pred P3P10 { all t: Device, a: Revoke | theft[t, a] => no Top.valid & Adv }
  */
 pred recoveryEstablishes[rm: Recovery, en: Endorse, X: set Stmt, xp: Point] {
   no Own.path
-  noPasskeyMisuse
+  noFirstKeyPasskey
   rm in Inception.incRec
   xp.mem = X and xp not in Ret
-  Stmt = X + en + { r: Revoke | r.proposer = rm and r.ctx = X }
-  en not in X and en.proposer = rm and en.rank = Trusted and en.ctx = Stmt - en
+  // each written honestly, from all it has seen (option B)
+  Stmt = X + en + { r: Revoke | r.proposer = rm and r.ctx = writable[rm, X] }
+  en not in X and en.proposer = rm and en.rank = Trusted and en.ctx = writable[rm, Stmt - en]
   en.ekey not in appears[X] + X.proposer + X.proposer.pk + rm.pk + (X & Revoke).(rkey + keep) + Adv
   all r: Stmt - X - en | r.rkey in Adv and no r.keep
   all a: xp.valid & Adv | some r: Revoke - X | r.rkey = a
@@ -316,9 +329,10 @@ pred P5 {
  */
 pred recoveryK[t: Device, rm: Recovery, rev: Revoke, en: Endorse] {
   no Own.path
-  noPasskeyMisuse
+  noFirstKeyPasskey
   rm in Inception.incRec
   t in Adv and en.ekey not in Adv
+  rev.ctx + en.ctx in writable[rm, Stmt]
   some e: Endorse | e.proposer = Inception.first and e.ekey = t and e.rank = Trusted and e in rev.ctx
   rev.proposer = rm and rev.rkey = t and no rev.keep
   en.proposer = rm and en.rank = Trusted and rev in en.ctx
@@ -350,7 +364,8 @@ pred Disjoint { all p: Point | no p.valid & revealed[p.mem] }
 
 /*
  * #4066's gap, as reported: the owner's first key endorses K, a key the inception committed behind a
- * passkey, as a device; then K signs as that recovery method, having seen the endorsement.
+ * passkey, as a device; then K signs as that recovery method over a context that keeps the
+ * endorsement. Option B's honest write never keeps it; RevealUnchecked's (today's) does.
  */
 pred endorseThenReveal[e: Endorse, s: Stmt] {
   no Adv and no Retire
@@ -363,6 +378,17 @@ pred revealThenEndorse[s: Stmt, e: Endorse] {
   no Adv and no Retire
   e.proposer = Inception.first and e.ekey != Inception.first
   s.proposer in Inception.incRec and s.proposer.pk = e.ekey and s in e.ctx
+}
+
+/*
+ * Option B's cost, accepted in the ruling: the owner's first key endorses K, then K's passkey,
+ * having seen the endorsement, writes honestly and so leaves it out.
+ */
+pred honestEndorseThenReveal[e: Endorse, s: Stmt] {
+  no Adv and no Retire
+  e.proposer = Inception.first and e.ekey != Inception.first
+  s.proposer in Inception.incRec and s.proposer.pk = e.ekey
+  s.ctx = writable[s.proposer, Stmt - s]
 }
 
 /* Both, concurrent: neither statement saw the other. */
@@ -477,6 +503,13 @@ run revealThenEndorse_endorseRefused { sixRules and
 run concurrent_revealKills { sixRules and
   some s: Stmt, e: Endorse | concurrentRevealAndEndorse[s, e] and s + e in Standing and e.ekey not in Top.valid }
   for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+// Option B's accepted cost: after the owner's own endorse-then-reveal, the reveal wins and K is no device.
+run honestEndorseThenReveal_revealWins { sixRules and
+  some e: Endorse, s: Stmt | honestEndorseThenReveal[e, s] and s + e in Standing and e.ekey not in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
+check honestEndorseThenReveal_kNeverValid { sixRules =>
+  all e: Endorse, s: Stmt | (honestEndorseThenReveal[e, s] and s in Standing) => e.ekey not in Top.valid }
+  for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
 
 // Positive control: each mutant reproduces the hole its rule closes.
 check K3_noJoinedContext { Cfg.on = NoJoinedContext => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
@@ -488,5 +521,9 @@ run endorseThenReveal_bothRoles_unchecked { Cfg.on = RevealUnchecked and
   some e: Endorse, s: Stmt | endorseThenReveal[e, s] and s in Standing and e.ekey in Top.valid }
   for 5 but 4 Stmt, 12 Point, 2 Pair, 0 Ext
 check Disjoint_revealUnchecked { Cfg.on = RevealUnchecked => Disjoint } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
+// Option A, the ruling as first worded: a thief's endorsement of the key behind the owner's
+// passkey refuses every later reveal, so recovery is dead.
+check P5_recoveryWritesAll { Cfg.on = RecoveryWritesAll => P5 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+check K3_recoveryWritesAll { Cfg.on = RecoveryWritesAll => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 check item2_union_neverFalls { sixRules => all a: Revoke | item2[a] => a in Standing }
   for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
