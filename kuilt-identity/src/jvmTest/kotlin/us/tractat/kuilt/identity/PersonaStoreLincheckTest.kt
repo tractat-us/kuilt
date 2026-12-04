@@ -9,17 +9,15 @@ import kotlin.test.assertTrue
 
 /**
  * Mints and retried mints, adopts of one key into two personas and of the signer into A, merges, a
- * forget of one persona, a reclaim and the reads: the owner and busy checks (#4046) and an adopt
- * racing a forget (#4061).
+ * forget of one persona, a reclaim and the reads: the owner and busy checks (#4046), an adopt
+ * racing a forget (#4061), and an adopt of the signer, whose last statement names A, racing a forget
+ * of A (#4085).
  *
  * The random scenarios sample which pairs run on two threads; the custom ones name the pairs this
  * class is about, and are the only guarantee. At [PersonaStoreLincheckHarness.DEFAULT] the run is a
  * regression gate: 2 random scenarios cover a few of the 55 cross-thread pairs, and 5 invocations
  * per custom scenario is too few to find a race. [PersonaStoreLincheckDeepTest] runs the same class
  * at [PersonaStoreLincheckHarness.DEEP].
- *
- * The adopt of the signer, whose last statement names A, never runs alongside a forget of A: that
- * race is red on `main` and is [PersonaStoreForgetRaceLincheckTest]'s.
  */
 open class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
     protected open val budget: Budget = DEFAULT
@@ -32,11 +30,11 @@ open class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
 
     @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoB() = super.adoptIntoB()
 
-    @Operation(nonParallelGroup = SIGNER_AND_FORGET, cancellableOnSuspension = false) final override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun adoptSignerIntoA() = super.adoptSignerIntoA()
 
     @Operation(cancellableOnSuspension = false) final override suspend fun mergeIntoA() = super.mergeIntoA()
 
-    @Operation(nonParallelGroup = SIGNER_AND_FORGET, cancellableOnSuspension = false) final override suspend fun forgetA() = super.forgetA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun forgetA() = super.forgetA()
 
     @Operation(cancellableOnSuspension = false) final override suspend fun reclaimSpare() = super.reclaimSpare()
 
@@ -60,16 +58,10 @@ open class PersonaStoreLincheckTest : PersonaStoreLincheckHarness() {
             { parallel { thread { actor(::mint) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::mintCancelled); actor(::mint) }; thread { actor(::mint) } } },
             { parallel { thread { actor(::reclaimSpare); actor(::pending) }; thread { actor(::mergeIntoA); actor(::personas) } } },
+            // #4085: a forget of A skipped the signer as busy, and the adopt its mark refused never bound it.
+            { parallel { thread { actor(::adoptSignerIntoA) }; thread { actor(::forgetA) } } },
         ),
     )
-
-    protected companion object {
-        /**
-         * An adopt of the signer alongside a forget of A leaves the signer naming A, red on `main`
-         * (#4085). Once fixed, drop this group and add the pair to the custom scenarios.
-         */
-        const val SIGNER_AND_FORGET = "signerAndForget"
-    }
 }
 
 /** [PersonaStoreLincheckTest] at [PersonaStoreLincheckHarness.DEEP]: only in `personaStoreLincheckDeep`. */
@@ -79,9 +71,8 @@ class PersonaStoreLincheckDeepTest : PersonaStoreLincheckTest() {
 
 /**
  * [PersonaStore.forgetPersonas] and [PersonaStore.forgetAll] against mints and retried mints (#4069),
- * merges, a forget of one persona, a reclaim, the reads and each other. Adopts run here too, but
- * never alongside a whole-device forget: that pairing is [PersonaStoreForgetRaceLincheckTest]'s, and
- * it is red on `main`. The random scenarios sample pairs, the custom ones are the guarantee, and
+ * adopts (#4085), merges, a forget of one persona, a reclaim, the reads and each other. The random
+ * scenarios sample pairs, the custom ones are the guarantee, and
  * [PersonaStoreWholeDeviceLincheckDeepTest] runs the class at [PersonaStoreLincheckHarness.DEEP].
  * The last custom scenario is there so an adopt answers and a merge runs at any budget: in 4 random
  * scenarios at 5 invocations each, no adopt answered.
@@ -93,11 +84,13 @@ open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
 
     @Operation(cancellableOnSuspension = false) final override suspend fun mintCancelled() = super.mintCancelled()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun adoptIntoA() = super.adoptIntoA()
+    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoA() = super.adoptIntoA()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun forgetPersonas() = super.forgetPersonas()
+    @Operation(cancellableOnSuspension = false) final override suspend fun adoptIntoB() = super.adoptIntoB()
 
-    @Operation(nonParallelGroup = ADOPTS_AND_ERASERS, cancellableOnSuspension = false) final override suspend fun forgetAll() = super.forgetAll()
+    @Operation(cancellableOnSuspension = false) final override suspend fun forgetPersonas() = super.forgetPersonas()
+
+    @Operation(cancellableOnSuspension = false) final override suspend fun forgetAll() = super.forgetAll()
 
     @Operation(cancellableOnSuspension = false) final override suspend fun mergeIntoA() = super.mergeIntoA()
 
@@ -115,7 +108,7 @@ open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
     fun modelCheck() = runModelCheck(
         this::class,
         expected = setOf(
-            Op.MINT, Op.MINT_CANCELLED, Op.ADOPT_A, Op.FORGET_PERSONAS, Op.FORGET_ALL, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING,
+            Op.MINT, Op.MINT_CANCELLED, Op.ADOPT_A, Op.ADOPT_B, Op.FORGET_PERSONAS, Op.FORGET_ALL, Op.MERGE_A, Op.FORGET_A, Op.RECLAIM, Op.PERSONAS, Op.PENDING,
         ),
         budget = budget,
         custom = listOf(
@@ -127,17 +120,11 @@ open class PersonaStoreWholeDeviceLincheckTest : PersonaStoreLincheckHarness() {
             { parallel { thread { actor(::forgetPersonas) }; thread { actor(::forgetA) } } },
             { parallel { thread { actor(::forgetAll); actor(::pending) }; thread { actor(::reclaimSpare); actor(::personas) } } },
             { parallel { thread { actor(::adoptIntoA); actor(::mergeIntoA) }; thread { actor(::mint) } } },
+            // #4085: the adopt held its key busy while the forget erased it, then bound the erased handle.
+            { parallel { thread { actor(::adoptIntoA) }; thread { actor(::forgetAll) } } },
+            { parallel { thread { actor(::adoptIntoB) }; thread { actor(::forgetPersonas) } } },
         ),
     )
-
-    protected companion object {
-        /**
-         * An adopt alongside a whole-device forget binds a key the forget erased: the race
-         * [PersonaStoreForgetRaceLincheckTest] finds on `main` (#4085). Once fixed, drop this group and
-         * add the pairs to the custom scenarios.
-         */
-        const val ADOPTS_AND_ERASERS = "adoptsAndErasers"
-    }
 }
 
 /** [PersonaStoreWholeDeviceLincheckTest] at [PersonaStoreLincheckHarness.DEEP]: only in `personaStoreLincheckDeep`. */
