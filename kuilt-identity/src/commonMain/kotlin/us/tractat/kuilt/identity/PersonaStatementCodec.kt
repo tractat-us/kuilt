@@ -5,7 +5,8 @@ import us.tractat.kuilt.crdt.Dot
 /**
  * The encodings persona statements share, over [Layout] and [StatementCodec]: causal fields,
  * commitment lists, and the signer list after the layout. Each reader returns `null` for bytes the
- * matching writer could not have produced, and never throws, so [PersonaStatement.decode] stays
+ * matching writer could not have produced, and throws nothing but [UnsupportedAlgorithmException]
+ * (below), which [PersonaStatement.decodeOrRefusal] catches, so [PersonaStatement.decode] stays
  * total.
  *
  * **Causal fields** are layout fields of their own, after a one-byte causal tag:
@@ -28,6 +29,32 @@ import us.tractat.kuilt.crdt.Dot
  * (rpId, authenticator data, client data JSON and DER signature, each behind a `u16` length) for
  * WebAuthn. The first is the proposer's: [signaturesOrNull] refuses a list
  * whose first signer is any other key.
+ *
+ * **A key's first byte names its algorithm** (personas spec § Crypto agility, A1 and A2). It is a
+ * tag from one registry shared with `:kuilt-seal`, whose `SealPublicKey` encoding starts with the
+ * same byte:
+ *
+ * | First byte | Meaning |
+ * |---|---|
+ * | `0x02`, `0x03` | P-256, compressed point, 33 bytes: every key this build writes |
+ * | `0x04` | P-256, uncompressed, 65 bytes: a `SealPublicKey`, never a persona key |
+ * | `0x01` | reserved: a digest reference, `0x01` and the SHA-256 of a longer key's introduction |
+ * | `0x00`, `0x06`, `0x07` | never a tag: point forms no key starts with, and a zeroed buffer |
+ * | anything else | unassigned: a later algorithm takes one, with its own length |
+ *
+ * Every key in a persona layout is one of two kinds. A **reference** names a key at a fixed 33
+ * bytes: the dot's key, each context entry's key, a revocation's revoked key and each kept key, and
+ * each signer-list signer ([referenceOrNull]). An **introduction** carries a key whole in a field
+ * of its own, whose `u16` length frames it: an inception's first key, an endorsement's endorsed
+ * key, a recovery-signed statement's signer, and every sealing key ([introductionOrNull],
+ * [PersonaSealingKey.introductionOrNull]).
+ *
+ * Decoding refuses a key whose first byte is unassigned or `0x01`, and a signature whose kind byte
+ * is neither of the two above, as [StatementRefusal.UnsupportedAlgorithm]: a later build may
+ * decode it. Everything else it refuses is [StatementRefusal.Malformed], `0x00`, `0x04`, `0x06` and
+ * `0x07` leads included, as is a known tag at the wrong length. The readers signal the first by
+ * throwing [UnsupportedAlgorithmException], which [PersonaStatement.decodeOrRefusal] catches, so the
+ * first refusal met in reading order is the reason given.
  */
 internal object PersonaStatementCodec {
     const val CAUSAL_DEVICE: Byte = 0x01
@@ -85,7 +112,7 @@ internal object PersonaStatementCodec {
             }
             CAUSAL_RECOVERY -> {
                 if (fields.size != RECOVERY_CAUSAL_FIELDS) return null
-                val signer = StatementCodec.keyOrNull(fields[1]) ?: return null
+                val signer = introductionOrNull(fields[1]) ?: return null
                 CausalFields.Recovery(signer, contextOrNull(fields[2]) ?: return null)
             }
             else -> null
@@ -112,7 +139,7 @@ internal object PersonaStatementCodec {
         if (bytes.size % ENTRY_SIZE != 0) return null
         val entries = (0 until bytes.size / ENTRY_SIZE).map { i ->
             val at = i * ENTRY_SIZE
-            val key = StatementCodec.keyOrNull(bytes.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
+            val key = referenceOrNull(bytes.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
             val seq = StatementCodec.timeOrNull(bytes.copyOfRange(at + COMPRESSED_POINT_SIZE, at + COMPRESSED_POINT_SIZE + SEQ_SIZE))
             if (seq == null || seq < 0) return null
             val hash = StatementHash(bytes.copyOfRange(at + COMPRESSED_POINT_SIZE + SEQ_SIZE, at + ENTRY_SIZE))
@@ -123,7 +150,7 @@ internal object PersonaStatementCodec {
 
     private fun dotOrNull(bytes: ByteArray): Dot? {
         if (bytes.size != DOT_SIZE) return null
-        val key = StatementCodec.keyOrNull(bytes.copyOfRange(0, COMPRESSED_POINT_SIZE)) ?: return null
+        val key = referenceOrNull(bytes.copyOfRange(0, COMPRESSED_POINT_SIZE)) ?: return null
         val seq = StatementCodec.timeOrNull(bytes.copyOfRange(COMPRESSED_POINT_SIZE, DOT_SIZE)) ?: return null
         if (seq < 1) return null
         return Dot(key.replica, seq)
@@ -184,9 +211,9 @@ internal object PersonaStatementCodec {
         val signatures = ArrayList<StatementSignature>(minOf(count, (wire.size - at) / MIN_SIGNATURE_ENTRY_SIZE))
         repeat(count) {
             if (wire.size - at < MIN_SIGNATURE_ENTRY_SIZE) return null
-            val signer = StatementCodec.keyOrNull(wire.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
+            val signer = referenceOrNull(wire.copyOfRange(at, at + COMPRESSED_POINT_SIZE)) ?: return null
             at += COMPRESSED_POINT_SIZE
-            val kind = kindOrNull(wire[at]) ?: return null
+            val kind = kindOf(wire[at])
             at += 1
             val length = Layout.u16At(wire, at)
             at += Layout.U16_SIZE
@@ -206,9 +233,55 @@ internal object PersonaStatementCodec {
         SignatureKind.WebAuthn -> KIND_WEBAUTHN
     }
 
-    private fun kindOrNull(byte: Byte): SignatureKind? = when (byte) {
+    /** The signature kind [byte] names. @throws UnsupportedAlgorithmException for a kind this build does not know. */
+    private fun kindOf(byte: Byte): SignatureKind = when (byte) {
         KIND_P256 -> SignatureKind.P256
         KIND_WEBAUTHN -> SignatureKind.WebAuthn
-        else -> null
+        else -> throw UnsupportedAlgorithmException("signature kind 0x${byte.toHexString()}")
     }
+
+    /**
+     * The key a reference holds: [bytes] must be 33 bytes, led by `0x02` or `0x03`. `null` for any
+     * other width or lead, syntax only, as [StatementCodec.keyOrNull].
+     *
+     * @throws UnsupportedAlgorithmException when the lead is unassigned or the digest reference `0x01`.
+     */
+    fun referenceOrNull(bytes: ByteArray): DidKey? {
+        if (bytes.size != COMPRESSED_POINT_SIZE) return null
+        requireKnownAlgorithm(bytes[0])
+        return StatementCodec.keyOrNull(bytes)
+    }
+
+    /**
+     * The key an introduction holds: a field whose own length frames it, so a later algorithm's key
+     * may be any length. `null` for an empty field, or a known lead this build cannot read here: a
+     * P-256 key not 33 bytes long, or a lead that is never a tag.
+     *
+     * @throws UnsupportedAlgorithmException when the lead is unassigned or `0x01`, at any length.
+     */
+    fun introductionOrNull(bytes: ByteArray): DidKey? {
+        requireKnownAlgorithm(bytes.firstOrNull() ?: return null)
+        return StatementCodec.keyOrNull(bytes)
+    }
+
+    /**
+     * Returns when [lead] is a byte the registry gives this build a meaning for, whether that is a
+     * key it reads or one it refuses as malformed.
+     *
+     * @throws UnsupportedAlgorithmException otherwise: the digest reference `0x01`, or an unassigned byte.
+     */
+    fun requireKnownAlgorithm(lead: Byte) {
+        if (lead !in KNOWN_LEADS) throw UnsupportedAlgorithmException("key tag 0x${lead.toHexString()}")
+    }
+
+    /** `0x02`/`0x03` compressed P-256, `0x04` uncompressed, and the never-tags `0x00`, `0x06`, `0x07`. */
+    private val KNOWN_LEADS: Set<Byte> = setOf<Byte>(0x00, 0x02, 0x03, 0x04, 0x06, 0x07)
 }
+
+/**
+ * A persona statement names a key tag or signature kind this build does not know: the signal
+ * [PersonaStatementCodec]'s readers use for [StatementRefusal.UnsupportedAlgorithm]. Thrown only by
+ * those readers, and caught by [PersonaStatement.decodeOrRefusal] (and by [HostWelcome.decode],
+ * which shares the signer list), so it never leaves a decode.
+ */
+internal class UnsupportedAlgorithmException(what: String) : Exception("unsupported algorithm: $what")

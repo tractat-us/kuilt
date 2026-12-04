@@ -61,14 +61,18 @@ public sealed interface PersonaStatement {
         public fun decodeOrRefusal(wire: ByteArray): StatementDecoding {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
-            val statement = when (Layout.tagOrNull(bytes)) {
-                Inception.TAG -> Inception.decode(bytes)
-                Endorsement.TAG -> Endorsement.decode(bytes)
-                Revocation.TAG -> Revocation.decode(bytes)
-                Amendment.TAG -> Amendment.decode(bytes)
-                Retirement.TAG -> Retirement.decode(bytes)
-                Abandoned.TAG -> Abandoned.decode(bytes)
-                else -> null
+            val statement = try {
+                when (Layout.tagOrNull(bytes)) {
+                    Inception.TAG -> Inception.decode(bytes)
+                    Endorsement.TAG -> Endorsement.decode(bytes)
+                    Revocation.TAG -> Revocation.decode(bytes)
+                    Amendment.TAG -> Amendment.decode(bytes)
+                    Retirement.TAG -> Retirement.decode(bytes)
+                    Abandoned.TAG -> Abandoned.decode(bytes)
+                    else -> null
+                }
+            } catch (_: UnsupportedAlgorithmException) {
+                return StatementDecoding.Refused(StatementRefusal.UnsupportedAlgorithm)
             }
             return statement?.let(StatementDecoding::Decoded) ?: StatementDecoding.Refused(StatementRefusal.Malformed)
         }
@@ -294,16 +298,20 @@ public class Inception private constructor(
             )
         }
 
-        /** The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy. */
+        /**
+         * The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy.
+         *
+         * @throws UnsupportedAlgorithmException as [PersonaStatementCodec]'s readers do.
+         */
         internal fun decode(wire: ByteArray): Inception? {
             val layoutSize = Layout.prefixLength(wire, FIELD_COUNT) ?: return null
             val layout = wire.copyOfRange(0, layoutSize)
             val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
             val causal = PersonaStatementCodec.causalOrNull(fields.subList(0, PersonaStatementCodec.DEVICE_CAUSAL_FIELDS))
             if (causal !is CausalFields.Device || causal.dot.seq != 1L || causal.context.isNotEmpty()) return null
-            val firstKey = StatementCodec.keyOrNull(fields[FIRST_KEY]) ?: return null
+            val firstKey = PersonaStatementCodec.introductionOrNull(fields[FIRST_KEY]) ?: return null
             if (causal.dot.replica != firstKey.replica) return null
-            val sealingKey = StatementCodec.keyOrNull(fields[SEALING_KEY])?.let { PersonaSealingKey(fields[SEALING_KEY]) } ?: return null
+            val sealingKey = PersonaSealingKey.introductionOrNull(fields[SEALING_KEY]) ?: return null
             val recovery = PersonaStatementCodec.commitmentsOrNull(fields[RECOVERY]) ?: return null
             val salt = fields[SALT]
             if (salt.size != SALT_SIZE || fields[RESERVED].isNotEmpty()) return null
