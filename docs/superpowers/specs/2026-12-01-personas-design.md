@@ -888,13 +888,14 @@ hybrid key from it, but only for personas that commit to that hybrid key.
   proposed for the freeze. When a second algorithm exists, the confusion between kinds is the
   codec's rule (A1), checked by golden vectors rather than by the model.
 - **Alloy** (`personas.als`). Keys are abstract, so the rules assume no algorithm. **The adversary
-  does:** its theft scenario requires `no Inception.(first + incRec) & Adv` (`personas.als:225`),
-  so neither the first key nor an inception recovery method is ever the thief's. A quantum computer
-  breaks exactly that assumption for every P-256 persona. **Proposed model run, not yet run:** add a
-  predicate in which the first key and every P-256 device are in `Adv`, the owner holds hybrid keys
-  endorsed before a revocation of the first key with `keep`, and check P3 (never kept). Ruling C
+  does:** `fact adversary` (`personas.als:222–225`) holds `no Inception.(first + incRec) & Adv` in
+  every command, so neither the first key nor an inception recovery method is ever the thief's. A
+  quantum computer breaks exactly that assumption for every P-256 persona. **Proposed model run, not
+  yet run:** a variant of the model whose adversary fact lets the first key into `Adv`, and a
+  command in which the first key and every P-256 device are in `Adv`, the owner holds hybrid keys
+  endorsed before a revocation of the first key with `keep`, and P3 (never kept) is checked. Ruling C
   predicts "destroyed, not kept" when the persona has no recovery method, and that is the answer to
-  confirm. A short run under `timeout 900`, one predicate. If it holds, a P-256 persona's migration
+  confirm. A short run under `timeout 900`, one command. If it holds, a P-256 persona's migration
   is: endorse hybrid keys, revoke the first key keeping the hybrid chain, then revoke every P-256
   device.
 
@@ -930,9 +931,10 @@ then the signer list, as in version 1.
   and asserts they equal the fields `HostWelcome` signs, plus a listed set that stay unsigned on
   purpose, each with its reason. A new `Welcome` field then fails the build until someone decides.
   It runs on every target, and it is stronger than a text scan, since it reads the serializer the
-  wire uses. The 5.5 worker fills the unsigned list (`assignedPeerId`, `displayName`, `sessionId`,
-  `deviceId`, `key`, `persona`, `answers`, `hostWelcome`, `hostPersonaStatements`). The test does
-  not let a field in until it is either signed or justified.
+  wire uses. Signed already, under other names: `roomId`, `key` (the joiner key), `persona` (the
+  joiner persona) and `answers` (the joiner nonce). The 5.5 worker writes the reason for each field
+  left unsigned (`assignedPeerId`, `displayName`, `sessionId`, `deviceId`, `hostWelcome`,
+  `hostPersonaStatements`), or signs it.
 - **The model.** `welcomeSigned` in `admission-v2.pv` gains the membership and the grant digest.
   It is one edit and a short run, and a query that a rewritten membership is refused.
 - **Size.** About 150–250 lines plus tests in `:kuilt-identity` and `:kuilt-session`, inside 5.5.
