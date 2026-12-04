@@ -1,5 +1,3 @@
-@file:OptIn(IdentityInternalApi::class)
-
 package us.tractat.kuilt.identity
 
 import us.tractat.kuilt.test.assertAll
@@ -62,12 +60,42 @@ class StatementKeyTagTest {
         )
     }
 
-    /** `0x04` is P-256 uncompressed, a `SealPublicKey`: an assigned tag, and never a persona key's. */
+    /**
+     * `0x04` is P-256 uncompressed, a `SealPublicKey`, never a persona signing key: an assigned tag
+     * this build cannot read in a persona key field, so the spec's principle makes it
+     * [StatementRefusal.UnsupportedAlgorithm], as `:kuilt-seal` refuses `0x02`/`0x03`.
+     */
     @Test
-    fun anUncompressedPointLeadIsMalformed() {
+    fun anUncompressedPointLeadIsUnsupportedAlgorithm() {
         assertAll(
             *FIELDS.map { field ->
-                { assertEquals(StatementRefusal.Malformed, reasonOf(field.withLead(UNCOMPRESSED)), field.name) }
+                { assertEquals(StatementRefusal.UnsupportedAlgorithm, reasonOf(field.withLead(UNCOMPRESSED)), field.name) }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A2: a sealing key refuses every lead but `0x02`/`0x03` as [StatementRefusal.UnsupportedAlgorithm],
+     * except the never-tags, which are malformed. `0x04` at its own 65 bytes, a real `SealPublicKey`'s
+     * form, is refused the same way.
+     */
+    @Test
+    fun sealingKeyWithAnotherLeadByteIsUnsupportedAlgorithm() {
+        val sealingFields = FIELDS.filter { "sealing key" in it.name }
+        val other = (0..255).filter { it != 0x02 && it != 0x03 && it !in NEVER_A_TAG }
+        val wrong = sealingFields.flatMap { field ->
+            other.mapNotNull { lead ->
+                val reason = reasonOf(field.withLead(lead))
+                if (reason == StatementRefusal.UnsupportedAlgorithm) null else "${field.name} led by ${lead.hex()}: $reason"
+            }
+        }
+        val uncompressed = "04" + "ab".repeat(64)
+        assertAll(
+            { assertEquals(2, sealingFields.size, "rig: the inception's and the endorsement's") },
+            { assertEquals(251, other.size, "rig: every lead but 0x02, 0x03 and the never-tags") },
+            { assertTrue(wrong.isEmpty(), "${wrong.size} of ${sealingFields.size * other.size}, first: ${wrong.take(3)}") },
+            *sealingFields.map { field ->
+                { assertEquals(StatementRefusal.UnsupportedAlgorithm, reasonOf(field.withIntroduction(uncompressed)), "${field.name}: a 65-byte 0x04 point") }
             }.toTypedArray(),
         )
     }
@@ -90,30 +118,44 @@ class StatementKeyTagTest {
     }
 
     /**
-     * An introduction is framed by its own length, so a later algorithm's key is longer than 33
-     * bytes there; a reference is fixed at 33 and never is. The known tag at a wrong length is the
-     * control: that is malformed.
+     * The additive promise: an introduction is framed by its own length, so a later algorithm's key
+     * is longer than 33 bytes there, and every introduction reads the tag before the length. A
+     * reference is fixed at 33 and never is. The readable tag at a wrong length, and an empty
+     * introduction, are the controls: those are malformed.
      */
     @Test
     fun aLaterKeyAtItsOwnLengthIsUnsupportedAlgorithmOnlyInAnIntroduction() {
-        val endorsedKeyAt = ENDORSE_LAYOUT_BEFORE_KEY
-        fun endorsing(field: String) = (endorsedKeyAt + field + ENDORSE_LAYOUT_AFTER_KEY + signerList(GENERATOR_COMPRESSED_HEX)).hexToByteArray()
-        fun revoking(field: String) = (REVOKE_BEFORE_KEY + field + REVOKE_AFTER_KEY + signerList(GENERATOR_COMPRESSED_HEX)).hexToByteArray()
+        val introductions = FIELDS.filter { it.introduction }
         val laterKey = "05" + "ab".repeat(99)
+        fun revoking(field: String) = (REVOKE_BEFORE_KEY + field + REVOKE_AFTER_KEY + signerList(GENERATOR_COMPRESSED_HEX)).hexToByteArray()
         assertAll(
-            { assertEquals(StatementRefusal.UnsupportedAlgorithm, reasonOf(endorsing("0064$laterKey")), "a 100-byte endorsed key led by 0x05") },
-            { assertEquals(StatementRefusal.Malformed, reasonOf(endorsing("0064" + "02" + "ab".repeat(99))), "0x02 at 100 bytes") },
-            { assertEquals(StatementRefusal.Malformed, reasonOf(endorsing("0000")), "an empty introduction") },
+            { assertEquals(5, introductions.size, "rig: the five introductions A1 lists") },
+            *introductions.flatMap { field ->
+                listOf(
+                    { assertEquals(StatementRefusal.UnsupportedAlgorithm, reasonOf(field.withIntroduction(laterKey)), "${field.name}: 100 bytes led by 0x05") },
+                    { assertEquals(StatementRefusal.Malformed, reasonOf(field.withIntroduction("02" + "ab".repeat(99))), "${field.name}: 0x02 at 100 bytes") },
+                    { assertEquals(StatementRefusal.Malformed, reasonOf(field.withIntroduction("")), "${field.name}: empty") },
+                )
+            }.toTypedArray(),
             { assertEquals(StatementRefusal.Malformed, reasonOf(revoking("0064$laterKey")), "a revoked key is a reference: 33 bytes") },
             { assertDecodes(revoking("0021" + "02" + "77".repeat(32)), "the control") },
         )
     }
 
-    /** One key field of one base wire: the key's 33 bytes sit between [before] and [after]. */
-    private class KeyField(val name: String, val before: String, val point: String, val after: String) {
+    /**
+     * One key field of one base wire: the key's 33 bytes sit between [before] and [after]. An
+     * [introduction]'s [before] ends with its own `u16` length, `0021`.
+     */
+    private class KeyField(val name: String, val before: String, val point: String, val after: String, val introduction: Boolean = false) {
         fun base(): ByteArray = (before + point + after).hexToByteArray()
 
         fun withLead(lead: Int): ByteArray = (before + lead.hex() + point.drop(2) + after).hexToByteArray()
+
+        /** This introduction with [keyHex] in place of the key, its length prefix rewritten to fit. */
+        fun withIntroduction(keyHex: String): ByteArray {
+            check(introduction && before.endsWith("0021")) { "$name is not an introduction" }
+            return (before.dropLast(4) + (keyHex.length / 2).toString(16).padStart(4, '0') + keyHex + after).hexToByteArray()
+        }
     }
 
     private companion object {
@@ -181,16 +223,18 @@ class StatementKeyTagTest {
                 INCEPTION_HEAD + GENERATOR_COMPRESSED_HEX + "0000000000000001" + "0000" + "0000" + "0021",
                 GENERATOR_COMPRESSED_HEX,
                 "0021" + GENERATOR_COMPRESSED_HEX + INCEPTION_TAIL + signerList(GENERATOR_COMPRESSED_HEX),
+                introduction = true,
             ),
             KeyField(
                 "an inception's sealing key",
                 INCEPTION_HEAD + GENERATOR_COMPRESSED_HEX + "0000000000000001" + "0000" + "0000" + "0021" + GENERATOR_COMPRESSED_HEX + "0021",
                 GENERATOR_COMPRESSED_HEX,
                 INCEPTION_TAIL + signerList(GENERATOR_COMPRESSED_HEX),
+                introduction = true,
             ),
-            KeyField("an endorsement's endorsed key", ENDORSE_LAYOUT_BEFORE_KEY + "0021", OTHER_HEX, ENDORSE_LAYOUT_AFTER_KEY + signerList(GENERATOR_COMPRESSED_HEX)),
-            KeyField("an endorsement's sealing key", ENDORSE_LAYOUT_BEFORE_KEY + "0021" + OTHER_HEX + "0021", SEALING_HEX, "000101" + signerList(GENERATOR_COMPRESSED_HEX)),
-            KeyField("a recovery-signed statement's signer", RECOVERY_BEFORE_SIGNER, EVEN_HEX, RECOVERY_AFTER_SIGNER + signerList(EVEN_HEX)),
+            KeyField("an endorsement's endorsed key", ENDORSE_LAYOUT_BEFORE_KEY + "0021", OTHER_HEX, ENDORSE_LAYOUT_AFTER_KEY + signerList(GENERATOR_COMPRESSED_HEX), introduction = true),
+            KeyField("an endorsement's sealing key", ENDORSE_LAYOUT_BEFORE_KEY + "0021" + OTHER_HEX + "0021", SEALING_HEX, "000101" + signerList(GENERATOR_COMPRESSED_HEX), introduction = true),
+            KeyField("a recovery-signed statement's signer", RECOVERY_BEFORE_SIGNER, EVEN_HEX, RECOVERY_AFTER_SIGNER + signerList(EVEN_HEX), introduction = true),
         )
     }
 }
