@@ -4336,7 +4336,7 @@ internal class SeamRoom(
      * A room acting as a persona ([ActAs.Persona]) keeps the pass naming the persona's key beside the
      * device's own: the store keeps one per issuer, scope and subject, so neither displaces the other
      * (personas Task 3.9), and each room presents only the passes naming who it acts as ([passesFrom]).
-     * A host issues a pass to the key it proved today; one naming the persona itself is Task 5.4's.
+     * A host issues a pass to the key it proved today; one naming the persona itself is Task 5.5's.
      */
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)

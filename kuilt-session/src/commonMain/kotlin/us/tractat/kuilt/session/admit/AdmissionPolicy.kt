@@ -110,9 +110,9 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   that gave no name is shown, and asked about, under its peer id.
  * - [persona] is **checked against what the joiner showed**: the joiner signed it into its proof,
  *   and the room asks the policy only once the statements the joiner showed hold [key] valid for
- *   that persona now (personas Task 5.2). The host keeps no statements of its own yet, so a
- *   revocation of [key] the joiner leaves out is not yet seen; the host's persona cache (personas
- *   Task 5.4) closes this. Decide about a *person* on it, and about a device on [key]. `null` for a
+ *   that persona now, beside what [HostAdmission.personas] holds of it: a revocation of [key] that
+ *   any device carried to the host refuses the joiner before the policy is asked, even when this
+ *   joiner left it out. Decide about a *person* on it, and about a device on [key]. `null` for a
  *   joiner admitted as its device.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty

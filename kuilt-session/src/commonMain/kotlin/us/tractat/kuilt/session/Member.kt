@@ -43,9 +43,9 @@ import kotlin.time.Instant
  * Task 5.2). A member joining as a persona signs its persona into its proof and shows the host the
  * statements that make [key] one of that persona's keys now; the host admits it only when they do,
  * and then names the persona to every member. So on the host it is **checked against what the joiner
- * showed**, and on every other member it is **host-asserted**, like a member's [key]. The host keeps
- * no statements of its own yet, so a revocation of [key] the joiner leaves out is not yet seen; the
- * host's persona cache (personas Task 5.4) closes this. It is how an app recognises a *person*
+ * showed and what the host's persona cache holds** ([HostAdmission.personas][us.tractat.kuilt.session.admit.HostAdmission.personas]):
+ * a revocation of [key] that any device carried to the host refuses it, even when this joiner left it
+ * out. On every other member it is **host-asserted**, like a member's [key]. It is how an app recognises a *person*
  * rather than a device: one person's phone and laptop are two keys of one persona, and a key can be
  * replaced, so merge a player's rows across rooms on `persona ?: key`. The host's own persona is not
  * on a joiner's roster yet: a host proving its persona is the next step.
