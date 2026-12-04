@@ -6,19 +6,24 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,12 +37,14 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.gossip.hostedOverlay
 import us.tractat.kuilt.identity.DeviceProofGate
+import us.tractat.kuilt.identity.DeviceProofVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
@@ -102,7 +109,6 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 dials.cancel()
-                rig.close()
             }
         }
 
@@ -133,7 +139,6 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 hub.close()
-                rig.close()
             }
         }
 
@@ -170,7 +175,6 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 hub.close()
-                rig.close()
             }
         }
 
@@ -205,7 +209,6 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 hub.close()
-                rig.close()
             }
         }
 
@@ -232,7 +235,6 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 hub.close()
-                rig.close()
             }
         }
 
@@ -258,21 +260,56 @@ class KtorHubLinkLoomTest {
                 )
             } finally {
                 hub.close()
-                rig.close()
             }
         }
 
     /**
-     * A hub that cannot read the graph frame (the request-only accept, as every hub before part one
-     * had) never attests a persona dial, as the persona or as its bare key, though the dial presents
-     * that key's own valid pass and the hub's `newcomer` is never asked: it reads the graph as a
-     * malformed `MeshHello` and drops the link, so the persona's id never reaches its roster. The
-     * spoke's link ends torn. It is not a [HubLinkRefusedException]: such a hub says nothing a dialer
-     * could tell from a hub that admitted the link and then dropped it. The control is a device dial
-     * on the same hub, on its roster as the device.
+     * A dial goes only where its proof is made out to. The weft signs for the hub's URL; the
+     * advertisement names another. Neither loom sends that hostile server anything: no upgrade, so no
+     * proof, no pass, and no graph frame for it to relay to the real hub while the nonce is fresh.
+     * Each throws before the upgrade instead. The hostile server records every upgrade it is sent, and
+     * the control, a dial signed for the hostile URL itself, shows the recorder hears one.
      */
     @Test
-    fun aHubThatReadsNoGraphNeverAttestsAPersonaDial() =
+    fun aDialToAnotherUrlThanItsProofsSendsNothing() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hostile = Hostile(application)
+            val dials = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            try {
+                val personaLoom = phone.loom(rig, HOSTILE_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val dialer = DeviceProofDialer(phone.store, rig.serverKey, ROOM) { rig.fetchNonce(phone.http) }
+                val meshLoom = KtorMeshClientLoom(phone.http, rig.dispatcher, PeerId("mesh"), Random(3L), weft = { dialer.dialContext(HUB_URL) })
+                val asPersona = hostile.firstOf(dials) { personaLoom.weave(rig.rendezvous(HOSTILE_URL)) }
+                val asDevice = hostile.firstOf(dials) { meshLoom.weave(rig.rendezvous(HOSTILE_URL)) }
+                val heardBeforeControl = hostile.heard.toList()
+                val control = phone.loom(rig, HOSTILE_URL) { it.hubDialContext(HOSTILE_URL, persona, LABEL) }
+                val controlHeard = hostile.firstOf(dials) { control.weave(rig.rendezvous(HOSTILE_URL)) }
+                assertAll(
+                    { assertIs<IllegalArgumentException>(asPersona, "the persona dial: got $asPersona") },
+                    { assertIs<IllegalArgumentException>(asDevice, "the device dial: got $asDevice") },
+                    { assertEquals(emptyList<Set<String>>(), heardBeforeControl, "the hostile server was sent nothing") },
+                    { assertTrue(DeviceProofDialer.PROOF_QUERY_PARAM in assertIs<Set<*>>(controlHeard), "control: the recorder hears a dial: $controlHeard") },
+                )
+            } finally {
+                dials.cancel()
+            }
+        }
+
+    /**
+     * A hub on the request-only accept never attests a persona dial, as the persona or as its bare
+     * key, though the dial presents that key's own valid pass: its extractor answers `null` for the
+     * persona's upgrade, which this test records, and `newcomer` is never asked. The graph frame then
+     * reaches its mesh as a malformed `MeshHello` and the link is dropped, so the persona's id never
+     * reaches its roster either. The spoke's link ends torn, not in a [HubLinkRefusedException]: the
+     * hub says nothing a dialer could tell from a hub that admitted the link and then dropped it. The
+     * control is a device dial on the same hub, attested and on its roster as the device.
+     */
+    @Test
+    fun theRequestOnlyAcceptNeverAttestsAPersonaDial() =
         testApplication {
             val rig = Rig.create(this)
             val phone = rig.phone()
@@ -282,30 +319,57 @@ class KtorHubLinkLoomTest {
             rig.knowsAndAdmits(phone)
             val hub = rig.requestOnlyHub(this)
             try {
-                val personaLoom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val personaId = KeyedPeerId(persona.persona.key.id, LABEL).peerId
-                val outcome = withTimeout(TIMEOUT) {
-                    try {
-                        personaLoom.weave(rig.rendezvous(HUB_URL)).state.first { it is SeamState.Torn }
-                    } catch (failure: Exception) {
-                        failure
-                    }
-                }
-                val deviceLoom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, ActAs.Device, LABEL) }
-                withTimeout(TIMEOUT) { deviceLoom.weave(rig.rendezvous(HUB_URL)) }
+                val outcome = phone.dialToTheEnd(rig) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val deviceKey = phone.store.deviceKey().id
                 val deviceId = KeyedPeerId(deviceKey, LABEL).peerId
+                withTimeout(TIMEOUT) { phone.loom(rig, HUB_URL) { it.hubDialContext(HUB_URL, ActAs.Device, LABEL) }.weave(rig.rendezvous(HUB_URL)) }
                 val roster = hub.awaitOnRoster(setOf(deviceId))
                 assertAll(
+                    { assertEquals(listOf<Pair<String?, Principal?>>(personaId.value to null), rig.extracted.filter { it.first == personaId.value }, "the accept attested nothing for the persona dial") },
+                    { assertEquals(listOf<Pair<String?, Principal?>>(deviceId.value to Principal(deviceKey.value)), rig.extracted.filter { it.first == deviceId.value }, "control: it attested the device dial") },
                     { assertFalse(outcome is HubLinkRefusedException, "no hub code to read: got $outcome") },
                     { assertNull(roster[personaId], "the persona's id never reached the roster") },
-                    { assertEquals(Principal(deviceKey.value), roster[deviceId], "control: the device dial is let in") },
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
-                    { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "rig: nobody was put to newcomer") },
+                    { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "nobody was put to newcomer") },
                 )
             } finally {
                 hub.close()
-                rig.close()
+            }
+        }
+
+    /**
+     * A hub from before personas (its accept as it was when hub links were first proved) attests the
+     * bare key of any proof that checks out, a persona's version 2 proof included, and here its
+     * `newcomer` admits every key. Only the order of the frames keeps a persona dial off it: the graph
+     * frame comes first, the hub's mesh reads it as a malformed `MeshHello` and drops the link, so the
+     * persona's key never reaches the roster. The rig shows the hub did attest the bare key at the
+     * upgrade, so the roster's silence is the frame order's doing. The control is a device dial.
+     */
+    @Test
+    fun aHubFromBeforePersonasNeverAttestsAPersonaDial() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            val hub = rig.hubFromBeforePersonas(this)
+            try {
+                val personaKey = persona.persona.key.id
+                val personaId = KeyedPeerId(personaKey, LABEL).peerId
+                val outcome = phone.dialToTheEnd(rig) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val deviceKey = phone.store.deviceKey().id
+                val deviceId = KeyedPeerId(deviceKey, LABEL).peerId
+                withTimeout(TIMEOUT) { phone.loom(rig, HUB_URL) { it.hubDialContext(HUB_URL, ActAs.Device, LABEL) }.weave(rig.rendezvous(HUB_URL)) }
+                val roster = hub.awaitOnRoster(setOf(deviceId))
+                assertAll(
+                    { assertEquals(listOf<Pair<String?, Principal?>>(personaId.value to Principal(personaKey.value)), rig.extracted.filter { it.first == personaId.value }, "rig: the old hub attested the persona's bare key at the upgrade") },
+                    { assertFalse(outcome is HubLinkRefusedException, "no hub code to read: got $outcome") },
+                    { assertNull(roster[personaId], "the persona's key never reached the roster") },
+                    { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
+                    { assertEquals(Principal(deviceKey.value), roster[deviceId], "control: the device dial is on the roster") },
+                )
+            } finally {
+                hub.close()
             }
         }
 
@@ -325,6 +389,17 @@ class KtorHubLinkLoomTest {
 
         private suspend fun personaStore(): PersonaStore =
             opened ?: PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).also { opened = it }
+
+        /** Dials the hub as [dial] says and waits for the link to end: the seam torn, or the dial's failure. */
+        suspend fun dialToTheEnd(rig: Rig, dial: suspend (DeviceProofDialer) -> HubDialContext): Any =
+            withTimeout(TIMEOUT) {
+                try {
+                    loom(rig, HUB_URL, dial).weave(rig.rendezvous(HUB_URL)).state.first { it is SeamState.Torn }
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    failure
+                }
+            }
 
         fun loom(rig: Rig, url: String, dial: suspend (DeviceProofDialer) -> HubDialContext): KtorHubLinkLoom {
             val dialer = DeviceProofDialer(store, rig.serverKey, ROOM) { rig.fetchNonce(http) }
@@ -348,6 +423,46 @@ class KtorHubLinkLoomTest {
         fun close() = scope.cancel()
     }
 
+    /**
+     * A server at [HOSTILE_PATH] that records the query parameter names of every upgrade it is sent,
+     * and attests nothing.
+     */
+    private class Hostile(application: Application) {
+        val heard = mutableListOf<Set<String>>()
+        private val first = CompletableDeferred<Set<String>>()
+
+        init {
+            KtorConnectionSource(application, HOSTILE_PATH, principalExtractor = { call ->
+                val names = call.request.queryParameters.names()
+                heard += names
+                first.complete(names)
+                null
+            })
+        }
+
+        /**
+         * What happened first when [dial] ran: the parameter names of an upgrade this server heard, or
+         * the dial's own failure, or `null` if it returned.
+         */
+        suspend fun firstOf(dials: CoroutineScope, dial: suspend () -> Any?): Any? {
+            val attempt = dials.async {
+                try {
+                    dial()
+                    null
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    failure
+                }
+            }
+            return withTimeout(TIMEOUT) {
+                select {
+                    attempt.onAwait { it }
+                    first.onAwait { it }
+                }
+            }
+        }
+    }
+
     /** A server: its key, gate, persona cache and nonce route, and what its `newcomer` was asked. */
     private class Rig(
         private val builder: ApplicationTestBuilder,
@@ -356,9 +471,11 @@ class KtorHubLinkLoomTest {
         val serverKey: DidKey,
         val personas: PersonaCache,
         val gate: DeviceProofGate,
-        private val dials: CoroutineScope,
     ) {
         val newcomers = mutableListOf<GrantPresenter>()
+
+        /** What a request-reading hub's extractor answered, by the `?peer=` of the upgrade it read. */
+        val extracted = mutableListOf<Pair<String?, Principal?>>()
 
         fun phone(): Phone = Phone(InMemoryDeviceKeyStore(), builder.createClient { install(ClientWebSockets) })
 
@@ -399,11 +516,28 @@ class KtorHubLinkLoomTest {
         )
 
         /** A keyed hub on the request-only accept, which reads no first frame. */
-        suspend fun requestOnlyHub(app: ApplicationTestBuilder): Hub = hub(
+        suspend fun requestOnlyHub(app: ApplicationTestBuilder): Hub =
+            recordingHub(app, KtorDeviceProof.principal(gate, { newcomers += GrantPresenter.Key(it); false }))
+
+        /**
+         * A keyed hub whose accept is the request-only one as it was before personas: a proof that
+         * checks out is attested as its bare key, whether or not it claims a persona, and its
+         * `newcomer` admits every key it is asked about.
+         */
+        suspend fun hubFromBeforePersonas(app: ApplicationTestBuilder): Hub =
+            recordingHub(app) { call ->
+                when (val verdict = call.deviceProof(gate)) {
+                    is DeviceProofVerdict.Proven ->
+                        verdict.key.takeIf { verdict.pass == GrantVerdict.Valid || newcomers.add(GrantPresenter.Key(it)) }?.let { Principal(it.value) }
+                    else -> null
+                }
+            }
+
+        private suspend fun recordingHub(app: ApplicationTestBuilder, extractor: suspend (ApplicationCall) -> Principal?): Hub = hub(
             KtorConnectionSource(
                 app.application,
                 HUB_PATH,
-                principalExtractor = KtorDeviceProof.principal(gate, { newcomers += GrantPresenter.Key(it); false }),
+                principalExtractor = { call -> extractor(call).also { extracted += call.request.queryParameters[PEER_QUERY_PARAM] to it } },
             ),
         )
 
@@ -412,8 +546,6 @@ class KtorHubLinkLoomTest {
             return Hub(scope.hostedOverlay(HUB_ID, source, dispatcher, Random(1L), admission = LinkAdmission.keyed()), scope)
         }
 
-        fun close() = dials.cancel()
-
         companion object {
             suspend fun create(builder: ApplicationTestBuilder): Rig {
                 val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
@@ -421,7 +553,7 @@ class KtorHubLinkLoomTest {
                 val personas = PersonaCache.inMemory(bound = 8)
                 val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf(AUDIENCE), ProofNonces.create(), ROOM)
                 builder.application.routing { deviceProofNonce(gate) }
-                return Rig(builder, dispatcher, server, server.deviceKey().id, personas, gate, CoroutineScope(currentCoroutineContext() + SupervisorJob()))
+                return Rig(builder, dispatcher, server, server.deviceKey().id, personas, gate)
             }
         }
     }
@@ -433,6 +565,8 @@ class KtorHubLinkLoomTest {
         const val HUB_URL = "ws://localhost$HUB_PATH"
         const val RAW_PATH = "/raw"
         const val RAW_URL = "ws://localhost$RAW_PATH"
+        const val HOSTILE_PATH = "/hostile"
+        const val HOSTILE_URL = "ws://localhost$HOSTILE_PATH"
         const val LABEL = "tab-1"
         const val TIMEOUT = 5_000L
         const val MESH_HELLO: Byte = 0x01
