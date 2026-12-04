@@ -390,8 +390,13 @@ jobs:
         # the coverage data into build/reports/kover/report.xml (collected as an
         # artifact below; no external coverage service). koverVerify runs via
         # `build` and gates the coverage thresholds.
+        #
+        # --profile writes build/reports/profile/profile-*.html, every task's own duration, uploaded
+        # with the test reports below, so a slow run says which tasks it spent its time in (#4132).
+        # The build scan holds the same data but opens only after an email activation; this file
+        # opens in any browser.
         run: >-
-          ./gradlew build koverXmlReport --max-workers=2
+          ./gradlew build koverXmlReport --max-workers=2 --profile
           -x wasmJsTest -x wasmJsBrowserTest -x macosArm64Test -x iosSimulatorArm64Test
           -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
@@ -453,6 +458,7 @@ jobs:
             build/reports/kover/
             build/jstack-dumps/
             build/abi-gate-control/
+            build/reports/profile/
 
   # ── build-native ─────────────────────────────────────────────────────────
   # The wasm half of the build: the wasm test *executions*. Each task pulls in its
