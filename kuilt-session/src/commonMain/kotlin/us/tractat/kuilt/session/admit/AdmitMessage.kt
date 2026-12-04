@@ -141,7 +141,7 @@ public sealed interface AdmitMessage {
         override fun toString(): String =
             "Hello(displayName=$displayName, sessionId=$sessionId, deviceId=$deviceId, " +
                 "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, protocolVersion=$protocolVersion, " +
-                "key=$key, joinerNonce=$joinerNonce)"
+                "key=$key, joinerNonce=${joinerNonce?.contentToString()})"
 
         public companion object {
             /**
