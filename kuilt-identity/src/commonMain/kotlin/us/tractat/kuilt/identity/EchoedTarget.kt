@@ -17,7 +17,8 @@ public class EchoedTarget private constructor(
 
     override fun hashCode(): Int = value.hashCode()
 
-    override fun toString(): String = "EchoedTarget($value)"
+    /** Never names [value]: a held echo equals the host's room key, on kuilt-nw the TLS bearer secret (#4122). */
+    override fun toString(): String = "EchoedTarget(<redacted>)"
 
     public companion object {
         /**
