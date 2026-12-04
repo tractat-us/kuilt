@@ -92,9 +92,10 @@ public class PersonaCache private constructor(
         requireLimits(bound, revocationCap)
         val entries = LinkedHashMap(initialEntries.associateBy { it.persona })
         val issued = initialIssued.toSet()
-        val atCap = revocationPinned(entries, issued) >= revocationCap
+        val pinned = revocationPinned(entries, issued)
+        val atCap = pinned >= revocationCap
         state = State(entries, issued, evicted = 0, capAlerts = if (atCap) 1 else 0)
-        if (atCap) warnAtCap(revocationPinned(entries, issued))
+        if (atCap) warnAtCap(pinned)
     }
 
     internal val evictions: Int get() = lock.withLock { state.evicted }
