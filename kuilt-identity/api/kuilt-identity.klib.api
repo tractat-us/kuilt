@@ -901,8 +901,10 @@ final class us.tractat.kuilt.identity/HostWelcome { // us.tractat.kuilt.identity
 
 final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.identity/DeviceKeyStore { // us.tractat.kuilt.identity/InMemoryDeviceKeyStore|null[0]
     constructor <init>() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(){}[0]
+    constructor <init>(kotlin.time/Clock) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(kotlin.time.Clock){}[0]
     constructor <init>(us.tractat.kuilt.identity/KeyScheme) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme){}[0]
     constructor <init>(us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>){}[0]
+    constructor <init>(us.tractat.kuilt.identity/KeyScheme, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/PersonaSealingKey>, kotlin.time/Clock) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.<init>|<init>(us.tractat.kuilt.identity.KeyScheme;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.PersonaSealingKey>;kotlin.time.Clock){}[0]
 
     final val keyScheme // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keyScheme|{}keyScheme[0]
         final fun <get-keyScheme>(): us.tractat.kuilt.identity/KeyScheme // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.keyScheme.<get-keyScheme>|<get-keyScheme>(){}[0]

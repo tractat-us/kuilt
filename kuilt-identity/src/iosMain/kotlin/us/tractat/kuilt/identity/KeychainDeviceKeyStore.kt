@@ -53,6 +53,7 @@ import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
 import platform.posix.memcpy
 import us.tractat.kuilt.store.NSFileManagerDurableStore
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.KeychainDeviceKeyStore")
 
@@ -108,21 +109,15 @@ public fun DeviceKeyStore.Companion.platform(appId: String): DeviceKeyStore =
 
 /**
  * [platform] over [applicationSupport] and [keychain]: the tests' way in, with a fake Keychain.
- * [beforeKeyIsMade] is the conformance suite's gate.
+ * [selfTestVerifier] is a test's way to fault the self-test, [clock] is what a kept grant's expiry is
+ * judged by, and [beforeKeyIsMade] is the conformance suite's gate.
  */
 internal fun keychainDeviceKeyStore(
     appId: String,
     applicationSupport: String,
     keychain: KeychainBackend,
-    beforeKeyIsMade: suspend () -> Unit,
-): KeychainKeyStore = keychainDeviceKeyStore(appId, applicationSupport, keychain, SelfTestVerifier.Provider, beforeKeyIsMade)
-
-/** [keychainDeviceKeyStore] with the self-test verifying through [selfTestVerifier]: a test's way to fault it. */
-internal fun keychainDeviceKeyStore(
-    appId: String,
-    applicationSupport: String,
-    keychain: KeychainBackend,
-    selfTestVerifier: SelfTestVerifier,
+    selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
+    clock: Clock = Clock.System,
     beforeKeyIsMade: suspend () -> Unit,
 ): KeychainKeyStore {
     requireAppId(appId)
@@ -138,6 +133,7 @@ internal fun keychainDeviceKeyStore(
         beforeKeyIsMade = beforeKeyIsMade,
         selfTestVerifier = selfTestVerifier,
         personaKeys = personaKeys,
+        clock = clock,
     )
     return KeychainKeyStore(device, personaKeys)
 }

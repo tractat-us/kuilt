@@ -42,6 +42,7 @@ import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -78,7 +79,17 @@ internal const val HOST_DEVICE = 0
 /** Long enough past a silence for the host's detector to have called the seat partitioned. */
 internal val PARTITION_DETECTED: Duration = KEY_SEAT_HEARTBEAT.timeout + KEY_SEAT_HEARTBEAT.interval * 2
 
-internal fun TestScope.virtualClock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+/** The test's virtual time, as the `() -> Instant` a room reads. */
+internal fun TestScope.virtualClock(): () -> Instant = virtualTimeClock()::now
+
+/**
+ * The test's virtual time as a [Clock], for a store that judges whether a held pass has run out: a
+ * test that keeps passes in more than one slot builds its store on this, since the system clock reads
+ * a pass dated in virtual time as long expired. [virtualClock] reads the same time.
+ */
+internal fun TestScope.virtualTimeClock(): Clock = object : Clock {
+    override fun now(): Instant = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+}
 
 /** A scope that dies alone: cancelling it is a process crash for the rooms built on it. */
 internal fun TestScope.processScope(): CoroutineScope =

@@ -255,15 +255,57 @@ class StoredKeyAndGrantsTest {
         val added = Grant.issue(host, me, GrantScope.Room("B"), T, T + HOUR)
         val newArm = futureV2Arm(host)
         val read = assertNotNull(StoredGrants.decode(StoredGrants.encode(listOf(held)) + framed(newArm)))
-        val kept = read.keeping(added, fresh = false)
+        val kept = read.keeping(added, T, fresh = false)
         val reread = assertNotNull(StoredGrants.decode(kept.encode()), "the record written back reads")
-        val ignored = read.keeping(held, fresh = false)
+        val ignored = read.keeping(held, T, fresh = false)
         assertAll(
             { assertEquals(1, read.unreadCount, "precondition: one pass was skipped") },
             { assertEquals(listOf(held, added), reread.grants, "the readable passes, with the one kept") },
             { assertEquals(1, reread.unreadCount, "the skipped pass is still in the record") },
             { assertTrue(newArm.toHexString() in kept.encode().toHexString(), "byte for byte") },
             { assertSame(read, ignored, "a grant the rule ignores leaves the record as it was, so nothing is written") },
+        )
+    }
+
+    /**
+     * Keeping a pass drops the readable passes that have run out (#4044) and carries the one this build
+     * cannot read, whose expiry it cannot read either: the newer build that wrote it judges it. The
+     * fresh path ([DeviceKeyStore.keepFreshGrant]) drops the same way, and a pass the rule ignores drops
+     * nothing, so the store writes nothing. A pass that replaces the one in its slot drops too: a newer
+     * one, and a fresh one replacing a held pass post-dated past it.
+     */
+    @Test
+    fun keepingAGrantDropsTheOnesRunOutButCarriesTheOnesThisBuildCannotRead() = runTest {
+        val host = DeviceKey.generate()
+        val me = DeviceKey.generate().id
+        val now = T + 10 * HOUR
+        val runOut = Grant.issue(host, me, GrantScope.Room("A"), T, T + HOUR)
+        val live = Grant.issue(host, me, GrantScope.Room("B"), T, now + HOUR)
+        val added = Grant.issue(host, me, GrantScope.Room("C"), now, now + HOUR)
+        val newArm = futureV2Arm(host)
+        val read = assertNotNull(StoredGrants.decode(StoredGrants.encode(listOf(runOut, live)) + framed(newArm)))
+        val kept = read.keeping(added, now, fresh = false)
+        val keptFresh = read.keeping(added, now, fresh = true)
+        val reread = assertNotNull(StoredGrants.decode(kept.encode()), "the record written back reads")
+        val ignored = read.keeping(Grant.issue(host, me, GrantScope.Room("B"), T - 1, now + HOUR), now, fresh = false)
+        val newer = Grant.issue(host, me, GrantScope.Room("B"), T + 1, now + HOUR)
+        val replaced = read.keeping(newer, now, fresh = false)
+        val postDated = Grant.issue(host, me, GrantScope.Room("B"), now + HOUR, now + 2 * HOUR)
+        val heldPostDated = assertNotNull(StoredGrants.decode(StoredGrants.encode(listOf(runOut, postDated))))
+        val freshPass = Grant.issue(host, me, GrantScope.Room("B"), now, now + HOUR)
+        val replacedFresh = heldPostDated.keeping(freshPass, now, fresh = true)
+        assertAll(
+            { assertEquals(listOf(runOut, live), read.grants, "precondition: both readable passes are held") },
+            { assertEquals(1, read.unreadCount, "precondition: one pass was skipped") },
+            { assertEquals(listOf(live, added), reread.grants, "the pass run out is dropped; the live one stays beside the new one") },
+            { assertEquals(listOf(live, added), keptFresh.grants, "and the fresh path drops it too") },
+            { assertEquals(1, reread.unreadCount, "the pass this build cannot read is still carried") },
+            { assertTrue(newArm.toHexString() in kept.encode().toHexString(), "byte for byte") },
+            { assertSame(read, ignored, "a grant the rule ignores drops nothing, so nothing is written") },
+            { assertEquals(listOf(newer), replaced.grants, "a newer pass replaces the live one in its slot, and the pass run out is dropped") },
+            { assertEquals(1, replaced.unreadCount, "and the unread pass is still carried") },
+            { assertEquals(listOf(runOut, postDated), heldPostDated.grants, "precondition: the post-dated pass is held beside the one run out") },
+            { assertEquals(listOf(freshPass), replacedFresh.grants, "a fresh pass replaces the post-dated one, and the pass run out is dropped") },
         )
     }
 
@@ -281,9 +323,9 @@ class StoredKeyAndGrantsTest {
         val work = pass(WORK, T)
         val home = pass(HOME, T + 1)
         val workRenewed = pass(WORK, T + 2)
-        val kept = StoredGrants.EMPTY.keeping(work, fresh = false).keeping(home, fresh = false)
+        val kept = StoredGrants.EMPTY.keeping(work, T, fresh = false).keeping(home, T, fresh = false)
         val reread = assertNotNull(StoredGrants.decode(kept.encode()))
-        val renewed = reread.keeping(workRenewed, fresh = false)
+        val renewed = reread.keeping(workRenewed, T, fresh = false)
         assertAll(
             { assertEquals(listOf(work, home), reread.grants, "both personas' passes are kept and read back") },
             { assertEquals(listOf(workRenewed, home), renewed.grants, "a newer pass to one persona replaces only its own") },
