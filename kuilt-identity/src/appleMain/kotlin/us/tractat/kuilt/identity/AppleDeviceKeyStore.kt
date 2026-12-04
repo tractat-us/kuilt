@@ -18,6 +18,7 @@ import platform.posix.fsync
 import platform.posix.open
 import platform.posix.unlink
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDeviceKeyStore")
 
@@ -68,6 +69,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDevice
  *   CryptoKit will not.
  * @param personaKeys the persona keys, kept beside the device key in the medium's own place: answers
  *   every [PersonaKeyStore] member, and [forget] erases them.
+ * @param clock what a kept grant's [Grant.notAfter] is judged by ([DeviceKeyStore.keepGrant]): the
+ *   system clock, or a test's.
  */
 internal class AppleDeviceKeyStore(
     private val medium: KeyMedium,
@@ -77,6 +80,7 @@ internal class AppleDeviceKeyStore(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val selfTestVerifier: SelfTestVerifier,
     private val personaKeys: PersonaKeyRecords,
+    private val clock: Clock,
 ) : DeviceKeyStore, PersonaKeyStore by personaKeys {
     private val inProcess: Mutex = mutexFor(mediumId)
 
@@ -122,7 +126,7 @@ internal class AppleDeviceKeyStore(
 
     private suspend fun keep(grant: Grant, fresh: Boolean): Unit = exclusively {
         val current = readGrants()
-        val next = current.keeping(grant, fresh)
+        val next = current.keeping(grant, clock.now().toEpochMilliseconds(), fresh)
         if (next !== current) grantStore.write(GRANTS, next.encode())
     }
 

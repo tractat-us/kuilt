@@ -7,6 +7,7 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Clock
 
 /**
  * A [DeviceKeyStore] that keeps everything in memory, and forgets everything with the process.
@@ -24,6 +25,14 @@ import kotlinx.coroutines.sync.withLock
  * suspension. [PersonaDeviceKey.signNext] takes a per-handle in-flight gate under that lock, so one call
  * at a time per key composes and signs, with the suspending work outside the lock; every key object for
  * one handle shares the gate.
+ *
+ * **On virtual time, give it a clock.** Keeping a grant drops the held ones that have run out
+ * ([DeviceKeyStore.keepGrant]), and `InMemoryDeviceKeyStore()` judges that by the system clock. A test
+ * on virtual time dates its passes near 0 (or at a fixed date years back), so to the system clock they
+ * ran out long ago. One pass at a time is safe, since a kept pass is never dropped for its own date,
+ * but keep a second pass in another slot and the first is gone: a test holding passes in two slots, for
+ * two rooms, two hosts or a device and a persona, sees them dropped as expired. Build the store with
+ * `InMemoryDeviceKeyStore(clock)`, on a clock that reads the test's virtual time.
  */
 public class InMemoryDeviceKeyStore private constructor(
     private val medium: Medium,
@@ -31,9 +40,22 @@ public class InMemoryDeviceKeyStore private constructor(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val scheme: KeyScheme,
     private val newSealingKey: suspend () -> SealingHalves,
+    /** What a kept grant's [Grant.notAfter] is judged by: see [DeviceKeyStore.keepGrant]. */
+    private val clock: Clock,
 ) : DeviceKeyStore {
-    /** A store whose keys, made on first use, are [DeviceKey.generate]'s, with P-256 ECDH sealing keys. */
-    public constructor() : this(Medium(), {}, KeyScheme.P256, ::p256SealingKey)
+    /**
+     * A store whose keys, made on first use, are [DeviceKey.generate]'s, with P-256 ECDH sealing keys,
+     * and which judges whether a held grant has run out by the system clock. On virtual time, use the
+     * constructor that takes a clock, as the class KDoc says.
+     */
+    public constructor() : this(Clock.System)
+
+    /**
+     * A store as `InMemoryDeviceKeyStore()` makes, which judges whether a held grant has run out by
+     * [clock] rather than the system clock: for a test on virtual time that holds passes in more than
+     * one slot, with [clock] reading the test's virtual time.
+     */
+    public constructor(clock: Clock) : this(Medium(), {}, KeyScheme.P256, ::p256SealingKey, clock)
 
     /**
      * A store whose keys, made on first use, are [scheme]'s, and whose [keyScheme] is [scheme], with the
@@ -41,7 +63,7 @@ public class InMemoryDeviceKeyStore private constructor(
      * platform's provider. It takes any scheme: the opt-in is the only fence.
      */
     @IdentityInternalApi
-    public constructor(scheme: KeyScheme) : this(Medium(), {}, scheme, ::p256SealingKey)
+    public constructor(scheme: KeyScheme) : this(Medium(), {}, scheme, ::p256SealingKey, Clock.System)
 
     /**
      * A store whose keys are [scheme]'s and whose persona keys' sealing keys are [newSealingKey]'s, which
@@ -50,8 +72,15 @@ public class InMemoryDeviceKeyStore private constructor(
      * fence.
      */
     @IdentityInternalApi
-    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey) :
-        this(Medium(), {}, scheme, { SealingHalves(newSealingKey(), privateKey = null) })
+    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey) : this(scheme, newSealingKey, Clock.System)
+
+    /**
+     * The same, judging whether a held grant has run out by [clock] rather than the system clock: for a
+     * fake device on virtual time.
+     */
+    @IdentityInternalApi
+    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey, clock: Clock) :
+        this(Medium(), {}, scheme, { SealingHalves(newSealingKey(), privateKey = null) }, clock)
 
     @IdentityInternalApi
     override val keyScheme: KeyScheme get() = scheme
@@ -75,10 +104,10 @@ public class InMemoryDeviceKeyStore private constructor(
         medium.key = null
     }
 
-    override suspend fun keepGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant) }
+    override suspend fun keepGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant, clock.now().toEpochMilliseconds()) }
 
     @IdentityInternalApi
-    override suspend fun keepFreshGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant, fresh = true) }
+    override suspend fun keepFreshGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant, clock.now().toEpochMilliseconds(), fresh = true) }
 
     override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>): Unit = medium.device.withLock { medium.held = medium.held.forgetting(persona, keys) }
 
@@ -261,18 +290,18 @@ public class InMemoryDeviceKeyStore private constructor(
          * A store that calls [beforeKeyIsMade] each time it is about to make a key: the conformance
          * suite's gate. Its medium is its own.
          */
-        fun gatedBy(beforeKeyIsMade: suspend () -> Unit): InMemoryDeviceKeyStore =
-            InMemoryDeviceKeyStore(Medium(), beforeKeyIsMade, KeyScheme.P256, ::p256SealingKey)
+        fun gatedBy(clock: Clock, beforeKeyIsMade: suspend () -> Unit): InMemoryDeviceKeyStore =
+            InMemoryDeviceKeyStore(Medium(), beforeKeyIsMade, KeyScheme.P256, ::p256SealingKey, clock)
 
         /** A store over [medium], with real P-256 keys: the persona suite's reopen. */
-        fun over(medium: Medium): InMemoryDeviceKeyStore = InMemoryDeviceKeyStore(medium, {}, KeyScheme.P256, ::p256SealingKey)
+        fun over(medium: Medium): InMemoryDeviceKeyStore = InMemoryDeviceKeyStore(medium, {}, KeyScheme.P256, ::p256SealingKey, Clock.System)
 
         /**
          * A store over [medium] whose keys are [scheme]'s. Two of these over two media restored from
          * one snapshot are two processes on one key with no lock between them.
          */
         fun over(medium: Medium, scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey): InMemoryDeviceKeyStore =
-            InMemoryDeviceKeyStore(medium, {}, scheme) { SealingHalves(newSealingKey(), privateKey = null) }
+            InMemoryDeviceKeyStore(medium, {}, scheme, { SealingHalves(newSealingKey(), privateKey = null) }, Clock.System)
     }
 }
 

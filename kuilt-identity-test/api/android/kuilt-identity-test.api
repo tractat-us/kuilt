@@ -47,7 +47,9 @@ public final class us/tractat/kuilt/identity/test/FakeKeyScheme : us/tractat/kui
 public final class us/tractat/kuilt/identity/test/FakeKeySchemeKt {
 	public static final fun fakeDeviceKey (I)Lus/tractat/kuilt/identity/DeviceKey;
 	public static final fun fakeDidKey (I)Ljava/lang/String;
+	public static final fun fakeKeyStore (ILkotlin/time/Clock;)Lus/tractat/kuilt/identity/DeviceKeyStore;
 	public static final fun fakeKeyStore (ILus/tractat/kuilt/identity/test/FakeKeyScheme;)Lus/tractat/kuilt/identity/DeviceKeyStore;
+	public static final fun fakeKeyStore (ILus/tractat/kuilt/identity/test/FakeKeyScheme;Lkotlin/time/Clock;)Lus/tractat/kuilt/identity/DeviceKeyStore;
 	public static synthetic fun fakeKeyStore$default (ILus/tractat/kuilt/identity/test/FakeKeyScheme;ILjava/lang/Object;)Lus/tractat/kuilt/identity/DeviceKeyStore;
 	public static final fun fakePersonaKeyStore (Lus/tractat/kuilt/identity/test/FakeKeyScheme;)Lus/tractat/kuilt/identity/DeviceKeyStore;
 }
