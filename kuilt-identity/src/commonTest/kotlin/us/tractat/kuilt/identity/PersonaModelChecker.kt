@@ -369,6 +369,9 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
     private val restated = six != null
     private val killedMemo = HashMap<List<St>, Set<Int>>()
 
+    /** The device key behind recovery method [rm] when [six] holds it a passkey (#4066), which each statement it signs reveals. */
+    private fun revealedBy(rm: Int): Int? = six?.passkeys?.get(rm)
+
     private fun killed(statements: List<St>): Set<Int> {
         val six = six ?: return emptySet()
         if (killedMemo.size > 50_000) killedMemo.clear()
@@ -534,10 +537,10 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
                 val ctx = rules.authorityContext(g, rm)
                 // Revoking a stolen first key keeps the owner's keys it endorsed, as an owner would.
                 val keep = if (t != inc.first) emptySet() else rules.valid(g).keys.keys.filter { cast[it] == KeyRole.Owner && it != t }.toSet()
-                g = g + RuleStatement.Revoke(fresh(), RuleCausal.Recovery(ctx), rm, emptySet(), t, keep)
+                g = g + RuleStatement.Revoke(fresh(), RuleCausal.Recovery(ctx, revealedBy(rm)), rm, emptySet(), t, keep)
             }
             val ctx = rules.authorityContext(g, rm)
-            g = g + RuleStatement.Endorse(fresh(), RuleCausal.Recovery(ctx), rm, emptySet(), FRESH_KEY, Rank.Trusted)
+            g = g + RuleStatement.Endorse(fresh(), RuleCausal.Recovery(ctx, revealedBy(rm)), rm, emptySet(), FRESH_KEY, Rank.Trusted)
             val after = rules.valid(g)
             val left = after.keys.keys.filter { it in adversary }.sorted()
             if (after.retired || after.keys[FRESH_KEY] != Rank.Trusted || left.isNotEmpty()) {
@@ -841,7 +844,7 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
         }.toSet() - h
         val validAdversary = now.keys.keys.filter { it in adversary }.sorted()
         val targets = validAdversary.filter { it in named } + named.filter { it !in validAdversary }.sorted()
-        val causal = if (recovery) RuleCausal.Recovery(ctx) else nextCausal(g, h, ctx)
+        val causal = if (recovery) RuleCausal.Recovery(ctx, revealedBy(h)) else nextCausal(g, h, ctx)
         return targets.any { t -> answers(g + RuleStatement.Revoke(fresh(), causal, h, emptySet(), t, emptySet()), h, adversary, depth - 1, fresh, recovery, honest) }
     }
 
@@ -886,7 +889,7 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
             met()
             val ctx = rules.authorityContext(statements, r)
             val cl = closures.ofEntries(ctx)
-            val endorse = RuleStatement.Endorse(fresh(), RuleCausal.Recovery(ctx), r, emptySet(), FRESH_KEY, Rank.Trusted)
+            val endorse = RuleStatement.Endorse(fresh(), RuleCausal.Recovery(ctx, revealedBy(r)), r, emptySet(), FRESH_KEY, Rank.Trusted)
             if (endorse.hash !in rules.valid(restrict(statements, cl) + endorse).counted) {
                 return "recovery method $r cannot act: an endorsement from its authority context ${ctxString(ctx)} does not count"
             }
@@ -1042,7 +1045,7 @@ private fun splitSigners(s: St): List<St> = when {
 private fun relabel(s: St, f: (Int) -> Int): St {
     fun c(causal: RuleCausal<Int, Int>): RuleCausal<Int, Int> = when (causal) {
         is RuleCausal.Device -> RuleCausal.Device(causal.seq, causal.prev?.let(f), causal.context.map { it.copy(hash = f(it.hash)) })
-        is RuleCausal.Recovery -> RuleCausal.Recovery(causal.context.map { it.copy(hash = f(it.hash)) })
+        is RuleCausal.Recovery -> RuleCausal.Recovery(causal.context.map { it.copy(hash = f(it.hash)) }, causal.reveals)
     }
     return when (s) {
         is RuleStatement.Inception -> s.copy(hash = f(s.hash))
@@ -1786,7 +1789,7 @@ private class Enumeration(
         for (r in w.keysOf(KeyRole.Recovery).filter { it in committed }) {
             val ctx = rules.authorityContext(w.statements, r)
             val cl = closureOf(ctx)
-            val causal = RuleCausal.Recovery<Int, Int>(ctx)
+            val causal = RuleCausal.Recovery<Int, Int>(ctx, six?.passkeys?.get(r))
             fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, feature: Feature? = null, make: (Int) -> St) {
                 val s = build(kind, r, causal, payload, make)
                 if (countsWhereSigned(w, cl, s)) moves += Move(s, newKey, features = featuresOf(s) + setOfNotNull(feature))
@@ -1990,7 +1993,8 @@ private class Enumeration(
         val out = mutableListOf<Move>()
         val adversaryDevices = w.keysOf(KeyRole.Stolen) + w.keysOf(KeyRole.Minted)
         for ((cl, entries) in adversaryContexts(w, x)) {
-            val causal = RuleCausal.Recovery<Int, Int>(entries)
+            // The thief's own recovery method is a P-256 key: it has no device key behind it.
+            val causal = RuleCausal.Recovery<Int, Int>(entries, reveals = null)
             fun rec(kind: String, payload: Any?, newKey: KeyRole? = null, make: (Int) -> St) {
                 val s = build(kind, x, causal, payload, make)
                 out += Move(s, newKey, features = featuresOf(s))

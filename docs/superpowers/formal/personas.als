@@ -4,11 +4,14 @@
  * is not built by Gradle and proves nothing beyond the scopes its commands state. See README.md.
  *
  * With no Flag set the model is the six rules as adopted, plus #4066's reveal rules and option B's
- * honest write (ruled 2026-12-03). Those lead the spec until #4105 brings it in line: its
- * § Persona graph sentences "the device and recovery roles are disjoint" (the first-key bullet),
- * "A recovery method writes the same way" (How an honest device writes), and "signed from its
- * authority context" (P5, and Q6.1) are now ahead of this model. Each Flag weakens one rule, so
- * the holes they close can be reproduced (the positive control).
+ * honest write (ruled 2026-12-03). The spec states both (§ Persona graph: Reveals, and How a
+ * recovery method writes), and since #4105 the engine implements both. #4066's guard, which refuses
+ * a device endorsement of a committed passkey's key, is not in the engine yet, so the theft
+ * scenario's assumption below is still only assumed there. Each Flag weakens one rule, so the holes
+ * they close can be reproduced (the positive control); the engine's SixMutant has RevealUnchecked
+ * and RecoveryWritesAll too. The engine's model checker (SixRulesModelCheckTest) does not yet
+ * enumerate passkey recovery methods, so in the engine the reveal rules rest on fixed-graph tests
+ * and on this model.
  *
  * v1 only: an inception with recovery methods and no witnesses, then endorse, revoke and retire,
  * each with one signer. Amendments, abandons, witnesses and receipts are phase 4 (§ Phase 4).
@@ -57,8 +60,8 @@ sig Recovery extends Key { pk: lone Device }
  *  - theft: no committed passkey whose key the owner endorsed as a device ever signs. Under
  *    option B that passkey's reveal kills the endorsement, so the device the owner answers with, or
  *    one it endorsed, can stop being a device (P3P10_six_rec and _small go SAT without it). The
- *    endorsement itself is allowed, and checked; only the later reveal is assumed away. #4105's
- *    guard makes the assumption hold in the engine by refusing that endorsement outright.
+ *    endorsement itself is allowed, and checked; only the later reveal is assumed away. #4066's
+ *    guard, not yet in the engine, would make the assumption hold by refusing that endorsement.
  */
 pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
 fun ownerEndorsed: set Device { { e: Endorse | e.proposer not in Adv }.ekey }
@@ -240,7 +243,7 @@ fact judge {
  * A passkey leaves out every standing endorsement of the key behind it, and so everything that saw
  * one, as a revoked device's write leaves out its revoker: otherwise its own reveal is refused. The
  * set is down-closed. A device, or a recovery method with no key behind it, may write all it saw.
- * `RevealUnchecked` (today) and `RecoveryWritesAll` (option A) drop the exclusion.
+ * `RevealUnchecked` (the engine before #4105) and `RecoveryWritesAll` (option A) drop the exclusion.
  */
 fun writable[k: Key, seen: set Stmt]: set Stmt {
   (flag[RevealUnchecked] or flag[RecoveryWritesAll]) => seen
@@ -382,7 +385,7 @@ pred Disjoint { all p: Point | no p.valid & revealed[p.mem] }
 /*
  * #4066's gap, as reported: the owner's first key endorses K, a key the inception committed behind a
  * passkey, as a device; then K signs as that recovery method over a context that keeps the
- * endorsement. Option B's honest write never keeps it; RevealUnchecked's (today's) does.
+ * endorsement. Option B's honest write never keeps it; RevealUnchecked's (the engine before #4105) does.
  */
 pred endorseThenReveal[e: Endorse, s: Stmt] {
   no Adv and no Retire

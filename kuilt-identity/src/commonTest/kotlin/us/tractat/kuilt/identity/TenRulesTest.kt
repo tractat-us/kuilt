@@ -76,14 +76,19 @@ internal class RuleGraph {
     fun abandon(by: Int, amendment: S, ctx: List<S> = emptyList()): S =
         device(by, ctx, null, null) { h, c -> RuleStatement.Abandon(h, c, by, emptySet(), amendment.hash) }
 
-    fun endorseAsRecovery(rm: Int, key: Int, rank: Rank = Trusted, ctx: List<S> = emptyList()): S =
-        add(RuleStatement.Endorse(hash(), recovery(ctx), rm, emptySet(), key, rank))
+    /** [reveals] is the device key behind [rm] when it is a passkey (#4066); null, the default, for a P-256 method. */
+    fun endorseAsRecovery(rm: Int, key: Int, rank: Rank = Trusted, ctx: List<S> = emptyList(), reveals: Int? = null): S =
+        add(RuleStatement.Endorse(hash(), recovery(ctx, reveals), rm, emptySet(), key, rank))
 
-    fun revokeAsRecovery(rm: Int, key: Int, keep: Set<Int> = emptySet(), ctx: List<S> = emptyList()): S =
-        add(RuleStatement.Revoke(hash(), recovery(ctx), rm, emptySet(), key, keep))
+    fun revokeAsRecovery(rm: Int, key: Int, keep: Set<Int> = emptySet(), ctx: List<S> = emptyList(), reveals: Int? = null): S =
+        add(RuleStatement.Revoke(hash(), recovery(ctx, reveals), rm, emptySet(), key, keep))
 
     fun amendAsRecovery(rm: Int, added: Set<Committed<Int>> = emptySet(), removed: Set<Committed<Int>> = emptySet(), ctx: List<S> = emptyList()): S =
-        add(RuleStatement.Amend(hash(), recovery(ctx), rm, emptySet(), added, removed))
+        add(RuleStatement.Amend(hash(), recovery(ctx, reveals = null), rm, emptySet(), added, removed))
+
+    /** A recovery-signed statement from [entries] as given, revealing [reveals]: the honest write's context, say. */
+    fun recoverySigned(rm: Int, entries: List<Entry<Int, Int>>, reveals: Int?, make: (Int, RuleCausal<Int, Int>) -> S): S =
+        add(make(hash(), RuleCausal.Recovery(entries, reveals)))
 
     fun receipt(witness: Int, of: S, seq: Long, time: Long): S =
         add(RuleStatement.Receipt(hash(), witness, of.hash, seq, time))
@@ -96,7 +101,7 @@ internal class RuleGraph {
         return add(make(hash(), RuleCausal.Device(seq, head?.hash, context))).also { heads[by] = it }
     }
 
-    private fun recovery(ctx: List<S>): RuleCausal<Int, Int> = RuleCausal.Recovery(ctx.map(::entryOf))
+    private fun recovery(ctx: List<S>, reveals: Int?): RuleCausal<Int, Int> = RuleCausal.Recovery(ctx.map(::entryOf), reveals)
 
     private fun hash(): Int = nextHash++
 
