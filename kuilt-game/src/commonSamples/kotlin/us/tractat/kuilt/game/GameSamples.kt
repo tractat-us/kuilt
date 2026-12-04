@@ -526,16 +526,18 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
  * [newDevice] makes each peer's key store, one per device: a real app passes its platform store
  * (`DeviceKeyStore.platform(appId, …)`). The test running this sample passes fake stores, since
  * admission signs with the device key (#3211) and a real key on wasmJs is a WebCrypto promise, which
- * a virtual-time test cannot wait on.
+ * a virtual-time test cannot wait on. [personas] is the host's persona cache, which checks
+ * signatures in the same scheme as the host's store: a real app keeps the default, and the test
+ * passes a fake one beside its fake stores.
  */
 @Suppress("unused")
-internal fun sampleGameOverRoom(newDevice: () -> DeviceKeyStore) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+internal fun sampleGameOverRoom(newDevice: () -> DeviceKeyStore, personas: PersonaCache = PersonaCache.inMemory(64)) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
     val loom = InMemoryLoom()
     val clock = { Instant.fromEpochMilliseconds(0) }
     fun factory() = SeamRoomFactory(loom, backgroundScope, clock, newDevice(), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // Two peers form one room; the host hands its room to gameOverRoom.
-    val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+    val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
     backgroundScope.launch { factory().join(InMemoryTag("my-game")) }
     hostRoom.roster.first { it.size == 1 }
 
