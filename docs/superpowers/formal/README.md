@@ -95,9 +95,12 @@ means none exists within the scope.
   thief key is valid.
 - **K3:** the recovery method revokes T, then endorses N, each written honestly; the thief may
   name N afterwards. The check: N stays valid.
-- **The owner's passkey misuse.** Theft, recovery and K3 assume the owner commits no passkey to
-  its first key, since #4025 refuses that passkey's every reveal. Under option B they need no
-  other assumption: the owner, like the thief, may endorse the key behind a committed passkey.
+- **The owner's passkey misuse.** Each scenario assumes only what dropping it shows it needs.
+  Recovery and K3 assume the owner commits no passkey to its first key, since #4025 refuses that
+  passkey's every reveal; under option B the owner, like the thief, may endorse the key behind a
+  committed passkey. Theft assumes instead that the owner endorses no committed passkey's key:
+  that passkey's own reveal kills the endorsement, so the device answering the theft can stop
+  being one (`P3P10_six_rec` and `_small` go SAT without it).
 - **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
   owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
@@ -124,26 +127,33 @@ Each `Flag` weakens one rule; with none set the model is the six rules.
   `P3P10_six_small` at 5 statements and 4 keys.
 - **Recovery and K3 checks:** 7 statements, 5 keys, 24 points.
 - **P4, P8:** 6 statements, 5 keys.
+- **#4066:** `Disjoint` at 6 statements, 22 points; the order checks at 4 statements, 12 points.
 
-## Results (2026-12-02, Alloy 6.2.0, glucose)
+## Results (2026-12-03, Alloy 6.2.0, glucose)
 
 Every counterexample below is the solver's own; none was hand-built. Times are on a 16-core Mac
-at a 5-minute load of about 8.
+at a 5-minute load of about 25.
 
 | Command | Result | Meaning |
 |---|---|---|
 | `P3P10_six`, `P3P10_six_rec`, `P3P10_six_small` | UNSAT | after the owner's honest answer no thief key is valid, with and without a recovery method |
-| `P5_six` | UNSAT | recovery establishes a trusted fresh key and leaves no thief key valid |
+| `P5_six` | UNSAT | recovery establishes a trusted fresh key and leaves no thief key valid, even after the thief endorses the key behind the passkey |
 | `K3_six` | UNSAT | the thief naming N after recovery endorsed it cannot remove N |
+| `Disjoint_six` | UNSAT | no key a standing reveal names is a valid device, at any point (#4066) |
+| `endorseThenReveal_bothRoles` | UNSAT | a reveal over a context holding its key's endorsement never leaves both roles |
 | `P4_six`, `P8_six` | UNSAT | standing and kills hold in every superset; a retirement is final, and no device retires a persona with a recovery method |
 | `FourKey_six`, `item2_union_neverFalls` | UNSAT | Q2's four-key graph keeps the stolen key out; the union write's answer in item 2 stands |
-| `theftAnswerStands`, `recoveryAgainstAThief`, `k3ThiefNamesN`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, the thief's revocation of N standing) |
+| `theftAnswerStands`, `recoveryAgainstAThief`, `recoveryPastAThiefsEndorsement`, `k3ThiefNamesN`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, a standing thief endorsement of the passkey's key, the thief's revocation of N standing) |
+| `endorseThenReveal_revealRefused`, `revealThenEndorse_endorseRefused`, `concurrent_revealKills` | SAT | #4066 in each order: the later statement is refused; concurrent, the reveal kills the endorsement |
+| `honestEndorseThenReveal_revealWins` / `honestEndorseThenReveal_kNeverValid` | SAT / UNSAT | option B's accepted cost: after the owner endorses K and then writes honestly with K's passkey, the reveal wins and K is never a valid device |
 | `q3_reading2_keptKeyValid` / `q3_reading2_keptKeyInvalid` | UNSAT / SAT | Reading 2: a `keep` on a lower device keeps nothing |
 | `K3_noJoinedContext`, `K3_recoveryKillsOnlyWhatItSaw` | SAT | positive control: judging a revocation in its own context alone lets the thief's minted key remove N, and so does dropping rule 3's recovery arm (K3); the engine's `k3ReopensWithoutRule3sJoinedContext` agrees on the first |
 | `item2_perStatement_answerFalls` | SAT | positive control: a per-statement honest write signs an answer that does not stand (#3971 item 2) |
 | `P8_deviceRetires` | SAT | positive control: letting a device retire breaks P8 |
+| `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead |
+| `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | today's engine (`RevealUnchecked`): a key holds both roles (#4066's gap) |
 
-Every command finished in under 70 s.
+Run one at a time, every command finished in under 110 s; the suite took about 5 minutes.
 
 Known gaps:
 - The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
