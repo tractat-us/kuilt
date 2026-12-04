@@ -191,7 +191,9 @@ package us.tractat.kuilt.session.admit
  *   the signed ones, so nobody on the path can flip a joiner between resumed and readmitted, nor
  *   strip or swap its pass. A v12 joiner still gets version 1, which is all it reads. Because the
  *   membership and the pass are made only once the seat is decided, a version-2 `Welcome` is signed
- *   then, after seating, rather than before it as version 1 is.
+ *   then, after seating, rather than before it as version 1 is. A host that cannot sign it refuses
+ *   the joiner with a retryable [RejectCode.HostFailed], as for version 1, and first releases a seat
+ *   it had just announced, so the other members hear it leave.
  * - **A new reject code**, [RejectCode.UnsupportedAlgorithm] (spec § A1): a host refusing a persona
  *   joiner whose proof fails and holds a statement with a key or signature in an algorithm this build
  *   cannot read says so. An older peer reads it as [RejectCode.Unknown], terminal.
