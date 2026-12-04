@@ -72,6 +72,8 @@ POSITIVE_CONTROLS = (
     ("check", "K3_recoveryKillsOnlyWhatItSaw", "SAT"),
     ("check", "P8_deviceRetires", "SAT"),
     ("run", "item2_perStatement_answerFalls", "SAT"),
+    ("check", "P5_recoveryWritesAll", "SAT"),
+    ("check", "K3_recoveryWritesAll", "SAT"),
 )
 
 ROOT = Path(__file__).resolve().parents[2]
