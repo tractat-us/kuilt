@@ -46,7 +46,7 @@ private fun witness(key: Int) = Committed(key, Role.Witness)
 
 /** A statement the [RuleGraph] builder has no call for, at a fixed hash above the builder's. */
 private fun RuleGraph.recoveryRetire(rm: Int, hash: Int, ctx: List<CxSt>): CxSt =
-    add(RuleStatement.Retire(hash, RuleCausal.Recovery(ctx.map(RuleGraph::entryOf)), rm, emptySet()))
+    add(RuleStatement.Retire(hash, RuleCausal.Recovery(ctx.map(RuleGraph::entryOf), reveals = null), rm, emptySet()))
 
 /**
  * The reviews' counterexamples (the plan's *The counterexamples the checker must reproduce*, and
@@ -400,7 +400,7 @@ internal object PersonaCounterexamples {
         val t2 = amend(by = T, added = setOf(recovery(RMX)), ctx = listOf(t1))
         amend(by = T, coSigners = setOf(RMX), removed = setOf(recovery(RM)), ctx = listOf(t2))
         val entries = rules.authorityContext(statements, RM)
-        val rmRevT = add(RuleStatement.Revoke(960, RuleCausal.Recovery(entries), RM, emptySet(), T, emptySet()))
+        val rmRevT = add(RuleStatement.Revoke(960, RuleCausal.Recovery(entries, reveals = null), RM, emptySet(), T, emptySet()))
         endorseAsRecovery(rm = RM, key = N, ctx = listOf(rmRevT))
         Counterexample("N5 ($rules)", statements, thief + mapOf(RM to KeyRole.Recovery, RMX to KeyRole.RecoveryX, N to KeyRole.Owner))
     }

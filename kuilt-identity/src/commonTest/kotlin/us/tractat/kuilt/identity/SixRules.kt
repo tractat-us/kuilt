@@ -7,12 +7,22 @@ private typealias SxSt = RuleStatement<Int, Int>
  * one rule for a control. Cross-checked against `docs/superpowers/formal/personas.als`; where the
  * prose and that model differ, the engine follows the model. [merge] is the merge property P12
  * runs copies through (ruling B on #3971); a [MergeMutant] in it is P12's positive control.
+ *
+ * [passkeys] maps each recovery method that is a passkey to the device key behind it (#4066): its
+ * statements reveal that key, and its honest write is [PersonaRules.recoveryContext]'s. Any other
+ * recovery method is a P-256 key, with nothing behind it.
  */
-internal class SixRules(val mutant: SixMutant? = null, val merge: SignerMerge = SignerMerge()) : RuleSet {
+internal class SixRules(
+    val mutant: SixMutant? = null,
+    val merge: SignerMerge = SignerMerge(),
+    val passkeys: Map<Int, Int> = emptyMap(),
+) : RuleSet {
     override fun valid(statements: List<SxSt>): Validity<Int, Int> = PersonaEngine(statements, mutant).validity()
 
-    override fun authorityContext(statements: List<SxSt>, key: Int): List<Entry<Int, Int>> =
-        PersonaEngine(statements, mutant).authorityContext(key, ownPath = null)
+    override fun authorityContext(statements: List<SxSt>, key: Int): List<Entry<Int, Int>> {
+        val engine = PersonaEngine(statements, mutant)
+        return passkeys[key]?.let { engine.recoveryContext(key, it) } ?: engine.authorityContext(key, ownPath = null)
+    }
 
     /**
      * The honest write with [key]'s own pairings: [ownPath] is the endorsements [key] was paired
@@ -29,7 +39,7 @@ internal class SixRules(val mutant: SixMutant? = null, val merge: SignerMerge = 
         merge.mutant != null -> "SixRules[merge ${merge.mutant}]"
         mutant != null -> "SixRules[$mutant]"
         else -> "SixRules"
-    }
+    } + if (passkeys.isEmpty()) "" else "$passkeys"
 }
 
 /**
