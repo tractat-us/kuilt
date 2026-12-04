@@ -762,6 +762,7 @@ public class Quilter<S : Quilted<S>>(
         val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
         pendingDeltas[seq] = patch.delta
+        collectIfUntargeted(deltaTargets(knownPeers))
         recomputeDeliveredLocal()
         broadcastDelta(seq, patch.delta, parent = writeSends)
     }
@@ -1586,11 +1587,12 @@ public class Quilter<S : Quilted<S>>(
      * Peers outside the delta-target set cannot pin the watermark; they converge via the
      * anti-entropy backstop ([reconcileWithRandomPeer]) rather than acks. When
      * [deltaTargets] is the identity (the default), this is `min over knownPeers` — the
-     * same behaviour as before Phase 1. No-op when the delta-target set is empty.
+     * same behaviour as before Phase 1. With no delta target the watermark stays where it is
+     * and the whole buffer is collected instead: see [collectIfUntargeted].
      */
     private fun recomputeUniversalAck() {
         val targets = deltaTargets(knownPeers)
-        if (targets.isEmpty()) return
+        if (collectIfUntargeted(targets)) return
         val candidate = targets.minOfOrNull { peer -> ackedThrough[peer] ?: 0L } ?: return
         val next = maxOf(_universalAckFlow.value, candidate)
         _universalAckFlow.value = next
@@ -1599,6 +1601,22 @@ public class Quilter<S : Quilted<S>>(
 
     private fun gcPendingDeltas(universalAck: Long) {
         pendingDeltas.keys.removeAll { it <= universalAck }
+    }
+
+    /**
+     * With no delta target, drops every buffered delta and returns `true` (#4108). Under [lock].
+     *
+     * Nobody is left to ack them, so they would otherwise stay until the next joiner acks, one
+     * more per local write. Nothing needs them: [onResend] answers a range that is not wholly
+     * buffered with a [QuiltMessage.FullState], and a new peer gets one on first contact.
+     *
+     * [universalAckFlow] does not move: no peer acknowledged these deltas, and a consumer may
+     * read the watermark as "every target has my writes".
+     */
+    private fun collectIfUntargeted(targets: Set<PeerId>): Boolean {
+        if (targets.isNotEmpty()) return false
+        pendingDeltas.clear()
+        return true
     }
 
     /**
