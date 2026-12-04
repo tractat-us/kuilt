@@ -72,6 +72,11 @@ POSITIVE_CONTROLS = (
     ("check", "K3_recoveryKillsOnlyWhatItSaw", "SAT"),
     ("check", "P8_deviceRetires", "SAT"),
     ("run", "item2_perStatement_answerFalls", "SAT"),
+    # #4068's short reason: judging a revocation in part of its context counts too much (the
+    # self-cut), and dropping either half of the sufficient condition lets that through.
+    ("run", "short_selfCut", "SAT"),
+    ("check", "short_condition_noRetireHalf", "SAT"),
+    ("check", "short_condition_noRevokeHalf", "SAT"),
 )
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -24,7 +24,7 @@ A spec-only `.md` edit to the persona rules is docs-only and does not run the mo
 model in the same PR as the rule. A full solve takes about 4 minutes
 on CI and about 70 s on a 16-core laptop. The script downloads the pinned Alloy jar and checks its
 SHA-256. It fails on a changed verdict, a timeout, or a command missing from either file. It also
-fails when any of the four positive controls below is missing or not SAT, which it checks apart
+fails when any of the seven positive controls below is missing or not SAT, which it checks apart
 from the file. It needs Java 17 or newer.
 
 ```bash
@@ -136,6 +136,89 @@ Known gaps:
 - The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
 - The theft scenario answers with one device revocation; P10's recovery answer is P5's scenario.
 - P1, P2, P9 and P11 are the Kotlin checker's alone; forks and `prev` are not modelled.
+
+## A short reason that a seen key is dead (#4068)
+
+A host that has seen an honest device H must learn when H is dead. When the only reason is a
+revocation by a stolen trusted key T, the host today needs that revocation's whole history, and the
+thief decides how long that is (#4047, #4068). The candidate rule, option 2 on #4068, sends the
+revocation with only part of its history: T's endorsement path. This section models that candidate.
+The engine does not implement it, and nothing here changes the six rules.
+
+### What it models
+
+- **Where the history sits.** The engine judges a statement in its context's closure, never its
+  `prev` chain: `stands` and `kills` read `ctx(...)` in `PersonaRules.kt`, and `prev` decides only
+  when a statement stops being held. A thief whose context leaves out its own earlier statements
+  is judged without them already. But a thief can name its own last statement in the context,
+  which puts its whole history inside the revocation's context. So a short reason has to judge the
+  revocation in **part of its context**, and that is what the model does.
+- **`Short`** picks one revocation `sr` and a part `smem` of its context: closed under contexts,
+  with the inception in it. The host judges `sr` in `smem` alone and every other statement as
+  always. The presenter picks `smem`, and the host checks only that the signer has authority there.
+  Nothing forces `smem` to be T's endorsement path, which widens what a lying presenter can do.
+- **Kills.** A short reason kills an endorsement of H that `smem` holds (it saw it), or every one
+  when a recovery method signed it. It never claims rule 3's joined-context kill. That arm left out
+  can only cost the host a kill, never add one, and #4068's attack needs only the first.
+
+### Results (2026-12-03, Alloy 6.2.0, glucose)
+
+Scope for every command: 5 statements, 4 keys (devices and recovery methods together), 17 points,
+6 pairs. Run by hand, the condition check (`short_underCondition`) is also UNSAT at 5 statements
+and 5 keys (70 s), but at 6 statements and 5 keys it did not finish in 580 s on a 16-core laptop at
+a 5-minute load near 13, so the gated scope stays at 5 and 4. Each new command takes under 90 s
+here, and the earlier commands have scope `0 Short`, so their times do not move. The condition's soundness
+does not rest on the scope: the argument below is general, and the check confirms it at the scope.
+
+| Command | Result | Meaning |
+|---|---|---|
+| `short_sound` | SAT | **Question 1: no.** Judging a revocation in part of its context can make it stand when the whole graph says it does not |
+| `short_selfCut` | SAT | positive control, the counterexample that matters: T first cuts its own chain, then revokes H. The solver has found both ways to cut it: T revokes itself (rule 3), or T revokes the first key without keeping itself (rule 5). H stays valid through a recovery method's endorsement, and T's revocation of H does not stand. A short reason that leaves out the cut shows that revocation standing and killing H's endorsement, so the host believes H is dead |
+| `short_revokedSignerElided` | SAT | the owner revoked T, and T's context saw it. Leaving the owner's revocation out makes T's revocation of H stand |
+| `short_ownRetirement` | SAT | T retired the persona (no recovery method), then revoked a key. Harmless for H: in the whole graph a retirement leaves no key valid anyway |
+| `short_underCondition` | UNSAT | **Question 2.** The short reason never counts more than the whole graph when nothing it leaves out is a standing retirement, or a standing revocation of a key `smem` mentions |
+| `short_condition_noRetireHalf`, `short_condition_noRevokeHalf` | SAT | positive controls: drop either half of the condition and the check finds a counterexample |
+| `short_attackShape` | SAT | non-vacuity: #4068's attack meets the condition. T's left-out revocations name keys `smem` never mentions, and the short reason kills the owner's endorsement of H |
+| `short_isAFork` | UNSAT | a short reason is judged exactly as a revocation T could sign itself from `smem` |
+| `short_forkInPlay` | SAT | non-vacuity: a revocation that does not stand next to one by the same key, from the shown part, that does |
+
+**Why the condition is sound in any scope.** Say T has authority in `smem` through a chain of
+endorsements, each standing and unkilled there. Whether a revocation kills an endorsement depends
+only on those two statements, never on the set around them. So in the whole context, only a standing
+revocation of a key on that chain or of the first key can break the chain, or a standing retirement
+can end it. Every such key appears in `smem`. A revocation of it inside `smem` would already have
+broken the chain there, and the condition excludes one outside. A kill the short reason claims is of
+an endorsement in `smem`, so in the whole context too, or by a recovery method, which kills there
+as well.
+
+**Can the host check it?** No. The condition is about the statements left out, so the host needs at
+least their layouts, and to know the list is complete it needs T's `prev` chain. That is T's whole
+history again, the size the thief sets. The presenter can check it, since it holds the whole graph,
+but a lying presenter does not have to.
+
+**What a lying presenter gains.** `short_isAFork` shows the short reason is judged as if T had
+signed the same revocation from `smem` alone. The six rules already let a thief do that: a fork
+stands or falls in its own context (Decided 28). So the short reason gives the thief no verdict it
+could not get by forking. What it does cost is agreement. With a fork, every replica holding the
+graph agrees that H is dead and reports the fork. With a short reason that fails the condition, the
+host alone believes H is dead, and changes its mind when the rest of T's history arrives. So at the
+host, standing is no longer permanent (P4).
+
+### What an engine change would need
+
+- A rule for which part of a context a short reason may show, and a holding exception so that a
+  revocation shown that way is judged without the rest of its context and its `prev` chain.
+- A decision on the disagreement above: accept that the host's verdict on H may flip back when the
+  rest arrives, or change rule 1 so the whole graph agrees. That change would say a revocation stands
+  when its signer had authority in **some** closed part of its context. Forks already give a thief
+  that power, but the change weakens the self-cut (#4010 ruling D) and needs P3, P4, P5, K3 and P8
+  re-checked here first. This slice does not model it.
+- `short_selfCut` as an engine test: a fixed graph on which a host holding the short reason must
+  either refuse it or agree with the whole graph.
+
+Cost of this track: about 2 hours, most of it reading where the engine puts `prev`. Upkeep: one
+`Short` signature and five predicates; a rule change to standing or kills touches `standsShort`
+and `killsShort`.
 
 ## The admission handshake and the device proof (ProVerif)
 
