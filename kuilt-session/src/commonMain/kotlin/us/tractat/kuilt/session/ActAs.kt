@@ -79,9 +79,12 @@ public sealed interface ActAs {
      * The room signs with the persona's in-memory key and shows a host its inception, which is all
      * the proof the persona has, so a host admits it as a persona like any other. It sends no device
      * id: the factory's `deviceId` provider is never called, and the host's roster shows none. It
-     * writes nothing to any store, on this device or, beyond what a host's own caches keep, on the
-     * host's: a pass a host hands it is dropped rather than kept, since a pass for a persona that ends
-     * with the process could never be presented again, and the device store's passes are never read.
+     * writes nothing to any store on this device: a pass a host hands it is dropped rather than kept,
+     * since the device's store is the only place to keep one, and the device store's passes are never
+     * read. So once a host has reaped its seat it comes back as a newcomer, vetted again, not on a pass;
+     * a resume within the host's seat hold needs no pass and is unchanged. Hosting, it issues passes as
+     * its one key rather than in its name, and keeps nothing of itself in its persona cache. A host that
+     * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to.
      *
      * One persona may act in several rooms, which a host can then link as one; mint one per room for
      * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key

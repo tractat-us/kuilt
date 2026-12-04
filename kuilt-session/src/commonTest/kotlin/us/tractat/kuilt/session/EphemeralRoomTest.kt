@@ -312,6 +312,40 @@ class EphemeralRoomTest {
         controlHost.room.leave()
     }
 
+    /**
+     * An ephemeral guest keeps no pass, so what lets it back is what the host keeps: its departure
+     * record holds the last pass it signed the guest (Decided 34), and the guest, rejoining as the same
+     * persona, comes back on that, unvetted. A host that no longer holds the record (a restart, or a
+     * pass run out) vets it as a newcomer, since the guest has nothing to present.
+     */
+    @Test
+    fun anEphemeralGuestComesBackOnTheHostsRecordNotOnAPassItKept() = runTest {
+        val host = device(92)
+        val joiner = device(93)
+        val persona = ephemeralOn(joiner.keys, seed = 9)
+        val asked = mutableListOf<DidKey>()
+        val policy = AdmissionPolicy { request -> asked += request.key; AdmissionDecision.Admit(GrantTerms(1.hours)) }
+        val loom = InMemoryLoom()
+        val hosted = SeamHostRoomFactory(loom, backgroundScope, clock, host.keys, actAs = { ActAs.Device }).host(Pattern("one-off"), admission = open(policy))
+        val factory = SeamRoomFactory(loom, backgroundScope, clock, joiner.keys, actAs = { ActAs.Ephemeral(persona) }, deviceId = { "the-phone" })
+
+        val first = factory.join(InMemoryTag("one-off"), memberName = "Guest")
+        hosted.roster.first { it.size == 1 }
+        testScheduler.runCurrent()
+        first.leave()
+        hosted.roster.first { it.isEmpty() }
+        val again = factory.join(InMemoryTag("one-off"), memberName = "Guest")
+        val back = hosted.roster.first { it.size == 1 }.single()
+
+        assertAll(
+            { assertEquals(persona.id, back.persona, "rig: back as the ephemeral persona") },
+            { assertEquals(0, joiner.keys.passReads, "rig: the guest read no pass to present") },
+            { assertEquals(listOf(persona.key.id), asked, "vetted once: the return was on the host's record") },
+        )
+        again.leave()
+        hosted.leave()
+    }
+
     private companion object {
         /** The fake device a [rawHost]'s guest proves. */
         const val GUEST_DEVICE = 91

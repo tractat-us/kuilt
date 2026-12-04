@@ -1290,11 +1290,12 @@ internal class SeamRoom(
      * **Host only, acting as a persona.** How this host checks a pass issued in its persona's name, by
      * whichever of the persona's devices hosted then: trusted while that device is valid for the
      * persona in [HostAdmission.personas] at the check (spec Decided 22, personas Task 5.5). The
-     * cache holds this host's own persona because [refreshOwnPersona] merges it before every check.
-     * Null on a joiner, and on a host acting as its device, which trusts no persona's pass.
+     * cache holds this host's own persona because [cacheOwnPersona] merges it before every check.
+     * Null on a joiner, and on a host acting as its device or an ephemeral persona, which issues its
+     * passes as its key and trusts no persona's ([RoomDevice.passPersona]).
      */
     private val personaTrust: GrantTrust? = admission?.let { a ->
-        device.persona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
+        device.passPersona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
     }
 
     init {
@@ -3388,11 +3389,12 @@ internal class SeamRoom(
      * Who the passes of a member with [key], admitted as [persona] (`null` for its device), whose Hello
      * declared [joinerVersion], are issued as and to ([PassForm], personas Task 5.5). Persona forms
      * only for a joiner at [ProtocolVersion.PERSONA_HOSTS] or later, which keeps them: as this host's
-     * persona when it acts as one, and to the member's persona when it was admitted as one.
+     * stored persona when it acts as one ([RoomDevice.passPersona]; an ephemeral one issues as its key),
+     * and to the member's persona when it was admitted as one.
      */
     private fun passFormFor(key: DidKey, persona: PersonaId?, joinerVersion: Int?): PassForm {
         val keepsPersonaPasses = ProtocolVersion.personaHosts(joinerVersion)
-        val hostPersona = device.persona?.takeIf { keepsPersonaPasses }
+        val hostPersona = device.passPersona?.takeIf { keepsPersonaPasses }
         val authority = hostPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
         val subject = persona?.takeIf { keepsPersonaPasses }?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
         return PassForm(authority, subject, persona)
@@ -4323,21 +4325,26 @@ internal class SeamRoom(
      */
     private fun trustFor(issuer: GrantAuthority): GrantTrust? = when (issuer) {
         GrantAuthority.Key(device.key.id) -> checkNotNull(keyTrust) { "only a host checks a pass" }
-        is GrantAuthority.Persona -> personaTrust?.takeIf { issuer.persona == device.persona }
+        is GrantAuthority.Persona -> personaTrust?.takeIf { issuer.persona == device.passPersona }
         else -> null
     }
 
     /**
-     * **Host only, acting as a persona.** Put this host's own persona graph into [HostAdmission.personas]
-     * and pin it there (personas Task 5.5), so [personaTrust] can tell which of the persona's devices
-     * speak for it now, and the cache never evicts it. The graph is the one this device's
-     * [ActAs.Persona.personas] holds now, or an ephemeral persona's inception, merged only when the
-     * cache lacks a statement of it, so a revocation this device has heard of reaches the check at once
-     * and a check costs no write when nothing is new. A host acting as its device does nothing.
+     * **Host only, acting as a stored persona.** Put this host's own persona graph into
+     * [HostAdmission.personas] and pin it there (personas Task 5.5), so [personaTrust] can tell which
+     * of the persona's devices speak for it now, and the cache never evicts it. The graph is the one
+     * this device's [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of
+     * it, so a revocation this device has heard of reaches the check at once and a check costs no write
+     * when nothing is new.
+     *
+     * A host acting as its device does nothing, and so does one acting as an ephemeral persona: it
+     * issues and checks its passes as its one key ([RoomDevice.passPersona]), so nothing reads its
+     * graph here, and a pin on a durable cache would outlive the persona.
      *
      * Throws what the cache's write throws.
      */
     private suspend fun cacheOwnPersona() {
+        if (device.passPersona == null) return
         val own = device.personaGraph() ?: return
         val cache = hostPersonas()
         val cached = cache.graph(own.persona)
@@ -4460,11 +4467,8 @@ internal class SeamRoom(
         is GrantAuthority.Persona -> hostPersona != null && issuer.persona == hostPersona
     }
 
-    /** The persona this room acts as, stored or ephemeral, or `null` when it acts as the device itself. */
-    private fun actingPersona(): PersonaId? = device.persona
-
     private suspend fun passesFrom(hostKey: DidKey, hostPersona: PersonaId?, roomId: String, signer: DidKey): List<ByteArray> = try {
-        val named = setOfNotNull(GrantSubject.Key(signer), actingPersona()?.let { GrantSubject.Persona(it) })
+        val named = setOfNotNull(GrantSubject.Key(signer), device.persona?.let { GrantSubject.Persona(it) })
         device.passes.held()
             .filter { it.issuedBy(hostKey, hostPersona) && it.subject in named && it.coversRoom(roomId) }
             .sortedByDescending { it.issuedAt }
@@ -4696,7 +4700,7 @@ internal class SeamRoom(
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)
         val asHost = setOfNotNull(GrantAuthority.Key(pass.hostKey), pass.hostPersona?.let { GrantAuthority.Persona(it, pass.hostKey) })
-        val toMe = setOfNotNull(GrantSubject.Key(device.key.id), actingPersona()?.let { GrantSubject.Persona(it) })
+        val toMe = setOfNotNull(GrantSubject.Key(device.key.id), device.persona?.let { GrantSubject.Persona(it) })
         val fault = when {
             grant == null -> "it does not decode"
             grant.issuer !in asHost -> "another key issued it"
@@ -4712,7 +4716,7 @@ internal class SeamRoom(
                 logger.info { "room.grant.dropped from=${pass.sender.value}: its issuer did not sign it" }
                 return
             }
-            if (!device.passes.keep(grant, pass.fresh)) logger.debug { "room.grant.not-kept from=${pass.sender.value}: an ephemeral persona keeps no pass" }
+            device.passes.keep(grant, pass.fresh)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.keep-failed from=${pass.sender.value}" }

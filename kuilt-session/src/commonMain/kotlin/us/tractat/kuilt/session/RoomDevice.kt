@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
@@ -8,6 +9,8 @@ import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.session.admit.KeyAdmission
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomDevice")
 
 /**
  * This device as a [SeamRoom] holds it: where its passes are kept, and the key already read for it.
@@ -46,6 +49,16 @@ internal class RoomDevice private constructor(
         is ActAs.Persona -> actAs.persona.id
         is ActAs.Ephemeral -> actAs.persona.id
     }
+
+    /**
+     * The persona this room, hosting, issues its passes in the name of and honours passes from: a
+     * stored persona's, which any device valid for it then honours (personas Task 5.5). `null` for the
+     * device, and for an ephemeral persona. An ephemeral persona's one key is the only device it will
+     * ever have, so a pass as that key says all a pass in its name would; and a pass as the key is
+     * checked with no graph in the host's persona cache, where the persona's inception, pinned, would
+     * outlive the persona on a durable cache.
+     */
+    val passPersona: PersonaId? = (actAs as? ActAs.Persona)?.persona?.id
 
     /**
      * The persona's graph as this device knows it now: read from the persona's store at each call for
@@ -103,31 +116,32 @@ internal class RoomDevice private constructor(
  * Where a room reads the passes it presents and keeps the ones a host hands it.
  *
  * A room acting as the device or a stored persona keeps them in the device's store, beside every other
- * room's ([Kept]). An ephemeral persona keeps none ([None]): it ends with the process, so a pass kept
- * for it could never be presented again, and keeping it would write to a store the persona promised to
- * leave alone.
+ * room's ([Kept]). An ephemeral persona keeps none ([None]): the only store there is to keep one in is
+ * the device's, which the persona promised to leave alone. So an ephemeral member whose seat a host
+ * has reaped comes back as a newcomer, vetted again, rather than on a pass.
  */
 internal sealed interface RoomPasses {
     /** The passes this device holds, to filter for the one host and subject a proof presents to. */
     suspend fun held(): List<Grant>
 
-    /** Keeps [grant]; [fresh] as [DeviceKeyStore.keepFreshGrant] says. Returns whether it was kept. */
-    suspend fun keep(grant: Grant, fresh: Boolean): Boolean
+    /** Keeps [grant], a pass already checked; [fresh] as [DeviceKeyStore.keepFreshGrant] says. */
+    suspend fun keep(grant: Grant, fresh: Boolean)
 
     /** The device's store. */
     class Kept(private val store: DeviceKeyStore) : RoomPasses {
         override suspend fun held(): List<Grant> = store.grants()
 
-        override suspend fun keep(grant: Grant, fresh: Boolean): Boolean {
+        override suspend fun keep(grant: Grant, fresh: Boolean) {
             if (fresh) store.keepFreshGrant(grant) else store.keepGrant(grant)
-            return true
         }
     }
 
-    /** Nowhere: nothing is held, and a pass handed over is dropped. */
+    /** Nowhere: nothing is held, and a pass handed over is dropped, with a line in the log. */
     data object None : RoomPasses {
         override suspend fun held(): List<Grant> = emptyList()
 
-        override suspend fun keep(grant: Grant, fresh: Boolean): Boolean = false
+        override suspend fun keep(grant: Grant, fresh: Boolean) {
+            logger.debug { "room.grant.not-kept issuer=${grant.issuer.signer.value}: an ephemeral persona keeps no pass" }
+        }
     }
 }
