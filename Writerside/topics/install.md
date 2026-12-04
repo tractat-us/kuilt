@@ -69,5 +69,6 @@ testImplementation("us.tractat.kuilt:kuilt-conformance:VERSION") // SeamConforma
 `kuilt-conformance` includes `SeamConformanceSuite`, which verifies that a `Loom` implementation follows the kuilt contract. See [Connections](fabrics.md) for usage.
 
 Several libraries ship their own test-support module too — `kuilt-raft-test`,
-`kuilt-session-test`, `kuilt-gossip-test`, `kuilt-deal-test` — published on the
-same version line, so the BOM covers them.
+`kuilt-session-test`, `kuilt-gossip-test`, `kuilt-deal-test`, `kuilt-crdt-test` — published on the
+same version line, so the BOM covers them. `kuilt-crdt-test` checks that a shared data type of your
+own ends up the same on every device, whatever order the changes arrive in.
