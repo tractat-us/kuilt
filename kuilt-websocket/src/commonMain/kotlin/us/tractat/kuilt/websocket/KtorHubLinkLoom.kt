@@ -35,3 +35,9 @@ public class KtorHubLinkLoom(
 
     override suspend fun weave(rendezvous: Rendezvous): Seam = TODO("#3953 part two")
 }
+
+/**
+ * The refusal a link's close code [code] names, or `null` when it names none: one of the hub's own
+ * [HubCloseCode]s, or 1009 on a dial that sent a graph frame, which only the graph frame comes near.
+ */
+internal fun hubRefusalOf(code: Short?, sentGraph: Boolean): HubCloseCode? = TODO("#3953 part two")
