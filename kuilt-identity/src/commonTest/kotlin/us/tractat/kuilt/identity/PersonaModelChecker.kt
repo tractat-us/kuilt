@@ -1919,8 +1919,8 @@ private class Enumeration(
                 val already = w.statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>().filter { it.proposer == r }.map { it.key }.toSet()
                 // Owner keys only: an honest recovery method re-endorsing the stolen key is the owner
                 // trusting the thief again, which no property protects against. A passkey may
-                // re-endorse the key behind it: the endorsement reveals that key and so kills itself,
-                // a harmless shape that Acts reports as `revealed by its passkey`, the cause it names.
+                // re-endorse the key behind it. The endorsement reveals that key and so kills itself:
+                // harmless, and kept, since dropping it changes the enumeration the gate pins.
                 for (t in devicesIn(w, cl).filter { w.cast[it] == KeyRole.Owner && it !in already }.sorted()) {
                     rec("endorse", listOf(t, Rank.Trusted), feature = Feature.RecoveryReEndorse) { RuleStatement.Endorse(it, causal, r, emptySet(), t, Rank.Trusted) }
                 }
