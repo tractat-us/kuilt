@@ -1766,7 +1766,10 @@ private class Enumeration(
         val revealed = revealedIn(w, v)
         for (k in w.keysOf(KeyRole.Owner)) {
             if (k in honestRevoked) continue
-            // The device writer refuses to sign with a key a standing statement reveals as a passkey's (#4066).
+            // The device writer refuses to sign with a key a standing statement reveals as a passkey's
+            // (#4066). It reaches no graph the walk would not: what the key signs from a context that
+            // leaves the reveal out, it could sign before the reveal, and a graph is a set (cut 1).
+            // Measured on #4124: PasskeyRecovery is 104,753 states with this line and without it.
             if (k in revealed) continue
             if (honestWorld && v.keys[k] != Rank.Trusted) continue
             val ctx = ownerContext(w, k)
