@@ -456,7 +456,9 @@ internal object KeyAdmission {
      *   version 2 (spec § A9), which also signs what the `Welcome` carries beside it: its membership,
      *   its return kind ([signedByte]), the previous peer id it names, and its pass, by digest. Any of
      *   them rewritten, stripped or swapped on the path is refused, so a pass the joiner keeps is the
-     *   one its host signed for this exchange. That is checked first, and only then are the host's statements read: when
+     *   one its host signed for this exchange. So is a room, key or persona on the `Welcome` other
+     *   than the signed one, since the joiner reads each off the `Welcome`. That is checked first,
+     *   and only then are the host's statements read: when
      *   the challenge named a host persona, [judgeStatements] must find the challenge key valid in it
      *   now. A host acting as its device shows none, and anything beside its `Welcome` is not read.
      *
@@ -489,6 +491,11 @@ internal object KeyAdmission {
             signed.returnKind != signedByte(welcome.returnKind) -> "its return kind is not the one it signs"
             signed.previousPeerId != welcome.previousPeerId -> "its previous peer id is not the one it signs"
             !signed.signsGrant(welcome.grant) -> "its pass is not the one it signs"
+            // The fields version 1 signed already, under other names: the joiner reads each off the
+            // Welcome, so each must be the one signed, as well as the one its exchange expects.
+            welcome.roomId != signed.roomId -> "its room is not the one it signs"
+            welcome.key != signed.joinerKey -> "its key is not the one it signs"
+            welcome.persona != signed.joinerPersona?.value -> "its persona is not the one it signs"
             signed.hostKey != challenge.hostKey -> "it names another host key than the challenge"
             signed.roomId != challenge.roomId -> "it names another room than the challenge"
             signed.hostPersona != challenge.hostPersona -> "it names another host persona than the challenge"
