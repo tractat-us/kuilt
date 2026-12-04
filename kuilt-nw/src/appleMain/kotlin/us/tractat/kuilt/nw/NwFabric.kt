@@ -27,6 +27,10 @@ import kotlin.time.Duration
  * The PSK derivation ([NwPsk]) and the secured `NwApi` (`RealNwApi`) stay `internal`; this factory
  * is the one public seam that turns a `roomKey` string into a wired loom.
  *
+ * A room hosted over this loom must carry the same code in [Pattern.roomKey]: a joiner's [NwTag]
+ * names it as the room it wants, and a host that declares no room signs no target, so the joiner
+ * refuses it (#4086). [NwRoomHost] refuses a [Pattern] without one.
+ *
  * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
  * @param roomKey     the out-of-band shared secret the TLS-PSK is derived from.
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
