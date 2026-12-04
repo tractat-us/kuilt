@@ -69,7 +69,8 @@ class RoomKeyMismatchRedactionTest {
         val (reject, lines) = logged
         assertAll(
             { assertEquals(RejectCode.RoomMismatch, reject.code, "the rig: the room gate refused the Hello") },
-            { assertEquals(1, lines.count { "room-mismatch" in it }, "the rig: the gate logged its refusal once: $lines") },
+            { assertEquals("room-mismatch: the target is not this room's key", reject.reason, "the rig: the positive-mismatch gate, not the cannot-echo one") },
+            { assertEquals(1, lines.count { "room-mismatch (the target is not this room's key)" in it }, "the rig: the gate logged its refusal once: $lines") },
             { assertFalse(hostRoomKey in reject.reason, "the Reject names the host's room key: ${reject.reason}") },
             { assertFalse(joinerRoomKey in reject.reason, "the Reject names the joiner's room key: ${reject.reason}") },
             { assertEquals(emptyList(), lines.filter { hostRoomKey in it || joinerRoomKey in it }, "lines naming a room key") },
