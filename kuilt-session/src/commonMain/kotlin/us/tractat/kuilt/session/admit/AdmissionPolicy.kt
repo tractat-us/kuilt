@@ -134,7 +134,8 @@ public class AdmissionRequest @SessionInternalApi constructor(
     /**
      * The app's own device id, if the joiner sent one; signed by [key]. Never empty: see above. For a
      * joiner admitted as a persona ([persona] non-null) it is that persona's id on its device, so one
-     * device shows a different id under each persona.
+     * device shows a different id under each persona, and `null` for an ephemeral persona, which sends
+     * none.
      */
     public val deviceId: String? = deviceId?.takeUnless { it.isEmpty() }
 

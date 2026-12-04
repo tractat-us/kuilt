@@ -199,8 +199,9 @@ public typealias JoinerReconnectControllerFactory =
  *
  * A room acting as a persona sends that persona's own id instead,
  * [us.tractat.kuilt.identity.StoredPersona.localDeviceId], and never calls [deviceId]: one id under
- * two personas would link them at every host (personas Decided 16). So an app whose rooms all act as
- * personas still passes a provider, which only an [ActAs.Device] room reads.
+ * two personas would link them at every host (personas Decided 16). A room acting as an ephemeral
+ * persona sends no id at all. So an app whose rooms all act as personas still passes a provider, which
+ * only an [ActAs.Device] room reads.
  *
  * A host signs its room id into every challenge, and a joiner signs its device id into every proof,
  * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or device id no
