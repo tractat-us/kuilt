@@ -675,7 +675,7 @@ the hash of their layout, a `PersonaId` is the hash of an inception, and a graph
 the person does. The exchange formats do not persist: `Challenge`, `AdmissionProof`, `HostWelcome`
 and `DeviceProof` live for one handshake, and `ProtocolVersion` already negotiates their versions:
 that is how `Challenge`, `AdmissionProof` and `DeviceProof` got a version 2 beside version 1. A
-`Grant` is kept, but only until its `notAfter`, and a host renews it. So a later algorithm reaches
+`Grant` is kept, but a host can stop honouring a version of it at a cutover (A3). So a later algorithm reaches
 these formats as a new version under a `ProtocolVersion` bump, as version 2 did. The statements get
 the rule now.
 
