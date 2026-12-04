@@ -365,7 +365,7 @@ every task enqueue, claim and completion.
 
 Per repo convention a `:<module>:build`-scoped run is a false green for runtime-behaviour changes —
 it skips the `:examples` / `:kuilt-cluster` E2E tests that exercise the whole stack. `WarpSimulation`
-and `WarpSpikeDChurnSim` are the ones that matter here.
+and `WarpSpikeDChurnSim` (since deleted, #4132) are the ones that matter here.
 
 - [ ] **Step 4:** Meter one warp task's end-to-end cluster egress before and after, and put both
       numbers in the commit. A migration with no number is a refactor.
