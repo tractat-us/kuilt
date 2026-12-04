@@ -208,6 +208,17 @@ package us.tractat.kuilt.session.admit
  * [RejectCode.ProtocolMismatch], and a rewrite of a v13 Hello down to 12 draws a version-1 signed
  * `Welcome`, which the v13 joiner refuses.
  *
+ * ## Version 14 — a hub link proves a persona (personas Task 7.2)
+ *
+ * Nothing a room's joiner sends or reads changes. The wire that changes is a hub link's: a device
+ * dialling a hub as a persona proves its key with a `DeviceProof` that names the persona, then sends
+ * the persona's statements as the link's first frame, before its `MeshHello`, and the hub's
+ * principal for the link carries the persona with the key. The bump records that change on this line,
+ * as every wire change in the personas epic does. It gates nothing on a hub link: a hub link speaks
+ * no admission protocol, and the only version on it is the mesh wire's own. A v13 joiner is still
+ * admitted, and a v14 joiner still meets a v13 host only to be refused with
+ * [RejectCode.ProtocolMismatch], as each bump before it.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -219,13 +230,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 13
+    public const val CURRENT: Int = 14
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 13
+    public const val MAX_SUPPORTED: Int = 14
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

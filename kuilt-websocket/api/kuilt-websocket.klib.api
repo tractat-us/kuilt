@@ -7,6 +7,27 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-websocket>
+final enum class us.tractat.kuilt.websocket/HubCloseCode : kotlin/Enum<us.tractat.kuilt.websocket/HubCloseCode> { // us.tractat.kuilt.websocket/HubCloseCode|null[0]
+    enum entry GraphMalformed // us.tractat.kuilt.websocket/HubCloseCode.GraphMalformed|null[0]
+    enum entry GraphTimeout // us.tractat.kuilt.websocket/HubCloseCode.GraphTimeout|null[0]
+    enum entry GraphTooLarge // us.tractat.kuilt.websocket/HubCloseCode.GraphTooLarge|null[0]
+    enum entry PersonaUnproven // us.tractat.kuilt.websocket/HubCloseCode.PersonaUnproven|null[0]
+
+    final val code // us.tractat.kuilt.websocket/HubCloseCode.code|{}code[0]
+        final fun <get-code>(): kotlin/Short // us.tractat.kuilt.websocket/HubCloseCode.code.<get-code>|<get-code>(){}[0]
+    final val entries // us.tractat.kuilt.websocket/HubCloseCode.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.websocket/HubCloseCode> // us.tractat.kuilt.websocket/HubCloseCode.entries.<get-entries>|<get-entries>#static(){}[0]
+    final val reason // us.tractat.kuilt.websocket/HubCloseCode.reason|{}reason[0]
+        final fun <get-reason>(): kotlin/String // us.tractat.kuilt.websocket/HubCloseCode.reason.<get-reason>|<get-reason>(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.websocket/HubCloseCode // us.tractat.kuilt.websocket/HubCloseCode.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.websocket/HubCloseCode> // us.tractat.kuilt.websocket/HubCloseCode.values|values#static(){}[0]
+
+    final object Companion { // us.tractat.kuilt.websocket/HubCloseCode.Companion|null[0]
+        final fun fromCode(kotlin/Short): us.tractat.kuilt.websocket/HubCloseCode? // us.tractat.kuilt.websocket/HubCloseCode.Companion.fromCode|fromCode(kotlin.Short){}[0]
+    }
+}
+
 final enum class us.tractat.kuilt.websocket/NetworkReachability : kotlin/Enum<us.tractat.kuilt.websocket/NetworkReachability> { // us.tractat.kuilt.websocket/NetworkReachability|null[0]
     enum entry Indeterminate // us.tractat.kuilt.websocket/NetworkReachability.Indeterminate|null[0]
     enum entry Reachable // us.tractat.kuilt.websocket/NetworkReachability.Reachable|null[0]
@@ -122,6 +143,14 @@ final class us.tractat.kuilt.websocket/WebSocketDialContext { // us.tractat.kuil
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/WebSocketDialContext.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/WebSocketDialContext.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.websocket/WebSocketDialContext.toString|toString(){}[0]
+}
+
+final object us.tractat.kuilt.websocket/HubPrincipal { // us.tractat.kuilt.websocket/HubPrincipal|null[0]
+    final const val SEPARATOR // us.tractat.kuilt.websocket/HubPrincipal.SEPARATOR|{}SEPARATOR[0]
+        final fun <get-SEPARATOR>(): kotlin/Char // us.tractat.kuilt.websocket/HubPrincipal.SEPARATOR.<get-SEPARATOR>|<get-SEPARATOR>(){}[0]
+
+    final fun of(us.tractat.kuilt.identity/GrantPresenter): us.tractat.kuilt.core/Principal // us.tractat.kuilt.websocket/HubPrincipal.of|of(us.tractat.kuilt.identity.GrantPresenter){}[0]
+    final suspend fun parse(us.tractat.kuilt.core/Principal): us.tractat.kuilt.identity/GrantPresenter? // us.tractat.kuilt.websocket/HubPrincipal.parse|parse(us.tractat.kuilt.core.Principal){}[0]
 }
 
 final object us.tractat.kuilt.websocket/UnobservedConnectivity : us.tractat.kuilt.websocket/ConnectivityObserver { // us.tractat.kuilt.websocket/UnobservedConnectivity|null[0]

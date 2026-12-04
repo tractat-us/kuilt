@@ -10,16 +10,23 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.PersonaStatement
+import us.tractat.kuilt.identity.PersonaVerdict
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
 import kotlin.time.Clock
+import kotlin.time.Duration
 
 /**
  * The server half of a [DeviceProofDialer]: a device proving its key on a plain HTTP request or a
@@ -27,7 +34,9 @@ import kotlin.time.Clock
  *
  * A server mounts the nonce route with [deviceProofNonce], checks a request with
  * [ApplicationCall.deviceProof], and attests a hub link with [principal], all over one
- * [DeviceProofGate]. One gate means the route serves the very nonces the check accepts.
+ * [DeviceProofGate]. One gate means the route serves the very nonces the check accepts. A hub that
+ * proves personas takes the session-aware [principal], which reads the graph a persona device sends
+ * in its first frame; the request-only one leaves such a device's link unattested.
  */
 public object KtorDeviceProof {
     /**
@@ -39,13 +48,19 @@ public object KtorDeviceProof {
 
     /**
      * A `principalExtractor` for [KtorConnectionSource], [KtorServerLoom] or [KtorRoomHost] that
-     * attests a link with the key its upgrade proved.
+     * attests a link with the key its upgrade proved, for a device dialling as itself.
      *
      * It answers `Principal(key.value)` for a [DeviceProofVerdict.Proven] key whose pass is
      * [GrantVerdict.Valid], a device this server knows. For any other proven key, one with no pass,
      * or with a revoked, expired or another server's pass, it asks [newcomer], and answers the
      * principal only when [newcomer] admits the key. Every refused proof, and an upgrade carrying no
      * proof at all, gets `null`: no attestation.
+     *
+     * **A proof that claims a persona gets `null` too.** Proving a persona takes the graph the device
+     * sends in its first frame, which this extractor, reading only the request, never sees; attesting
+     * the bare key instead would let the link pass as the device the persona's holder chose not to
+     * dial as. A hub that proves personas uses the session-aware [principal] instead, with a
+     * `graphFrameTimeout`, on [KtorConnectionSource]'s session-aware constructor.
      *
      * [newcomer] answers admit or refuse, and promises no pass: a hub link has no `Welcome` to carry
      * one back, and a browser cannot read an upgrade's response headers. An app that lets in only
@@ -67,10 +82,159 @@ public object KtorDeviceProof {
     ): suspend (ApplicationCall) -> Principal? = { call ->
         when (val verdict = call.deviceProof(gate, clock)) {
             is DeviceProofVerdict.Proven ->
-                verdict.key.takeIf { verdict.pass == GrantVerdict.Valid || newcomer(it) }?.let { Principal(it.value) }
+                verdict.key
+                    .takeIf { verdict.claimed == null }
+                    ?.takeIf { verdict.pass == GrantVerdict.Valid || newcomer(it) }
+                    ?.let { Principal(it.value) }
             else -> null
         }
     }
+
+    /**
+     * The session-aware accept for [KtorConnectionSource] that attests a link with the key its
+     * upgrade proved and, for a device dialling as a persona, the persona it proved it speaks for:
+     * the principal [HubPrincipal.of] writes for a [GrantPresenter].
+     *
+     * A device that dialled as itself is decided as the request-only [principal] decides it, and
+     * nothing is read from its link. A device whose proof claims a persona sends the persona's
+     * statements in its first frame after the upgrade, always, an empty list when it knows the server
+     * holds the persona already. This accept reads that one frame, waiting at most
+     * [graphFrameTimeout], and has the gate judge the claim on it ([DeviceProofGate.judgePersona]),
+     * re-reading [clock] once the frame is in hand, so a pass that ran out during the wait is judged
+     * run out. It answers:
+     *
+     * - [HubLinkAcceptance.Unattested] for an upgrade with no proof, a refused proof that claims no
+     *   persona, or a proven device [newcomer] refuses, as the request-only [principal] answers `null`.
+     * - [HubLinkAcceptance.Close] with [HubCloseCode.PersonaUnproven] for a refused proof that
+     *   decodes and claims a persona (a spent or expired nonce, a clock out of step), with nothing
+     *   read from the link, so the dialer hears its persona was not proven instead of the mesh
+     *   dropping its graph frame; with [HubCloseCode.GraphTimeout] when no frame came, or none was
+     *   taken up for judgement, in time; [HubCloseCode.GraphMalformed] when the link closed first or
+     *   its frame is not a canonical graph frame; [HubCloseCode.GraphTooLarge] when the statements in
+     *   the frame come to more than [DeviceProofGate.MAX_PRESENTED_BYTES], read before any statement
+     *   is; and [HubCloseCode.PersonaUnproven] when the graph does not hold the key valid for the
+     *   persona.
+     * - [HubLinkAcceptance.Attest] with `HubPrincipal.of(GrantPresenter.PersonaKey(key, persona))`
+     *   for a proven persona whose pass is [GrantVerdict.Valid] judged as the persona's device, or
+     *   that [newcomer] admits; with `HubPrincipal.of(GrantPresenter.Key(key))`, the same
+     *   `Principal(key.value)` the request-only form answers, for a device dialling as itself.
+     *
+     * **A frame past [PersonaGraphFrame.MAX_FRAME_BYTES] never reaches this accept.** On
+     * [KtorConnectionSource] the session's own frame limit is that bound while the link is decided,
+     * so Ktor refuses a longer frame from its header, closing the link with 1009 before buffering
+     * any of it, and the host's limit is back before the mesh reads the link. That bounds what one
+     * link makes the hub hold. It does not bound a frame whose header Ktor read before the session's
+     * handler began; only the host's own WebSockets `maxFrameSize` covers that, and every frame the
+     * mesh reads after.
+     *
+     * **[judgements] bounds the CPU a stranger can spend.** Judging a persona the gate holds no
+     * graph of checks the presented inception's signature against every proposer it could name,
+     * about a thousand signature checks in a graph at [DeviceProofGate.MAX_PRESENTED_BYTES], and a
+     * self-minted key can present such a graph on every link. A link takes one permit to be judged
+     * and gives it back before [newcomer] is asked. Its wait for the permit counts against
+     * [graphFrameTimeout]: one deadline from the upgrade covers the frame and the permit, and a link
+     * still waiting when it passes is closed [HubCloseCode.GraphTimeout].
+     *
+     * A statement in the frame this build cannot decode is left out of the judgement, not refused:
+     * it may be news the gate need not read.
+     *
+     * The persona is proved for this link at its upgrade, as a pass is; a revocation heard later
+     * leaves the link up. `ProtocolVersion` gates nothing here: a hub link speaks no room admission
+     * protocol, and the only version on it is the mesh wire's own.
+     *
+     * @param gate the server's gate; its `personas` are the graphs a persona is judged against.
+     * @param newcomer decides a proven device this server does not know: a [GrantPresenter.Key] for a
+     *   device dialling as itself, a [GrantPresenter.PersonaKey] for one proven a persona's device.
+     * @param graphFrameTimeout how long a persona device's link may take to send its graph frame and
+     *   have it taken up for judgement. Required, and positive and finite: a link that sends nothing
+     *   would otherwise hold its upgrade for as long as it stays up.
+     * @param judgements the permits for judging a persona, one per link being judged at once. Share
+     *   one across every source of this hub; its permit count is how many judgements run at once.
+     * @param clock the wall clock a pass is checked against; [Clock.System] unless a test drives it.
+     * @throws IllegalArgumentException when [graphFrameTimeout] is not positive and finite.
+     */
+    public fun principal(
+        gate: DeviceProofGate,
+        newcomer: suspend (GrantPresenter) -> Boolean,
+        graphFrameTimeout: Duration,
+        judgements: Semaphore,
+        clock: Clock = Clock.System,
+    ): suspend (ApplicationCall, HubFirstFrame) -> HubLinkAcceptance {
+        require(graphFrameTimeout.isPositive() && graphFrameTimeout.isFinite()) {
+            "graphFrameTimeout must be positive and finite, was $graphFrameTimeout"
+        }
+        val persona = PersonaAccept(gate, newcomer, graphFrameTimeout, judgements, clock)
+        return { call, firstFrame ->
+            when (val verdict = call.deviceProof(gate, clock)) {
+                is DeviceProofVerdict.Proven -> when (verdict.claimed) {
+                    null -> admitted(GrantPresenter.Key(verdict.key), verdict.pass, newcomer)
+                    else -> persona.accept(verdict, firstFrame)
+                }
+                null -> HubLinkAcceptance.Unattested
+                else -> if (call.proofClaimsAPersona()) close(HubCloseCode.PersonaUnproven) else HubLinkAcceptance.Unattested
+            }
+        }
+    }
+
+    /** Reads, bounds and judges a proven persona claim, for the session-aware [principal]. */
+    private class PersonaAccept(
+        private val gate: DeviceProofGate,
+        private val newcomer: suspend (GrantPresenter) -> Boolean,
+        private val graphFrameTimeout: Duration,
+        private val judgements: Semaphore,
+        private val clock: Clock,
+    ) {
+        suspend fun accept(proven: DeviceProofVerdict.Proven, firstFrame: HubFirstFrame): HubLinkAcceptance {
+            // Set inside the timed block, read after it: a timeout that lands after `acquire` returned
+            // still finds the permit here, so it is given back rather than leaked.
+            var permitted = false
+            val judged = try {
+                when (val step = withTimeoutOrNull(graphFrameTimeout) { readThenTakeAPermit(firstFrame) { permitted = true } }) {
+                    null -> return close(HubCloseCode.GraphTimeout)
+                    is Step.Refuse -> return close(step.code)
+                    is Step.Judge -> gate.judgePersona(proven, step.presented, clock.now().toEpochMilliseconds())
+                }
+            } finally {
+                if (permitted) judgements.release()
+            }
+            return when (judged) {
+                is PersonaVerdict.Proven -> admitted(GrantPresenter.PersonaKey(judged.key, judged.persona), judged.pass, newcomer)
+                is PersonaVerdict.Unproven -> close(HubCloseCode.PersonaUnproven)
+                PersonaVerdict.TooLarge -> close(HubCloseCode.GraphTooLarge)
+            }
+        }
+
+        /** The frame read, bounded and decoded, then a permit to judge it, or the refusal it earned first. */
+        private suspend fun readThenTakeAPermit(firstFrame: HubFirstFrame, onPermit: () -> Unit): Step {
+            val frame = firstFrame.read() ?: return Step.Refuse(HubCloseCode.GraphMalformed)
+            if (frame.size > PersonaGraphFrame.MAX_FRAME_BYTES) return Step.Refuse(HubCloseCode.GraphTooLarge)
+            val wires = PersonaGraphFrame.decode(frame) ?: return Step.Refuse(HubCloseCode.GraphMalformed)
+            if (wires.sumOf { it.size.toLong() } > DeviceProofGate.MAX_PRESENTED_BYTES) return Step.Refuse(HubCloseCode.GraphTooLarge)
+            val presented = wires.mapNotNull(PersonaStatement::decode)
+            judgements.acquire()
+            onPermit()
+            return Step.Judge(presented)
+        }
+
+        private sealed interface Step {
+            class Refuse(val code: HubCloseCode) : Step
+
+            class Judge(val presented: List<PersonaStatement>) : Step
+        }
+    }
+
+    /** Whether this call's one proof decodes and names a persona, whatever the gate made of it. */
+    private fun ApplicationCall.proofClaimsAPersona(): Boolean =
+        request.queryParameters.getAll(PROOF_QUERY_PARAM)
+            ?.singleOrNull()
+            ?.let(::decodeWire)
+            ?.let(DeviceProof::decode)
+            ?.persona != null
+
+    private suspend fun admitted(presenter: GrantPresenter, pass: GrantVerdict?, newcomer: suspend (GrantPresenter) -> Boolean): HubLinkAcceptance =
+        if (pass == GrantVerdict.Valid || newcomer(presenter)) HubLinkAcceptance.Attest(HubPrincipal.of(presenter)) else HubLinkAcceptance.Unattested
+
+    private fun close(code: HubCloseCode): HubLinkAcceptance = HubLinkAcceptance.Close(code)
 }
 
 /**
