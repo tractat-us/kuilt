@@ -76,9 +76,10 @@ class NwRoomHostTest {
             val hostRoom = hosted.await()
 
             val admitted = joiner.roster.first { it.isNotEmpty() }
+            val seated = hostRoom.roster.first { it.isNotEmpty() }
             assertAll(
                 { assertEquals(1, admitted.size, "the joiner sees its host") },
-                { assertEquals(1, hostRoom.roster.first { it.isNotEmpty() }.size, "the host seated the joiner") },
+                { assertEquals(1, seated.size, "the host seated the joiner") },
             )
             joiner.leave()
             hosting.cancel()
