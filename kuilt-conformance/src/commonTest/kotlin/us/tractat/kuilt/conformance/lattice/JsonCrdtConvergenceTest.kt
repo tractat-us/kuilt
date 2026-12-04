@@ -37,7 +37,8 @@ internal class JsonCrdtConvergenceTest : LatticeLawSuite<JsonCrdt>() {
         // than another leaf is what makes the re-assertion visible — a lattice that let the retired
         // leaf survive would have to reconcile it against the object, and the cross-type tiebreak
         // is where that shows.
-        alphabet = listOf(
+        // Typed on purpose (#4152): six or more untyped ops make the self-bound's type inference exponential.
+        alphabet = listOf<LatticeOp<JsonCrdt>>(
             LatticeOp("set-leaf", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = replicaIds[replicaIndex]
                 state.withReplica(r).piece { it.set(focusKey, leafNode(r, "v${random.nextInt(4)}")) }
