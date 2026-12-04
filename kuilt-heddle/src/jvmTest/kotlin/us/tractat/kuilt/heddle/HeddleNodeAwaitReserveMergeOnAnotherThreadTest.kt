@@ -59,23 +59,21 @@ import kotlin.time.Instant
  * wait for the first merge to be held, so at least one merge meets them, and then for one another at
  * a start barrier, so none enters its loop until all three have started.
  *
- * The barrier is what makes a queue certain. A waiter running alone, or beside one other, reserves
- * through `arrive`'s fast path and never queues, so without the barrier a waiter scheduled early
- * finished every round inside the first hold and left nothing held to count (#4074). Once all three
- * run, a queue at the leaf forms, and its head's next try asks the replicator's lock and queues
- * behind the held merge. So every merge held while all three run is contended by construction, not
- * by timing (#4041: holding a merge for a fixed 200 µs let a busy runner see 80 held merges and no
+ * Every call asks the replicator's lock, a fresh one before `arrive` and a woken one before its try
+ * (#4080), so a waiter that runs while a merge is held queues behind it. The barrier was what made a
+ * queue certain when `arrive`'s fast path never asked: a waiter scheduled early then finished every
+ * round inside the first hold and left nothing held to count (#4074). It still keeps all three
+ * running together. So every merge held while all three run is contended by construction, not by
+ * timing (#4041: holding a merge for a fixed 200 µs let a busy runner see 80 held merges and no
  * contention at all).
  *
- * Once one waiter has finished, only two remain for two slots, no queue forms and no try asks the
- * lock, so a merge held then could wait forever. The hold lets it go at once and leaves it out of
- * the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
+ * Once one waiter has finished, a merge held then is let go at once and left out of the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
  * contended, which reds the rig's arm, and stops later merges waiting.
  *
  * A red on either rig arm carries the evidence that decides it (#4074): how each of the first holds
  * ended, on which thread and after how long; who was queued on A's replicator lock as the first hold
  * let go; and, per waiter, when it ran relative to the first hold, how many of its reservations came
- * through `arrive`'s fast path (which never asks the replicator's lock) or a woken `takeTurn`, and how
+ * through `arrive`'s fast path or a woken `takeTurn`, and how
  * many returned on a thread inside that lock. No arm asserts on any of it.
  *
  * Real threads and real time, deliberately: a false positive needs the merge and the take on two
@@ -118,11 +116,12 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val b = HeddleNode(scope, seamB, idB, funded, clock, replicationClock, config(seed = 2), epoch = 0L)
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
-            // A waiter's try queued on A's replicator lock: a pool thread parked on the lock with the
-            // node's `takeTurn` on its stack. Any other thread queued there, such as A's anti-entropy
-            // encoding its state, is not the contention this rig is for, so it does not count.
+            // A waiter's call queued on A's replicator lock: a pool thread parked on the lock with the
+            // node's write-stack check on its stack, which a fresh call and a woken try both ask
+            // (#4080). Any other thread queued there, such as A's anti-entropy encoding its state, is
+            // not the contention this rig is for, so it does not count.
             fun aWaitersTryIsQueued(): Boolean = quilterLock.hasQueuedThreads() && poolThreads.any { thread ->
-                quilterLock.hasQueuedThread(thread) && thread.stackTrace.any { it.methodName == "takeTurn" }
+                quilterLock.hasQueuedThread(thread) && thread.stackTrace.any { it.methodName == "refuseOnAWritersStack" }
             }
 
             // On every merge's stack, under A's replicator lock: hold the merge open until a waiter's
@@ -186,8 +185,7 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val reserved = AtomicInteger(0)
             // `afterReservedForTest` runs only when a woken waiter's `takeTurn` reserved, on the
             // waiter's own thread and with no suspension before `awaitReserve` returns there. So a
-            // reservation that returns with it unset came through `arrive`'s fast path, which never
-            // asks the replicator's lock.
+            // reservation that returns with it unset came through `arrive`'s fast path.
             val reservedThroughTurn = ThreadLocal.withInitial { false }
             a.afterReservedForTest = { reservedThroughTurn.set(true) }
             val tallies = List(WAITERS) { WaiterTally() }
