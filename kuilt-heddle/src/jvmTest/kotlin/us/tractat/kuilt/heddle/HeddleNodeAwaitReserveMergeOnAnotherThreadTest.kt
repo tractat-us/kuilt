@@ -116,18 +116,23 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
             val b = HeddleNode(scope, seamB, idB, funded, clock, replicationClock, config(seed = 2), epoch = 0L)
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
-            // A waiter's call queued on A's replicator lock: a pool thread parked on the lock with the
-            // node's write-stack check on its stack, which a fresh call and a woken try both ask
-            // (#4080). Any other thread queued there, such as A's anti-entropy encoding its state, is
-            // not the contention this rig is for, so it does not count.
-            fun aWaitersTryIsQueued(): Boolean = quilterLock.hasQueuedThreads() && poolThreads.any { thread ->
-                quilterLock.hasQueuedThread(thread) && thread.stackTrace.any { it.methodName == "refuseOnAWritersStack" }
+            // A waiter's call queued on A's replicator lock: a pool thread parked on the lock with
+            // [frame] on its stack. `isWritingOnThisThread` is the node's write-stack question, which a
+            // fresh call and a woken try both ask (#4080); `takeTurn` is on a woken try's stack alone.
+            // Any other thread queued there, such as A's anti-entropy encoding its state, is not the
+            // contention this rig is for, so it does not count.
+            fun aCallIsQueuedThrough(frame: String): Boolean = quilterLock.hasQueuedThreads() && poolThreads.any { thread ->
+                quilterLock.hasQueuedThread(thread) && thread.stackTrace.any { it.methodName == frame }
             }
+
+            fun aWaitersTryIsQueued(): Boolean = aCallIsQueuedThrough("isWritingOnThisThread")
 
             // On every merge's stack, under A's replicator lock: hold the merge open until a waiter's
             // try queues on the lock, while all three waiters run.
             val held = AtomicInteger(0)
             val contended = AtomicInteger(0)
+            // Of those, the holds a woken waiter's try met, not only a fresh call.
+            val contendedByATurn = AtomicInteger(0)
             val released = AtomicInteger(0)
             val aWaiterFinished = AtomicBoolean(false)
             val gaveUp = AtomicBoolean(false)
@@ -157,6 +162,7 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
                             aWaitersTryIsQueued() -> {
                                 held.incrementAndGet()
                                 contended.incrementAndGet()
+                                if (aCallIsQueuedThrough("takeTurn")) contendedByATurn.incrementAndGet()
                                 "contended"
                             }
                             aWaiterFinished.get() -> {
@@ -256,6 +262,13 @@ class HeddleNodeAwaitReserveMergeOnAnotherThreadTest {
                         "the rig: every merge held while all three waiters ran found a waiter's try queued on A's " +
                             "replicator lock (${contended.get()} of ${held.get()}; ${released.get()} let go after a waiter " +
                             "finished)$evidence",
+                    )
+                },
+                {
+                    assertTrue(
+                        contendedByATurn.get() > 0,
+                        "the rig: a woken waiter's try, not only a fresh call, met a held merge " +
+                            "(${contendedByATurn.get()} of ${contended.get()})$evidence",
                     )
                 },
                 { assertEquals(emptyList(), refusals.map { it.message }, "no waiter refused on a thread the merge was not on") },
