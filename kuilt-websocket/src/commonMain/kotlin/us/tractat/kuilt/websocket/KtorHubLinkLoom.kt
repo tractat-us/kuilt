@@ -3,6 +3,7 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.websocket.CloseReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
@@ -10,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
@@ -40,14 +42,21 @@ import kotlin.random.Random
  * as the device sends its hello first, as [KtorMeshClientLoom] does. The two looms speak the same
  * wire to the same hub: a `MuxServerLoom`, or a hosted overlay over a `KtorConnectionSource`.
  *
- * **A hub's refusal is typed.** A hub proving personas closes a link it will not emit with one of
- * its [HubCloseCode]s, before its own `MeshHello`, and [weave] throws that as a
- * [HubLinkRefusedException] instead of a handshake that ran out of frames. A link the hub drops for
- * any other reason fails as the handshake does. That includes a hub that cannot read a persona's
- * graph frame (one on the request-only accept, or a build before personas): it reads the graph as a
- * malformed `MeshHello` and drops the link, which never reaches its roster, but it sends nothing a
- * dialer could tell from a link admitted and then dropped. A dial to it as a persona is never
- * attested, as the persona or as its bare key, and [weave] may return a seam that is torn at once.
+ * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
+ * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
+ * otherwise a hostile advertisement would be handed a fresh proof for the real hub, on that hub's own
+ * unspent nonce, with the pass and the persona's statements beside it.
+ *
+ * **A hub's refusal is typed.** A hub proving personas closes a persona link it will not emit with
+ * one of its [HubCloseCode]s, before its own `MeshHello`, and [weave] throws that as a
+ * [HubLinkRefusedException] instead of a handshake that ran out of frames. It reads a hub's code only
+ * on a dial as a persona, the only kind a hub sends one to. A link the hub drops for any other reason
+ * fails as the handshake does. That includes a hub that cannot read a persona's graph frame: it reads
+ * the graph as a malformed `MeshHello` and drops the link, but sends nothing a dialer could tell from
+ * a link admitted and then dropped, and [weave] may return a seam that is torn at once. The persona's
+ * key never reaches such a hub's roster. A hub on the request-only accept attests nothing for a
+ * persona's proof; a hub from before personas attests the bare key at the upgrade, and only the graph
+ * frame going first, ahead of the `MeshHello`, keeps the link off its roster.
  *
  * **Cancelling a dial** is as for [KtorMeshClientLoom]: the upgrade is [ownedWebSocketSession]'s, and
  * a dial cancelled after the upgrade closes its link before the cancellation reaches the caller.
@@ -79,9 +88,12 @@ public class KtorHubLinkLoom(
     /**
      * Dials one hub link: [Rendezvous.Existing] with a [WebSocketAdvertisement] only.
      *
-     * @throws HubLinkRefusedException when the hub closed the link with one of its [HubCloseCode]s.
+     * @throws HubLinkRefusedException when the hub closed a persona's link with one of its [HubCloseCode]s.
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial's proof
+     *   names another origin or path than its URL. Nothing is sent then.
+     * @throws kotlinx.io.IOException when the link's transport cancelled the dial while the caller was
+     *   still active, with that cancellation as its cause.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
@@ -140,23 +152,37 @@ internal suspend fun HttpClient.dialHubLink(
  * before the dial's own close could, since Ktor answers it first. The wait is bounded: a link that
  * failed some other way may never read a close.
  */
-internal suspend fun Deferred<CloseReason?>.settledCode(): Short? =
-    withTimeoutOrNull(CLOSE_BOUND) { await() }?.code
+internal suspend fun Deferred<CloseReason?>.settledCode(): Short? {
+    // `join`, not `await`: OkHttp fails the reason with the socket's own exception when the socket
+    // fails, and `await` would throw that in place of the dial's failure. Only this caller's own
+    // cancellation leaves the wait, which is right.
+    withTimeoutOrNull(CLOSE_BOUND) { join() }
+    return takeIf { it.isCompleted && !it.isCancelled }?.await()?.code
+}
 
 /**
  * What a hub dial that failed with [failure] throws: the hub's refusal when the link closed with
  * [code] naming one ([hubRefusalOf]), and [failure] otherwise.
+ *
+ * A [CancellationException] here is a callee's, minted while the caller is still active (the caller
+ * has already checked; OkHttp, for one, closes a session's outgoing channel with one). Rethrown as it
+ * is, it would cancel the caller instead of failing it, so it leaves as an [IOException] with it as
+ * the cause.
  */
 internal fun dialFailure(failure: Throwable, code: Short?, sentGraph: Boolean): Throwable =
-    hubRefusalOf(code, sentGraph)?.let(::HubLinkRefusedException) ?: failure
+    hubRefusalOf(code, sentGraph)?.let(::HubLinkRefusedException)
+        ?: (failure as? CancellationException)?.let { IOException("the hub link failed: its transport cancelled the dial", it) }
+        ?: failure
 
 /**
- * The refusal a link's close code [code] names, or `null` when it names none: one of the hub's own
- * [HubCloseCode]s, or 1009 on a dial that sent a graph frame, which only the graph frame comes near.
+ * The refusal a link's close code [code] names, or `null` when it names none. Only a dial that sent a
+ * persona's graph frame reads one: a hub closes with its own [HubCloseCode]s only a link whose proof
+ * claimed a persona, so on a dial as the device a 4403 is someone else's code. On a persona dial it is
+ * one of the hub's codes, or 1009, which only the graph frame comes near.
  */
 internal fun hubRefusalOf(code: Short?, sentGraph: Boolean): HubCloseCode? =
-    when (code) {
-        null -> null
-        CloseReason.Codes.TOO_BIG.code -> HubCloseCode.GraphTooLarge.takeIf { sentGraph }
+    when {
+        !sentGraph || code == null -> null
+        code == CloseReason.Codes.TOO_BIG.code -> HubCloseCode.GraphTooLarge
         else -> HubCloseCode.fromCode(code)
     }

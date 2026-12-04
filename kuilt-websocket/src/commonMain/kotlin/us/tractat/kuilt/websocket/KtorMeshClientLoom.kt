@@ -99,9 +99,10 @@ public class KtorMeshClientLoom(
      * - [Rendezvous.Existing] — connects to the [WebSocketAdvertisement] URL and returns a mesh
      *   spoke [Seam] over one [WebSocketConnection], completing the `MeshHello` preamble.
      *
-     * @throws HubLinkRefusedException when the hub closed the link with one of its [HubCloseCode]s.
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
+     *   context carries a device proof made out to another origin or path than its URL. Nothing is
+     *   sent then.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {

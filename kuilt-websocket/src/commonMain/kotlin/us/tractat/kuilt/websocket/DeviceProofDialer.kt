@@ -38,8 +38,10 @@ import kotlin.io.encoding.Base64
  *   from the pass it was given. A server cannot fish for the device's other passes by naming
  *   another host.
  *
- * The URL given to [dialContext] must be the one the loom dials: a proof for any other origin or path
- * is refused, so a mismatch fails closed.
+ * The URL given to [dialContext] must be the one the loom dials. Each of kuilt's WebSocket client
+ * looms checks: a dial whose proof names another origin or path than the advertisement's URL is
+ * refused before the upgrade, so neither the proof nor the pass reaches a server it was not made out
+ * to.
  *
  * @param keyStore The device's own store: its key signs the proof, and its passes are presented.
  * @param issuer The host whose pass is presented. A device holding no pass from it dials with the
@@ -118,7 +120,8 @@ public class DeviceProofDialer(
      * one device dial under two keys, so a hub cannot tell from their ids, proofs or passes that they
      * share a device.
      *
-     * [url] must be the one the loom dials, as for [dialContext].
+     * [url] must be the one the loom dials, as for [dialContext]: a [KtorHubLinkLoom] refuses a dial to
+ * any other origin or path before the upgrade, so the proof, the pass and the graph frame go nowhere.
      *
      * @throws IllegalArgumentException when [label] is empty or contains [KeyedPeerId.SEPARATOR], or
      *   for any [url] [dialContext] refuses. Nothing is fetched then.

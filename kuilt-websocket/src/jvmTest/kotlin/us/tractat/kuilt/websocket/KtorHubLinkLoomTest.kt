@@ -241,7 +241,8 @@ class KtorHubLinkLoomTest {
     /**
      * A hub with no judgement permit to give in time closes the link `Busy`, and the loom throws that
      * as a [HubLinkRefusedException] the caller can back off on. The hub's one permit is held by the
-     * test.
+     * test. Its wait is real time, and long enough that the graph frame is in before it ends: a frame
+     * still in flight at the deadline would close the link `GraphTimeout` instead.
      */
     @Test
     fun aHubWithNoPermitToGiveIsATypedRefusal() =
@@ -250,7 +251,7 @@ class KtorHubLinkLoomTest {
             val phone = rig.phone()
             val persona = phone.persona()
             val permits = Semaphore(1).also { it.acquire() }
-            val hub = rig.personaHub(this, graphFrameTimeout = 300.milliseconds, judgements = permits)
+            val hub = rig.personaHub(this, graphFrameTimeout = 3.seconds, judgements = permits)
             try {
                 val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val refused = withTimeout(TIMEOUT) { refusal { loom.weave(rig.rendezvous(HUB_URL)) } }
