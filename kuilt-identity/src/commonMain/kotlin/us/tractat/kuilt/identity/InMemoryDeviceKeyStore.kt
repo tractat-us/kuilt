@@ -25,6 +25,14 @@ import kotlin.time.Clock
  * suspension. [PersonaDeviceKey.signNext] takes a per-handle in-flight gate under that lock, so one call
  * at a time per key composes and signs, with the suspending work outside the lock; every key object for
  * one handle shares the gate.
+ *
+ * **On virtual time, give it a clock.** Keeping a grant drops the held ones that have run out
+ * ([DeviceKeyStore.keepGrant]), and `InMemoryDeviceKeyStore()` judges that by the system clock. A test
+ * on virtual time dates its passes near 0 (or at a fixed date years back), so to the system clock they
+ * ran out long ago. One pass at a time is safe, since a kept pass is never dropped for its own date,
+ * but keep a second pass in another slot and the first is gone: a test holding passes in two slots, for
+ * two rooms, two hosts or a device and a persona, sees them dropped as expired. Build the store with
+ * `InMemoryDeviceKeyStore(clock)`, on a clock that reads the test's virtual time.
  */
 public class InMemoryDeviceKeyStore private constructor(
     private val medium: Medium,
@@ -35,8 +43,19 @@ public class InMemoryDeviceKeyStore private constructor(
     /** What a kept grant's [Grant.notAfter] is judged by: see [DeviceKeyStore.keepGrant]. */
     private val clock: Clock,
 ) : DeviceKeyStore {
-    /** A store whose keys, made on first use, are [DeviceKey.generate]'s, with P-256 ECDH sealing keys. */
-    public constructor() : this(Medium(), {}, KeyScheme.P256, ::p256SealingKey, Clock.System)
+    /**
+     * A store whose keys, made on first use, are [DeviceKey.generate]'s, with P-256 ECDH sealing keys,
+     * and which judges whether a held grant has run out by the system clock. On virtual time, use the
+     * constructor that takes a clock: see the class's last paragraph.
+     */
+    public constructor() : this(Clock.System)
+
+    /**
+     * A store as `InMemoryDeviceKeyStore()` makes, which judges whether a held grant has run out by
+     * [clock] rather than the system clock: for a test on virtual time that holds passes in more than
+     * one slot, with [clock] reading the test's virtual time.
+     */
+    public constructor(clock: Clock) : this(Medium(), {}, KeyScheme.P256, ::p256SealingKey, clock)
 
     /**
      * A store whose keys, made on first use, are [scheme]'s, and whose [keyScheme] is [scheme], with the
@@ -53,8 +72,15 @@ public class InMemoryDeviceKeyStore private constructor(
      * fence.
      */
     @IdentityInternalApi
-    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey) :
-        this(Medium(), {}, scheme, { SealingHalves(newSealingKey(), privateKey = null) }, Clock.System)
+    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey) : this(scheme, newSealingKey, Clock.System)
+
+    /**
+     * The same, judging whether a held grant has run out by [clock] rather than the system clock: for a
+     * fake device on virtual time.
+     */
+    @IdentityInternalApi
+    public constructor(scheme: KeyScheme, newSealingKey: suspend () -> PersonaSealingKey, clock: Clock) :
+        this(Medium(), {}, scheme, { SealingHalves(newSealingKey(), privateKey = null) }, clock)
 
     @IdentityInternalApi
     override val keyScheme: KeyScheme get() = scheme
