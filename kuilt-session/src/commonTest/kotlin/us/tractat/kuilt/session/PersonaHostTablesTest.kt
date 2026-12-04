@@ -26,6 +26,7 @@ import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.revoke
+import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
@@ -114,6 +115,39 @@ class PersonaHostTablesTest {
     }
 
     /**
+     * The phone is already hosting, and its cache already holds the persona from an earlier joiner's
+     * check, when it revokes the laptop. The next pass the laptop issued is void at once: the host
+     * reads its own persona again before every check, so the cache it judges by gains the revocation
+     * without a restart. The control is Dave, whom the laptop also passed, coming back before the
+     * revocation, and let in unvetted.
+     */
+    @Test
+    fun aRevocationMadeWhileHostingVoidsTheLaptopsPassAtOnce() = runTest {
+        val p = hostPersona()
+        val bobsPass = passFrom(p.laptopStore, p.laptopActs())
+        val davesPass = passFrom(p.laptopStore, p.laptopActs(), device = davesDevice)
+        val asked = mutableListOf<String>()
+        val policy = AdmissionPolicy { request ->
+            asked += request.displayName
+            if (request.displayName == "carol") AdmissionDecision.Admit(GrantTerms(1.hours)) else AdmissionDecision.Reject(RejectCode.Unspecified)
+        }
+        val carol = PeerId("carol")
+        val host = rawHost(joiners = setOf(bob, carol, dave), store = p.phoneStore, actAs = p.phoneActs(), admission = HostAdmission(policy, RevocationList.inMemory(), fakePersonaCache()))
+        host.admit(carol, TEST_DEVICE_B, nonce = 1)
+        host.admit(dave, davesDevice, nonce = 2, grants = listOf(davesPass))
+        val daveBefore = host.member(dave)
+        p.revokeLaptop()
+        host.admit(bob, TEST_DEVICE_A, nonce = 3, grants = listOf(bobsPass))
+        assertAll(
+            { assertNotNull(host.member(carol), "rig: Carol was admitted, so the cache held the persona before the revocation") },
+            { assertNotNull(daveBefore, "control: before it, Dave comes back on the laptop's pass") },
+            { assertEquals(listOf("carol", "bob"), asked, "after it, Bob on the laptop's pass is vetted") },
+            { assertNull(host.member(bob), "and refused") },
+        )
+        host.room.leave()
+    }
+
+    /**
      * A host acting as its device issues passes as itself, and only it honours them: another device's
      * host vets the bearer. Its passes name a persona joiner's persona once the joiner declared 13,
      * and its key at 12, which cannot keep a persona pass.
@@ -121,13 +155,13 @@ class PersonaHostTablesTest {
     @Test
     fun deviceHostKeepsPerDevicePasses() = runTest {
         val g = guestPersona()
-        val host = rawHost(joiners = setOf(bob, dave), admission = admitting())
+        val host = rawHost(joiners = setOf(bob, dave, erin), admission = admitting())
         host.admit(bob, TEST_DEVICE_A, nonce = 1)
         host.knockAs(dave, g.phone.key, g.id, g.proof(g.phone.key), nonce = 2)
-        host.knockAs(PeerId("erin"), g.laptop, g.id, g.proof(g.laptop), nonce = 3, version = 12)
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 3, version = 12)
         val toBob = host.passesTo(bob).last()
         val toDave = host.passesTo(dave).last()
-        val toErin = host.passesTo(PeerId("erin")).last()
+        val toErin = host.passesTo(erin).last()
         host.room.leave()
 
         val elsewhere = rawHost(joiners = setOf(bob), store = fakeKeyStore(HOST_DEVICE + 70), admission = refusingAll())
@@ -211,6 +245,9 @@ class PersonaHostTablesTest {
 
     private val erin = PeerId("erin")
 
+    // Dave's own device, distinct from every other key here.
+    private val davesDevice: DeviceKey = fakeDeviceKey(102)
+
     private fun admitting(): HostAdmission =
         HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(GrantTerms(1.hours)) }, RevocationList.inMemory(), fakePersonaCache())
 
@@ -231,10 +268,10 @@ class PersonaHostTablesTest {
         return Seen(asked.toList(), host.member(bob)).also { host.room.leave() }
     }
 
-    /** The pass a host on [store] acting as [actAs] issues Bob. */
-    private suspend fun TestScope.passFrom(store: DeviceKeyStore, actAs: ActAs): Grant {
+    /** The pass a host on [store] acting as [actAs] issues Bob, as [device]. */
+    private suspend fun TestScope.passFrom(store: DeviceKeyStore, actAs: ActAs, device: DeviceKey = TEST_DEVICE_A): Grant {
         val host = rawHost(joiners = setOf(bob), store = store, actAs = actAs, admission = admitting())
-        host.admit(bob, TEST_DEVICE_A, nonce = 1)
+        host.admit(bob, device, nonce = 1)
         return host.passesTo(bob).last().also { host.room.leave() }
     }
 
