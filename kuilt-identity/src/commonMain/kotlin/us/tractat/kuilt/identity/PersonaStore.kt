@@ -591,9 +591,9 @@ public class PersonaStore private constructor(
 
     /**
      * The keys [keys] lists that no persona here names and whose last statement is about [persona]. A
-     * key that cannot be read is left out: what it names is unknown. One a [mint], [adopt] or
-     * [reclaimPending] is working on is in: that call's write refuses once this forget has marked the
-     * store ([forgets]), so it can never bind the key this erases.
+     * key that cannot be read is left out: what it names is unknown. One a call here is working on is
+     * in: a [mint]'s or an [adopt]'s write refuses once this forget has marked the store ([forgets]),
+     * so neither binds a key this erases, and a [reclaimPending] erases it anyway.
      */
     private suspend fun unboundKeysNaming(persona: PersonaId): List<PersonaDeviceKey> {
         val bound = state.value.boundHandles()
