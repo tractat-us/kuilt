@@ -16,6 +16,7 @@ import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -585,6 +586,7 @@ class ProvenRestoreTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
+            fakePersonaCache(),
         )
         val host = rawHost(
             joiners = setOf(bob, carol),

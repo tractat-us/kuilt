@@ -115,7 +115,7 @@ val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeySto
 val room: Room = factory.host(
     Pattern(sessionName = "alice", maxPeers = 4),
     // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
-    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
 )
 // val room = factory.join(someTag)   // on the joining peer
 
@@ -432,7 +432,9 @@ quilter.mutate { it.set("title", title) }
 // Outside a replicator, absorb the patch to hold the resulting document:
 val doc = JsonCrdt.empty(ReplicaId("my-peer")).piece { it.set("title", title) }
 
-// After deserialization, restore the replica id before mutating:
+// After deserialization, set the replica id before mutating. Reuse an earlier id only
+// if `bytes` holds every write ever made under it and nobody else is writing as it
+// (the `ReplicaId` KDoc states the rule); otherwise use a fresh one.
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
     .withReplica(ReplicaId("my-peer"))
 ```
@@ -542,7 +544,7 @@ val host = KtorRoomHost(
     pattern = Pattern("cluster-room"),
     deviceKeyStore = serverKeyStore,          // this server's key; each server has its own
     actAs = { ActAs.Device },                 // each room speaks as this server itself
-    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), // who each room lets in
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), // who each room lets in
 )
 
 val serverScope = CoroutineScope(coroutineContext + Job())

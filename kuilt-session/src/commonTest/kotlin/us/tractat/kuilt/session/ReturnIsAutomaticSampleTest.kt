@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -54,7 +55,7 @@ class ReturnIsAutomaticSampleTest {
             deviceKeyStore = fakeKeyStore(HOST_DEVICE),
             actAs = { ActAs.Device },
             deviceId = { "device-$HOST_DEVICE" },
-        ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        ).host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val hostLog = EventLog(host, backgroundScope)
         backgroundScope.launch { whoCameBackSample(host) }
         val store = fakeKeyStore(1)

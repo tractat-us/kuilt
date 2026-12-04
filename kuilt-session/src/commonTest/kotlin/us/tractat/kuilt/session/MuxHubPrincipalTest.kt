@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -56,7 +57,7 @@ class MuxHubPrincipalTest {
                 actAs = { ActAs.Device },
                 deviceId = { "device-0" },
             )
-            val hostRoom = hostFactory.host(Pattern("room"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostRoom = hostFactory.host(Pattern("room"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             // A joiner whose server-end connection is attested with a verified principal.
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L), principal = principal)

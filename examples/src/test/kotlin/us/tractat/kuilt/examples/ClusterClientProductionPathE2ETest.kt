@@ -17,6 +17,7 @@ import us.tractat.kuilt.cluster.serverCluster
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
@@ -102,7 +103,7 @@ class ClusterClientProductionPathE2ETest {
                 pattern = roomPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
 
             // Pin the loom's selfPeerId to match clientNodeId — this is the key fix from #544.

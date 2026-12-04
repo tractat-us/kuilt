@@ -46,6 +46,7 @@ import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.ActAs
@@ -231,7 +232,7 @@ class WebSocketDeadLinkConsequenceTest {
         val hubSeam = loom.host(Pattern(ROOM))
         // A slow pinger so a heartbeat cannot land in the window and do the eviction under test.
         val quietPinger = HeartbeatConfig(interval = 60.seconds, timeout = 1.seconds, reconnectWindow = 1.seconds)
-        val room = SeamRoomFactory.systemClock(loom, rigScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeatConfig = quietPinger).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val room = SeamRoomFactory.systemClock(loom, rigScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeatConfig = quietPinger).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
         val memberScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val base = CapturingLoom(spokeLoom())

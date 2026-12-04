@@ -305,9 +305,14 @@ jobs:
         # anti-entropy storm found this way — but only after hand-digging "Test worker"
         # out of the raw dump; this summary makes the next one a single glance).
         # Backgrounded + self-guarded (|| true, no set -e escape) so it never fails the job.
+        #
+        # Runner speed varies ~3x between runs (#4097), so the summary opens with the runner's
+        # cores and CPU model, and every dump carries the /proc/stat cpu line (steal is its 8th
+        # number) and the top of `top`: a slow runner is then named, not inferred.
         run: |
           mkdir -p build/jstack-dumps
           SUMMARY="build/jstack-dumps/jstack-summary.txt"
+          echo "=== runner: $(nproc) cores, $(grep -m1 'model name' /proc/cpuinfo) ===" >> "$SUMMARY" 2>&1 || true
 
           summarize() {
             dump="$1"; stamp="$2"
@@ -326,6 +331,7 @@ jobs:
             stamp=$(date +%Y%m%dT%H%M%S)
             dump="build/jstack-dumps/jstack-${stamp}.txt"
             echo "=== jstack heartbeat ${stamp} ===" >> "$dump"
+            { grep '^cpu ' /proc/stat; top -bn1 | head -15; } >> "$dump" 2>&1 || true
             pids=$(jps -l 2>/dev/null | grep -i 'GradleWorkerMain\|gradle\|java' | awk '{print $1}' || true)
             if [ -n "$pids" ]; then
               for pid in $pids; do
@@ -825,7 +831,7 @@ jobs:
   # ── alloy-personas ──────────────────────────────────────────────────────────
   # Runs every command in the Alloy model of the persona rules
   # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
-  # personas.expected beside it, on a timeout, and when any of the four positive controls the
+  # personas.expected beside it, on a timeout, and when any of the six positive controls the
   # script pins is missing or not SAT (#4002). It carries the build jobs' docs-only guard, per the
   # 2026-12-03 ruling that a docs PR should run no checks. The model and its expected verdicts live
   # under docs/, but detect does not count a non-.md file under docs/superpowers/formal/ as

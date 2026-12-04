@@ -4,6 +4,7 @@ package us.tractat.kuilt.game
 
 import kotlinx.coroutines.test.TestResult
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import kotlin.test.Test
 
 /**
@@ -70,6 +71,6 @@ class GameSamplesRunTest {
     fun gameOverRoomHolds(): TestResult {
         // One fake device per peer: no WebCrypto wait on wasmJs (see the sample's KDoc).
         var next = 0
-        return sampleGameOverRoom { fakeKeyStore(next++) }
+        return sampleGameOverRoom(newDevice = { fakeKeyStore(next++) }, personas = fakePersonaCache())
     }
 }

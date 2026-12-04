@@ -68,6 +68,21 @@ internal object KeyAdmission {
     }
 
     /**
+     * Refuses a host whose [HostAdmission.personas] checks signatures in another scheme than its
+     * device's [scheme], for an entry point to call before it opens a seam. Such a cache refuses every
+     * statement a joiner signs, so it would cache nothing and refuse no revoked device, silently; and a
+     * refusal after the seam is open would leave the seam behind.
+     *
+     * @throws IllegalArgumentException when the two schemes differ.
+     */
+    fun requirePersonaScheme(admission: HostAdmission?, scheme: KeyScheme) {
+        require(admission?.personas?.checksSignaturesLike(scheme) != false) {
+            "HostAdmission.personas checks signatures in another key scheme than this room's device ($scheme): " +
+                "build it with that scheme, as PersonaCache.inMemory(bound, scheme) or PersonaCache.open(store, bound, scheme)"
+        }
+    }
+
+    /**
      * Which challenge a joiner's Hello gets: [V1] for a joiner older than protocol 11, which reads no
      * other, and [V2] for every other, echoing the [target] its Hello named (`null` when it named
      * none) inside the signed bytes (ProVerif finding F4).
@@ -276,16 +291,35 @@ internal object KeyAdmission {
      */
     const val PERSONA_PROOF_BUDGET_BYTES: Int = 16 * 1024
 
+    /**
+     * What a joiner's proof claims about its persona: that [key] speaks for [persona], shown by
+     * [statements], the ones beside the proof that decode and are about [persona]. Read once, when the
+     * proof arrives, and judged as often as the host's [PersonaCache][us.tractat.kuilt.identity.PersonaCache]
+     * changes before it decides ([judgeClaim]). Nothing in it is trusted until judged: a statement in it
+     * may not verify, and only a judgement checks.
+     */
+    class PersonaClaim(val persona: PersonaId, val key: DidKey, val statements: List<PersonaStatement>)
+
     /** What [judgePersona] or [judgeStatements] made of the persona a key is shown to speak for. */
     internal sealed interface PersonaJudgement {
         /** The proof asks to be admitted as the joiner's device: there is no persona to judge. */
         data object AsDevice : PersonaJudgement
 
-        /** The statements hold the proof's key valid for [persona] now. */
-        class Proven(val persona: PersonaId) : PersonaJudgement
+        /**
+         * The statements, beside [against], hold the proof's key valid for [claim]'s persona now.
+         * [against] is what the host knew of that persona when it judged, read from its cache: `null`
+         * when it knew nothing, or for a joiner judging a host, which keeps no cache.
+         */
+        class Proven(val claim: PersonaClaim, val against: PersonaGraph?) : PersonaJudgement {
+            val persona: PersonaId get() = claim.persona
+        }
 
-        /** They do not: refuse [RejectCode.PersonaUnproven]. */
-        data object Unproven : PersonaJudgement
+        /**
+         * They do not: refuse [RejectCode.PersonaUnproven]. [claim] is what was read, for the host to
+         * keep the news in it once refused; `null` when nothing was, since a copy carried more than one
+         * signature.
+         */
+        class Unproven(val claim: PersonaClaim?) : PersonaJudgement
 
         /** They come to more than [MAX_PERSONA_PROOF_BYTES]: refuse [RejectCode.ProofTooLarge], unread. */
         data object TooLarge : PersonaJudgement
@@ -294,64 +328,87 @@ internal object KeyAdmission {
     /**
      * Whether [key], which signed the proof in [statement] (already checked by [checkProof]), speaks
      * for the persona that proof names, judged on [presented], the statement wires the joiner showed
-     * beside it. The rule is [us.tractat.kuilt.identity.DeviceProofGate]'s `judgePersona`, the one a
-     * hub link's gate applies:
+     * beside it, and on [known], what the host's cache holds of that persona when it is asked. The rule
+     * is [us.tractat.kuilt.identity.DeviceProofGate]'s `judgePersona`, the one a hub link's gate
+     * applies:
      *
      * 1. A proof naming no persona is [PersonaJudgement.AsDevice], whatever came beside it: nothing
-     *    presented is read.
-     * 2. [PersonaJudgement.TooLarge] when [presented] comes to more than [MAX_PERSONA_PROOF_BYTES],
-     *    before any statement is decoded.
-     * 3. Otherwise the statements about that persona are taken in: the inception among them builds
-     *    the graph ([PersonaGraph.of]), and the rest are merged into it. A statement that does not
-     *    decode, is about another persona, or does not verify is dropped there and proves nothing, and
-     *    an inception is that persona's only when its own hash names it, so every statement trusted
-     *    links back by hash to the persona the signed proof names. [PersonaJudgement.Proven] only when
-     *    the graph holds [key] [valid][PersonaGraph.isValid] now: never `hasAuthority`, which a
-     *    revoked key keeps in its own context.
+     *    presented is read, and [known] is not asked.
+     * 2. Otherwise [judgeStatements], against what [known] answers for the persona the proof names.
      *
-     * Nothing here is kept: the graph is judged for this one admission and dropped. There is no host
-     * cache yet, so a revocation the joiner leaves out is not defended here; keeping one, and reading
-     * it when the host decides, is the persona cache's job (personas Task 5.4).
-     *
-     * Steps 2 and 3 are [judgeStatements], which a joiner applies to the host's statements too.
+     * [known] is read here, once, so a judgement says which cache entry it was made against
+     * ([PersonaJudgement.Proven.against]), and a host that finds its cache changed by the time it
+     * decides judges again ([judgeClaim]) rather than seat on an older read (ProVerif finding F5).
      *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
      *   verdict on any signature.
      */
-    suspend fun judgePersona(statement: ByteArray, key: DidKey, presented: List<ByteArray>, scheme: KeyScheme): PersonaJudgement {
+    suspend fun judgePersona(
+        statement: ByteArray,
+        key: DidKey,
+        presented: List<ByteArray>,
+        scheme: KeyScheme,
+        known: (PersonaId) -> PersonaGraph?,
+    ): PersonaJudgement {
         val claimed = AdmissionProof.decode(statement)?.joinerPersona ?: return PersonaJudgement.AsDevice
-        return judgeStatements(claimed, key, presented, scheme)
+        return judgeStatements(claimed, key, presented, scheme, known)
     }
 
     /**
      * Whether [presented], statement wires shown beside a signed statement naming [claimed], hold [key]
-     * [valid][PersonaGraph.isValid] in [claimed] now: the trust rule of spec Decided 32, one rule for
-     * a host judging a joiner ([judgePersona]) and a joiner judging a host ([checkWelcome]).
+     * [valid][PersonaGraph.isValid] in [claimed] now, beside what [known] holds of it: the trust rule of
+     * spec Decided 32, one rule for a host judging a joiner ([judgePersona]) and a joiner judging a host
+     * ([checkWelcome]), which knows nothing beforehand.
      *
      * 1. [PersonaJudgement.TooLarge] when [presented] comes to more than [MAX_PERSONA_PROOF_BYTES],
      *    before any statement is decoded.
-     * 2. [PersonaJudgement.Unproven] when any copy carries more than one signature, before any is
-     *    checked.
-     * 3. Otherwise the statements about [claimed] alone are taken in: its own inception builds the
-     *    graph, and the rest are merged into it, so every statement trusted links back by hash to
-     *    [claimed]. [PersonaJudgement.Proven] only when the graph holds [key] valid now.
+     * 2. [PersonaJudgement.Unproven], reading nothing, when any copy carries more than one signature,
+     *    before any is checked.
+     * 3. Otherwise the statements about [claimed] alone are read into a [PersonaClaim], so every
+     *    statement trusted links back by hash to [claimed], and judged by [judgeClaim] against what
+     *    [known] answers for [claimed].
      *
      * Never [PersonaJudgement.AsDevice]: there is always a persona to judge here.
      *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all.
      */
-    suspend fun judgeStatements(claimed: PersonaId, key: DidKey, presented: List<ByteArray>, scheme: KeyScheme): PersonaJudgement {
+    suspend fun judgeStatements(
+        claimed: PersonaId,
+        key: DidKey,
+        presented: List<ByteArray>,
+        scheme: KeyScheme,
+        known: (PersonaId) -> PersonaGraph?,
+    ): PersonaJudgement {
         if (presented.sumOf { it.size.toLong() } > MAX_PERSONA_PROOF_BYTES) return PersonaJudgement.TooLarge
         val decoded = presented.mapNotNull(PersonaStatement::decode)
         // A copy a graph stores, and so every copy `proofFor` sends, carries one signature. A copy
         // carrying more is no honest joiner's, and each extra proposer signature on it is one more the
         // merge may check, up to 65 535 a copy: refused whole, before any is checked.
-        if (decoded.any { it.signatures.size != 1 }) return PersonaJudgement.Unproven
+        if (decoded.any { it.signatures.size != 1 }) return PersonaJudgement.Unproven(claim = null)
         val own = decoded.filter { (it as? PersonaScopedStatement)?.persona == claimed }
-        val graph = own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
-            ?: return PersonaJudgement.Unproven
-        val judged = graph.merge(own.filterNot { it is Inception }, scheme).graph
-        return if (judged.persona == claimed && judged.isValid(key)) PersonaJudgement.Proven(claimed) else PersonaJudgement.Unproven
+        return judgeClaim(PersonaClaim(claimed, key, own), known(claimed), scheme)
+    }
+
+    /**
+     * [claim] judged against [known], what the host holds of its persona (`null` for nothing): the
+     * graph is [known], or, when that is `null`, the one the claim's own inception builds, and the
+     * claim's other statements are merged into it, each checked there. [PersonaJudgement.Proven] only
+     * when that graph holds the claim's key [valid][PersonaGraph.isValid] now: never `hasAuthority`,
+     * which a revoked key keeps in its own context. So a revocation or retirement in [known] refuses a
+     * key whose own statements leave it out, and a retired [known] (a tombstone) refuses every key.
+     *
+     * Nothing is kept here: the merged graph is judged and dropped, and [known] is not changed. What the
+     * host keeps, it merges into its cache afterwards: a proven claim's revocations and retirements
+     * before the host decides, and the rest once it has admitted the joiner ([HostAdmission.personas]).
+     *
+     * @throws IllegalStateException when [scheme] cannot run on this platform at all.
+     */
+    suspend fun judgeClaim(claim: PersonaClaim, known: PersonaGraph?, scheme: KeyScheme): PersonaJudgement {
+        val base = known?.takeIf { it.persona == claim.persona }
+            ?: claim.statements.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
+            ?: return PersonaJudgement.Unproven(claim)
+        val judged = base.merge(claim.statements.filterNot { it is Inception }, scheme).graph
+        return if (judged.persona == claim.persona && judged.isValid(claim.key)) PersonaJudgement.Proven(claim, known) else PersonaJudgement.Unproven(claim)
     }
 
     /** What [checkWelcome] made of the direct `Welcome` answering this joiner's latest Hello. */
@@ -416,10 +473,11 @@ internal object KeyAdmission {
         if (fault != null) return WelcomeVerdict.Refused(fault)
         if (!signed.isSignedByHost(scheme)) return WelcomeVerdict.Refused("the challenge key did not sign it")
         val hostPersona = signed.hostPersona ?: return WelcomeVerdict.Accepted(hostPersona = null)
-        return when (judgeStatements(hostPersona, challenge.hostKey, welcome.hostPersonaStatements, scheme)) {
+        // A joiner keeps no persona cache: it judges the host on what the host showed alone.
+        return when (judgeStatements(hostPersona, challenge.hostKey, welcome.hostPersonaStatements, scheme, known = { null })) {
             is PersonaJudgement.Proven -> WelcomeVerdict.Accepted(hostPersona)
             PersonaJudgement.TooLarge -> WelcomeVerdict.Refused("its host statements come to more than $MAX_PERSONA_PROOF_BYTES bytes")
-            PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
+            is PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
                 WelcomeVerdict.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
         }
     }

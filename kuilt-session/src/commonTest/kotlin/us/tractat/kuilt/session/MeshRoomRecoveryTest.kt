@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -81,7 +82,7 @@ class MeshRoomRecoveryTest {
         // rooms one device, which the key-to-seat table reads as one key holding three seats.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, config)
 
-        val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
         val droppedRoom = device(1).adopt(droppedLink, AdoptRole.Joiner)
         val survivor = device(2).join(InMemoryTag("Survivor"))
@@ -288,7 +289,7 @@ class MeshRoomRecoveryTest {
                 reconnectControllerFactory = controllerFactory,
             )
 
-            val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val host = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
             val droppedRoom = device(1).adopt(droppedLink, AdoptRole.Joiner)
             val survivor = device(2).join(InMemoryTag("Survivor"))

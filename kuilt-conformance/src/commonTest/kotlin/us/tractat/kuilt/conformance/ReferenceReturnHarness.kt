@@ -30,6 +30,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -278,6 +279,7 @@ internal fun TestScope.referenceReturnHarness(
         passPlanting = passPlanting(plantedPassRig),
         reusedIdLaunch = reusedIdLaunch(ReusedIdRig { makeDevice() }),
         renewalLoss = renewalLoss(renewalLossRig),
+        newPersonaCache = { PersonaCache.inMemory(64, hostStore.keyScheme) },
         device = { makeDevice() },
         // The host's own key store, under a joiner's link and an id of its own.
         hostTab = { Process(PeerId("host-tab-${hostTabs.incrementAndGet()}"), hostStore).factory },

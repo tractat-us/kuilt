@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -603,7 +604,7 @@ class AdmitFanOutOrderingTest {
 
         var doomedId: PeerId? = null
         val hostSeam = TimeoutMintingSeam(loom.host(Pattern("Host")), mintLimit) { doomedId }
-        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))
+        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
 
         // `Room.roster` excludes self, so a fully-formed four-peer session reads 3 everywhere. Joins
         // are awaited one at a time so `admittedById`'s insertion order — and therefore the fan-out's
@@ -668,7 +669,7 @@ class AdmitFanOutOrderingTest {
         fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         val hostSeam = StallingSeam(loom.host(Pattern("Host")), stall)
-        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))
+        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
         val droppedRoom = joinerDevice(3).adopt(droppedLink, AdoptRole.Joiner)
         val bystanderRoom = joinerDevice(6).join(InMemoryTag("Bystander"))

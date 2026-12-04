@@ -25,6 +25,17 @@ import dev.whyoleg.cryptography.serialization.asn1.modules.PrivateKeyInfo
  * algorithm, such as a hybrid post-quantum key, is an addition rather than a migration: it gets a
  * first byte of its own and a length of its own, and every key written today still reads.
  *
+ * This is the one registry of key tags in kuilt. A persona statement's keys take their first byte
+ * from it too, so a byte assigned here means the same there:
+ *
+ * | First byte | Meaning |
+ * |---|---|
+ * | `0x02`, `0x03` | P-256, compressed point, 33 bytes: every key in a persona statement today |
+ * | `0x04` | P-256, uncompressed point, 65 bytes: a `SealPublicKey`, never a persona signing key |
+ * | `0x01` | reserved: a digest reference, `0x01` then the SHA-256 of a longer key's introduction bytes, which a persona statement uses to name a key it introduced elsewhere; never a key's own tag |
+ * | `0x00`, `0x06`, `0x07` | never a tag: point forms no key starts with, and a zero-filled buffer |
+ * | anything else | unassigned: a later algorithm takes one, with a length of its own |
+ *
  * No later tag reuses a byte that starts an elliptic-curve point form. SEC 1 v2 defines `0x00` (the
  * point at infinity), `0x02` and `0x03` (compressed) and `0x04` (uncompressed); ANSI X9.62 adds
  * `0x06` and `0x07`, its "hybrid" point forms, a name unrelated to a hybrid post-quantum box.

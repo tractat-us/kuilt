@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -97,7 +98,7 @@ class MeshRoomPartitionTest {
             val memberLobbies = lobbies.filter { it.selfId != electedHost }
 
             val memberRooms = memberLobbies.map { async { it.awaitRoom(memberName = it.selfId.value) } }
-            val hostRoom = hostLobby.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            val hostRoom = hostLobby.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             memberRooms.map { assertIs<ElectionOutcome.Adopted>(it.await()).room }
 
             // Host admitted both members → detectors are running for each.

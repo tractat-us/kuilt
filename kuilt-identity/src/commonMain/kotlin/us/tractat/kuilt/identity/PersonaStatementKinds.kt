@@ -66,10 +66,10 @@ public class Endorsement private constructor(
 
         fun decode(wire: ByteArray): Endorsement? {
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
-            val key = StatementCodec.keyOrNull(arm[0]) ?: return null
-            if (StatementCodec.keyOrNull(arm[1]) == null) return null
+            val key = PersonaStatementCodec.introductionOrNull(arm[0]) ?: return null
+            val sealingKey = PersonaSealingKey.introductionOrNull(arm[1]) ?: return null
             val rank = rankOrNull(arm[2]) ?: return null
-            return Endorsement(envelope, key, PersonaSealingKey(arm[1]), rank)
+            return Endorsement(envelope, key, sealingKey, rank)
         }
 
         private const val TRUSTED: Byte = 0x01
@@ -163,19 +163,23 @@ public class Revocation internal constructor(
 
         fun decode(wire: ByteArray): Revocation? {
             val (envelope, arm) = ScopedEnvelope.decode(wire, TAG, FIELDS) ?: return null
-            val key = StatementCodec.keyOrNull(arm[0]) ?: return null
+            val key = PersonaStatementCodec.referenceOrNull(arm[0]) ?: return null
             val keep = keysOrNull(arm[1]) ?: return null
             return Revocation(envelope, key, keep)
         }
 
-        /** The keys [bytes] holds, or `null` unless it is whole compressed points in strictly increasing order. */
+        /**
+         * The keys [bytes] holds, or `null` unless it is whole compressed points in strictly increasing
+         * order. Each is a reference, read before the order is checked, so an unknown tag is the
+         * reason given even where it also puts the list out of order.
+         */
         private fun keysOrNull(bytes: ByteArray): List<DidKey>? {
             if (bytes.size % COMPRESSED_POINT_SIZE != 0) return null
             val points = (0 until bytes.size / COMPRESSED_POINT_SIZE).map {
                 bytes.copyOfRange(it * COMPRESSED_POINT_SIZE, (it + 1) * COMPRESSED_POINT_SIZE)
             }
-            if (!points.zipWithNext().all { (a, b) -> compareUnsigned(a, b) < 0 }) return null
-            return points.map { StatementCodec.keyOrNull(it) ?: return null }
+            val keys = points.map { PersonaStatementCodec.referenceOrNull(it) ?: return null }
+            return if (points.zipWithNext().all { (a, b) -> compareUnsigned(a, b) < 0 }) keys else null
         }
     }
 }

@@ -45,24 +45,64 @@ public sealed interface PersonaStatement {
          * the wrong size or out of order, a non-empty reserved field, a dot that is not its
          * proposer's, a device-signed context that does not name exactly the proposer's previous
          * statement, an inception committing its own first key as a recovery method, or a signer
-         * list that is cut short, empty, or runs on.
+         * list that is cut short, empty, or runs on. Also when a key's first byte is a tag this build
+         * cannot read there, or a signature's kind byte is one it does not know: a later build may
+         * decode that statement, and [decodeOrRefusal] tells the two refusals apart.
          *
          * Checks the bytes only. Whether the signatures are good is [verifiedSigners]'s question.
          */
-        public fun decode(wire: ByteArray): PersonaStatement? {
+        public fun decode(wire: ByteArray): PersonaStatement? = (decodeOrRefusal(wire) as? StatementDecoding.Decoded)?.statement
+
+        /**
+         * What [decode] decides about [wire], with the reason when it refuses: [StatementRefusal.Malformed],
+         * or [StatementRefusal.UnsupportedAlgorithm] when a key's tag or a signature's kind is one this
+         * build cannot read there ([PersonaStatementCodec] gives the rule). Never throws.
+         */
+        @IdentityInternalApi
+        public fun decodeOrRefusal(wire: ByteArray): StatementDecoding {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
-            return when (Layout.tagOrNull(bytes)) {
-                Inception.TAG -> Inception.decode(bytes)
-                Endorsement.TAG -> Endorsement.decode(bytes)
-                Revocation.TAG -> Revocation.decode(bytes)
-                Amendment.TAG -> Amendment.decode(bytes)
-                Retirement.TAG -> Retirement.decode(bytes)
-                Abandoned.TAG -> Abandoned.decode(bytes)
-                else -> null
+            val read = PersonaStatementCodec.readTotally {
+                when (Layout.tagOrNull(bytes)) {
+                    Inception.TAG -> Inception.decode(bytes)
+                    Endorsement.TAG -> Endorsement.decode(bytes)
+                    Revocation.TAG -> Revocation.decode(bytes)
+                    Amendment.TAG -> Amendment.decode(bytes)
+                    Retirement.TAG -> Retirement.decode(bytes)
+                    Abandoned.TAG -> Abandoned.decode(bytes)
+                    else -> null
+                }
+            }
+            return when (read) {
+                is PersonaStatementCodec.Read.Value -> StatementDecoding.Decoded(read.value)
+                is PersonaStatementCodec.Read.Refused -> StatementDecoding.Refused(read.reason)
             }
         }
     }
+}
+
+/** Why [PersonaStatement.decodeOrRefusal] refused a wire. */
+@IdentityInternalApi
+public enum class StatementRefusal {
+    /** The bytes are not a statement: no version of the format writes them. */
+    Malformed,
+
+    /**
+     * A key's first byte is a tag this build cannot read in that field (an unassigned byte, the
+     * reserved digest reference `0x01`, or `0x04`), or a signature's kind byte is one it does not
+     * know. A later build may decode it.
+     */
+    UnsupportedAlgorithm,
+}
+
+/** What [PersonaStatement.decodeOrRefusal] decided: the statement, or why there is none. */
+@IdentityInternalApi
+public sealed interface StatementDecoding {
+    /** [wire][PersonaStatement.wire] decoded as [statement]. */
+    public class Decoded internal constructor(public val statement: PersonaStatement) : StatementDecoding
+
+    /** The wire was refused, for [reason]. */
+    public class Refused internal constructor(public val reason: StatementRefusal) : StatementDecoding
 }
 
 /**
@@ -261,16 +301,20 @@ public class Inception private constructor(
             )
         }
 
-        /** The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy. */
+        /**
+         * The inception [wire] holds, or `null`; see [PersonaStatement.decode]. [wire] is the caller's own copy.
+         *
+         * @throws UnsupportedAlgorithmException as [PersonaStatementCodec]'s readers do.
+         */
         internal fun decode(wire: ByteArray): Inception? {
             val layoutSize = Layout.prefixLength(wire, FIELD_COUNT) ?: return null
             val layout = wire.copyOfRange(0, layoutSize)
             val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
             val causal = PersonaStatementCodec.causalOrNull(fields.subList(0, PersonaStatementCodec.DEVICE_CAUSAL_FIELDS))
             if (causal !is CausalFields.Device || causal.dot.seq != 1L || causal.context.isNotEmpty()) return null
-            val firstKey = StatementCodec.keyOrNull(fields[FIRST_KEY]) ?: return null
+            val firstKey = PersonaStatementCodec.introductionOrNull(fields[FIRST_KEY]) ?: return null
             if (causal.dot.replica != firstKey.replica) return null
-            val sealingKey = StatementCodec.keyOrNull(fields[SEALING_KEY])?.let { PersonaSealingKey(fields[SEALING_KEY]) } ?: return null
+            val sealingKey = PersonaSealingKey.introductionOrNull(fields[SEALING_KEY]) ?: return null
             val recovery = PersonaStatementCodec.commitmentsOrNull(fields[RECOVERY]) ?: return null
             val salt = fields[SALT]
             if (salt.size != SALT_SIZE || fields[RESERVED].isNotEmpty()) return null

@@ -47,9 +47,11 @@ public class CommittedKey(
 }
 
 /**
- * A key a persona has committed to without naming it: SHA-256 of the key's 33-byte compressed point,
- * then its rpId as a `u16` big-endian length and that many bytes of UTF-8 (just `0x0000` for a key
- * with none), then the inception's [Inception.SALT_SIZE] random bytes.
+ * A key a persona has committed to without naming it: SHA-256 of the key's introduction bytes, then
+ * its rpId as a `u16` big-endian length and that many bytes of UTF-8 (just `0x0000` for a key with
+ * none), then the inception's [Inception.SALT_SIZE] random bytes. For every key today the
+ * introduction bytes are its 33-byte compressed point; a later algorithm's key is hashed the same way,
+ * led by its own tag ([PersonaStatementCodec]), so it needs no new rule.
  *
  * A persona lists its recovery methods this way, blinded, so its statements do not say which keys can
  * recover it until one of them is used. The salt is the persona's own, so one recovery key committed

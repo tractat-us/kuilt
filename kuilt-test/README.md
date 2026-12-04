@@ -51,8 +51,8 @@ fanout isolation pinned by `RoomFanoutIsolationConformanceSuite`).
 ```kotlin
 val fabric = InMemoryRoomFabric(scope = backgroundScope, dispatcher = dispatcher)
 val hostFactory = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, zeroClock, InMemoryDeviceKeyStore(), actAs = { ActAs.Device })
-val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
-val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
 val joinerFactory =
     SeamRoomFactory(fabric.clientLoom(PeerId("joiner"), Random(1L)), backgroundScope, zeroClock, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "joiner" })

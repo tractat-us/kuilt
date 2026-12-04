@@ -269,7 +269,11 @@ public fun interface MonotonicMillis {
  * it is non-suspending and required by [AutoCloseable], and it is inherited from [ScopedCloseable],
  * which is why this warning lives here rather than on [close] itself.
  *
- * @param replica this peer's [ReplicaId].
+ * @param replica this peer's [ReplicaId], which names its stream of deltas.
+ *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
+ *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
+ *   takes the new deltas for duplicates and drops them, so they reach it only through
+ *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param seam the [Seam] to ride. Collect [Seam.incoming] exactly once — this class
  *   takes sole ownership of the incoming stream.
  * @param initial the starting state (typically the CRDT's zero/empty value).
@@ -409,8 +413,14 @@ public class Quilter<S : Quilted<S>>(
     private val _universalAckFlow = MutableStateFlow(0L)
 
     /**
-     * The causal-stability watermark: the highest sequence number that every currently
-     * known peer has acknowledged. Advances monotonically — it never decreases.
+     * The causal-stability watermark: the highest sequence number that every current delta
+     * target has acknowledged. The delta targets are what the `deltaTargets` selector picks
+     * out of the known peers; with the default selector that is every known peer. Advances
+     * monotonically — it never decreases.
+     *
+     * With no delta target, nobody can acknowledge a write, so the flow does not move. The
+     * buffered deltas are collected without it: a peer that arrives later gets a
+     * [QuiltMessage.FullState] on first contact instead.
      *
      * A newly-joined peer receives a [QuiltMessage.FullState] that already reflects
      * any compacted history, so it does not need to acknowledge old deltas before the
@@ -764,6 +774,9 @@ public class Quilter<S : Quilted<S>>(
         pendingDeltas[seq] = patch.delta
         recomputeDeliveredLocal()
         broadcastDelta(seq, patch.delta, parent = writeSends)
+        // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
+        // it must not leave a write applied but never sent.
+        collectIfUntargeted(deltaTargets(knownPeers))
     }
 
     /**
@@ -1586,11 +1599,12 @@ public class Quilter<S : Quilted<S>>(
      * Peers outside the delta-target set cannot pin the watermark; they converge via the
      * anti-entropy backstop ([reconcileWithRandomPeer]) rather than acks. When
      * [deltaTargets] is the identity (the default), this is `min over knownPeers` — the
-     * same behaviour as before Phase 1. No-op when the delta-target set is empty.
+     * same behaviour as before Phase 1. With no delta target the watermark stays where it is
+     * and the whole buffer is collected instead: see [collectIfUntargeted].
      */
     private fun recomputeUniversalAck() {
         val targets = deltaTargets(knownPeers)
-        if (targets.isEmpty()) return
+        if (collectIfUntargeted(targets)) return
         val candidate = targets.minOfOrNull { peer -> ackedThrough[peer] ?: 0L } ?: return
         val next = maxOf(_universalAckFlow.value, candidate)
         _universalAckFlow.value = next
@@ -1599,6 +1613,22 @@ public class Quilter<S : Quilted<S>>(
 
     private fun gcPendingDeltas(universalAck: Long) {
         pendingDeltas.keys.removeAll { it <= universalAck }
+    }
+
+    /**
+     * With no delta target, drops every buffered delta and returns `true` (#4108). Under [lock].
+     *
+     * Nobody is left to ack them, so they would otherwise stay until the next joiner acks, one
+     * more per local write. Nothing needs them: [onResend] answers a range that is not wholly
+     * buffered with a [QuiltMessage.FullState], and a new peer gets one on first contact.
+     *
+     * [universalAckFlow] does not move: no peer acknowledged these deltas, and a consumer may
+     * read the watermark as "every target has my writes".
+     */
+    private fun collectIfUntargeted(targets: Set<PeerId>): Boolean {
+        if (targets.isNotEmpty()) return false
+        pendingDeltas.clear()
+        return true
     }
 
     /**
@@ -2096,6 +2126,10 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param valueSerializer the [KSerializer] for [S]. The message serializer is derived automatically.
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
  * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
+ *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
+ *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
+ *   takes the new deltas for duplicates and drops them, so they reach it only through
+ *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param config replication behaviour tuning.
  * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
  *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test

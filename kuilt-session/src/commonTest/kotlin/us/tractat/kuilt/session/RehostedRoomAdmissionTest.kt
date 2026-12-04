@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -61,8 +62,8 @@ class RehostedRoomAdmissionTest {
                 deviceId = { "device-0" },
             )
 
-            hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())).leave()
-            val rehosted = hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())).leave()
+            val rehosted = hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val joinerFactory =
                 SeamRoomFactory(

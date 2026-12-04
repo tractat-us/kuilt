@@ -1463,7 +1463,7 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     }
 
     final class RoomHarness { // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness|null[0]
-        constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection, kotlin/Function0<kotlin.time/Instant>, kotlin/Function1<kotlin/Long, kotlin/Unit>) // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>){}[0]
+        constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection, kotlin/Function0<kotlin.time/Instant>, kotlin/Function1<kotlin/Long, kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>) // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>){}[0]
 
         final val advanceClock // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.advanceClock|{}advanceClock[0]
             final fun <get-advanceClock>(): kotlin/Function1<kotlin/Long, kotlin/Unit> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.advanceClock.<get-advanceClock>|<get-advanceClock>(){}[0]
@@ -1475,13 +1475,16 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
             final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
         final val joinerFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.joinerFactory|{}joinerFactory[0]
             final fun <get-joinerFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.joinerFactory.<get-joinerFactory>|<get-joinerFactory>(){}[0]
+        final val newPersonaCache // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.newPersonaCache|{}newPersonaCache[0]
+            final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
 
         final fun component1(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component1|component1(){}[0]
         final fun component2(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component2|component2(){}[0]
         final fun component3(): us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component3|component3(){}[0]
         final fun component4(): kotlin/Function0<kotlin.time/Instant> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component4|component4(){}[0]
         final fun component5(): kotlin/Function1<kotlin/Long, kotlin/Unit> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component5|component5(){}[0]
-        final fun copy(us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection = ..., kotlin/Function0<kotlin.time/Instant> = ..., kotlin/Function1<kotlin/Long, kotlin/Unit> = ...): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.copy|copy(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>){}[0]
+        final fun component6(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component6|component6(){}[0]
+        final fun copy(us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection = ..., kotlin/Function0<kotlin.time/Instant> = ..., kotlin/Function1<kotlin/Long, kotlin/Unit> = ..., kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> = ...): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.copy|copy(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.toString|toString(){}[0]
@@ -1651,6 +1654,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun returnRestoresHeldSeatSameId() // us.tractat.kuilt.conformance/RoomConformanceSuite.returnRestoresHeldSeatSameId|returnRestoresHeldSeatSameId(){}[0]
+
+    // Targets: [apple]
+    final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation|revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(){}[0]
 
     // Targets: [apple]
     final fun revokedSubjectIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedSubjectIsVetted|revokedSubjectIsVetted(){}[0]
@@ -1828,6 +1834,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun returnRestoresHeldSeatSameId(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.returnRestoresHeldSeatSameId|returnRestoresHeldSeatSameId(){}[0]
+
+    // Targets: [wasmJs]
+    final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation|revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(){}[0]
 
     // Targets: [wasmJs]
     final fun revokedSubjectIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedSubjectIsVetted|revokedSubjectIsVetted(){}[0]
@@ -2471,7 +2480,7 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
 }
 
 final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.conformance/PersonaHarness|null[0]
-    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey){}[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/DidKey, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.DidKey;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>){}[0]
 
     final val deviceFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory|{}deviceFactory[0]
         final fun <get-deviceFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory.<get-deviceFactory>|<get-deviceFactory>(){}[0]
@@ -2481,16 +2490,24 @@ final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.co
         final fun <get-hostPattern>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/PersonaHarness.hostPattern.<get-hostPattern>|<get-hostPattern>(){}[0]
     final val joinTag // us.tractat.kuilt.conformance/PersonaHarness.joinTag|{}joinTag[0]
         final fun <get-joinTag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/PersonaHarness.joinTag.<get-joinTag>|<get-joinTag>(){}[0]
+    final val newPersonaCache // us.tractat.kuilt.conformance/PersonaHarness.newPersonaCache|{}newPersonaCache[0]
+        final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/PersonaHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
     final val persona // us.tractat.kuilt.conformance/PersonaHarness.persona|{}persona[0]
         final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.conformance/PersonaHarness.persona.<get-persona>|<get-persona>(){}[0]
     final val personaFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory|{}personaFactory[0]
         final fun <get-personaFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory.<get-personaFactory>|<get-personaFactory>(){}[0]
     final val personaKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey|{}personaKey[0]
         final fun <get-personaKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey.<get-personaKey>|<get-personaKey>(){}[0]
+    final val revokeSibling // us.tractat.kuilt.conformance/PersonaHarness.revokeSibling|{}revokeSibling[0]
+        final fun <get-revokeSibling>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/PersonaHarness.revokeSibling.<get-revokeSibling>|<get-revokeSibling>(){}[0]
+    final val siblingFactory // us.tractat.kuilt.conformance/PersonaHarness.siblingFactory|{}siblingFactory[0]
+        final fun <get-siblingFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.siblingFactory.<get-siblingFactory>|<get-siblingFactory>(){}[0]
+    final val siblingKey // us.tractat.kuilt.conformance/PersonaHarness.siblingKey|{}siblingKey[0]
+        final fun <get-siblingKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.conformance/PersonaHarness.siblingKey.<get-siblingKey>|<get-siblingKey>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.conformance/ReturnHarness|null[0]
-    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.conformance/PassPlanting, us.tractat.kuilt.conformance/ReusedIdLaunch, us.tractat.kuilt.conformance/RenewalLoss, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/ReturnDevice>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.session/RoomFactory>) // us.tractat.kuilt.conformance/ReturnHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.conformance.PassPlanting;us.tractat.kuilt.conformance.ReusedIdLaunch;us.tractat.kuilt.conformance.RenewalLoss;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.ReturnDevice>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.session.RoomFactory>){}[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.conformance/PassPlanting, us.tractat.kuilt.conformance/ReusedIdLaunch, us.tractat.kuilt.conformance/RenewalLoss, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/ReturnDevice>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.session/RoomFactory>) // us.tractat.kuilt.conformance/ReturnHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.conformance.PassPlanting;us.tractat.kuilt.conformance.ReusedIdLaunch;us.tractat.kuilt.conformance.RenewalLoss;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.ReturnDevice>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.session.RoomFactory>){}[0]
 
     final val hostFactory // us.tractat.kuilt.conformance/ReturnHarness.hostFactory|{}hostFactory[0]
         final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
@@ -2502,6 +2519,8 @@ final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.con
         final fun <get-joinTag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/ReturnHarness.joinTag.<get-joinTag>|<get-joinTag>(){}[0]
     final val joinerHeartbeat // us.tractat.kuilt.conformance/ReturnHarness.joinerHeartbeat|{}joinerHeartbeat[0]
         final fun <get-joinerHeartbeat>(): us.tractat.kuilt.liveness/HeartbeatConfig // us.tractat.kuilt.conformance/ReturnHarness.joinerHeartbeat.<get-joinerHeartbeat>|<get-joinerHeartbeat>(){}[0]
+    final val newPersonaCache // us.tractat.kuilt.conformance/ReturnHarness.newPersonaCache|{}newPersonaCache[0]
+        final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/ReturnHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
     final val passPlanting // us.tractat.kuilt.conformance/ReturnHarness.passPlanting|{}passPlanting[0]
         final fun <get-passPlanting>(): us.tractat.kuilt.conformance/PassPlanting // us.tractat.kuilt.conformance/ReturnHarness.passPlanting.<get-passPlanting>|<get-passPlanting>(){}[0]
     final val renewalLoss // us.tractat.kuilt.conformance/ReturnHarness.renewalLoss|{}renewalLoss[0]

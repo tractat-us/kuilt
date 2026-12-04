@@ -111,6 +111,38 @@ class PersonaCacheTest {
         )
     }
 
+    /**
+     * A room judges a joiner against the entry it read, and judges again only when the entry it reads
+     * when it seats is another object. So a merge that adds nothing keeps the entry in place, while
+     * still making the persona the most recently admitted; a merge that adds something replaces it.
+     */
+    @Test
+    fun mergeThatAddsNothingKeepsTheEntry() = runTest {
+        val h = history()
+        val other = incept(7)
+        val cache = PersonaCache.inMemory(bound = 4, scheme)
+        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(other.persona, listOf(other), presenterAdmitted = true)
+        val first = assertNotNull(cache.graph(h.persona))
+        val orderBefore = cache.personas()
+
+        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        val again = cache.graph(h.persona)
+        val orderAfter = cache.personas()
+        cache.merge(h.persona, h.all, presenterAdmitted = false)
+        val news = cache.graph(h.persona)
+        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false)
+        val revoked = assertNotNull(cache.graph(h.persona))
+        assertAll(
+            { assertEquals(listOf(h.persona, other.persona), orderBefore, "rig: the other persona was admitted last") },
+            { assertTrue(first === again, "an admitted merge that adds nothing keeps the entry") },
+            { assertEquals(listOf(other.persona, h.persona), orderAfter, "and moves the persona to most recently admitted") },
+            { assertTrue(first === news, "a refused merge that adds nothing keeps it too") },
+            { assertTrue(first !== revoked, "a merge that adds a revocation replaces it") },
+            { assertFalse(revoked.isValid(b.id)) },
+        )
+    }
+
     @Test
     fun revocationForACachedPersonaIsMergedFromAnyone() = runTest {
         val h = history()
