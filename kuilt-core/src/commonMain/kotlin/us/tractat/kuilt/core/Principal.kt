@@ -10,8 +10,11 @@ import kotlin.jvm.JvmInline
  *
  * Distinct from any *self-asserted* identity a joiner announces in its handshake
  * preamble (a `Hello` / `MeshHello` [PeerId]). A [Principal] is what the host vouches
- * for; kuilt treats the wrapped [value] as opaque and never parses or transmits it on
- * the wire.
+ * for. kuilt never transmits the wrapped [value] on the wire, and treats an app's own
+ * principal as opaque. The one exception is a principal kuilt wrote itself: a hub that
+ * proved a device's key writes the key, or the persona and the key, in one documented
+ * form (`HubPrincipal` in `:kuilt-websocket`), and its keyed `LinkAdmission` parses that
+ * form back, reading any other string as no proven key.
  */
 @JvmInline
 public value class Principal(public val value: String)

@@ -82,7 +82,8 @@ public object KtorDeviceProof {
         when (val verdict = call.deviceProof(gate, clock)) {
             is DeviceProofVerdict.Proven ->
                 verdict.key
-                    .takeIf { verdict.pass == GrantVerdict.Valid || newcomer(it) }
+                    .takeIf { verdict.claimed == null }
+                    ?.takeIf { verdict.pass == GrantVerdict.Valid || newcomer(it) }
                     ?.let { Principal(it.value) }
             else -> null
         }
@@ -133,7 +134,15 @@ public object KtorDeviceProof {
         newcomer: suspend (GrantPresenter) -> Boolean,
         graphFrameTimeout: Duration,
         clock: Clock = Clock.System,
-    ): suspend (ApplicationCall, HubFirstFrame) -> HubLinkAcceptance = { _, _ -> TODO("personas Task 7.2") }
+    ): suspend (ApplicationCall, HubFirstFrame) -> HubLinkAcceptance = { call, firstFrame ->
+        when (val verdict = call.deviceProof(gate, clock)) {
+            is DeviceProofVerdict.Proven -> when (val claimed = verdict.claimed) {
+                null -> admitted(GrantPresenter.Key(verdict.key), verdict.pass, newcomer)
+                else -> acceptPersona(gate, verdict, claimed, firstFrame, newcomer, graphFrameTimeout, clock)
+            }
+            else -> HubLinkAcceptance.Unattested
+        }
+    }
 
     private suspend fun acceptPersona(
         gate: DeviceProofGate,

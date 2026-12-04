@@ -27,7 +27,11 @@ public object HubPrincipal {
     public const val SEPARATOR: Char = '/'
 
     /** The principal for [presenter]: its key's `did:key`, or `<persona id>/<did:key>`. */
-    public fun of(presenter: GrantPresenter): Principal = TODO("personas Task 7.2")
+    public fun of(presenter: GrantPresenter): Principal =
+        when (presenter) {
+            is GrantPresenter.Key -> Principal(presenter.key.value)
+            is GrantPresenter.PersonaKey -> Principal("${presenter.persona.value}$SEPARATOR${presenter.key.value}")
+        }
 
     /**
      * The presenter [principal] names, or `null` when [of] would not have written it: a string that is
@@ -36,7 +40,14 @@ public object HubPrincipal {
      *
      * @throws IllegalStateException when this platform's provider cannot decode a key at all.
      */
-    public suspend fun parse(principal: Principal): GrantPresenter? = TODO("personas Task 7.2")
+    public suspend fun parse(principal: Principal): GrantPresenter? {
+        val value = principal.value
+        val at = value.indexOf(SEPARATOR)
+        if (at < 0) return keyOrNull(value)?.let(GrantPresenter::Key)
+        val persona = PersonaId.parse(value.substring(0, at)) ?: return null
+        val key = keyOrNull(value.substring(at + 1)) ?: return null
+        return GrantPresenter.PersonaKey(key, persona)
+    }
 
     private suspend fun keyOrNull(value: String): DidKey? =
         try {

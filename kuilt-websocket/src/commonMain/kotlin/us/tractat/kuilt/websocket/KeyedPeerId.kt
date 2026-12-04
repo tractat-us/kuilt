@@ -75,13 +75,17 @@ public class KeyedPeerId(
 }
 
 /**
- * A [LinkAdmission] for a keyed hub: a link joins only when its principal is a device key and the
+ * A [LinkAdmission] for a keyed hub: a link joins only when its principal names a device key and the
  * peer id it announced is a [KeyedPeerId] under that same key.
  *
- * The principal is the key's `did:key` string, `Principal(key.value)`, put on the link by whatever
- * proved the key when the link was accepted. A link announcing an id under another key is refused,
- * so it never reaches the mesh's duplicate-link tiebreak and cannot take that key's id over. An
- * unattested link is refused, and so is a link announcing an id that is not keyed at all.
+ * The principal is the one [HubPrincipal.of] writes, put on the link by whatever proved the key when
+ * the link was accepted: the key's `did:key` string, `Principal(key.value)`, for a device dialling as
+ * itself, or `<persona id>/<did:key>` for a device proven one of a persona's. Either way the id is
+ * bound to the key, never to the persona, so another device of the same persona cannot take this
+ * device's id. A link announcing an id under another key is refused, so it never reaches the mesh's
+ * duplicate-link tiebreak and cannot take that key's id over. An unattested link is refused, and so
+ * is a link whose principal [HubPrincipal.parse] does not read, and a link announcing an id that is
+ * not keyed at all.
  *
  * It binds ids to keys on a hub's links only. A room's peer ids stay self-chosen.
  *
@@ -90,5 +94,6 @@ public class KeyedPeerId(
 public fun LinkAdmission.Companion.keyed(): LinkAdmission = KeyedLinkAdmission
 
 private val KeyedLinkAdmission = LinkAdmission { principal: Principal?, remoteId: PeerId ->
-    principal != null && KeyedPeerId.parseOrNull(remoteId)?.key?.value == principal.value
+    val proven = principal?.let { HubPrincipal.parse(it) } ?: return@LinkAdmission false
+    KeyedPeerId.parseOrNull(remoteId)?.key == proven.key
 }

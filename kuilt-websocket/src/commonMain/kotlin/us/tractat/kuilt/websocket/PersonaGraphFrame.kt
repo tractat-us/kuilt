@@ -32,14 +32,37 @@ internal object PersonaGraphFrame {
     const val MAX_FRAME_BYTES: Int = 2 * DeviceProofGate.MAX_PRESENTED_BYTES + 5
 
     /** The frame for [wires], in the canonical encoding. Each wire must not be empty. */
-    fun encode(wires: List<ByteArray>): ByteArray = TODO("personas Task 7.2")
+    fun encode(wires: List<ByteArray>): ByteArray {
+        require(wires.none { it.isEmpty() }) { "a persona statement's wire is empty" }
+        val out = ByteArray(headerSize(wires.size) + wires.sumOf { headerSize(it.size) + it.size })
+        var at = header(out, 0, MAJOR_ARRAY, wires.size)
+        wires.forEach { wire ->
+            at = header(out, at, MAJOR_BYTES, wire.size)
+            wire.copyInto(out, at)
+            at += wire.size
+        }
+        return out
+    }
 
     /**
      * The wires [frame] carries, or `null` when it is not exactly a canonical frame: another lead
      * byte, a length not in its shortest form or past the frame's end, an element that is not a byte
      * string or is empty, or bytes after the array. Reads no statement.
      */
-    fun decode(frame: ByteArray): List<ByteArray>? = TODO("personas Task 7.2")
+    fun decode(frame: ByteArray): List<ByteArray>? {
+        val reader = Reader(frame)
+        val count = reader.header(MAJOR_ARRAY) ?: return null
+        // Each element takes at least two bytes, so a count past that is a lie about the frame.
+        if (count > (frame.size - reader.at) / 2) return null
+        val wires = ArrayList<ByteArray>(count)
+        repeat(count) {
+            val size = reader.header(MAJOR_BYTES) ?: return null
+            if (size == 0 || size > frame.size - reader.at) return null
+            wires += frame.copyOfRange(reader.at, reader.at + size)
+            reader.at += size
+        }
+        return wires.takeIf { reader.at == frame.size }
+    }
 
     private fun headerSize(length: Int): Int =
         when {
