@@ -394,21 +394,80 @@ public class Quilter<S : Quilted<S>>(
         /** How many times the holder of [lock] has entered it. Under [lock]. */
         private var holds = 0
 
+        var onOuterEnter: (() -> Unit)? = null
+        var onOuterExit: (() -> Unit)? = null
+
         inline fun <T> withLock(block: () -> T): T = lock.withLock {
             holds++
+            if (holds == 1) onOuterEnter?.invoke()
             try {
                 block()
             } finally {
+                if (holds == 1) onOuterExit?.invoke()
                 holds--
             }
         }
 
         /** Under [lock] itself, so a thread that does not hold it waits and reads its own zero. */
-        fun isHeldByThisThread(): Boolean = withLock { holds > 1 }
+        fun isHeldByThisThread(): Boolean = lock.withLock { holds > 0 }
     }
 
     private val _state = MutableStateFlow(initial)
     public val state: StateFlow<S> = _state.asStateFlow()
+
+    // ---- #4128 PROBE (evidence only) ----
+    @OptIn(QuilterInternalApi::class)
+    private val probe = PublishProbe("Quilter<${initial::class.simpleName}>/$replica")
+    private var secStart: S? = null
+    private var secDelta: S? = null
+    private var secTrigger: String? = null
+    private var secWrites = 0L
+    private var secViewDirty = false
+
+    private fun markTrigger(t: String) { if (secTrigger == null) secTrigger = t }
+
+    @OptIn(QuilterInternalApi::class)
+    private fun probeEnter() {
+        secStart = _state.value; secDelta = null; secTrigger = null; secWrites = 0; secViewDirty = false
+    }
+
+    @OptIn(QuilterInternalApi::class)
+    private fun probeExit() {
+        val start = secStart ?: return
+        val cur = _state.value
+        val trig = secTrigger ?: "other"
+        val stateChanged = cur !== start
+        if (stateChanged || secViewDirty) {
+            probe.inc("pub[$trig]")
+            probe.inc("pubWrites[$trig]", secWrites)
+            probe.max("maxWritesPerPub[$trig]", secWrites)
+        } else {
+            probe.inc("quiet[$trig]")
+        }
+        if (stateChanged) try {
+            probe.time("t.eq") { start == cur }
+            probe.time("t.joinWhole") { start.piece(cur) }
+            probe.time("t.joinIdemOlder") { cur.piece(start) }
+            probe.time("t.joinIdemSame") { cur.piece(cur) }
+            val d = secDelta
+            if (d != null) {
+                val viaDelta = probe.time("t.joinDelta") { start.piece(d) }
+                if (viaDelta != cur) probe.inc("deltaJoinMismatch")
+            } else {
+                probe.inc("changedWithoutDelta")
+            }
+        } catch (e: IllegalArgumentException) { probe.inc("probeThrow") }
+        secStart = null; secDelta = null
+    }
+
+    @OptIn(QuilterInternalApi::class)
+    private fun writeState(kind: String, delta: S) {
+        probe.inc("w.$kind")
+        secWrites++
+        val acc = secDelta
+        secDelta = if (acc == null) delta else probe.time("t.accDelta") { acc.piece(delta) }
+        probe.time("t.writePiece") { _state.update { it.piece(delta) } }
+    }
 
     private val _universalAckFlow = MutableStateFlow(0L)
 
@@ -720,6 +779,18 @@ public class Quilter<S : Quilted<S>>(
             realTimeSources = realTimeSources(clock, random),
         )
 
+        lock.onOuterEnter = ::probeEnter
+        lock.onOuterExit = ::probeExit
+        @OptIn(QuilterInternalApi::class)
+        this.scope.coroutineContext[Job]?.invokeOnCompletion {
+            val bytes = runCatching {
+                binaryFormat.encodeToByteArray(
+                    messageSerializer,
+                    QuiltMessage.FullState(sender = ReplicaId.Bottom, state = _state.value, upThrough = 0L),
+                ).size
+            }.getOrDefault(-1)
+            println(probe.dump("finalStateBytes=$bytes"))
+        }
         val incomingJob = seam.incoming
             .onEach { swatch -> swatch.sender?.let { touch(it); dispatch(it, swatch) } }
             .onCompletion { close() }   // seam torn ⇒ incoming completes ⇒ replicator closes itself
@@ -768,7 +839,8 @@ public class Quilter<S : Quilted<S>>(
      */
     public fun apply(patch: Patch<S>): Unit = lock.withLock {
         check(!closed) { "Quilter($replica) is closed" }
-        _state.update { it.piece(patch) }
+        markTrigger("apply")
+        writeState("apply", patch.delta)
         val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
         pendingDeltas[seq] = patch.delta
@@ -946,6 +1018,7 @@ public class Quilter<S : Quilted<S>>(
         val previous = _deliveredLocal.value
         val snapshot = _state.value
         _deliveredLocal.value = contiguousFrontier(snapshot.causalDots(), snapshot.causalFloor())
+        if (_deliveredLocal.value != previous) { secViewDirty = true; @OptIn(QuilterInternalApi::class) probe.inc("v.delivered") }
         recomputeCut()
         if (_deliveredLocal.value != previous) gossipDelivered()
     }
@@ -975,7 +1048,9 @@ public class Quilter<S : Quilted<S>>(
             retainedFrontier.entries.filter { (author, seq) -> seq > selfOrLive[author] },
         )
         val fMax = fLive.ceilWith(retainedFrontier)
-        _cutFrontier.value = CutFrontier(stableCut = monotonicStableCut, frontierMax = fMax)
+        val newCut = CutFrontier(stableCut = monotonicStableCut, frontierMax = fMax)
+        if (newCut != _cutFrontier.value) { secViewDirty = true; @OptIn(QuilterInternalApi::class) probe.inc("v.cut") }
+        _cutFrontier.value = newCut
     }
 
     /**
@@ -1064,6 +1139,7 @@ public class Quilter<S : Quilted<S>>(
      * Must be called under [lock]; the actual `seam.sendTo` is launched on [scope] outside it.
      */
     private fun reconcileWithRandomPeer() {
+        markTrigger("antiEntropy")
         if (knownPeers.isEmpty()) return
         val peer = knownPeers.elementAt(random.nextInt(knownPeers.size))
         // The digest goes to every peer, proven or not. It is the only probe that can ever set
@@ -1359,6 +1435,7 @@ public class Quilter<S : Quilted<S>>(
 
     private fun onPeersChanged(currentPeers: Set<PeerId>) {
         val orphaned = lock.withLock {
+            markTrigger("peers")
             // A departure keeps the peer in [knownPeers] until eviction, so a quick rejoin is not
             // "new" and gets no first-contact state; it heals through [onFullState]'s push-back
             // instead. That push-back must find a free send slot, not one held by a send that died
@@ -1457,6 +1534,7 @@ public class Quilter<S : Quilted<S>>(
         val msg = runCatchingCancellable { swatch.decode(binaryFormat, messageSerializer) }
             .onFailure { failure -> logger.debug { "undecodable frame from $sender dropped: $failure" } }
             .getOrNull() ?: return@withLock
+        markTrigger(msg::class.simpleName ?: "msg")
         when (msg) {
             is QuiltMessage.Delta -> onDelta(sender, msg)
             is QuiltMessage.Ack -> onAck(sender, msg)
@@ -1488,7 +1566,7 @@ public class Quilter<S : Quilted<S>>(
     }
 
     private fun applyAndDrain(senderReplica: ReplicaId, seq: Long, delta: S, ackTarget: PeerId) {
-        _state.update { it.piece(delta) }
+        writeState("delta", delta)
         expectedReceiveSeq[senderReplica] = seq + 1
         recomputeDeliveredLocal()
         sendAck(to = ackTarget, originalSender = senderReplica, seq = seq)
@@ -1512,7 +1590,7 @@ public class Quilter<S : Quilted<S>>(
         var next = expectedReceiveSeq[senderReplica] ?: 1L
         while (true) {
             val delta = buffer.remove(next) ?: break
-            _state.update { it.piece(delta) }
+            writeState("deltaDrained", delta)
             expectedReceiveSeq[senderReplica] = next + 1
             recomputeDeliveredLocal()
             sendAck(to = ackTarget, originalSender = senderReplica, seq = next)
@@ -1607,6 +1685,7 @@ public class Quilter<S : Quilted<S>>(
         if (collectIfUntargeted(targets)) return
         val candidate = targets.minOfOrNull { peer -> ackedThrough[peer] ?: 0L } ?: return
         val next = maxOf(_universalAckFlow.value, candidate)
+        if (next != _universalAckFlow.value) { secViewDirty = true; @OptIn(QuilterInternalApi::class) probe.inc("v.uack") }
         _universalAckFlow.value = next
         gcPendingDeltas(next)
     }
@@ -1739,8 +1818,14 @@ public class Quilter<S : Quilted<S>>(
         // When state == current the sender is already up to date, and nothing goes back.
         val senderBehind = merged == current && state != current
         if (merged != current) {
+            @OptIn(QuilterInternalApi::class) probe.inc("w.whole")
+            secWrites++
+            val acc = secDelta
+            secDelta = if (acc == null) state else acc.piece(state)
             _state.value = merged
             recomputeDeliveredLocal()
+        } else {
+            @OptIn(QuilterInternalApi::class) probe.inc("w.wholeNoop")
         }
         // Before answering, so the digest's vector carries the sender's own seq (#3629). A
         // digest that understates it reads to the sender as us lacking its writes, and the

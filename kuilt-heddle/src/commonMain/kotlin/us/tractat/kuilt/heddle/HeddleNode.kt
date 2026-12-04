@@ -182,7 +182,48 @@ public class HeddleNode internal constructor(
     public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
-    private val lock = reentrantLock()
+    private val lock = NodeProbeLock()
+
+    // ---- #4128 PROBE (evidence only) ----
+    @OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+    private val nodeProbe = us.tractat.kuilt.quilter.PublishProbe("HeddleNode/$self")
+
+    private inner class NodeProbeLock {
+        private val raw = reentrantLock()
+        var holds = 0
+        var writes = 0L
+        var unreachableChanges = 0L
+
+        inline fun <T> withLock(block: () -> T): T = raw.withLock {
+            holds++
+            if (holds == 1) { writes = 0; unreachableChanges = 0 }
+            try {
+                block()
+            } finally {
+                if (holds == 1) exit()
+                holds--
+            }
+        }
+
+        @OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+        fun exit() {
+            if (writes == 0L && unreachableChanges == 0L) return
+            val frames = Throwable().stackTraceToString().lineSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("at us.tractat.kuilt.heddle.") && "NodeProbeLock" !in it }
+                .map { it.removePrefix("at us.tractat.kuilt.heddle.").substringBefore('(') }
+                .toList()
+            val entry = frames.firstOrNull { "HeddleNode" in it }?.substringAfterLast('.') ?: "?"
+            val viaControl = frames.any { "ControlPlane" in it }
+            val label = if (viaControl) "ctl:$entry" else entry
+            if (writes > 0) {
+                nodeProbe.inc("ledgerPub[$label]")
+                nodeProbe.inc("ledgerWrites[$label]", writes)
+                nodeProbe.max("maxLedgerWritesPerPub[$label]", writes)
+            }
+            if (unreachableChanges > 0) nodeProbe.inc("unreachablePub[$label]", 1)
+        }
+    }
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
@@ -1268,10 +1309,10 @@ public class HeddleNode internal constructor(
          */
         fun isWritingOnThisThread(): Boolean = quilter.isLockHeldByThisThread()
 
-        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock { quilter.mutate { patch } }
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock { lock.writes++; quilter.mutate { patch } }
 
         fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            lock.withLock { quilter.mutateOrSkip(transform) }
+            lock.withLock { quilter.mutateOrSkip(transform).also { if (it) lock.writes++ } }
     }
 
     /**
@@ -1354,6 +1395,7 @@ public class HeddleNode internal constructor(
             lostPeers -= replica
             // In the same section as the registration, so a detector's event is judged against
             // a state that already includes this clear (#3672).
+            if (replica in _unreachable.value) lock.unreachableChanges++
             _unreachable.update { it - replica }
             fresh
         }
@@ -1412,12 +1454,14 @@ public class HeddleNode internal constructor(
             // Remember the terminal transition: only a Lost peer is eligible for enrollment-driven
             // re-monitoring, and its detector can never report anything again.
             if (event is PartitionEvent.PeerLost) lostPeers += r
+            val beforeU = _unreachable.value
             _unreachable.update { current ->
                 when (event) {
                     is PartitionEvent.PeerRecovered -> current - r
                     is PartitionEvent.PeerUnresponsive, is PartitionEvent.PeerLost -> current + r
                 }
             }
+            if (_unreachable.value != beforeU) lock.unreachableChanges++
             true
         }
         afterLivenessDecisionForTest?.invoke(event)
@@ -1459,6 +1503,8 @@ public class HeddleNode internal constructor(
     // Last in the class body, so every field the collectors read is filled before any of them
     // runs (#2482).
     init {
+        @OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { println(nodeProbe.dump()) }
         // Demand board: single-collect our channel, fold each frame into the local TTL tracker.
         scope.launch {
             demandSeam.incoming.collect { swatch ->
