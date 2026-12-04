@@ -108,8 +108,10 @@ public object KtorDeviceProof {
      * - [HubLinkAcceptance.Close] with [HubCloseCode.PersonaUnproven] for a refused proof that
      *   decodes and claims a persona (a spent or expired nonce, a clock out of step), with nothing
      *   read from the link, so the dialer hears its persona was not proven instead of the mesh
-     *   dropping its graph frame; with [HubCloseCode.GraphTimeout] when no frame came, or none was
-     *   taken up for judgement, in time; [HubCloseCode.GraphMalformed] when the link closed first or
+     *   dropping its graph frame; with [HubCloseCode.Busy] for such a proof refused
+     *   [DeviceProofVerdict.Overloaded], or a link whose frame came but was not taken up for
+     *   judgement in time, since neither judged anything of the device; with
+     *   [HubCloseCode.GraphTimeout] when no frame came in time; [HubCloseCode.GraphMalformed] when the link closed first or
      *   its frame is not a canonical graph frame; [HubCloseCode.GraphTooLarge] when the statements in
      *   the frame come to more than [DeviceProofGate.MAX_PRESENTED_BYTES], read before any statement
      *   is; and [HubCloseCode.PersonaUnproven] when the graph does not hold the key valid for the
@@ -133,7 +135,7 @@ public object KtorDeviceProof {
      * self-minted key can present such a graph on every link. A link takes one permit to be judged
      * and gives it back before [newcomer] is asked. Its wait for the permit counts against
      * [graphFrameTimeout]: one deadline from the upgrade covers the frame and the permit, and a link
-     * still waiting when it passes is closed [HubCloseCode.GraphTimeout].
+     * still waiting for a permit when it passes is closed [HubCloseCode.Busy].
      *
      * A statement in the frame this build cannot decode is left out of the judgement, not refused:
      * it may be news the gate need not read.
@@ -171,7 +173,11 @@ public object KtorDeviceProof {
                     else -> persona.accept(verdict, firstFrame)
                 }
                 null -> HubLinkAcceptance.Unattested
-                else -> if (call.proofClaimsAPersona()) close(HubCloseCode.PersonaUnproven) else HubLinkAcceptance.Unattested
+                else -> when {
+                    !call.proofClaimsAPersona() -> HubLinkAcceptance.Unattested
+                    verdict == DeviceProofVerdict.Overloaded -> close(HubCloseCode.Busy)
+                    else -> close(HubCloseCode.PersonaUnproven)
+                }
             }
         }
     }
@@ -188,9 +194,15 @@ public object KtorDeviceProof {
             // Set inside the timed block, read after it: a timeout that lands after `acquire` returned
             // still finds the permit here, so it is given back rather than leaked.
             var permitted = false
+            // Set once the frame is read and the link is waiting on a permit, so a timeout there is the
+            // hub's busyness, not the link's silence.
+            var waitingForAPermit = false
             val judged = try {
-                when (val step = withTimeoutOrNull(graphFrameTimeout) { readThenTakeAPermit(firstFrame) { permitted = true } }) {
-                    null -> return close(HubCloseCode.GraphTimeout)
+                val step = withTimeoutOrNull(graphFrameTimeout) {
+                    readThenTakeAPermit(firstFrame, onFrame = { waitingForAPermit = true }, onPermit = { permitted = true })
+                }
+                when (step) {
+                    null -> return close(if (waitingForAPermit) HubCloseCode.Busy else HubCloseCode.GraphTimeout)
                     is Step.Refuse -> return close(step.code)
                     is Step.Judge -> gate.judgePersona(proven, step.presented, clock.now().toEpochMilliseconds())
                 }
@@ -205,12 +217,13 @@ public object KtorDeviceProof {
         }
 
         /** The frame read, bounded and decoded, then a permit to judge it, or the refusal it earned first. */
-        private suspend fun readThenTakeAPermit(firstFrame: HubFirstFrame, onPermit: () -> Unit): Step {
+        private suspend fun readThenTakeAPermit(firstFrame: HubFirstFrame, onFrame: () -> Unit, onPermit: () -> Unit): Step {
             val frame = firstFrame.read() ?: return Step.Refuse(HubCloseCode.GraphMalformed)
             if (frame.size > PersonaGraphFrame.MAX_FRAME_BYTES) return Step.Refuse(HubCloseCode.GraphTooLarge)
             val wires = PersonaGraphFrame.decode(frame) ?: return Step.Refuse(HubCloseCode.GraphMalformed)
             if (wires.sumOf { it.size.toLong() } > DeviceProofGate.MAX_PRESENTED_BYTES) return Step.Refuse(HubCloseCode.GraphTooLarge)
             val presented = wires.mapNotNull(PersonaStatement::decode)
+            onFrame()
             judgements.acquire()
             onPermit()
             return Step.Judge(presented)

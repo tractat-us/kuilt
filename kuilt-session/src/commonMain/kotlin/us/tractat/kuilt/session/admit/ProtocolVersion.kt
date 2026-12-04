@@ -219,6 +219,15 @@ package us.tractat.kuilt.session.admit
  * admitted, and a v14 joiner still meets a v13 host only to be refused with
  * [RejectCode.ProtocolMismatch], as each bump before it.
  *
+ * ## Version 15 — a hub tells a persona dialer to back off (personas Task 7.2)
+ *
+ * Again nothing a room's joiner sends or reads changes. A hub proving personas gains a close code,
+ * `Busy` (4503), for a persona link it judged nothing of: one whose proof it refused for holding as
+ * many spent nonces as it can, which closed `PersonaUnproven` (4403) at version 14, and one whose
+ * graph frame came but waited past the hub's deadline for a judgement permit, which closed
+ * `GraphTimeout` (4408). A dialer reads it as "back off and dial again", where 4403 said its persona
+ * failed. Like version 14 it gates nothing on a hub link. A v14 joiner is still admitted.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -230,13 +239,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 14
+    public const val CURRENT: Int = 15
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 14
+    public const val MAX_SUPPORTED: Int = 15
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
