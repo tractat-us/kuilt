@@ -597,9 +597,17 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
 - **The host keeps what it learns, within limits.** It merges presented statements into a cache
   per persona, but only for personas it has admitted or issued passes to, so a flood of throwaway
   inceptions buys no space. A revocation or retirement for a cached persona is merged even from a
-  joiner the host refuses. A **retirement tombstone** (the statement and its signer's path) is never
-  evicted, and replaces the rest of that persona's entry. A bee server deleting many boards grows by
-  one tombstone each; that is stated, not hidden. (A bee host serves exactly one board and ends
+  joiner the host refuses. Three kinds of entry are never evicted. A **retirement tombstone** (the
+  statement and its signer's path) replaces the rest of that persona's entry. A bee server deleting
+  many boards grows by one tombstone each; that is stated, not hidden. A persona the host issued a
+  **pass** to is kept while the pass may be presented. A persona holding a **standing revocation**,
+  one that counts in its graph, is kept for the cache's lifetime or until it retires (#4109): a
+  device key does not expire and an open host asks for no pass, so an evicted revocation would let
+  the revoked device back in on its stale statements. Under an open policy one member can mint
+  persona after persona and revoke a device in each, so the entries kept for a revocation alone,
+  with no pass and no retirement, count against a **revocation cap** (default 1,024). Each time
+  their number reaches it from below, the host logs one warning. Reaching it evicts nothing and
+  refuses nothing: it is the host's alarm that the cache is growing past honest use. (A bee host serves exactly one board and ends
   with it, so for bee retirement is local: it must work offline, telling no host.) The host records which personas it issued passes
   to, a set of ids, since it keeps no grants (`RevocationList.kt:28`), so the never-evict rule has
   something to read.

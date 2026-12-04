@@ -45,8 +45,9 @@ import kotlin.time.Instant
  * and then names the persona to every member. So on the host it is **checked against what the joiner
  * showed and what the host's persona cache holds** ([HostAdmission.personas][us.tractat.kuilt.session.admit.HostAdmission.personas]):
  * a revocation of [key] or a retirement the host has merged for a persona it holds refuses it, even
- * when this joiner left it out. The cache is bounded, and a persona it evicted is judged on what its
- * joiner shows alone. On every other member it is **host-asserted**, like a member's [key]. It is how
+ * when this joiner left it out. A room pins every persona it admits, through the pass it issues it,
+ * so its cache evicts none of them and a revocation it heard is never forgotten (#4159). On every
+ * other member it is **host-asserted**, like a member's [key]. It is how
  * an app recognises a *person* rather than a device: one person's phone and laptop are two keys of one
  * persona, and a key can be replaced, so merge a player's rows across rooms on `persona ?: key`. A
  * host acting as a persona proves it in the `Welcome` it signs, and a joiner's roster then names it.

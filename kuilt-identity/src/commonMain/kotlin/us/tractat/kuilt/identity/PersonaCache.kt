@@ -1,5 +1,6 @@
 package us.tractat.kuilt.identity
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.NonCancellable
@@ -8,6 +9,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCache")
 
 /**
  * What a host knows about other people's personas: one [PersonaGraph] per persona, kept within a
@@ -25,15 +28,31 @@ import us.tractat.kuilt.store.StoreKey
  * included, only the revocations and retirements that stand are merged, with the statements they
  * name: news travels with anyone, and junk travels with nobody.
  *
- * **The bound.** At most `bound` personas are kept that the host neither issued a pass to nor saw
- * retire. Past it, the one least recently admitted is evicted. Two kinds of entry are never evicted
- * and are kept beyond the bound (spec § *Rooms*):
+ * **The bound.** At most `bound` personas are kept that the host neither issued a pass to, nor saw
+ * retire, nor holds a standing revocation for. Past it, the one least recently admitted is evicted.
+ * Three kinds of entry are never evicted and are kept beyond the bound (spec § *Rooms*):
  * - a persona the host issued a pass to, so a revocation it heard for that persona is never
  *   forgotten while the pass may still be presented;
+ * - a persona holding a **standing revocation**, one that counts in its graph, so the revoked device
+ *   cannot come back on its stale statements once the entry is gone (#4109). Under an open policy
+ *   anyone can be admitted as many throwaway personas, and each admission would otherwise push the
+ *   least recently admitted entry out, the revocation with it. Nothing bounds how long a revoked key
+ *   can present itself: a device key does not expire, a persona statement carries no time, and an
+ *   open host asks for no pass. So such an entry is kept for the cache's lifetime, or until the
+ *   persona retires and its tombstone takes its place;
  * - a retired persona's **tombstone**: the retirement and the statements it stands on, which
  *   replaces the rest of that persona's graph. Nothing grows on a tombstone.
  *
- * Both grow without limit by design: a host that deletes many boards keeps one tombstone each.
+ * All three grow without limit by design: a host that deletes many boards keeps one tombstone each.
+ *
+ * **The revocation cap.** The entries kept only for their revocations, with no pass and no
+ * retirement, are the ones a stranger can add to: under an open policy one member can mint persona
+ * after persona, revoke a device in each, and pin every one. So they are counted against
+ * `revocationCap`, and each time their number reaches it from below, the cache logs a warning, once.
+ * Reaching the cap evicts nothing and refuses nothing. Evicting a revocation is what the never-evict
+ * rule exists to stop, and refusing new ones would let a stranger's revocations crowd out a real
+ * one heard later. The cap is the host's alarm that its cache is growing past what honest use
+ * explains; a cache that opens already at or past it warns once as it opens.
  *
  * **Asking about a device.** [graph]`(persona)?.`[isValid][PersonaGraph.isValid]`(key)` says whether
  * a key speaks for a persona now; it is empty once the persona retires. Do not ask
@@ -55,6 +74,7 @@ import us.tractat.kuilt.store.StoreKey
  */
 public class PersonaCache private constructor(
     private val bound: Int,
+    private val revocationCap: Int,
     private val scheme: KeyScheme,
     private val keeping: Keeping,
     initialEntries: List<PersonaGraph>,
@@ -68,12 +88,22 @@ public class PersonaCache private constructor(
     /** Held across a change and its write, so changes reach the store in the order they were made. */
     private val changes = Mutex()
 
+    /** How many times [warnAtCap] has warned. Guarded by [lock]. */
+    private var capAlerts = 0
+
     init {
-        require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
-        state = State(LinkedHashMap(initialEntries.associateBy { it.persona }), initialIssued.toSet(), evicted = 0)
+        requireLimits(bound, revocationCap)
+        val entries = LinkedHashMap(initialEntries.associateBy { it.persona })
+        val issued = initialIssued.toSet()
+        val pinned = revocationPinned(entries, issued)
+        state = State(entries, issued, evicted = 0)
+        if (pinned >= revocationCap) warnAtCap(pinned)
     }
 
     internal val evictions: Int get() = lock.withLock { state.evicted }
+
+    /** How many times the cache warned that the entries kept for their revocations reached [revocationCap], for the tests. */
+    internal val revocationCapAlerts: Int get() = lock.withLock { capAlerts }
 
     /** The cached personas, least recently admitted first. */
     internal fun personas(): List<PersonaId> = lock.withLock { state.entries.keys.toList() }
@@ -129,7 +159,7 @@ public class PersonaCache private constructor(
         if (presenterAdmitted) entries.remove(persona)
         entries[persona] = kept
         val evictedNow = evictOverBound(entries, now.issued)
-        if (changed || evictedNow > 0 || presenterAdmitted) commit(State(entries, now.issued, now.evicted + evictedNow))
+        if (changed || evictedNow > 0 || presenterAdmitted) commitAlerting(now, State(entries, now.issued, now.evicted + evictedNow))
         PersonaMerge(kept, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
@@ -159,6 +189,7 @@ public class PersonaCache private constructor(
     public suspend fun recordPassIssuedTo(persona: PersonaId) {
         changes.withLock {
             val now = lock.withLock { state }
+            // A pass can only take an entry out of the revocation count, never bring one to the cap.
             if (persona !in now.issued) commit(State(now.entries, now.issued + persona, now.evicted))
         }
     }
@@ -199,11 +230,11 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * Drops from [entries] the least recently admitted that are neither in [issued] nor retired until
-     * at most [bound] remain. How many it dropped.
+     * Drops from [entries] the least recently admitted that are neither in [issued], nor retired, nor
+     * holding a standing revocation, until at most [bound] remain. How many it dropped.
      */
     private fun evictOverBound(entries: LinkedHashMap<PersonaId, PersonaGraph>, issued: Set<PersonaId>): Int {
-        val evictable = entries.entries.filter { (persona, graph) -> persona !in issued && !graph.isRetired }.map { it.key }
+        val evictable = entries.entries.filter { (persona, graph) -> persona !in issued && !graph.isRetired && !graph.holdsStandingRevocation() }.map { it.key }
         val excess = evictable.size - bound
         if (excess <= 0) return 0
         evictable.take(excess).forEach { entries.remove(it) }
@@ -211,18 +242,48 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * Makes [next] the cache: on a store, writes it first and only then lets readers see it, so a
-     * write that throws leaves the cache as it was and a retry makes the whole change again.
+     * [commit]s [next], and warns if the entries kept for their revocations reached [revocationCap]
+     * from below [before]'s count: once per crossing, and only once the change is the cache's. The
+     * warning is part of the commit, so a caller cancelled while the change is being written still
+     * warns once the write lands.
      */
-    private suspend fun commit(next: State) {
+    private suspend fun commitAlerting(before: State, next: State) {
+        val was = revocationPinned(before.entries, before.issued)
+        val held = revocationPinned(next.entries, next.issued)
+        val crossed = was < revocationCap && held >= revocationCap
+        commit(next) { if (crossed) warnAtCap(held) }
+    }
+
+    private fun warnAtCap(held: Int) {
+        lock.withLock { capAlerts++ }
+        logger.warn {
+            "persona-cache.revocation-cap reached held=$held cap=$revocationCap: entries kept only for a standing revocation " +
+                "are never evicted, so this cache is growing past its bound of $bound; nothing is refused or evicted for it"
+        }
+    }
+
+    /**
+     * Makes [next] the cache, then runs [committed]: on a store, writes it first and only then lets
+     * readers see it, so a write that throws leaves the cache as it was, runs nothing, and a retry
+     * makes the whole change again.
+     */
+    private suspend fun commit(next: State, committed: () -> Unit = {}) {
         when (keeping) {
-            Keeping.InMemory -> lock.withLock { state = next }
+            Keeping.InMemory -> {
+                lock.withLock { state = next }
+                committed()
+            }
             // Shielded, so cancelling a change cannot release `changes` while its write is still in
             // flight, which would let the next change's newer snapshot be overwritten by this one,
             // and so a write that returned is always seen: memory never lags what the store holds.
+            // [committed] runs inside the shield too, so what follows a change that landed does not
+            // rest on how `withContext` returns to a cancelled caller. Today it returns normally,
+            // since `NonCancellable` keeps the caller's dispatcher, but a check between the two would
+            // use the crossing up in silence.
             is Keeping.InStore -> withContext(NonCancellable) {
                 keeping.store.write(keeping.key, snapshot(next))
                 lock.withLock { state = next }
+                committed()
             }
         }
     }
@@ -258,39 +319,59 @@ public class PersonaCache private constructor(
         public val DEFAULT_STORE_KEY: StoreKey = StoreKey("kuilt.identity.persona-cache")
 
         /**
+         * The `revocationCap` a cache warns at unless told otherwise: how many personas it may keep
+         * for their revocations alone before it says so. A host hears a revocation when someone loses
+         * a device, which is rare, so a thousand is far past honest use and still small in memory.
+         */
+        public const val DEFAULT_REVOCATION_CAP: Int = 1_024
+
+        /**
          * An empty cache held in memory, keeping at most [bound] personas beyond the ones it never
-         * evicts, checking signatures in [scheme]. It forgets everything when the process ends and
+         * evicts, checking signatures in [scheme], and warning when the personas it keeps only for
+         * their revocations reach [revocationCap]. It forgets everything when the process ends and
          * writes nothing anywhere.
          *
-         * @throws IllegalArgumentException when [bound] is less than 1.
+         * @throws IllegalArgumentException when [bound] or [revocationCap] is less than 1.
          */
-        public fun inMemory(bound: Int, scheme: KeyScheme): PersonaCache =
-            PersonaCache(bound, scheme, Keeping.InMemory, emptyList(), emptySet())
+        public fun inMemory(bound: Int, scheme: KeyScheme, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache =
+            PersonaCache(bound, revocationCap, scheme, Keeping.InMemory, emptyList(), emptySet())
 
         /** [inMemory], checking signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
-        public fun inMemory(bound: Int): PersonaCache = inMemory(bound, KeyScheme.P256)
+        public fun inMemory(bound: Int, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache = inMemory(bound, KeyScheme.P256, revocationCap)
 
         /** [open], checking signatures in [KeyScheme.P256]: what a server outside kuilt opens. */
-        public suspend fun open(store: DurableStore, bound: Int, key: StoreKey = DEFAULT_STORE_KEY): PersonaCache =
-            open(store, bound, KeyScheme.P256, key)
+        public suspend fun open(
+            store: DurableStore,
+            bound: Int,
+            key: StoreKey = DEFAULT_STORE_KEY,
+            revocationCap: Int = DEFAULT_REVOCATION_CAP,
+        ): PersonaCache = open(store, bound, KeyScheme.P256, key, revocationCap)
 
         /**
          * The cache kept in [store] under [key], with every persona it held when the host last wrote
          * it, each statement's signature checked again in [scheme]. Each change writes the whole cache
-         * back before returning. Open one cache per store key per process.
+         * back before returning. Open one cache per store key per process. It warns at
+         * [revocationCap] as [inMemory] does, and once as it opens when the store already holds that
+         * many personas kept for their revocations alone.
          *
          * Nothing under [key] opens an empty cache. That is also what a lost store looks like, and it
          * forgets every revocation and tombstone the host heard.
          *
-         * @throws IllegalArgumentException when [bound] is less than 1.
+         * @throws IllegalArgumentException when [bound] or [revocationCap] is less than 1.
          * @throws IllegalStateException naming [key] when the bytes there are not a persona cache, or
          *   name a statement that no longer checks out in [scheme]. Opening a damaged cache as empty
          *   would forget every revocation without a word, so it does not; the bytes are left as they are.
          * @throws Exception whatever [DurableStore.read] throws, unchanged.
          */
-        public suspend fun open(store: DurableStore, bound: Int, scheme: KeyScheme, key: StoreKey = DEFAULT_STORE_KEY): PersonaCache {
-            require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
-            val bytes = store.read(key) ?: return PersonaCache(bound, scheme, Keeping.InStore(store, key), emptyList(), emptySet())
+        public suspend fun open(
+            store: DurableStore,
+            bound: Int,
+            scheme: KeyScheme,
+            key: StoreKey = DEFAULT_STORE_KEY,
+            revocationCap: Int = DEFAULT_REVOCATION_CAP,
+        ): PersonaCache {
+            requireLimits(bound, revocationCap)
+            val bytes = store.read(key) ?: return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), emptyList(), emptySet())
             fun damaged(why: String): Nothing = throw IllegalStateException(
                 "the ${bytes.size} bytes under store key \"${key.name}\" are not a persona cache ($why); " +
                     "refusing to open it as empty, which would forget every revocation and tombstone it holds",
@@ -305,10 +386,31 @@ public class PersonaCache private constructor(
                 merged.graph
             }
             if (graphs.map { it.persona }.toSet().size != graphs.size) damaged("a persona is stored twice")
-            return PersonaCache(bound, scheme, Keeping.InStore(store, key), graphs, issued)
+            return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), graphs, issued)
         }
     }
 }
+
+private fun requireLimits(bound: Int, revocationCap: Int) {
+    require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
+    require(revocationCap >= 1) { "a persona cache's revocation cap must be at least 1, was $revocationCap" }
+}
+
+/**
+ * Whether this graph holds a revocation that counts: one whose device, presenting statements from
+ * before it, would be valid again in a graph that had forgotten it.
+ */
+private fun PersonaGraph.holdsStandingRevocation(): Boolean {
+    val counted = counted
+    return statements.any { it is Revocation && it.hash in counted }
+}
+
+/**
+ * How many of [entries] are kept past the bound only for a standing revocation: neither [issued] a
+ * pass nor retired. What the revocation cap counts.
+ */
+private fun revocationPinned(entries: Map<PersonaId, PersonaGraph>, issued: Set<PersonaId>): Int =
+    entries.count { (persona, graph) -> persona !in issued && !graph.isRetired && graph.holdsStandingRevocation() }
 
 /** The statements among [this] about [persona]. */
 private fun Collection<PersonaStatement>.ofPersona(persona: PersonaId): List<PersonaScopedStatement> =

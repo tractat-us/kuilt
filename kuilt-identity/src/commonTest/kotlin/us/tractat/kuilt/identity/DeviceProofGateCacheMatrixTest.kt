@@ -37,10 +37,13 @@ import kotlin.time.Instant
  * - **warm**: the host admitted a device of P and has not heard the revocation.
  * - **stale**: the host has also heard the revocation as news, so what the device presents is
  *   behind what the host holds.
- * - **evicted**: stale, then a second persona admitted past a bound of 1, which evicts P: warm
- *   turned back to cold, the revocation forgotten with it.
- * - **pinned**: evicted's history, but the host issued P a pass first, so P is never evicted and
- *   the revocation stays.
+ * - **evicted**: warm, then a second persona admitted past a bound of 1, which evicts P: warm
+ *   turned back to cold. P held no revocation, so nothing the host heard was forgotten.
+ * - **held**: stale, then the same second persona past the bound; P holds a standing revocation, so
+ *   it is never evicted and the revocation stays (#4109). Before that rule this state was evicted's,
+ *   and the revoked device withholding the revocation was accepted.
+ * - **pinned**: held's history, but the host issued P a pass first, so P is never evicted and the
+ *   revocation stays.
  *
  * What the device presents: P's first key with P's graph, and with nothing; the revoked device
  * withholding the revocation, presenting it, and presenting nothing; a stranger claiming P with P's
@@ -73,7 +76,7 @@ class DeviceProofGateCacheMatrixTest {
         val withheld = matrix.cells.filter { it.row == Row.RevokedWithholds || it.row == Row.RevokedPresentsNothing }
         val heard = withheld.filter { it.hostHoldsRevocation }
         assertAll(
-            { assertTrue(heard.map { it.state }.containsAll(listOf(State.Stale, State.Pinned)), "the rig: the host holds it in stale and pinned, held ${heard.map { it.state }}") },
+            { assertTrue(heard.map { it.state }.containsAll(listOf(State.Stale, State.Held, State.Pinned)), "the rig: the host holds it in stale, held and pinned, held ${heard.map { it.state }}") },
             *heard.map { cell ->
                 { assertNotEquals(Outcome.AcceptedAs(matrix.world.p), cell.outcome, "${cell.state} × ${cell.row}: ${cell.raw}") }
             }.toTypedArray(),
@@ -99,7 +102,7 @@ class DeviceProofGateCacheMatrixTest {
         val unexplained = matrix.cells.filter { cell -> !cell.gateCacheHoldsWhatTheFrameLacks && cell.differsFromCold(matrix) }
         val explained = matrix.cells.filter { it.gateCacheHoldsWhatTheFrameLacks }
         assertAll(
-            { assertEquals(setOf(State.Warm, State.Stale, State.Pinned), explained.map { it.state }.toSet(), "the rig: every warm cache holds something some frame lacks") },
+            { assertEquals(setOf(State.Warm, State.Stale, State.Held, State.Pinned), explained.map { it.state }.toSet(), "the rig: every warm cache holds something some frame lacks") },
             { assertTrue(explained.any { it.differsFromCold(matrix) }, "the rig: somewhere the cache does change a verdict") },
             { assertEquals(emptyList(), unexplained.map { "${it.state} × ${it.row}: ${it.raw}" }, "differ from cold with nothing withheld") },
         )
@@ -134,6 +137,9 @@ class DeviceProofGateCacheMatrixTest {
             { assertEquals(true, State.Stale.holds(), "stale holds the revocation") },
             { assertNull(State.Evicted.graph(), "evicted forgot P") },
             { assertEquals(1, matrix.caches.getValue(State.Evicted).evictions, "and an eviction did it") },
+            { assertEquals(true, State.Held.holds(), "held kept the revocation") },
+            { assertNotNull(matrix.caches.getValue(State.Held).graph(matrix.world.q.persona), "past the bound, beside Q") },
+            { assertEquals(0, matrix.caches.getValue(State.Held).evictions, "with no eviction") },
             { assertEquals(true, State.Pinned.holds(), "pinned kept the revocation") },
             { assertNotNull(matrix.caches.getValue(State.Pinned).graph(matrix.world.q.persona), "past the bound, beside Q") },
             { assertEquals(0, matrix.caches.getValue(State.Pinned).evictions, "with no eviction") },
@@ -150,6 +156,7 @@ class DeviceProofGateCacheMatrixTest {
         Warm(true),
         Stale(true),
         Evicted(false),
+        Held(true),
         Pinned(true),
     }
 
@@ -220,7 +227,7 @@ class DeviceProofGateCacheMatrixTest {
     private fun expected(state: State, row: Row, p: PersonaId): Outcome = when (row) {
         Row.ValidKey -> Outcome.AcceptedAs(p)
         Row.KnownPresentsNothing -> if (state.warm) Outcome.AcceptedAs(p) else JUDGE_REFUSED
-        Row.RevokedWithholds -> if (state == State.Stale || state == State.Pinned || state == State.Absent) JUDGE_REFUSED else Outcome.AcceptedAs(p)
+        Row.RevokedWithholds -> if (state == State.Stale || state == State.Held || state == State.Pinned || state == State.Absent) JUDGE_REFUSED else Outcome.AcceptedAs(p)
         Row.RevokedPresentsNothing -> if (state == State.Warm) Outcome.AcceptedAs(p) else JUDGE_REFUSED
         Row.RevokedPresents, Row.FailedClaim -> JUDGE_REFUSED
         Row.NoClaim -> Outcome.AcceptedAs(null)
@@ -266,6 +273,10 @@ class DeviceProofGateCacheMatrixTest {
                 hearRevocation()
             }
             State.Evicted -> {
+                admitP()
+                admitQ()
+            }
+            State.Held -> {
                 admitP()
                 hearRevocation()
                 admitQ()
