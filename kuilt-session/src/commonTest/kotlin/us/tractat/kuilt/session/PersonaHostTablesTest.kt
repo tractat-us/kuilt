@@ -211,6 +211,30 @@ class PersonaHostTablesTest {
     }
 
     /**
+     * #4101's I3: a pass issued to a member admitted as a persona pins that persona in the host's
+     * cache, so its entry, and any revocation in it, is never evicted while the pass may come back.
+     * That holds for the key pass a v12 joiner is issued too, whose subject names no persona. The
+     * cache here holds one entry; a second persona's member, admitted after, would otherwise push
+     * the first out.
+     */
+    @Test
+    fun aPassToAPersonaMemberPinsItsPersonaEvenAsAKeyPass() = runTest {
+        val g = guestPersona()
+        val other = guestPersona(device = 61, seed = 7)
+        val personas = fakePersonaCache(bound = 1)
+        val carol = PeerId("carol")
+        val host = rawHost(joiners = setOf(erin, carol), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1, version = 12)
+        host.knockAs(carol, other.phone.key, other.id, other.proof(other.phone.key), nonce = 2)
+        assertAll(
+            { assertEquals(GrantSubject.Key(g.laptop.id), host.passesTo(erin).last().subject, "rig: Erin's pass names its key") },
+            { assertNotNull(host.member(carol), "rig: the second persona's member was admitted") },
+            { assertNotNull(personas.graph(g.id), "the persona Erin was passed as is still cached") },
+        )
+        host.room.leave()
+    }
+
+    /**
      * A1: a persona proof among whose statements is one this host cannot read for its algorithm is
      * refused with [RejectCode.UnsupportedAlgorithm], terminally, rather than as an unproven persona.
      * Here the endorsement of the laptop is signed by a kind this build does not know. The controls:
