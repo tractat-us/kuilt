@@ -457,9 +457,12 @@ class KtorPersonaHubAcceptTest {
             path: String,
             graphFrameTimeout: Duration = 30.seconds,
             newcomer: suspend (GrantPresenter) -> Boolean,
-        ): KtorConnectionSource {
-            return KtorConnectionSource(app.application, path, DEFAULT_PING_PERIOD, KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, wall))
-        }
+        ): KtorConnectionSource = KtorConnectionSource(
+            app.application,
+            path,
+            DEFAULT_PING_PERIOD,
+            KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, wall),
+        )
 
         companion object {
             suspend fun create(): Server {

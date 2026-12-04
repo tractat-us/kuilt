@@ -346,6 +346,42 @@ the path the device dials.
 The `clock` argument on `principal` and `deviceProof` is a test hook for driving a pass's expiry;
 production passes none and gets the system clock.
 
+## A hub that proves a persona
+
+**Intent:** a device dials your hub as one of a persona's devices, and the link should carry the
+persona as well as the key. You are about to read the first WebSocket frame in your accept handler,
+parse statements out of it by hand, or put a bare persona id on the link.
+
+**Primitive:** `KtorConnectionSource`'s session-aware constructor with the session-aware
+`KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout)` (`:kuilt-websocket`, JVM and
+Android). A device whose proof names a persona sends the persona's statements as its first frame,
+an empty list when the hub holds the persona already. The accept reads that one frame, has the gate
+judge the claim, and answers a `HubLinkAcceptance`: `Attest`, `Unattested`, or `Close` with a
+`HubCloseCode`.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorPersonaHubAcceptTest.kt#personaSource -->
+```kotlin
+fun personaSource(
+    app: ApplicationTestBuilder,
+    path: String,
+    graphFrameTimeout: Duration = 30.seconds,
+    newcomer: suspend (GrantPresenter) -> Boolean,
+): KtorConnectionSource = KtorConnectionSource(
+    app.application,
+    path,
+    DEFAULT_PING_PERIOD,
+    KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, wall),
+)
+```
+
+The principal is `HubPrincipal.of(presenter)`: `Principal(key.value)` for a device dialling as
+itself, exactly as before, and `<persona id>/<did:key>` for a persona's device. `HubPrincipal.parse`
+reads either back as a `GrantPresenter`, and `null` for any string it did not write. `newcomer` is
+asked about a `GrantPresenter`, so an app sees which persona a pass-less device proved. The
+request-only `principal(gate, newcomer)` cannot read the frame, so it leaves a persona claim
+unattested rather than attesting the bare key. The wait for the frame is required: a link that
+sends nothing is closed with `GraphTimeout`.
+
 ## A hub id only its own key can claim
 
 **Intent:** your hub knows which device key each link proved, and you are about to write a
@@ -355,8 +391,9 @@ another device's id and took its traffic.
 
 **Primitive:** `KeyedPeerId` and `LinkAdmission.keyed()` (`:kuilt-websocket`, every target). A keyed
 id is `<did:key>/<label>`: the device's key, then a label of its own choosing, one per tab.
-`LinkAdmission.keyed()` admits a link only when its principal is a key, `Principal(key.value)`, and
-the id it announced is a `KeyedPeerId` under that same key.
+`LinkAdmission.keyed()` admits a link only when its principal names a key, `Principal(key.value)`
+or a persona device's `HubPrincipal`, and the id it announced is a `KeyedPeerId` under that same key.
+The id binds to the key, never the persona, so another device of the persona cannot take it.
 
 <!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/KeyedPeerIdSamples.kt#sampleKeyedPeerId -->
 ```kotlin
