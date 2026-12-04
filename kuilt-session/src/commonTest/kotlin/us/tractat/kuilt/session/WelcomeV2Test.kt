@@ -79,6 +79,9 @@ class WelcomeV2Test {
         val returnKind = refusal(sent, sent.welcome.copy(returnKind = ReturnKind.Restored))
         val previous = refusal(back, back.welcome.copy(previousPeerId = "someone-else"))
         val unreturned = refusal(back, back.welcome.copy(returnKind = null, previousPeerId = null))
+        val room = refusal(sent, sent.welcome.copy(roomId = "another-room"))
+        val key = refusal(sent, sent.welcome.copy(key = TEST_DEVICE_B.id))
+        val persona = refusal(sent, sent.welcome.copy(persona = "persona:zSomeoneElse"))
         val asSent = refusal(sent, sent.welcome)
         val backAsSent = refusal(back, back.welcome)
         assertAll(
@@ -87,6 +90,9 @@ class WelcomeV2Test {
             { assertEquals("its return kind is not the one it signs", returnKind, "an admission marked a restore") },
             { assertEquals("its previous peer id is not the one it signs", previous, "a return naming another id") },
             { assertEquals("its return kind is not the one it signs", unreturned, "a return stripped of its mark") },
+            { assertEquals("its room is not the one it signs", room, "signed under another name, the room id") },
+            { assertEquals("its key is not the one it signs", key, "the joiner key") },
+            { assertEquals("its persona is not the one it signs", persona, "the joiner persona") },
             { assertNull(asSent, "control: as sent, it is taken") },
             { assertNull(backAsSent, "control: the return as sent, too") },
         )
