@@ -740,6 +740,12 @@ public final class us/tractat/kuilt/identity/NonceSpend$Spent : us/tractat/kuilt
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/PasskeyNotCommittedException : java/lang/IllegalArgumentException {
+	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getRpId ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/PersonaCache {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaCache$Companion;
 	public static final field DEFAULT_REVOCATION_CAP I
@@ -878,6 +884,8 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 public final class us/tractat/kuilt/identity/PersonaStore {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaStore$Companion;
 	public final fun adopt (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun endorse-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun endorseAsRecovery-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun forget (Lus/tractat/kuilt/identity/PersonaId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun forgetAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun forgetPersonas (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -985,6 +993,7 @@ public final class us/tractat/kuilt/identity/RecordedRecovery {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCredentialId ()[B
 	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
+	public final fun getMissingRpId ()Z
 	public final fun getRpId ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
