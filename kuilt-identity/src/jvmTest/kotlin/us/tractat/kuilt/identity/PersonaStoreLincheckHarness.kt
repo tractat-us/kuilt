@@ -122,10 +122,9 @@ abstract class PersonaStoreLincheckHarness {
 
     /** [persona]'s graph with [key] endorsed in it, merged into the store as the persona's own writes are. */
     private suspend fun endorsed(persona: StoredPersona, key: PersonaDeviceKey): PersonaGraph {
-        val graph = checkNotNull(store.graph(persona.id))
-        val write = graph.endorse(persona.key, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
-        val statement = checkNotNull((write as? PersonaWrite.Written)?.statement) { "endorse refused: $write" }
-        return store.merge(persona.id, listOf(statement)).graph
+        val write = store.endorse(persona.id, persona.key, key.id, key.sealingKey, DeviceRank.Trusted)
+        check(write is PersonaWrite.Written) { "endorse refused: $write" }
+        return checkNotNull(store.graph(persona.id))
     }
 
     open suspend fun mint() = record(Op.MINT) {

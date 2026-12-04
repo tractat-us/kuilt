@@ -517,9 +517,7 @@ class PersonaAdmissionTest {
         val (personas, phone) = mint(fakeKeyStore(41))
         val laptopStore = fakeKeyStore(42)
         val laptop = laptopStore.newPersonaKey()
-        val graph = checkNotNull(personas.graph(phone.id))
-        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
-        personas.merge(phone.id, listOf(written.statement))
+        assertIs<PersonaWrite.Written<*>>(personas.endorse(phone.id, phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
         return LaptopEndorsed(personas, phone, laptop, laptopStore)
     }
 

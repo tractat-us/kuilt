@@ -284,7 +284,7 @@ class PersonaStoreTest {
         val p = store.mintOne()
         val bare = keys.newPersonaKey()
         val endorsed = keys.newPersonaKey()
-        store.merge(p.id, listOf(written((store.graph(p.id) ?: fail("no graph")).endorse(p.key, endorsed.id, endorsed.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))))
+        written(store.endorse(p.id, p.key, endorsed.id, endorsed.sealingKey, DeviceRank.Trusted))
         open()
         val handlesBeforeReclaim = keys.personaKeyHandles().toSet()
         val boundRefused = assertFailsWith<IllegalArgumentException> { store.reclaimPending(p.key.handle) }
@@ -479,8 +479,7 @@ class PersonaStoreTest {
         val y = PersonaStore.open(yDurable, yKeys, scheme)
         val k = yKeys.newPersonaKey()
         for (p in listOf(a, b)) {
-            val graph = xStore.graph(p.id) ?: fail("no graph")
-            xStore.merge(p.id, listOf(written(graph.endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))))
+            written(xStore.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Trusted))
         }
         val inA = y.adopt(k, xStore.graph(a.id) ?: fail("no graph"))
         val graphB = xStore.graph(b.id) ?: fail("no graph")
@@ -589,9 +588,8 @@ class PersonaStoreTest {
         val store = open()
         val p = store.mintOne()
         val k2 = keys.newPersonaKey()
-        var graph = store.graph(p.id) ?: fail("no graph")
-        graph = store.merge(p.id, listOf(written(graph.endorse(p.key, k2.id, k2.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())))).graph
-        written(graph.revoke(k2, p.key.id))
+        written(store.endorse(p.id, p.key, k2.id, k2.sealingKey, DeviceRank.Trusted))
+        written((store.graph(p.id) ?: fail("no graph")).revoke(k2, p.key.id))
         return p to k2
     }
 
@@ -616,9 +614,8 @@ class PersonaStoreTest {
         }
 
         suspend fun adoptFirst(): StoredPersona {
-            val graph = xGraph()
             val y1 = yKeys.newPersonaKey()
-            xStore.merge(x.id, listOf(written(graph.endorse(x.key, y1.id, y1.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))))
+            written(xStore.endorse(x.id, x.key, y1.id, y1.sealingKey, DeviceRank.Trusted))
             return y.adopt(y1, xGraph()) ?: fail("y1 not adopted")
         }
 
@@ -626,7 +623,7 @@ class PersonaStoreTest {
             val y1 = y.personas().single().key
             xStore.merge(x.id, listOf(written(xGraph().revoke(x.key, y1.id))))
             val y2 = yKeys.newPersonaKey()
-            xStore.merge(x.id, listOf(written(xGraph().endorse(x.key, y2.id, y2.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))))
+            written(xStore.endorse(x.id, x.key, y2.id, y2.sealingKey, DeviceRank.Trusted))
             return y.adopt(y2, xGraph()) ?: fail("y2 not adopted")
         }
     }
@@ -675,8 +672,7 @@ class PersonaStoreTest {
         val other = store.mintOne(2)
         val sibling = scheme.generate().id
         val passes = keepPassesNaming(retiring, other, sibling)
-        val graph = assertNotNull(store.graph(retiring.id))
-        store.merge(retiring.id, listOf(written(graph.endorse(retiring.key, sibling, newSealingKey(), DeviceRank.Ordinary, recoveryIndex = emptyList()))))
+        written(store.endorse(retiring.id, retiring.key, sibling, newSealingKey(), DeviceRank.Ordinary))
         val afterEndorsing = keys.grants().toSet()
 
         val retirement = written(assertNotNull(store.graph(retiring.id)).retire(retiring.key))

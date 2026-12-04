@@ -135,8 +135,7 @@ class PersonaStoreOverlappingForgetsTest {
         val store = open()
         val a = store.mint(Random(1))
         val other = InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium(), scheme) { newSealingKey() }.newPersonaKey()
-        val endorsed = assertNotNull(store.graph(a.id)).endorse(a.key, other.id, other.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
-        store.merge(a.id, listOf(written(endorsed)))
+        written(store.endorse(a.id, a.key, other.id, other.sealingKey, DeviceRank.Trusted))
         val graph = assertNotNull(store.graph(a.id))
         lateinit var writer: Paused<StoredPersona?>
         keys.beforeHandles = {
@@ -280,8 +279,8 @@ class PersonaStoreOverlappingForgetsTest {
     private inner class OtherDevice(private val store: PersonaStore, val persona: StoredPersona) {
         /** [persona]'s graph with [key] endorsed by this other device. */
         suspend fun endorse(key: PersonaDeviceKey): PersonaGraph {
-            val graph = assertNotNull(store.graph(persona.id))
-            return store.merge(persona.id, listOf(written(graph.endorse(persona.key, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())))).graph
+            written(store.endorse(persona.id, persona.key, key.id, key.sealingKey, DeviceRank.Trusted))
+            return assertNotNull(store.graph(persona.id))
         }
     }
 

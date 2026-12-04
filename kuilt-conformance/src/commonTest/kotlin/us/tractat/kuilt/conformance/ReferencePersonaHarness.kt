@@ -42,8 +42,8 @@ internal suspend fun TestScope.referencePersonaHarness(): PersonaHarness {
     val persona = personas.mint(Random(200))
     val siblingStore = fakeKeyStore(201)
     val siblingKey = siblingStore.newPersonaKey()
-    val endorsed = personas.graph(persona.id)?.endorse(persona.key, siblingKey.id, siblingKey.sealingKey, DeviceRank.Trusted, personas.recoveryMethods(persona.id))
-    personas.merge(persona.id, listOf(checkNotNull(endorsed as? PersonaWrite.Written<*>) { "rig: the persona device endorses the sibling: $endorsed" }.statement))
+    val endorsed = personas.endorse(persona.id, persona.key, siblingKey.id, siblingKey.sealingKey, DeviceRank.Trusted)
+    check(endorsed is PersonaWrite.Written<*>) { "rig: the persona device endorses the sibling: $endorsed" }
     val siblingPersonas = PersonaStore.open(InMemoryDurableStore(), siblingStore, siblingStore.keyScheme)
     val onSibling = checkNotNull(siblingPersonas.adopt(siblingKey, checkNotNull(personas.graph(persona.id)))) { "rig: the sibling adopts the persona" }
     val nextDevice = atomic(101)
