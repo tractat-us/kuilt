@@ -41,12 +41,6 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val CHURN_MSG_SER = QuiltMessage.serializer(GCounter.serializer())
 
-/** Wraps a seam but lets the test override [us.tractat.kuilt.core.Seam.peers]. */
-private class ChurnControllableSeam(
-    private val delegate: us.tractat.kuilt.core.Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : us.tractat.kuilt.core.Seam by delegate
-
 class QuilterDeltaTargetChurnTest {
 
     private val antiEntropyMs = 50L
@@ -77,7 +71,7 @@ class QuilterDeltaTargetChurnTest {
         // Mutable target set — starts as full membership minus self.
         val targetPeers = MutableStateFlow(setOf(seamB.selfId, seamC.selfId))
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val seamA = ChurnControllableSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val aReplica = ReplicaId(rawSeamA.selfId.value)
 
