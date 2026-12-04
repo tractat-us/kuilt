@@ -289,6 +289,16 @@ class ChallengeTest {
         )
     }
 
+    /** The echoed target is the room key, a secret on some fabrics, so the string form leaves it out (#4122). */
+    @Test
+    fun theStringFormNamesNoTargetRoom() = runTest {
+        val challenge = signV2(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE), PERSONA, TARGET)
+        assertAll(
+            { assertEquals(TARGET, challenge.targetRoom, "the rig: the challenge carries the target") },
+            { assertFalse(TARGET in challenge.toString(), "the string form: $challenge") },
+        )
+    }
+
     @Test
     fun v2LayoutIsTheDocumentedBytesWithoutAPersona() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)

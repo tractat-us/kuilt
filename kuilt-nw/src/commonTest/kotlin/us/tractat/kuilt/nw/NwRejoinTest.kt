@@ -35,6 +35,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -209,6 +210,20 @@ class NwRejoinTest {
                     { assertIs<SeamState.Woven>(rig.seam.state.value) },
                     { assertEquals(1, rig.api.startListeningCalls, "no second listener") },
                     { assertEquals(0, rig.api.stopListeningCalls, "the live listener is untouched") },
+                )
+            }
+        }
+
+    /** On this fabric a room key is the bearer secret, so the one-session refusal does not quote it (#4122). */
+    @Test
+    fun aRefusedSecondSessionNamesNoRoomKey() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            withFormed { rig ->
+                val secret = "room-secret-9b2c44"
+                val refused = assertFailsWith<IllegalStateException> { rig.loom.host(Pattern("other", roomKey = secret)) }
+                assertAll(
+                    { assertTrue("live session" in refused.message.orEmpty(), "the rig: the one-session refusal: ${refused.message}") },
+                    { assertFalse(secret in refused.message.orEmpty(), "the refusal: ${refused.message}") },
                 )
             }
         }

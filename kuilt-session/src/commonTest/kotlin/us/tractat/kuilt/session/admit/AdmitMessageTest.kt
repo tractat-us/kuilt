@@ -29,6 +29,16 @@ class AdmitMessageTest {
         assertEquals(original, decoded)
     }
 
+    /** A Hello's target is the room key, a secret on some fabrics, so its string form leaves it out (#4122). */
+    @Test
+    fun `the string form of a Hello names no target room`() {
+        val hello = AdmitMessage.Hello(displayName = "Alice", sessionId = "session-123", targetRoom = "room-secret-31aa60")
+        assertAll(
+            { assertFalse("room-secret-31aa60" in hello.toString(), "the string form: $hello") },
+            { assertTrue("Alice" in hello.toString(), "the rest still shows: $hello") },
+        )
+    }
+
     @Test
     fun `encode and decode round-trips Welcome`() = runTest {
         val original = AdmitMessage.Welcome(
