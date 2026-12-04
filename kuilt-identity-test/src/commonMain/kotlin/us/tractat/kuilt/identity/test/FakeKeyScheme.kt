@@ -13,6 +13,7 @@ import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.PersonaSealingKey
 import kotlin.random.Random
+import kotlin.time.Clock
 
 /**
  * A [KeyScheme] for tests: it makes keys, reads keys, signs and checks without ever waiting on the
@@ -130,12 +131,27 @@ public sealed interface FakeKeyOperation {
  * After a forget the store is a stranger, so each next key is a [FakeKeyScheme.generate] draw, which
  * replays the same way for the same seed.
  *
+ * It judges whether a held grant has run out by the system clock, as `InMemoryDeviceKeyStore()` does,
+ * so a test on virtual time that holds passes in more than one slot sees them dropped as expired: use
+ * the overload that takes a clock there. The hazard is the one [InMemoryDeviceKeyStore]'s KDoc names.
+ *
  * @param scheme the scheme a room built on this store signs and checks with. Pass one to share a
  *   `before` hook across devices.
  */
 @TestOnlyKeyScheme
 public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme = FakeKeyScheme(Random(index))): DeviceKeyStore =
-    FakeDeviceKeyStore(index, scheme)
+    FakeDeviceKeyStore(index, scheme, Clock.System)
+
+/**
+ * The fake device numbered [index], as `fakeKeyStore(index)` makes, which judges whether a held grant
+ * has run out by [clock] rather than the system clock. Keeping a grant drops the held ones that have
+ * run out ([DeviceKeyStore.keepGrant]), and a test on virtual time dates its passes near 0, which the
+ * system clock reads as long expired: a test that holds passes in more than one slot, for two rooms,
+ * two hosts or a device and a persona, passes a [clock] reading its virtual time.
+ */
+@TestOnlyKeyScheme
+public fun fakeKeyStore(index: Int, clock: Clock): DeviceKeyStore =
+    FakeDeviceKeyStore(index, FakeKeyScheme(Random(index)), clock)
 
 /**
  * [fakeKeyStore]'s store: the key is [FakeKeyScheme.generateFixed]'s until a [forget], and a
@@ -148,7 +164,8 @@ public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme = FakeKeyScheme(Random
 private class FakeDeviceKeyStore(
     private val index: Int,
     private val scheme: FakeKeyScheme,
-    private val grantsKept: DeviceKeyStore = fakePersonaKeyStore(scheme),
+    clock: Clock,
+    private val grantsKept: DeviceKeyStore = fakePersonaKeyStoreOn(scheme, clock),
 ) : DeviceKeyStore by grantsKept {
     private val mutex = Mutex()
     private var key: DeviceKey? = null
@@ -184,8 +201,12 @@ private class FakeDeviceKeyStore(
  *   [fakeKeyStore]: pass a scheme on a seeded `Random`.
  */
 @TestOnlyKeyScheme
-public fun fakePersonaKeyStore(scheme: FakeKeyScheme): DeviceKeyStore =
-    InMemoryDeviceKeyStore(scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }
+public fun fakePersonaKeyStore(scheme: FakeKeyScheme): DeviceKeyStore = fakePersonaKeyStoreOn(scheme, Clock.System)
+
+/** [fakePersonaKeyStore], judging whether a held grant has run out by [clock]. */
+@TestOnlyKeyScheme
+private fun fakePersonaKeyStoreOn(scheme: FakeKeyScheme, clock: Clock): DeviceKeyStore =
+    InMemoryDeviceKeyStore(scheme, { PersonaSealingKey(scheme.generate().id.compressedPoint()) }, clock)
 
 /**
  * The fixed fake key numbered [index], made without suspending: the same key in every run and on every

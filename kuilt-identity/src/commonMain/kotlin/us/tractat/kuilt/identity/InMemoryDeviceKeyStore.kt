@@ -46,7 +46,7 @@ public class InMemoryDeviceKeyStore private constructor(
     /**
      * A store whose keys, made on first use, are [DeviceKey.generate]'s, with P-256 ECDH sealing keys,
      * and which judges whether a held grant has run out by the system clock. On virtual time, use the
-     * constructor that takes a clock: see the class's last paragraph.
+     * constructor that takes a clock, as the class KDoc says.
      */
     public constructor() : this(Clock.System)
 
