@@ -76,6 +76,7 @@ class QuilterUntargetedGcTest {
                     "with no delta target, no write may stay buffered",
                 )
             },
+            { assertEquals(0L, repA.universalAckFlow.value, "nobody acked, so the watermark stays put") },
         )
     }
 
@@ -115,6 +116,7 @@ class QuilterUntargetedGcTest {
                     "with the last target evicted, the buffer it pinned must be collected",
                 )
             },
+            { assertEquals(0L, repA.universalAckFlow.value, "the phantom never acked, so the watermark stays put") },
         )
     }
 
@@ -135,6 +137,7 @@ class QuilterUntargetedGcTest {
             settle()
         }
         val bufferedBeforeJoin = repA.pendingDeltasForTest.size
+        val watermarkBeforeJoin = repA.universalAckFlow.value
 
         val seamB = loom.join(InMemoryTag("b"))
         val repB = quilterOn(seamB, ReplicaId(seamB.selfId.value), seed = 4)
@@ -146,6 +149,7 @@ class QuilterUntargetedGcTest {
 
         assertAll(
             { assertEquals(0, bufferedBeforeJoin, "precondition: nothing was buffered before B joined") },
+            { assertEquals(0L, watermarkBeforeJoin, "nobody acked before B joined, so the watermark stayed put") },
             { assertEquals(early.toLong(), convergedOnJoin, "B converges on the writes it never saw as deltas") },
             { assertEquals(early + 1L, repB.state.value.value, "B applies the next delta") },
             { assertEquals(early + 1L, repA.universalAckFlow.value, "B acks the next delta") },
