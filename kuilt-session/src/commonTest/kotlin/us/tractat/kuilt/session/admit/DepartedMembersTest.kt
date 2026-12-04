@@ -171,6 +171,35 @@ class DepartedMembersTest {
         )
     }
 
+    /**
+     * A persona holder's record keeps a pass naming the persona over a newer one naming a key: a v12
+     * device of the persona leaving after a v13 one leaves a pass only its own key can use, and every
+     * other device of the persona would lose the way back. Either order of departure keeps it. The
+     * control is a key holder, which keeps the newer pass as always.
+     */
+    @Test
+    fun aPersonaHoldersRecordPrefersAPassToThePersonaOverANewerKeyPass() = runTest {
+        val persona = Inception.create(fakeDeviceKey(5).asStatementSigner(), PersonaSealingKey(fakeDidKey(6).compressedPoint()), recoveryKeys = emptyList()).persona
+        val holder = GrantSubject.Persona(persona)
+        val toPersona = Grant.issue(
+            fakeDeviceKey(0), GrantAuthority.Key(fakeDidKey(0)), GrantSubject.Persona(persona), GrantScope.Room("room"), issuedAt = 10, notAfter = Grant.NO_EXPIRY,
+        )
+        val newerToKey = pass(key, issuedAt = 20, notAfter = Grant.NO_EXPIRY)
+        fun keptAfter(holderOf: GrantSubject, vararg departures: Grant): Grant? = DepartedMembers(RevocationList.inMemory()).run {
+            departures.forEachIndexed { i, departed -> record(holderOf, PeerId("tab-$i"), departed, now = 100) }
+            pass(holderOf, now = 100)
+        }
+        val personaFirst = keptAfter(holder, toPersona, newerToKey)
+        val keyFirst = keptAfter(holder, newerToKey, toPersona)
+        val olderKeyPass = pass(key, issuedAt = 5, notAfter = Grant.NO_EXPIRY)
+        val asKey = keptAfter(GrantSubject.Key(key), olderKeyPass, newerToKey)
+        assertAll(
+            { assertEquals(toPersona, personaFirst, "the persona's pass stays when a newer key pass follows it") },
+            { assertEquals(toPersona, keyFirst, "and displaces a newer key pass recorded first") },
+            { assertEquals(newerToKey, asKey, "control: a key holder keeps the newer of its passes") },
+        )
+    }
+
     @Test
     fun readingThePassForgetsNothingButTakingDoes() = runTest {
         val departed = DepartedMembers(RevocationList.inMemory())
