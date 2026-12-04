@@ -46,6 +46,8 @@ class WelcomeV2Test {
         host.room.leave()
         val signedFirst = signedOf(first.welcome)
         val signedBack = signedOf(back.welcome)
+        val firstTaken = verdict(first)
+        val backTaken = verdict(back)
         assertAll(
             { assertEquals(2, signedFirst.version, "an admission is signed as version 2") },
             { assertEquals(first.welcome.membership, signedFirst.membership, "over its membership") },
@@ -58,25 +60,35 @@ class WelcomeV2Test {
             { assertEquals(2.toByte(), signedBack.returnKind, "a return signs its kind") },
             { assertEquals(bob.value, signedBack.previousPeerId, "and the id that left") },
             { assertEquals(back.welcome.membership, signedBack.membership, "and its own membership") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(verdict(first), "the joiner takes the admission") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(verdict(back), "and the return") },
+            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(firstTaken, "the joiner takes the admission") },
+            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(backTaken, "and the return") },
         )
     }
 
-    /** Each field the signature covers, rewritten on the path, is refused; the control is the `Welcome` as sent. */
+    /** Each field the signature covers, rewritten on the path, is refused; the controls are the `Welcome`s as sent. */
     @Test
     fun rewrittenMembershipIsRefused() = runTest {
-        val host = rawHost(joiners = setOf(bob))
+        val host = rawHost(joiners = setOf(bob, dave))
         val sent = admitted(host, bob, nonce = 1)
+        val pass = host.passesTo(bob).last()
+        host.say(bob, AdmitMessage.Goodbye)
+        val back = admitted(host, dave, nonce = 2, grants = listOf(pass))
         host.room.leave()
-        fun refusal(rewritten: AdmitMessage.Welcome): String? =
-            (verdict(sent, rewritten) as? KeyAdmission.WelcomeVerdict.Refused)?.reason
+        val membership = refusal(sent, sent.welcome.copy(membership = "m-rewritten"))
+        val stripped = refusal(sent, sent.welcome.copy(membership = null))
+        val returnKind = refusal(sent, sent.welcome.copy(returnKind = ReturnKind.Restored))
+        val previous = refusal(back, back.welcome.copy(previousPeerId = "someone-else"))
+        val unreturned = refusal(back, back.welcome.copy(returnKind = null, previousPeerId = null))
+        val asSent = refusal(sent, sent.welcome)
+        val backAsSent = refusal(back, back.welcome)
         assertAll(
-            { assertEquals("its membership is not the one it signs", refusal(sent.welcome.copy(membership = "m-rewritten"))) },
-            { assertEquals("its membership is not the one it signs", refusal(sent.welcome.copy(membership = null)), "nor stripped") },
-            { assertEquals("its return kind is not the one it signs", refusal(sent.welcome.copy(returnKind = ReturnKind.Restored))) },
-            { assertEquals("its previous peer id is not the one it signs", refusal(sent.welcome.copy(previousPeerId = "someone-else"))) },
-            { assertNull(refusal(sent.welcome), "control: as sent, it is taken") },
+            { assertEquals("its membership is not the one it signs", membership) },
+            { assertEquals("its membership is not the one it signs", stripped, "nor stripped") },
+            { assertEquals("its return kind is not the one it signs", returnKind, "an admission marked a restore") },
+            { assertEquals("its previous peer id is not the one it signs", previous, "a return naming another id") },
+            { assertEquals("its return kind is not the one it signs", unreturned, "a return stripped of its mark") },
+            { assertNull(asSent, "control: as sent, it is taken") },
+            { assertNull(backAsSent, "control: the return as sent, too") },
         )
     }
 
@@ -88,12 +100,13 @@ class WelcomeV2Test {
         admitted(host, dave, nonce = 2)
         val davesPass = host.passesTo(dave).last()
         host.room.leave()
-        fun refusal(rewritten: AdmitMessage.Welcome): String? =
-            (verdict(sent, rewritten) as? KeyAdmission.WelcomeVerdict.Refused)?.reason
+        val stripped = refusal(sent, sent.welcome.copy(grant = null))
+        val swapped = refusal(sent, sent.welcome.copy(grant = davesPass.wire))
+        val asSent = refusal(sent, sent.welcome)
         assertAll(
-            { assertEquals("its pass is not the one it signs", refusal(sent.welcome.copy(grant = null)), "stripped") },
-            { assertEquals("its pass is not the one it signs", refusal(sent.welcome.copy(grant = davesPass.wire)), "swapped for another of the host's") },
-            { assertNull(refusal(sent.welcome), "control: as sent, it is taken") },
+            { assertEquals("its pass is not the one it signs", stripped, "stripped") },
+            { assertEquals("its pass is not the one it signs", swapped, "swapped for another of the host's") },
+            { assertNull(asSent, "control: as sent, it is taken") },
         )
     }
 
@@ -137,6 +150,10 @@ class WelcomeV2Test {
 
     private fun signedOf(welcome: AdmitMessage.Welcome): HostWelcome =
         assertNotNull(welcome.hostWelcome?.let { HostWelcome.decode(it) }, "rig: the Welcome carries a signed welcome that decodes")
+
+    /** Why the joiner of [heard] refuses [rewritten], or `null` when it takes it. */
+    private suspend fun refusal(heard: Heard, rewritten: AdmitMessage.Welcome): String? =
+        (verdict(heard, rewritten) as? KeyAdmission.WelcomeVerdict.Refused)?.reason
 
     private suspend fun verdict(heard: Heard, welcome: AdmitMessage.Welcome = heard.welcome): KeyAdmission.WelcomeVerdict =
         KeyAdmission.checkWelcome(welcome, heard.challenge, heard.joiner, joinerPersona = null, scheme)
