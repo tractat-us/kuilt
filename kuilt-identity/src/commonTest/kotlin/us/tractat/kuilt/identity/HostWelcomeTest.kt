@@ -207,10 +207,11 @@ class HostWelcomeTest {
             val tampered = Layout.encode(TAG, 2, fields.withField(index, fields[index].withLowBitFlipped(fields[index].lastIndex))) + signers
             HostWelcome.decode(tampered)?.isSignedByHost(KeyScheme.P256) ?: false
         }
+        val untouched = welcome.isSignedByHost(KeyScheme.P256)
         assertAll(
             { assertEquals(11, verdicts.size, "rig: eleven fields tampered, one at a time") },
             { assertEquals(List(11) { false }, verdicts, "no tampered field keeps the host's signature good") },
-            { assertTrue(welcome.isSignedByHost(KeyScheme.P256), "the control: untouched, it verifies") },
+            { assertTrue(untouched, "the control: untouched, it verifies") },
         )
     }
 

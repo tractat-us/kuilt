@@ -655,12 +655,12 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
      * issuer and scope alone, a second persona's pass would replace the first's, and a persona's pass
      * the device's, so one of them would come back a stranger.
      *
-     * The issuer a pass is kept under is the one a host is known by: the key, for a key's pass, and
-     * the persona, for a persona's pass, whichever of its devices signed it. Any valid device of a
-     * persona honours its passes (spec Decided 22), so a pass sibling B signs renews the one sibling A
-     * signed rather than sitting beside it; keyed on the signer, the store would hold one pass per
-     * sibling that ever hosted the device. A key's pass and a persona's pass signed by one key are two
-     * issuers.
+     * The issuer a pass is kept under is the whole authority: the key, for a key's pass, and the
+     * persona with the device that signed for it, for a persona's pass (personas Task 5.5, ruled on
+     * #3949). So a pass sibling B signs sits beside the one sibling A signed rather than replacing it:
+     * B may since have been revoked, or not yet know it was, and its later pass must not push A's good
+     * one out. Within one signer's slot the newest still wins, and an older one is ignored. A key's
+     * pass and a persona's pass signed by one key are two issuers.
      *
      * One scope throughout, so no line here can pass by the scope alone; on the durable arm the rule
      * is read again after a restart.
@@ -692,7 +692,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         store.keepGrant(phonesToWork)
         store.keepGrant(olderFromPhone)
         val kept = store.grants()
-        val expected = setOf(toMe, toWork, toHome, phonesToWork, laptopAsItselfToWork)
+        val expected = setOf(toMe, toWork, toHome, laptopsToWork, phonesToWork, laptopAsItselfToWork)
         val keptAcrossRestart = (fixture as? DeviceKeyStoreFixture.Durable)?.open(clock) { }?.grants()
 
         assertAll(
@@ -702,7 +702,7 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
                     "one host's passes to the device and to two personas, a persona's pass and its signer's own, all side by side",
                 )
             },
-            { assertEquals(expected, kept.toSet(), "a sibling's newer pass for the persona replaces the laptop's; an older one is ignored") },
+            { assertEquals(expected, kept.toSet(), "a sibling's newer pass for the persona sits beside the laptop's; an older one from the same sibling is ignored") },
             { assertEquals(expected.size, kept.size, "each exactly once") },
             {
                 if (keptAcrossRestart != null) {
