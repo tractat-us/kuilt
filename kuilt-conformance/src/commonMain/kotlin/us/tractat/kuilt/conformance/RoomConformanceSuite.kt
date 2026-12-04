@@ -16,9 +16,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -2151,6 +2153,58 @@ public abstract class RoomConformanceSuite {
                 },
             )
 
+            joiner.leave()
+            host.leave()
+        }
+
+    // ── (2a′) a joiner that names a room is admitted only by that room's host (#4086) ──
+
+    /**
+     * A joiner whose [Tag.roomKey] names a room is admitted only by a host whose [Pattern.roomKey] is
+     * that room. A host that declares no room cannot vouch for the one named, so the joiner is not
+     * admitted (ProVerif finding F4, #4086): otherwise a joiner whose frames reach another session's
+     * host would be admitted believing it was in the room it asked for.
+     *
+     * The control is the same joiner against a host of that room, which is admitted: without it a
+     * harness that admits nobody would pass. The subject waits for an outcome rather than over a
+     * window: whichever comes first of the joiner's [MembershipEvent.AdmissionFailed] and a roster
+     * with anyone in it. That wait is unbounded by [awaitBudget] on purpose. The joiner fails only at
+     * the room's admit deadline, which no harness reports and which can be longer than the budget, so
+     * [TEST_WEDGE_BACKSTOP] is the bound, and only a joiner that neither fails nor is admitted reaches it.
+     *
+     * The failure must not be [AdmissionFailure.Rejected]: a host that fills in a room key of its own
+     * refuses through the room gate, which says nothing about a host with none.
+     */
+    @Test
+    public fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val c = newHarness(backgroundScope)
+            val roomHost = c.hostFactory.host(Pattern("Alice", roomKey = "room-A"), admission = c.openAdmission())
+            val control = c.joinerFactory.join(InMemoryTag("Alice", roomKey = "room-A"))
+            control.awaitRoster("roster.isNotEmpty() — control: a host of room-A admits the joiner") { it.isNotEmpty() }
+            control.leave()
+            roomHost.leave()
+
+            val h = newHarness(backgroundScope)
+            val host = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
+            val joiner = h.joinerFactory.join(InMemoryTag("Alice", roomKey = "room-A"))
+            val outcome: Any = merge(
+                joiner.events.filterIsInstance<MembershipEvent.AdmissionFailed>(),
+                joiner.roster.filter { it.isNotEmpty() },
+            ).first()
+            val failed = outcome as? MembershipEvent.AdmissionFailed
+
+            assertAll(
+                { assertNotNull(failed, "a host with no room key admitted a joiner that named room-A: $outcome") },
+                {
+                    assertTrue(
+                        failed?.reason !is AdmissionFailure.Rejected,
+                        "the joiner must refuse the host's word for room-A, not be refused by a room gate: ${failed?.reason}",
+                    )
+                },
+                { assertEquals(emptySet(), joiner.roster.value, "the joiner is in no room") },
+                { assertEquals(emptySet(), host.roster.value, "the host with no room key seated nobody") },
+            )
             joiner.leave()
             host.leave()
         }

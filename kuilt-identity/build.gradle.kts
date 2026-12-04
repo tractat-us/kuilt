@@ -352,11 +352,14 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // without the scenarios; sixRulesTable also takes a comma-separated list of scenario names),
 // -Ppersona.modelcheck.shapes=<Feature,…> and
 // -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
+val sixRulesClass = "us.tractat.kuilt.identity.SixRulesModelCheckTest"
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
     // PersonaStore's Lincheck classes at their deep budget (#4072): personaStoreLincheckDeep, below.
     filter.excludeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
+    // Runs in sixRulesModelCheck, below, under its own timeout (#4097).
+    filter.excludeTestsMatching(sixRulesClass)
     // DeviceProofGateConstructionTest reads every module's committed ABI dumps for a builder of a
     // device-proof gate. They are inputs here, so a builder added in another module re-runs it
     // rather than being served the cached green of a classpath that never changed. One tree per
@@ -371,6 +374,27 @@ tasks.named<Test>("jvmTest") {
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("abiDumps")
 }
+// SixRulesModelCheckTest, the six rules' gate, in a task of its own (#4097). It was two-thirds of
+// jvmTest, and on a slow runner jvmTest crossed the root build's 15-minute timeout: the work is
+// the same every run, but runner speed varied 2.9×, and SixRules alone took up to ~610 s. Its own
+// task gets its own timeout: 20 minutes, about twice the slowest measured run, still well short of
+// build-jvm's 60-minute job limit, so a real hang is still killed with time left to upload results.
+// Not gated: it is in `check`, so PR CI's `./gradlew build` runs it, and it always exists.
+// Two differences from jvmTest, both checked: Kover does not attach its agent to a hand-registered
+// task, which changes nothing for a single-threaded checker but leaves this class out of the
+// coverage report; and its results directory holds one class, so the root build's
+// verifyTestResultParity lists it as a single-suite run rather than a target.
+val sixRulesModelCheck = tasks.register<Test>("sixRulesModelCheck") {
+    description = "Runs SixRulesModelCheckTest, the six rules' model-check gate, with its own timeout (#4097)."
+    group = "verification"
+    val jvmTest = tasks.named<Test>("jvmTest").get()
+    testClassesDirs = jvmTest.testClassesDirs
+    classpath = jvmTest.classpath
+    filter.includeTestsMatching(sixRulesClass)
+    // Set here, after the root build's 15 minutes: configureEach actions registered earlier run first.
+    timeout.set(Duration.ofMinutes(20))
+}
+tasks.named("check") { dependsOn(sixRulesModelCheck) }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
     val deepGrace = providers.gradleProperty("persona.modelcheck.graceWindows").orElse("true")
@@ -398,9 +422,8 @@ if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
-    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, and the races too slow to
-    // find for jvmTest (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small
-    // to find a race, and the one race Lincheck finds within a few invocations.
+    // PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP, where races are hunted
+    // (#4072). jvmTest runs the same classes at DEFAULT, a regression gate too small to find a race.
     tasks.register<Test>("personaStoreLincheckDeep") {
         description = "Model-checks PersonaStore with Lincheck at the deep budget."
         group = "verification"

@@ -360,20 +360,27 @@ class PersonaAdmissionTest {
      * A v11 Hello's target is echoed inside the signed challenge, so the host refuses one it cannot
      * echo: 65 535 bytes of UTF-8 is refused `RoomMismatch`, and 65 534, the most an echo holds, is
      * challenged with the target signed in.
+     *
+     * Two hosts, because each arm needs a different one. Bob's host has no room key, so the room
+     * gate passes his Hello and the echo gate is the only thing that can refuse it. Carol's host
+     * serves the longest room, since a host signs only a target it has checked against its own room
+     * (#4086); at Bob's host the room gate would refuse him by itself, with the same code.
      */
     @Test
     fun aTargetTooLongToEchoIsRefused() = runTest {
-        val host = rawHost(joiners = setOf(bob, CAROL))
         val longest = "a".repeat(65_534)
-        host.say(bob, host.hello("bob", TEST_KEY_A, nonce = 1).copy(targetRoom = longest + "a"))
-        host.say(CAROL, host.hello("carol", TEST_KEY_B, nonce = 2).copy(targetRoom = longest))
+        val keyless = rawHost(joiners = setOf(bob))
+        val serving = rawHost(joiners = setOf(CAROL), roomKey = longest)
+        keyless.say(bob, keyless.hello("bob", TEST_KEY_A, nonce = 1).copy(targetRoom = longest + "a"))
+        serving.say(CAROL, serving.hello("carol", TEST_KEY_B, nonce = 2).copy(targetRoom = longest))
         assertAll(
-            { assertEquals(listOf<RejectCode>(RejectCode.RoomMismatch), host.rejectsTo(bob).map { it.code }, "one byte past the echo is refused") },
-            { assertTrue(host.challengesTo(bob).isEmpty(), "unchallenged") },
-            { assertEquals(listOf(longest), host.challengesTo(CAROL).map { it.targetRoom }, "control: the longest echo is challenged, and signed in") },
+            { assertEquals(listOf<RejectCode>(RejectCode.RoomMismatch), keyless.rejectsTo(bob).map { it.code }, "one byte past the echo is refused") },
+            { assertTrue(keyless.challengesTo(bob).isEmpty(), "unchallenged") },
+            { assertEquals(listOf(longest), serving.challengesTo(CAROL).map { it.targetRoom }, "control: the longest echo is challenged, and signed in") },
             { assertNotNull(EchoedTarget.ofOrNull(longest), "rig: the identity module agrees the control is echoable") },
         )
-        host.room.leave()
+        keyless.room.leave()
+        serving.room.leave()
     }
 
     /**

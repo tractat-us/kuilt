@@ -594,4 +594,4 @@ private val MINT_REFUSALS = listOf(MARKED, FORGET_RAN, FORGOTTEN_WHILE_SIGNING, 
 private const val BUSY = "is being minted, adopted or reclaimed already"
 private const val NOT_HELD = "this device does not hold persona"
 private const val NOT_PENDING = "it is not pending"
-private val ADOPT_REFUSALS = listOf(MARKED, BUSY, "is being forgotten", "is bound to", "is not one of this store's keys")
+private val ADOPT_REFUSALS = listOf(MARKED, BUSY, "is being forgotten", "is bound to", "is not one of this store's keys", "a forget ran while this adopt was under way")

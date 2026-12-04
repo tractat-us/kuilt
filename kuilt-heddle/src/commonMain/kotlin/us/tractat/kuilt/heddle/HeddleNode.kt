@@ -694,6 +694,9 @@ public class HeddleNode internal constructor(
      * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
+     *   charge that settles the id, on a node whose seam has torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservation
      */
     public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
@@ -708,6 +711,9 @@ public class HeddleNode internal constructor(
      * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
+     *   charge that settles the id, on a node whose seam has torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
      */
     public suspend fun <T> withReservation(
@@ -747,6 +753,8 @@ public class HeddleNode internal constructor(
      * (see the timed form). [withReservation] owns it instead, and is the safe default.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =
@@ -806,9 +814,11 @@ public class HeddleNode internal constructor(
      * reserves, so on a dispatcher that dispatches, or an immediate one such as
      * `Dispatchers.Main.immediate`, it never runs inside another call. `Dispatchers.Unconfined` and
      * `UnconfinedTestDispatcher` are not supported: a `yield` there stays on the writer's stack. A
-     * waiter that finds itself trying inside one of this node's writes, or inside a merge from
-     * another peer that the replicator is applying on this thread, throws [IllegalStateException]
-     * instead of reserving. On an immediate dispatcher the merge is off-stack by design, since the
+     * fresh call made inside one of this node's writes, or inside a merge from another peer that the
+     * replicator is applying on this thread, as from a collector of [ledger] that the write resumed
+     * inline, yields first too: on an immediate dispatcher it then proceeds once the write is over.
+     * A call still inside the write after its `yield`, fresh or woken, throws
+     * [IllegalStateException] instead of reserving. On an immediate dispatcher the merge is off-stack by design, since the
      * ledger wake and the waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that,
      * and that on `UnconfinedTestDispatcher` the merge's waiter throws. One inline resume is not
      * detected: one after a write has let go of the node's lock, where nothing is held. The timer
@@ -819,8 +829,9 @@ public class HeddleNode internal constructor(
      * concurrency ceiling across peers is not something this node keeps.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the caller's dispatcher resumed it inside one of this node's
-     *   writes or a merge into its ledger, as `Dispatchers.Unconfined` can.
+     * @throws IllegalStateException when it is called, or resumed, inside one of this node's writes
+     *   or a merge into its ledger, and its dispatcher keeps it there through a `yield`, as
+     *   `Dispatchers.Unconfined` does. An immediate dispatcher does not: the call proceeds.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
      */
@@ -844,6 +855,14 @@ public class HeddleNode internal constructor(
     ): GovernedTimedReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         val waiter = Waiter(leaf, maximumCost)
+        // A fresh call can arrive on a write's stack too, from a collector of [ledger] the write
+        // resumed inline (#4080). Off it first, as a woken waiter gets off with its `yield`: on an
+        // immediate dispatcher the `yield` dispatches, and on one that never does the call refuses.
+        // Asked before the node lock, for the reasons [takeTurn] gives; once when not writing.
+        if (ledgerReplicator.isWritingOnThisThread()) {
+            yield()
+            refuseOnAWritersStack("awaitReserve was called")
+        }
         when (val arrival = lock.withLock { arrive(waiter, gate(), expired = !timeout.isPositive()) }) {
             is Turn.Over -> return arrival.outcome
             Turn.Wait -> Unit
@@ -877,6 +896,9 @@ public class HeddleNode internal constructor(
      * opens the window between the two there, with no lock held.
      */
     internal var afterReservedForTest: (() -> Unit)? = null
+
+    /** Whether this thread is inside a write to the ledger ([LedgerReplicator.isWritingOnThisThread]): a test's witness. */
+    internal val isWritingLedgerOnThisThreadForTest: Boolean get() = ledgerReplicator.isWritingOnThisThread()
 
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
@@ -922,15 +944,35 @@ public class HeddleNode internal constructor(
      * takes [lock], which enters no write. Every wake is sent with no lock held, so the only stack
      * that reaches here holding [lock] is an inline one under a write, whose replicator lock this
      * thread already holds and the check refuses.
+     *
+     * A fresh call asks the same question before [arrive] takes [lock] (#4080). It can arrive on a
+     * write's stack too, from a collector of [ledger] that the write resumed inline, where [arrive]
+     * would reserve at once on a free leaf; it yields off that stack first, as a woken waiter does,
+     * and refuses only if it is still there. Unlike a woken waiter, it can also arrive holding
+     * [lock]: from a collector of [unreachable] resumed inline by a liveness update, which the node
+     * makes under [lock] and outside any write. Asking there takes the replicator's lock after the
+     * node's, the order every write takes, so it cannot deadlock; it only holds [lock] through the
+     * wait, as that caller already does.
      */
     private fun takeTurn(waiter: Waiter, gate: () -> GateReading): Turn {
+        refuseOnAWritersStack("awaitReserve resumed")
+        return lock.withLock { take(waiter, gate()) }
+    }
+
+    /**
+     * Throw when this thread is inside a write to the ledger ([LedgerReplicator.isWritingOnThisThread]),
+     * where [awaitReserve] must not reserve. Both callers have already yielded, so a `true` here
+     * means the dispatcher kept the call on the writer's stack through a `yield`. [what] says which
+     * call: a fresh one before [arrive], or a woken waiter before [take]. Asked without taking
+     * [lock]; see [takeTurn] for why, and for the one fresh caller that already holds it.
+     */
+    private fun refuseOnAWritersStack(what: String) {
         check(!ledgerReplicator.isWritingOnThisThread()) {
-            "awaitReserve resumed inside a write to this HeddleNode's ledger (one of its own, or a merge " +
-                "from a peer), on the writer's own stack: its dispatcher does not dispatch a yield. " +
+            "$what inside a write to this HeddleNode's ledger (one of its own, or a merge from a peer), " +
+                "and was still on the writer's stack after a yield: its dispatcher does not dispatch one. " +
                 "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
                 "dispatches, or an immediate one such as Dispatchers.Main.immediate"
         }
-        return lock.withLock { take(waiter, gate()) }
     }
 
     /**

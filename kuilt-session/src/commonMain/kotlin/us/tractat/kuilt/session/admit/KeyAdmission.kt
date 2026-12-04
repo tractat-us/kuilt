@@ -86,8 +86,9 @@ internal object KeyAdmission {
 
     /**
      * Which challenge a joiner's Hello gets: [V1] for a joiner older than protocol 11, which reads no
-     * other, and [V2] for every other, echoing the [target] its Hello named (`null` when it named
-     * none) inside the signed bytes (ProVerif finding F4).
+     * other, and [V2] for every other, with the [target] the host checked inside the signed bytes
+     * (ProVerif finding F4): the Hello's target when it equals the host's own room key, and `null`
+     * otherwise.
      */
     internal sealed interface ChallengeForm {
         data object V1 : ChallengeForm
@@ -96,14 +97,23 @@ internal object KeyAdmission {
     }
 
     /**
-     * The challenge form for [hello], or `null` when its target cannot be echoed: a v11 Hello whose
-     * target holds an unpaired surrogate or more than 65 534 bytes of UTF-8 ([EchoedTarget.ofOrNull]).
-     * The host refuses that Hello rather than sign a challenge it cannot build.
+     * The challenge form a host whose own room key is [hostRoomKey] signs for [hello], or `null` when
+     * the Hello's target cannot be echoed: a v11 Hello whose target holds an unpaired surrogate or more
+     * than 65 534 bytes of UTF-8 ([EchoedTarget.ofOrNull]). The host refuses that Hello rather than
+     * sign a challenge it cannot build.
+     *
+     * The host signs a target only when it has checked it against [hostRoomKey] (#4086). A host with no
+     * room key has nothing to check it against, so it signs `null`, and a joiner that named a target
+     * refuses the challenge: echoing it unchecked would vouch for a room this host never claimed, and
+     * a joiner whose frames were redirected to it would be admitted believing it was in the room it
+     * asked for. This is the host `admission-v2.pv` models, which goes on only for no target or its
+     * own room.
      */
-    fun challengeForm(hello: AdmitMessage.Hello): ChallengeForm? {
+    fun challengeForm(hello: AdmitMessage.Hello, hostRoomKey: String?): ChallengeForm? {
         if (!ProtocolVersion.challengesV2(hello.protocolVersion)) return ChallengeForm.V1
         val target = hello.targetRoom ?: return ChallengeForm.V2(null)
-        return EchoedTarget.ofOrNull(target)?.let { ChallengeForm.V2(it) }
+        val echoable = EchoedTarget.ofOrNull(target) ?: return null
+        return ChallengeForm.V2(echoable.takeIf { target == hostRoomKey })
     }
 
     /**

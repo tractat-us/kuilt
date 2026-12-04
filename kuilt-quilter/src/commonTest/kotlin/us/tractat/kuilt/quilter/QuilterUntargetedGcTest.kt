@@ -91,7 +91,7 @@ class QuilterUntargetedGcTest {
         // A phantom peer with no Quilter behind it: a delta target that never acks.
         val phantom = PeerId("phantom")
         val peers = MutableStateFlow(loom.peers.value + phantom)
-        val seamA = ControllablePeers(rawSeamA, peers)
+        val seamA = PeersOverrideSeam(rawSeamA, peers)
         val repA = quilterOn(seamA, ReplicaId(rawSeamA.selfId.value), seed = 2)
         settle()
 
@@ -158,8 +158,3 @@ class QuilterUntargetedGcTest {
     }
 }
 
-/** Wraps a real seam but lets a test say who is in [Seam.peers]. */
-private class ControllablePeers(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate

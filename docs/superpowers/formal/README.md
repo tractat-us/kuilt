@@ -1,11 +1,14 @@
 # Formal models of the persona rules
 
 `personas.als` is a small Alloy 6 model of the six rules in
-`docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002). It
-leads the spec by #4066's reveal rules and option B's honest write until #4105 brings the spec in
-line. Three spec sentences are ahead of it: the first-key bullet's "the device and recovery roles
-are disjoint", "A recovery method writes the same way" in *How an honest device writes*, and
-"signed from its authority context" in P5 and Q6.1. It
+`docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002),
+#4066's reveal rules and option B's honest write included. The spec states those, and since #4105
+the engine implements them, with the model's `RevealUnchecked` and `RecoveryWritesAll` as the
+engine's mutants of the same names. #4066's guard (no device endorses a committed passkey's key)
+is not in the engine yet, so the theft scenario's assumption is only assumed there. The
+engine's model checker (`SixRulesModelCheckTest`) does not yet enumerate passkey recovery methods,
+so in the engine the reveal rules rest on fixed-graph tests (`PersonaRevealRulesTest`,
+`PersonaRevealWritesTest`) and on this model. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.
@@ -105,8 +108,8 @@ means none exists within the scope.
   committed passkey. Theft assumes instead that no passkey whose key the owner endorsed ever
   signs: that passkey's own reveal kills the endorsement, so the device answering the theft can stop
   being one (`P3P10_six_rec` and `_small` go SAT without it). The narrowest form is assumed: the
-  owner may endorse such a key, which is checked, but that passkey then never signs. #4105's
-  guard makes this hold in the engine, by refusing the endorsement outright.
+  owner may endorse such a key, which is checked, but that passkey then never signs. #4066's
+  guard, not yet in the engine, would make this hold by refusing the endorsement outright.
 - **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
   owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
@@ -124,7 +127,7 @@ Each `Flag` weakens one rule; with none set the model is the six rules.
 | `RecoveryKillsOnlyWhatItSaw` | rule 3 loses "a recovery method signed it" |
 | `PerStatementWrite` | the honest write checks each statement alone, with its own path |
 | `DeviceRetires` | rule 2 lets a trusted device retire when a recovery method is committed |
-| `RevealUnchecked` | today's engine: a device key may reveal as a recovery method and stays a device, and a passkey writes all it saw |
+| `RevealUnchecked` | the engine before #4105: a device key may reveal as a recovery method and stays a device, and a passkey writes all it saw |
 | `RecoveryWritesAll` | option A: the #4066 rules, but a passkey's honest write keeps the endorsements of its own key |
 
 ## Scope
@@ -158,7 +161,7 @@ at a 5-minute load of about 25.
 | `item2_perStatement_answerFalls` | SAT | positive control: a per-statement honest write signs an answer that does not stand (#3971 item 2) |
 | `P8_deviceRetires` | SAT | positive control: letting a device retire breaks P8 |
 | `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead. `P5_recoveryWritesAll` assumes the owner endorses no passkey's key, so the hole is the thief's. K3 has no seen set, so `K3_recoveryWritesAll` shows only that a context keeping the endorsement is refused |
-| `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | today's engine (`RevealUnchecked`): a key holds both roles (#4066's gap) |
+| `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | the engine before #4105 (`RevealUnchecked`): a key holds both roles (#4066's gap) |
 
 Run one at a time, every command finished in under 130 s; the suite took about 5 to 7 minutes.
 
@@ -216,6 +219,10 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 - **Every abstraction widens the attacker**, and each model's header lists them. The attacker picks
   every honest parameter: peer ids, rooms, targets, device ids, audiences, paths. A host runs any
   number of rooms under one key, and a joiner answers every challenge that echoes its nonce.
+- **A host goes on only for a Hello naming no room or its own room**, and signs its own room
+  (`admission-v2.pv`'s `Host`). Since #4086 a keyless host still challenges a Hello that names a
+  room, but signs no target, so the joiner's F4 check refuses it. With `JOINER_CHECKS_TARGET` on
+  this is equivalent to the model's host for B5. Older Hellos (v1 challenge) are out of the model.
 - **The assumptions narrow it**, and are stated, not hidden: signatures are unforgeable; layouts
   with distinct tags are never confused; nonces never repeat; `ProofNonces` spends a nonce once.
   Time, expiry, passes and the returning-device path are left out.

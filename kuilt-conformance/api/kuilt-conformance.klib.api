@@ -1608,6 +1608,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun joinerLearnsHostRoomIdOnAdmission() // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerLearnsHostRoomIdOnAdmission|joinerLearnsHostRoomIdOnAdmission(){}[0]
 
     // Targets: [apple]
+    final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey() // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey|joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(){}[0]
+
+    // Targets: [apple]
     final fun leaveDoesNotMintACancellationWhenTeardownIsSlow() // us.tractat.kuilt.conformance/RoomConformanceSuite.leaveDoesNotMintACancellationWhenTeardownIsSlow|leaveDoesNotMintACancellationWhenTeardownIsSlow(){}[0]
 
     // Targets: [apple]
@@ -1789,6 +1792,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun joinerLearnsHostRoomIdOnAdmission(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerLearnsHostRoomIdOnAdmission|joinerLearnsHostRoomIdOnAdmission(){}[0]
+
+    // Targets: [wasmJs]
+    final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey|joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(){}[0]
 
     // Targets: [wasmJs]
     final fun leaveDoesNotMintACancellationWhenTeardownIsSlow(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.leaveDoesNotMintACancellationWhenTeardownIsSlow|leaveDoesNotMintACancellationWhenTeardownIsSlow(){}[0]

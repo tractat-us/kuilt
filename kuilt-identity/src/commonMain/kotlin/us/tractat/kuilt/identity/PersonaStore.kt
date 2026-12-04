@@ -180,9 +180,9 @@ public class PersonaStore private constructor(
 
     /**
      * Bumped when a forget marks the store and again when it lifts its mark, both under [writes]. A
-     * [mint] reads it before it makes or reads its key, and its write refuses if it moved: a forget
-     * that ran meanwhile may have erased that key, and binding an erased key would bring back a
-     * persona the app forgot.
+     * [mint] or an [adopt] reads it before it makes or reads its key, and its write refuses if it
+     * moved: a forget that ran meanwhile may have erased that key, and binding an erased key would
+     * bring back a persona the app forgot.
      */
     private val forgets = atomic(0L)
 
@@ -241,7 +241,7 @@ public class PersonaStore private constructor(
         if (state.value.ownerOf(handle) != null) {
             // The app adopted the key since, so the persona is held: done, whatever the key signed after.
             return change<StoredPersona?> { current ->
-                checkNoForgetSince(epoch)
+                checkNoForgetSince(epoch, MINT)
                 current to current.entries.values.firstOrNull { handle in it.handles }?.let { finished(it, current) }
             }
         }
@@ -255,7 +255,7 @@ public class PersonaStore private constructor(
         val graph = PersonaGraph.of(inception, scheme)
             ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
         return change<StoredPersona?> { current ->
-            checkNoForgetSince(epoch)
+            checkNoForgetSince(epoch, MINT)
             val entry = current.entries[graph.persona]
                 ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList()).let { current.with(it, key) to it.stored(key) }
             current to finished(entry, current)
@@ -280,15 +280,15 @@ public class PersonaStore private constructor(
     private suspend fun inceptOn(key: PersonaDeviceKey, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
         val graph = incept(key, recovery, random, scheme)
         return change { current ->
-            checkNoForgetSince(epoch)
+            checkNoForgetSince(epoch, MINT)
             val entry = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
             current.with(entry, key) to entry.stored(key)
         }
     }
 
-    /** Refuses a mint's write when a forget marked or lifted its mark since [epoch]. Under [writes]. */
-    private fun checkNoForgetSince(epoch: Long) {
-        check(forgets.value == epoch) { "a forget ran while this mint was under way and may have erased its key; mint again" }
+    /** Refuses a [call]'s write, a mint's or an adopt's, when a forget marked or lifted its mark since [epoch]. Under [writes]. */
+    private fun checkNoForgetSince(epoch: Long, call: String) {
+        check(forgets.value == epoch) { "a forget ran while this $call was under way and may have erased its key; $call again" }
     }
 
     /** [read], with a failure to read the key of a mint that threw named by its [handle]. */
@@ -500,18 +500,26 @@ public class PersonaStore private constructor(
      * ([PersonaGraph.isValid]): its endorsement has not arrived yet, or it was revoked. A persona this
      * device keeps a [tombstone] of is merged with it, so it answers `null` there too.
      *
+     * **A forget that runs while an adopt is under way wins**, as it does over a [mint]. [forget],
+     * [forgetPersonas] and [forgetAll] may erase [key] meanwhile; the adopt then throws and keeps
+     * nothing. Adopt again with a key this store still holds.
+     *
      * @throws IllegalArgumentException when [key] is not one of this store's keys, is bound to another
      *   persona, or last signed a statement about another persona.
      * @throws IllegalStateException when [key] is being minted, adopted or reclaimed at the same time,
-     *   cannot be read, the persona is being forgotten, or this store cannot be written.
+     *   cannot be read, the persona is being forgotten, a forget ran meanwhile, or this store cannot be
+     *   written.
      */
     public suspend fun adopt(key: PersonaDeviceKey, graph: PersonaGraph): StoredPersona? = holding(key.handle) {
+        // Read before the key, so a forget that erases it before this write commits refuses the write.
+        val epoch = forgets.value
         val held = requireNotNull(keys.personaKey(key.handle)) { "persona key ${key.handle.value} is not one of this store's keys" }
         val head = held.lastSigned()?.let { PersonaStatement.decode(it) as? PersonaScopedStatement }
         require(head == null || head.persona == graph.persona) {
             "persona key ${key.handle.value} last signed for ${head?.persona?.value}, not ${graph.persona.value}"
         }
         change { current ->
+            checkNoForgetSince(epoch, ADOPT)
             val owner = current.ownerOf(key.handle)
             require(owner == null || owner == graph.persona) { "persona key ${key.handle.value} is bound to ${owner?.value}" }
             val entry = current.entries[graph.persona]
@@ -582,14 +590,14 @@ public class PersonaStore private constructor(
     }
 
     /**
-     * The keys [keys] lists that no persona here names, no call here is working on, and whose last
-     * statement is about [persona]. A key that cannot be read is left out: what it names is unknown.
-     * One an [adopt] is working on is left to it: that adopt commits after this forget, and binds it.
+     * The keys [keys] lists that no persona here names and whose last statement is about [persona]. A
+     * key that cannot be read is left out: what it names is unknown. One a call here is working on is
+     * in: a [mint]'s or an [adopt]'s write refuses once this forget has marked the store ([forgets]),
+     * so neither binds a key this erases, and a [reclaimPending] erases it anyway.
      */
     private suspend fun unboundKeysNaming(persona: PersonaId): List<PersonaDeviceKey> {
         val bound = state.value.boundHandles()
-        val working = busyLock.withLock { busy.toSet() }
-        return keys.personaKeyHandles().filter { it !in bound && it !in working }
+        return keys.personaKeyHandles().filter { it !in bound }
             .mapNotNull { readKey(it) }
             .filter { headOf(it)?.persona == persona }
     }
@@ -921,6 +929,10 @@ public class PersonaStore private constructor(
         private fun newLocalDeviceId(): String = CryptographyRandom.Default.nextBytes(LOCAL_DEVICE_ID_BYTES).toHexString()
 
         private const val LOCAL_DEVICE_ID_BYTES = 16
+
+        /** The calls [checkNoForgetSince] refuses, as its message names them. */
+        private const val MINT = "mint"
+        private const val ADOPT = "adopt"
     }
 
 

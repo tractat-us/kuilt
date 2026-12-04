@@ -42,8 +42,13 @@ internal sealed interface RuleCausal<K, H> {
         override val context: List<Entry<K, H>>,
     ) : RuleCausal<K, H>
 
-    /** A recovery-signed statement: a context only, no dot, so it never forks. */
-    data class Recovery<K, H>(override val context: List<Entry<K, H>>) : RuleCausal<K, H>
+    /**
+     * A recovery-signed statement: a context only, no dot, so it never forks. [reveals] is the device
+     * key behind the recovery method that signed it: the key a passkey's assertion names, which the
+     * statement reveals (#4066). It is null for a P-256 recovery method, whose key is the method
+     * itself and never a device.
+     */
+    data class Recovery<K, H>(override val context: List<Entry<K, H>>, val reveals: K?) : RuleCausal<K, H>
 }
 
 /**
@@ -129,7 +134,7 @@ internal sealed interface RuleStatement<K, H> {
         val seq: Long,
         val time: Long,
     ) : RuleStatement<K, H> {
-        override val causal: RuleCausal<K, H> get() = RuleCausal.Recovery(emptyList())
+        override val causal: RuleCausal<K, H> get() = RuleCausal.Recovery(emptyList(), reveals = null)
         override val proposer: K get() = witness
         override val coSigners: Set<K> get() = emptySet()
     }
@@ -148,9 +153,10 @@ internal data class Fork<K, H>(val key: K, val first: H?, val second: H)
  * The verdict on a set of statements. [keys] are the valid device keys with their ranks (recovery
  * methods are roots, not devices, and are not listed). [counted] are the statements that count,
  * [held] those still waiting on their context, [forks] the equivocation evidence among the rest,
- * and [killed] rule 3's killed endorsements, with [killedBy] the standing revocations that kill
- * each, in hash order. Only the shipped engine fills [killed] and [killedBy]; the rejected rule sets
- * the checker keeps leave them empty, and nothing reads them from them.
+ * and [killed] the standing endorsements that carry nothing, with [killedBy] the standing statements
+ * that kill each, in hash order: a revocation (rule 3), or a reveal of the endorsed key (#4066). Only
+ * the shipped engine fills [killed] and [killedBy]; the rejected rule sets the checker keeps leave
+ * them empty, and nothing reads them from them.
  */
 internal data class Validity<K, H>(
     val keys: Map<K, Rank>,
@@ -203,8 +209,17 @@ internal data class Validity<K, H>(
  *    carries. `keep` has no other effect (#3971 Q5, Reading 2).
  * 6. *Retirement.* A standing retirement leaves no key valid, and nothing stands on top of it.
  *
- * **Beside the rules.** The honest write is [authorityContext]. Equivocation is reported as a
- * [Fork] and never judged: each fork stands or falls in its own context like any other statement.
+ * **Reveals (#4066).** A recovery method committed as a passkey has a device key behind it, which
+ * each statement it signs reveals ([RuleCausal.Recovery.reveals]). The device and recovery roles are
+ * disjoint, by three refusals and a kill. A reveal of the first key never stands (#4025). A reveal
+ * does not stand when a standing endorsement of the key it reveals is in its context, and an
+ * endorsement does not stand when a standing reveal of its key is in its context. A standing reveal
+ * kills every endorsement of its key, in any set that holds it; that is how an endorsement and a
+ * reveal that never saw each other resolve, in either arrival order.
+ *
+ * **Beside the rules.** The honest write is [authorityContext], and a recovery method's is
+ * [recoveryContext]. Equivocation is reported as a [Fork] and never judged: each fork stands or
+ * falls in its own context like any other statement.
  *
  * Every set is walked in hash or key order.
  */
@@ -233,7 +248,22 @@ internal object PersonaRules {
         ownPath: Set<H>? = null,
     ): List<Entry<K, H>> = PersonaEngine(statements, null).authorityContext(key, ownPath)
 
-    /** Rule 3's killed endorsements in the whole set. */
+    /**
+     * A recovery method's honest write (option B, ruled on #4066): [authorityContext] for a writer
+     * that has authority as a recovery method until the persona retires, leaving out every statement
+     * that gives [reveals], the device key behind it, a device role. That is every standing
+     * endorsement of [reveals], and everything that saw one, as a revoked device's write leaves out
+     * its revoker: otherwise the reveal its statement makes would not stand. [reveals] is null for a
+     * P-256 method, which writes all it holds. [method] is null for a passkey nothing has revealed,
+     * which is known by its commitment only once it signs, and so has signed nothing here.
+     */
+    fun <K : Comparable<K>, H : Comparable<H>> recoveryContext(
+        statements: Collection<RuleStatement<K, H>>,
+        method: K?,
+        reveals: K?,
+    ): List<Entry<K, H>> = PersonaEngine(statements, null).recoveryContext(method, reveals)
+
+    /** The endorsements that carry nothing in the whole set: rule 3's kills, and #4066's. */
     fun <K : Comparable<K>, H : Comparable<H>> killed(statements: Collection<RuleStatement<K, H>>): Set<H> =
         PersonaEngine(statements, null).killed()
 }
@@ -287,12 +317,14 @@ internal fun <K, H> v1Admissible(layouts: Collection<RuleStatement<K, H>>): List
     }
 }
 
+/** One set's verdict. [revealed] is each key a standing statement here reveals, with those statements' hashes. */
 private class PersonaJudgement<K, H>(
     val hasInception: Boolean,
     val keys: Map<K, Rank>,
     val retired: Boolean,
     val standing: Set<H>,
     val killed: Set<H>,
+    val revealed: Map<K, List<H>>,
 )
 
 /**
@@ -344,10 +376,11 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
     }
 
     /**
-     * For each endorsement [j] holds killed, every standing revocation that kills it, in hash order.
-     * Rule 3 reads only the two statements and their contexts, so a revocation listed here kills
-     * the endorsement in every set holding both, which is what a proof needs to know; it is read
-     * once, on the whole set, and the judgements it asks for are mostly memoised already.
+     * For each endorsement [j] holds killed, every standing statement that kills it, in hash order:
+     * each revocation that kills it (rule 3), and each reveal of its key (#4066). Each reads only the
+     * two statements and their contexts, so a statement listed here kills the endorsement in every
+     * set holding both, which is what a proof needs to know; it is read once, on the whole set, and
+     * the judgements it asks for are mostly memoised already.
      */
     private fun killedBy(j: PersonaJudgement<K, H>): Map<H, List<H>> {
         val revocations = j.standing.sorted().map(::statement).filterIsInstance<RuleStatement.Revoke<K, H>>()
@@ -355,9 +388,10 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
         val byKey = revocations.groupBy { it.key }
         return j.killed.sorted().associateWith { hash ->
             val e = statement(hash) as RuleStatement.Endorse<K, H>
-            byKey[e.key].orEmpty()
+            val revokedBy = byKey[e.key].orEmpty()
                 .filter { r -> kills(r, e) && !(mutant == SixMutant.KillJudgedInFullGraph && r.proposer in revokedSigners) }
                 .map { it.hash }
+            (revokedBy + j.revealed[e.key].orEmpty()).sorted()
         }
     }
 
@@ -368,16 +402,19 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
      * endorsement or revocation it signs from there stands (rule 1). That context always holds the
      * inception, so its being non-empty says nothing about authority.
      */
-    fun writesWithAuthority(key: K, ownPath: Set<H>?): Boolean = hasAuthority(key, judge(kept(key, ownPath)))
+    fun writesWithAuthority(key: K, ownPath: Set<H>?): Boolean = hasAuthority(key, judge(kept(Writer.Keyed(key, ownPath))))
 
-    private fun kept(key: K, ownPath: Set<H>?): Set<H> = when (mutant) {
+    private fun kept(writer: Writer<K, H>): Set<H> = when (mutant) {
         SixMutant.HonestWriteFromEverything -> readySet
-        SixMutant.HonestWritePerStatement -> perStatement(key, ownPath)
-        else -> union(key, ownPath)
+        SixMutant.HonestWritePerStatement -> perStatement(writer)
+        else -> union(writer)
     }
 
-    fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> {
-        val kept = kept(key, ownPath)
+    fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> = entriesOf(kept(Writer.Keyed(key, ownPath)))
+
+    fun recoveryContext(method: K?, reveals: K?): List<Entry<K, H>> = entriesOf(kept(Writer.Recovery(method, reveals)))
+
+    private fun entriesOf(kept: Set<H>): List<Entry<K, H>> {
         val closed = ready.filter { it in kept && kept.containsAll(down(it)) }
         // One entry per kept statement nothing else kept lies above: usually one per replica, its
         // head, but both sides of a fork or a broken chain when the writer kept both, since the
@@ -389,38 +426,64 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
             .map { Entry(it.proposer, seqOf(it), it.hash) }
     }
 
-    private fun madeBy(key: K, ownPath: Set<H>?, h: H, s: RuleStatement<K, H>): Boolean =
+    private fun madeBy(key: K?, ownPath: Set<H>?, h: H, s: RuleStatement<K, H>): Boolean =
         s is RuleStatement.Endorse && s.key == key && (ownPath == null || mutant == SixMutant.OwnPathFromEveryEndorsement || h in ownPath)
 
-    /** The honest write on the union, as [PersonaRules.authorityContext] states it. */
-    private fun union(key: K, ownPath: Set<H>?): Set<H> {
+    /**
+     * The honest write on the union, as [PersonaRules.authorityContext] and
+     * [PersonaRules.recoveryContext] state it, over the statements [writer] may write at all.
+     */
+    private fun union(writer: Writer<K, H>): Set<H> {
         val inc = inception ?: return emptySet()
+        val key = writer.key
+        val ownPath = (writer as? Writer.Keyed<K, H>)?.ownPath
+        val writable = writable(writer)
         var kept: Set<H> = LinkedHashSet<H>().apply {
             add(inc.hash)
             for (h in ready) {
                 val s = statement(h)
+                if (!writable(h)) continue
                 if (madeBy(key, ownPath, h, s) || (s !is RuleStatement.Inception && s.proposer == key)) addAll(down(h))
             }
         }
         // Ruling A on #3971: authority before the join. A device with no authority in what made it
         // a key keeps nothing more, since a join cannot grant authority the device lacked; once it
         // has authority, each join is kept only while the device still has it.
-        if (!hasAuthority(key, judge(kept))) return kept
+        if (!authority(writer, judge(kept))) return kept
         for (h in ready) {
-            if (h in kept) continue
+            if (h in kept || !writable(h)) continue
             val joined = kept + down(h)
-            if (hasAuthority(key, judge(joined))) kept = joined
+            if (authority(writer, judge(joined))) kept = joined
         }
         return kept
     }
 
-    /** The honest write #4006 checked: each statement on its own, with what made [key] a key. */
-    private fun perStatement(key: K, ownPath: Set<H>?): Set<H> {
+    /**
+     * Whether [writer] may write a statement into its context at all (option B, ruled on #4066): a
+     * recovery method with a device key behind it leaves out every statement that saw a standing
+     * endorsement of that key, the key's own included. The set it allows is closed under contexts.
+     * Anyone else may write all it holds.
+     */
+    private fun writable(writer: Writer<K, H>): (H) -> Boolean {
+        val behind = (writer as? Writer.Recovery<K, H>)?.reveals
+        if (behind == null || mutant == SixMutant.RevealUnchecked || mutant == SixMutant.RecoveryWritesAll) return { true }
+        return { h -> down(h).none { d -> statement(d).let { it is RuleStatement.Endorse && it.key == behind && stands(it) } } }
+    }
+
+    /** The honest write #4006 checked: each statement on its own, with what made [writer]'s key a key. */
+    private fun perStatement(writer: Writer<K, H>): Set<H> {
+        val key = writer.key
+        val ownPath = (writer as? Writer.Keyed<K, H>)?.ownPath
         val made: Set<H> = ready.filter { h ->
             val s = statement(h)
             (s is RuleStatement.Inception && s.first == key) || madeBy(key, ownPath, h, s)
         }.flatMapTo(HashSet()) { down(it) }
-        return ready.filter { h -> hasAuthority(key, judge(down(h) + made)) }.toSet()
+        return ready.filter { h -> authority(writer, judge(down(h) + made)) }.toSet()
+    }
+
+    private fun authority(writer: Writer<K, H>, j: PersonaJudgement<K, H>): Boolean = when (writer) {
+        is Writer.Keyed -> hasAuthority(writer.key, j)
+        is Writer.Recovery -> j.hasInception && !j.retired
     }
 
     private fun hasAuthority(key: K, j: PersonaJudgement<K, H>): Boolean =
@@ -432,7 +495,7 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
 
     private fun judgeUncached(set: Set<H>): PersonaJudgement<K, H> {
         val inc = inception
-        if (inc == null || inc.hash !in set) return PersonaJudgement(false, emptyMap(), false, emptySet(), emptySet())
+        if (inc == null || inc.hash !in set) return PersonaJudgement(false, emptyMap(), false, emptySet(), emptySet(), emptyMap())
         val statements = set.sorted().map(::statement).filter { it.hash != inc.hash }
         var standing = statements.filter(::stands)
         if (mutant == SixMutant.LaterRevocationVoids) {
@@ -443,25 +506,44 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
         val endorsements = standing.filterIsInstance<RuleStatement.Endorse<K, H>>()
         val revocations = standing.filterIsInstance<RuleStatement.Revoke<K, H>>()
         val revokedSigners = revocations.map { it.key }.toSet()
+        // #4066: a standing reveal kills every endorsement of the key it reveals.
+        val revealed: Map<K, List<H>> = if (mutant == SixMutant.RevealUnchecked) {
+            emptyMap()
+        } else {
+            standing.mapNotNull { s -> revealOf(s)?.let { it to s.hash } }.groupBy({ it.first }, { it.second })
+        }
         val killed = endorsements.filter { e ->
-            revocations.any { r ->
+            e.key in revealed || revocations.any { r ->
                 r.key == e.key && kills(r, e) && !(mutant == SixMutant.KillJudgedInFullGraph && r.proposer in revokedSigners)
             }
         }.map { it.hash }.toSet()
         val keys = if (retired) emptyMap() else paths(inc.first, endorsements, killed, revocations)
-        return PersonaJudgement(true, keys, retired, setOf(inc.hash) + standing.map { it.hash }, killed)
+        return PersonaJudgement(true, keys, retired, setOf(inc.hash) + standing.map { it.hash }, killed, revealed)
     }
 
-    /** Rules 1 and 2, in [s]'s own context: settled once, so memoised per statement. */
+    /** The device key [s] reveals: the key behind the committed recovery method that signed it, or null. */
+    private fun revealOf(s: RuleStatement<K, H>): K? =
+        (s.causal as? RuleCausal.Recovery<K, H>)?.reveals?.takeIf { s.proposer in recovery }
+
+    /**
+     * Whether [reveals], the key [s] reveals, is refused a recovery role where [s] was signed
+     * (#4066): it is the first key (#4025), or a standing endorsement in [here] names it.
+     */
+    private fun revealRefused(reveals: K, here: PersonaJudgement<K, H>): Boolean =
+        reveals == inception?.first ||
+            (mutant != SixMutant.RevealUnchecked && here.standing.any { (statement(it) as? RuleStatement.Endorse<K, H>)?.key == reveals })
+
+    /** Rules 1 and 2, and #4066's refusals, in [s]'s own context: settled once, so memoised per statement. */
     private fun stands(s: RuleStatement<K, H>): Boolean = standsMemo.getOrPut(s.hash) {
         val ctx = ctx(s.hash)
         val here = judge(ctx)
         if (!here.hasInception || here.retired) return@getOrPut false
+        if (revealOf(s)?.let { revealRefused(it, here) } == true) return@getOrPut false
         val byRecovery = s.causal is RuleCausal.Recovery && s.proposer in recovery
         val rank = if (s.causal is RuleCausal.Device) here.keys[s.proposer] else null
         val byDevice = rank == Rank.Trusted || (mutant == SixMutant.OrdinarySigns && rank != null)
         when (s) {
-            is RuleStatement.Endorse -> (byRecovery || byDevice) && s.key !in recovery
+            is RuleStatement.Endorse -> (byRecovery || byDevice) && s.key !in recovery && s.key !in here.revealed
             is RuleStatement.Revoke -> (byRecovery || byDevice) && s.key !in recovery && appears(ctx).containsAll(s.keep)
             is RuleStatement.Retire -> if (recovery.isNotEmpty() && mutant != SixMutant.DeviceRetiresWithRecovery) byRecovery else byRecovery || byDevice
             is RuleStatement.Inception, is RuleStatement.Amend, is RuleStatement.Abandon, is RuleStatement.Receipt -> false
@@ -590,4 +672,23 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
     private fun down(hash: H): Set<H> = downOf[hash] ?: throw IllegalStateException("$hash is held")
     private fun prevOf(s: RuleStatement<K, H>): H? = (s.causal as? RuleCausal.Device<K, H>)?.prev
     private fun seqOf(s: RuleStatement<K, H>): Long = s.dot?.seq ?: 0L
+}
+
+/** Who writes, for the honest write. */
+private sealed interface Writer<K, H> {
+    /** The key the writer signs as, or null for a passkey nothing has revealed: it has signed nothing here. */
+    val key: K?
+
+    /**
+     * [key] writes with the authority the rules give it: a device by its rank, or a recovery method
+     * the inception commits. [ownPath] as [PersonaRules.authorityContext] says.
+     */
+    data class Keyed<K, H>(override val key: K, val ownPath: Set<H>?) : Writer<K, H>
+
+    /**
+     * A recovery method signing as [key], with authority until the persona retires, and [reveals]
+     * the device key behind it, null for a P-256 method ([PersonaRules.recoveryContext]). [key] is
+     * null for a passkey nothing has revealed: the commitment it opens is known only once it signs.
+     */
+    data class Recovery<K, H>(override val key: K?, val reveals: K?) : Writer<K, H>
 }
