@@ -115,7 +115,7 @@ public class PersonaGraph private constructor(
      */
     public fun authorityContext(key: DidKey): List<ContextEntry> = when (val writer = translation.keyFor(key)) {
         is GraphKey.Recovery -> recoveryContext(key)
-        is GraphKey.Device, is GraphKey.Uncommitted -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
+        is GraphKey.Device, is GraphKey.Uncommitted, is GraphKey.Unrevealed -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
     }
 
     /**
@@ -417,7 +417,9 @@ private fun DeviceRank.toRank(): Rank = when (this) {
  * not any statement has revealed the key behind it, so it counts as a recovery method from the start
  * (a device cannot retire a persona that commits one). An [Uncommitted] key signed in the recovery
  * form under a key the inception never committed: it has no authority, and is a key only so that
- * a context can name what it signed.
+ * a context can name what it signed. An [Unrevealed] key is a writer only, never a proposer: a
+ * passkey about to sign before any statement has revealed it, so its commitment is not known yet
+ * (#4066's option B writes it as a recovery method, never as the device its key may also be).
  */
 internal sealed class GraphKey : Comparable<GraphKey> {
     data class Device(val didKey: DidKey) : GraphKey()
@@ -426,10 +428,13 @@ internal sealed class GraphKey : Comparable<GraphKey> {
 
     data class Uncommitted(val key: CommittedKey) : GraphKey()
 
+    data class Unrevealed(val key: DidKey) : GraphKey()
+
     private val order: Int get() = when (this) {
         is Device -> 0
         is Recovery -> 1
         is Uncommitted -> 2
+        is Unrevealed -> 3
     }
 
     override fun compareTo(other: GraphKey): Int = when {
@@ -437,6 +442,7 @@ internal sealed class GraphKey : Comparable<GraphKey> {
         this is Recovery && other is Recovery -> commitment.compareTo(other.commitment)
         this is Uncommitted && other is Uncommitted ->
             compareValuesBy(key, other.key, { it.key.value }, { it.kind.ordinal }, { it.rpId })
+        this is Unrevealed && other is Unrevealed -> key.value.compareTo(other.key.value)
         else -> order.compareTo(other.order)
     }
 }
@@ -530,13 +536,13 @@ internal class GraphTranslation(
     /**
      * The recovery method [signer] writes as, and the device key behind it (null for a P-256
      * method): a P-256 method the inception commits; else a passkey, as the commitment a statement
-     * of its has revealed, or, before its first reveal, as a key that has signed nothing here, since
-     * the commitment it opens is known only once it signs. Either way it writes as a recovery
+     * of its has revealed, or, before its first reveal, as [GraphKey.Unrevealed], since the
+     * commitment it opens is known only once it signs. Either way it writes as a recovery
      * method, never as the device [signer] may also be.
      */
     fun recoveryWriter(signer: DidKey): Pair<GraphKey, GraphKey?> {
         committedAs(CommittedKey(signer, SignatureKind.P256, rpId = ""))?.let { return it to null }
-        val revealed = revealedCommitment(signer) ?: GraphKey.Uncommitted(CommittedKey(signer, SignatureKind.WebAuthn, rpId = ""))
+        val revealed = revealedCommitment(signer) ?: GraphKey.Unrevealed(signer)
         return revealed to GraphKey.Device(signer)
     }
 
