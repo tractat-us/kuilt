@@ -22,7 +22,7 @@ class StatementKeyTagTest {
     fun everyBaseWireDecodes() {
         assertAll(
             *FIELDS.map { field ->
-                { assertIs<StatementDecoding.Decoded>(PersonaStatement.decodeOrRefusal(field.base()), field.name) }
+                { assertDecodes(field.base(), field.name) }
             }.toTypedArray(),
             { assertEquals(11, FIELDS.size, "rig: one entry per key field A1 lists") },
         )
@@ -84,7 +84,7 @@ class StatementKeyTagTest {
             if (reason == StatementRefusal.UnsupportedAlgorithm) null else "kind ${kind.hex()}: $reason"
         }
         assertAll(
-            { assertIs<StatementDecoding.Decoded>(PersonaStatement.decodeOrRefusal((before + "01" + after).hexToByteArray()), "the control") },
+            { assertDecodes((before + "01" + after).hexToByteArray(), "the control") },
             { assertTrue(wrong.isEmpty(), "${wrong.size} of ${unknown.size}, first: ${wrong.take(3)}") },
         )
     }
@@ -105,7 +105,7 @@ class StatementKeyTagTest {
             { assertEquals(StatementRefusal.Malformed, reasonOf(endorsing("0064" + "02" + "ab".repeat(99))), "0x02 at 100 bytes") },
             { assertEquals(StatementRefusal.Malformed, reasonOf(endorsing("0000")), "an empty introduction") },
             { assertEquals(StatementRefusal.Malformed, reasonOf(revoking("0064$laterKey")), "a revoked key is a reference: 33 bytes") },
-            { assertIs<StatementDecoding.Decoded>(PersonaStatement.decodeOrRefusal(revoking("0021" + "02" + "77".repeat(32))), "the control") },
+            { assertDecodes(revoking("0021" + "02" + "77".repeat(32)), "the control") },
         )
     }
 
@@ -124,6 +124,10 @@ class StatementKeyTagTest {
         val UNASSIGNED = (0..255).filter { it !in setOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x07) }
 
         fun Int.hex(): String = toString(16).padStart(2, '0')
+
+        fun assertDecodes(wire: ByteArray, what: String) {
+            assertIs<StatementDecoding.Decoded>(PersonaStatement.decodeOrRefusal(wire), what)
+        }
 
         fun reasonOf(wire: ByteArray): StatementRefusal? =
             (PersonaStatement.decodeOrRefusal(wire) as? StatementDecoding.Refused)?.reason
