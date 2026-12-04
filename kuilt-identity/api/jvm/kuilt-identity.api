@@ -888,8 +888,8 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public final fun pending (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun personas ()Ljava/util/List;
 	public final fun reclaimPending (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun recordRecovery-FWQZRWY (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun recordRecovery-FWQZRWY$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;[BLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun recordRecovery-EJOZgSw (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun recordRecovery-EJOZgSw$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun recoveryMethods (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun recoveryMethodsServingOnly (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public fun toString ()Ljava/lang/String;
@@ -950,8 +950,8 @@ public final class us/tractat/kuilt/identity/PersonaWrite$Written : us/tractat/k
 }
 
 public final class us/tractat/kuilt/identity/PersonaWritesKt {
-	public static final fun endorse-zIkc030 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun endorseAsRecovery-zIkc030 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun endorse-7jmU8f4 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun endorseAsRecovery-7jmU8f4 (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun incept (Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/util/List;Lkotlin/random/Random;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun incept$default (Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/util/List;Lkotlin/random/Random;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static final fun retire (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -985,6 +985,7 @@ public final class us/tractat/kuilt/identity/RecordedRecovery {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCredentialId ()[B
 	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRpId ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
