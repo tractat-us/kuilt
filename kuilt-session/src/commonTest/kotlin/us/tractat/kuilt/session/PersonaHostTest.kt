@@ -743,7 +743,7 @@ class PersonaHostTest {
         val (personas, phone) = mint(fakeKeyStore(42))
         val laptop = fakeKeyStore(43).newPersonaKey()
         val graph = checkNotNull(personas.graph(phone.id))
-        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
+        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
         personas.merge(phone.id, listOf(written.statement))
         return LaptopEndorsed(personas, phone, laptop)
     }

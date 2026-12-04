@@ -474,7 +474,7 @@ class PersonaCacheRoomTest {
         /** The phone endorses another device, numbered [desk], into the persona. */
         suspend fun endorseDesk(desk: Int = 43): Endorsement {
             val key = fakeKeyStore(desk).newPersonaKey()
-            val written = assertIs<PersonaWrite.Written<Endorsement>>(graph.endorse(phone.key, key.id, key.sealingKey, DeviceRank.Trusted))
+            val written = assertIs<PersonaWrite.Written<Endorsement>>(graph.endorse(phone.key, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             personas.merge(phone.id, listOf(written.statement))
             return written.statement
         }
@@ -493,7 +493,7 @@ class PersonaCacheRoomTest {
         val phone = personas.mint(Random(seed))
         val laptop = fakeKeyStore(device + 1).newPersonaKey()
         val graph = checkNotNull(personas.graph(phone.id))
-        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
+        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
         personas.merge(phone.id, listOf(written.statement))
         return PhoneAndLaptop(personas, phone, laptop)
     }
