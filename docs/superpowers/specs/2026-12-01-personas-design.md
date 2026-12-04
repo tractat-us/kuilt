@@ -181,6 +181,11 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     statements) and pulls compaction into phase 1; and chunked frames after the Proof, which make
     a host buffer for each joiner before authenticating it. #4047 is fixed before 5.2, so a thief
     cannot choose the size of an honest key's proof.
+33. **Post-quantum: future-proof only (Iain, 2026-12-03, #4088, #4089).** Change the formats now so
+    that a later hybrid or ML-DSA signature, and a later hybrid sealing key, is an addition rather
+    than a break. No ML-KEM or ML-DSA code, and no requests upstream. What that takes is in
+    § Crypto agility, which is proposed and awaits Iain's rulings.
+
 ## Goals
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on
