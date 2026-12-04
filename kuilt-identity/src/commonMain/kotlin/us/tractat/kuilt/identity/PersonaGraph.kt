@@ -53,15 +53,16 @@ public class PersonaGraph private constructor(
     internal val counted: Set<StatementHash> get() = validity.counted
 
     /**
-     * Rule 3's killed endorsements: read by a proof on every admission, and by the property tests'
-     * P4. The judgement that gave [validKeys] gave these too, so reading them judges nothing again.
+     * The killed endorsements, by rule 3's revocations and #4066's reveals: read by a proof on every
+     * admission, and by the property tests' P4. The judgement that gave [validKeys] gave these too, so reading them judges nothing again.
      */
     internal fun killed(): Set<StatementHash> = validity.killed
 
     /**
-     * The revocations that kill [endorsement] (rule 3), in hash order; empty when it is not killed.
-     * Rule 3 reads only the revocation, the endorsement and their contexts, so a host holding one of
-     * these and the endorsement, each with what its context names, holds the endorsement killed
+     * The statements that kill [endorsement], in hash order; empty when it is not killed: each
+     * revocation that kills it (rule 3), and each standing reveal of its key (#4066). Each reads only
+     * the killing statement, the endorsement and their contexts, so a host holding one of these and
+     * the endorsement, each with what its context names, holds the endorsement killed
      * whatever else it holds (P4). Read by a proof; the judgement that gave [validKeys] gave these.
      */
     internal fun killedBy(endorsement: StatementHash): List<StatementHash> = validity.killedBy[endorsement].orEmpty()

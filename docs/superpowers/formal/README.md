@@ -5,7 +5,10 @@
 #4066's reveal rules and option B's honest write included. The spec states those, and since #4105
 the engine implements them, with the model's `RevealUnchecked` and `RecoveryWritesAll` as the
 engine's mutants of the same names. #4066's guard (no device endorses a committed passkey's key)
-is not in the engine yet, so the theft scenario's assumption is only assumed there. It
+is not in the engine yet, so the theft scenario's assumption is only assumed there. The
+engine's model checker (`SixRulesModelCheckTest`) does not yet enumerate passkey recovery methods,
+so in the engine the reveal rules rest on fixed-graph tests (`PersonaRevealRulesTest`,
+`PersonaRevealWritesTest`) and on this model. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.

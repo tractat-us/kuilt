@@ -32,7 +32,7 @@ internal class SixRules(
     fun authorityContext(statements: List<SxSt>, key: Int, ownPath: Set<Int>): List<Entry<Int, Int>> =
         PersonaEngine(statements, mutant).authorityContext(key, ownPath)
 
-    /** Rule 3's killed endorsements in the whole graph: what P4's restatement watches stay killed. */
+    /** The killed endorsements in the whole graph, by revocations and reveals: what P4's restatement watches stay killed. */
     fun killed(statements: List<SxSt>): Set<Int> = PersonaEngine(statements, mutant).killed()
 
     override fun toString(): String = when {

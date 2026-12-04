@@ -156,15 +156,17 @@ internal fun PersonaGraph.proofFor(key: DidKey, hostHasSeen: Set<DidKey>, budget
  *
  * A reason is sound when a host that holds it, closed, holds the key invalid whatever else of this
  * graph's statements it holds: in particular beside the endorsements that made the key a key, which
- * a host that has seen it has. Everything here rests on three properties of the rules, each local to
+ * a host that has seen it has. Everything here rests on four properties of the rules, each local to
  * a statement and what its context names: whether a statement stands (rule 1); whether a revocation
- * kills an endorsement (rule 3), which then stays killed in every superset (P4); and rule 5's cut of
- * the first key's endorsements by one standing revocation of it that does not keep the endorsed key.
+ * kills an endorsement (rule 3), which then stays killed in every superset (P4); whether a standing
+ * reveal of the endorsed key kills it (#4066), which reads only the reveal, so it too stays killed;
+ * and rule 5's cut of the first key's endorsements by one standing revocation of it that does not
+ * keep the endorsed key.
  *
  * Every endorsement of a key that counts must then be broken, one of two ways:
  *
- * - **by a revocation**: one the judgement found kills it ([PersonaGraph.killedBy]), or a
- *   revocation of the first key that cuts it;
+ * - **by a killing statement**: one the judgement found kills it ([PersonaGraph.killedBy]): a
+ *   revocation, or a reveal of the endorsed key; or a revocation of the first key that cuts it;
  * - **by its signer**: the signer is not a carrier (rule 4). That holds when every trusted
  *   endorsement reaching it from a carrier, through other keys that are not carriers, is broken by
  *   a revocation; the endorsements among those keys need nothing, since without a carrier above
@@ -253,9 +255,9 @@ private class InvalidityReasons(
     }
 
     /**
-     * The cheapest revocation that breaks [e] on its own, adding fewer than [below] bytes when
-     * given, or null: a revocation the judgement found kills it, or one of the first key that cuts
-     * it (rule 5).
+     * The cheapest statement that breaks [e] on its own, adding fewer than [below] bytes when
+     * given, or null: a revocation or reveal the judgement found kills it ([PersonaGraph.killedBy]),
+     * or a revocation of the first key that cuts it (rule 5).
      */
     private fun revocationBreaking(e: Endorsement, have: Set<StatementHash>, below: Int?): StatementHash? {
         val cuts = if (e.causal is CausalFields.Device && e.proposer == first) revocationsOf[first].orEmpty().filter { e.key !in it.keep }.map { it.hash } else emptyList()

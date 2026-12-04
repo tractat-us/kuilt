@@ -438,8 +438,8 @@ fails loudly instead.
   writes as the recovery method it signs as, never as the device its key may also be. A P-256
   method has no key behind it and writes all it holds. **The accepted cost:** when the owner
   endorses a key as a device and then signs with that key's passkey, the reveal wins and the key
-  is never a device again. If that device was answering a theft, its revocation of the thief stops
-  counting, so P3 and P10 hold only for an owner that never endorses a key it committed as a
+  is never a device again. If that device was answering a theft, its revocation of the thief still
+  counts (P4) but stops killing what it did not see, so P3 and P10 hold only for an owner that never endorses a key it committed as a
   passkey.
 - **A device that cuts its own chain (#4010 ruling D).** Ruling A stands as written. A device that
   revokes a key on its own chain, the first key included, and keeps nothing cuts that chain. If a
