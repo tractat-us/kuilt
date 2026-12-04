@@ -75,9 +75,10 @@ public value class ReservationId internal constructor(public val value: String)
  *
  * The node is correct under a genuinely multi-threaded dispatcher. Its local mutable
  * state — the reservation table, per-leaf earmarks, the self demand slot, and the demand
- * clock — is guarded by one [reentrantLock][kotlinx.atomicfu.locks.reentrantLock] (no
- * suspend call is made while it is held; the [Quilter] mutators it calls under the lock
- * are synchronous). The replicated ledger and the demand tracker each carry their own
+ * clock — is guarded by one reentrant lock of the node's own (no suspend call is made while it
+ * is held; the [Quilter] mutators it calls under the lock are synchronous). A ledger write
+ * under it is published only once its outermost hold lets go, so no collector of [ledger]
+ * runs under it (#4128). The replicated ledger and the demand tracker each carry their own
  * synchronization. There is **no** `limitedParallelism(1)` confinement.
  *
  * Construct via [heddleStatic] (design §9); the constructor is internal.

@@ -391,7 +391,7 @@ public class Quilter<S : Quilted<S>>(
      * section holds throughout, so a caller on another thread waits it out (a synchronous critical
      * section, never a suspension) and then reads `false`. That wait can be long, since a full-state
      * encode and the decode and merge of each incoming frame run under the lock, so ask holding no
-     * lock of your own.
+     * lock of your own. A test's witness, here and in `:kuilt-heddle`.
      */
     @QuilterInternalApi
     public fun isLockHeldByThisThread(): Boolean = lock.isHeldByThisThread()

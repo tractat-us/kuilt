@@ -175,12 +175,11 @@ it can a plain `reserve`. Stop local work before you call `depart`.
   budget. Two peers' waiters at one leaf never see each other. A cap on how
   many jobs run at once across all peers is planned, not built; the
   single-program engine's `maxConcurrent` is the only such cap today.
-- **No unconfined dispatchers.** A waiter never runs inside the `schedule` or
-  `complete` that woke it, on a dispatcher that dispatches or on an immediate
-  one such as `Dispatchers.Main.immediate`. `Dispatchers.Unconfined` and
-  `UnconfinedTestDispatcher` are not supported. A waiter that finds itself
-  resumed inside one of the node's writes throws `IllegalStateException`
-  rather than reserving.
+- **No waiting inside a write.** A waiter never runs while the `schedule` or
+  `complete` that woke it holds a lock, on any dispatcher. On one that
+  dispatches, or an immediate one such as `Dispatchers.Main.immediate`, it
+  never runs inside that call at all. On `Dispatchers.Unconfined` it can,
+  once the call has let go of its locks.
 - **The clock is the node's.** The timer runs on the node's scope, so a
   timeout is measured by that scope's dispatcher.
 
