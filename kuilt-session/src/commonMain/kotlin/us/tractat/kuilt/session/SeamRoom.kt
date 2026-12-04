@@ -2170,14 +2170,13 @@ internal class SeamRoom(
                         // (transport already bound the room) or a host without a declared
                         // room key stays permissive, preserving existing single-room fabrics —
                         // but a host without one signs no target into its challenge, so a
-                        // current joiner that named one refuses it (F4, #4086).
-                        logger.debug {
-                            "Rejecting Hello from $sender: room-mismatch ($target != $roomKey)"
-                        }
+                        // current joiner that named one refuses it (F4, #4086). Neither key is
+                        // written anywhere: on kuilt-nw a room key is the TLS bearer secret (#4122).
+                        logger.debug { "Rejecting Hello from $sender: room-mismatch (the target is not this room's key)" }
                         scope.launch {
                             val rejectBytes = AdmitMessage.encode(
                                 AdmitMessage.Reject(
-                                    "room-mismatch: $target != $roomKey",
+                                    "room-mismatch: the target is not this room's key",
                                     RejectCode.RoomMismatch,
                                     answers = keyed.joinerNonce,
                                 ),

@@ -332,9 +332,11 @@ public class NwLoom(
                 when {
                     held == null -> startSession(rendezvous) to true
                     held.rendezvous == rendezvous -> held to false
+                    // Kinds, never the rendezvous: `join` takes any Tag, and a room key is the bearer
+                    // secret on this fabric whatever type carries it (#4122).
                     else -> error(
-                        "NwLoom holds a live session (${held.rendezvous}) and one NwApi carries one session: " +
-                            "close its seam before weaving $rendezvous.",
+                        "NwLoom holds a live session (${held.rendezvous::class.simpleName}) and one NwApi carries " +
+                            "one session: close its seam before weaving another (${rendezvous::class.simpleName}).",
                     )
                 }
             }

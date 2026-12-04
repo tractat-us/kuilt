@@ -26,4 +26,12 @@ public data class Pattern(
     val sessionName: String,
     val maxPeers: Int = 6,
     val roomKey: String? = null,
-)
+) {
+    /**
+     * Says whether [roomKey] is set, never what it is. On kuilt-nw it is the bearer secret the TLS
+     * pre-shared key is derived from, and a pattern is stringified wherever a [Rendezvous.New] is, an
+     * exception message included (#4122). `equals`/`hashCode`/`copy` keep the full key.
+     */
+    override fun toString(): String =
+        "Pattern(sessionName=$sessionName, maxPeers=$maxPeers, roomKey=${if (roomKey == null) "null" else "<redacted>"})"
+}

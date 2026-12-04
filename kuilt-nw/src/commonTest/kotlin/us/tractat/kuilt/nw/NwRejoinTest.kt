@@ -35,6 +35,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -84,6 +85,7 @@ class NwRejoinTest {
     private suspend fun TestScope.withFormed(
         weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
         wrap: (FakeNwApi) -> NwApi = { it },
+        heldTag: InMemoryTag = tag,
         block: suspend (Formed) -> Unit,
     ) {
         val radio = FakeNwRadio()
@@ -92,7 +94,7 @@ class NwRejoinTest {
         val loom = NwLoom(wrap(api), SERVICE_TYPE, random = Random(1), weaveTimeout = weaveTimeout)
         val peerLoom = NwLoom(peerApi, SERVICE_TYPE, random = Random(2))
         val (seam, peerSeam) = coroutineScope {
-            val a = async { loom.join(tag) }
+            val a = async { loom.join(heldTag) }
             val b = async { peerLoom.join(InMemoryTag("session", peerKey = "peer")) }
             a.await() to b.await()
         }
@@ -209,6 +211,40 @@ class NwRejoinTest {
                     { assertIs<SeamState.Woven>(rig.seam.state.value) },
                     { assertEquals(1, rig.api.startListeningCalls, "no second listener") },
                     { assertEquals(0, rig.api.stopListeningCalls, "the live listener is untouched") },
+                )
+            }
+        }
+
+    /** On this fabric a room key is the bearer secret, so the one-session refusal does not quote it (#4122). */
+    @Test
+    fun aRefusedSecondSessionNamesNoRoomKey() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            withFormed { rig ->
+                val secret = "room-secret-9b2c44"
+                val refused = assertFailsWith<IllegalStateException> { rig.loom.host(Pattern("other", roomKey = secret)) }
+                assertAll(
+                    { assertTrue("live session" in refused.message.orEmpty(), "the rig: the one-session refusal: ${refused.message}") },
+                    { assertFalse(secret in refused.message.orEmpty(), "the refusal: ${refused.message}") },
+                )
+            }
+        }
+
+    /**
+     * The refusal names the session the loom HOLDS too, and [NwLoom.join] takes any [us.tractat.kuilt.core.Tag],
+     * whose room key is the bearer secret on this fabric whatever the tag's type (#4122). So a session held
+     * under a tag that prints its key must not have it quoted when a second weave is refused.
+     */
+    @Test
+    fun aRefusedSecondSessionNamesNoRoomKeyOfTheSessionItHolds() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val secret = "held-room-secret-3d8e15"
+            val heldTag = InMemoryTag("session", peerKey = "joiner", roomKey = secret)
+            withFormed(heldTag = heldTag) { rig ->
+                val refused = assertFailsWith<IllegalStateException> { rig.loom.host(Pattern("other")) }
+                assertAll(
+                    { assertTrue(secret in heldTag.toString(), "the rig: the held tag's own string form prints its key: $heldTag") },
+                    { assertTrue("live session" in refused.message.orEmpty(), "the rig: the one-session refusal: ${refused.message}") },
+                    { assertFalse(secret in refused.message.orEmpty(), "the refusal: ${refused.message}") },
                 )
             }
         }

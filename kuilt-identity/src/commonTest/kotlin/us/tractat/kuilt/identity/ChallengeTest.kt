@@ -289,6 +289,26 @@ class ChallengeTest {
         )
     }
 
+    /** The echoed target is the room key, a secret on some fabrics, so the string form leaves it out (#4122). */
+    @Test
+    fun theStringFormNamesNoTargetRoom() = runTest {
+        val challenge = signV2(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE), PERSONA, TARGET)
+        assertAll(
+            { assertEquals(TARGET, challenge.targetRoom, "the rig: the challenge carries the target") },
+            { assertFalse(TARGET in challenge.toString(), "the string form: $challenge") },
+        )
+    }
+
+    /** A held echo always equals the host's room key, a secret on some fabrics, so its string form leaves it out (#4122). */
+    @Test
+    fun anEchoedTargetsStringFormNamesNoTarget() {
+        val echoed = assertNotNull(EchoedTarget.ofOrNull(TARGET), "the rig: the target can be echoed")
+        assertAll(
+            { assertEquals(TARGET, echoed.value, "the rig: the echo holds the target") },
+            { assertFalse(TARGET in echoed.toString(), "the string form: $echoed") },
+        )
+    }
+
     @Test
     fun v2LayoutIsTheDocumentedBytesWithoutAPersona() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)

@@ -136,6 +136,15 @@ public sealed interface AdmitMessage {
             return result
         }
 
+        /**
+         * Says whether [targetRoom] is set, never what it is: it is the room key, on kuilt-nw the TLS
+         * bearer secret (#4122).
+         */
+        override fun toString(): String =
+            "Hello(displayName=$displayName, sessionId=$sessionId, deviceId=$deviceId, " +
+                "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, protocolVersion=$protocolVersion, " +
+                "key=$key, joinerNonce=${joinerNonce?.contentToString()})"
+
         public companion object {
             /**
              * Width of [joinerNonce], in bytes: the width the signed Challenge requires of the nonce it
