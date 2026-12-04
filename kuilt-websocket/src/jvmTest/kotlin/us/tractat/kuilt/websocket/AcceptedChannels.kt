@@ -24,9 +24,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  *    open, if [sever] did not do its job. It checks socket state, not the rig's own bookkeeping, so it
  *    still fires if severing breaks.
  *
- * The same class lives in `:kuilt-mdns`'s jvmTest, which has the same rig. A test source set is
- * not shared across modules here, and putting this in `:kuilt-test` would give a published module a
- * Netty dependency, so the two copies are kept identical except for the package.
+ * The same class lives in the jvmTest of `:kuilt-mdns`, `:kuilt-websocket` and `:kuilt-cluster`, each
+ * of which stops a Netty server under a live connection. A test source set is not shared across
+ * modules here, and putting this in `:kuilt-test` would give a published module a Netty dependency,
+ * so the three copies are kept identical except for the package.
  */
 internal class AcceptedChannels {
     private val channels = CopyOnWriteArrayList<Channel>()
