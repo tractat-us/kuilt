@@ -30,9 +30,10 @@ internal fun interface RuleSet {
 
 /**
  * The spec's P1–P11, and [Acts], the checker's own: an honest key the owner stands behind can
- * write something that counts ([PersonaProperties.acts]).
+ * write something that counts ([PersonaProperties.acts]). [Disjoint] is #4066's: no key a standing
+ * reveal names is a valid device ([PersonaProperties.disjoint]).
  */
-internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, Survival, Acts }
+internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, Survival, Acts, Disjoint }
 
 /** A key outside every cast: the stranger P12 and [Feature.StrangerCoSigns] have co-sign copies. */
 internal const val OUTSIDER = 61
@@ -108,6 +109,13 @@ internal enum class Feature {
 
     /** An adversary device revokes an owner key its context never mentions, as K3's thief does (the review of #4010, finding 1). */
     RevokesUnseen,
+
+    /**
+     * An owner or adversary device endorses the device key behind a committed passkey (#4066): the
+     * owner's misuse whose accepted cost option B names, or a thief's endorsement before the
+     * passkey's first reveal. Generated only where the rule set names passkeys ([SixRules.passkeys]).
+     */
+    PasskeyKeyEndorsed,
     ;
 
     companion object {
@@ -141,6 +149,9 @@ internal enum class Feature {
 
         /** The two recovery re-endorsement shapes, which reach both of Acts' rule-made causes: v1's every-shape row adds them. */
         val recoveryReEndorsement: Set<Feature> = setOf(RecoveryReEndorse, StolenRecoveryEndorsed)
+
+        /** The shapes only a world with a passkey recovery method makes ([Scenario.PasskeyRecovery]). */
+        val passkeyShapes: Set<Feature> = setOf(PasskeyKeyEndorsed)
     }
 }
 
@@ -866,14 +877,20 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
      * an honest amendment added where it counted, and that no honest statement removed, must have
      * a fresh endorsement count there. The generator drops a move that does not count where it is
      * signed; before this property that drop was silent, and it hid N5's precondition.
+     *
+     * A device whose key a standing statement reveals as a passkey's (#4066) cannot act, whatever
+     * its authority context: the device writer refuses to sign with it ([PersonaGraph.revealedAsRecovery]),
+     * since what it signed would stand only in a context that leaves the reveal out.
      */
     fun acts(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}, beforeTheft: Set<Int> = emptySet(), fresh: () -> Int): String? {
         if (cast.values.none { it == KeyRole.Stolen || it == KeyRole.Minted }) return null
         val v = rules.valid(statements)
         if (v.retired) return null
         val closures = Closures(statements)
+        val revealed = revealedKeys(statements, v)
         for (h in standingOwnerDevices(statements, cast, closures)) {
             met()
+            if (h in revealed) return "owner key $h cannot act: a standing statement reveals it as the key behind a passkey"
             val cl = closures.ofEntries(ownerContext(statements, h, honestOf(cast, beforeTheft)))
             val here = rules.valid(restrict(statements, cl))
             if (here.keys[h] != Rank.Trusted) return "owner key $h cannot act: its authority context gives ${here.keys}"
@@ -895,6 +912,30 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
             }
         }
         return null
+    }
+
+    /**
+     * Disjoint (#4066): no key a standing statement reveals as the device key behind a passkey is a
+     * valid device key. The Alloy model's `Disjoint`, on the whole graph of every state; met once
+     * per graph with a standing reveal.
+     */
+    fun disjoint(statements: List<St>, met: () -> Unit = {}): String? {
+        val v = rules.valid(statements)
+        val revealed = revealedKeys(statements, v)
+        if (revealed.isEmpty()) return null
+        met()
+        val both = revealed.filter { it in v.keys }.sorted()
+        return if (both.isEmpty()) null else "keys $both are revealed as the keys behind passkeys by standing statements, and are valid devices: ${v.keys}"
+    }
+
+    /**
+     * The keys a standing statement in [statements] reveals: the device key behind the inception's
+     * recovery method that signed it (#4066), read off the statement as the engine reads it.
+     */
+    private fun revealedKeys(statements: List<St>, v: Validity<Int, Int>): Set<Int> {
+        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash } ?: return emptySet()
+        val committed = inc.committed.filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
+        return statements.filter { it.hash in v.counted && it.proposer in committed }.mapNotNullTo(HashSet()) { (it.causal as? RuleCausal.Recovery)?.reveals }
     }
 
     /**
@@ -1001,6 +1042,10 @@ internal fun honestRunOf(graph: List<St>): HonestRun? {
     val ordered = graph.filter { it !is RuleStatement.Receipt }.distinctBy { it.hash }.sortedBy { closures.down(it.hash).size }
     val inc = ordered.firstOrNull() as? RuleStatement.Inception<Int, Int> ?: return null
     if (inc.committed.any { it.role == Committed.Role.Witness } || inc.graceWindowMillis != null) return null
+    // The reference has no reveals (#4066): a run in which a statement reveals the first key, or a
+    // key the run endorses, is outside it. A reveal of a key nothing endorses changes no verdict.
+    val revealed = ordered.mapNotNull { (it.causal as? RuleCausal.Recovery)?.reveals }.toSet()
+    if (revealed.any { k -> k == inc.first || ordered.any { it is RuleStatement.Endorse && it.key == k } }) return null
     val rms = inc.committed.map { it.key }.toSet()
     val actions = mutableListOf<HonestAction>(HonestAction.Incept(inc.first, rms))
     for (s in ordered.drop(1)) {
@@ -1191,6 +1236,7 @@ internal object PersonaModelChecker {
             note(Property.Acts, props.acts(g, cast, tick(Property.Acts), beforeTheft) { fresh-- })
             note(Property.P12, props.p12(g, cast, tick(Property.P12)))
             note(Property.Survival, props.survival(g, cast, tick(Property.Survival)))
+            note(Property.Disjoint, props.disjoint(g, tick(Property.Disjoint)))
             if (n > 1) {
                 val before = statements.take(n - 1)
                 note(Property.P4, props.p4(before, g, tick(Property.P4)))
@@ -1257,7 +1303,7 @@ private class Move(
  * statements with every shape was 1,607,182 states in 303 s on its own, so each scenario stops at
  * the shortest graph its property and mutants need. The deep task runs them larger.
  */
-internal enum class Scenario(val bound: ModelBound) {
+internal enum class Scenario(val bound: ModelBound, val passkeys: Map<Int, Int> = emptyMap()) {
     /**
      * `inc(O, RM)`; O→T. RM revokes T and endorses N (P5's precondition is four statements), and T
      * revokes N first (mutant 7's graph is five). Mutants 1 and 7.
@@ -1295,6 +1341,17 @@ internal enum class Scenario(val bound: ModelBound) {
 
     /** `inc(O, RM)`; O→T1; O→T2; the thief holds both. */
     TwoDeviceTheft(ModelBound(keys = 5, statements = 6, graceWindows = false, shapes = Feature.v1Shapes, v1Only = true)),
+
+    /**
+     * `inc(O, RM)`, where RM is a passkey with owner key K (3) behind it (#4066); O→T. The owner or
+     * the thief may endorse K, and every statement RM signs reveals it: the reveal rules and option
+     * B's honest write. Run it with [passkeys], [SixRules.passkeys]'s map, which the enumeration
+     * checks. Mutants `RevealUnchecked` (Disjoint) and `RecoveryWritesAll` (P5).
+     */
+    PasskeyRecovery(
+        ModelBound(keys = 5, statements = 6, graceWindows = false, shapes = Feature.v1Shapes + Feature.recoveryReEndorsement + Feature.passkeyShapes, v1Only = true),
+        passkeys = mapOf(2 to 3),
+    ),
     ;
 
     companion object {
@@ -1312,6 +1369,15 @@ private class Enumeration(
 ) {
     private val six = rules as? SixRules
     private val rules = MemoRules(rules)
+
+    init {
+        // A passkey scenario's key ids are fixed by its prefix: rules that name other passkeys, or
+        // none, would enumerate a world whose recovery method reveals nothing.
+        if (six != null && scenario != null) require(six.passkeys == scenario.passkeys) { "$scenario needs SixRules(passkeys = ${scenario.passkeys}), not $six" }
+    }
+
+    /** The device keys behind the passkeys the rule set names: what [Feature.PasskeyKeyEndorsed] endorses. */
+    private val passkeyKeys: List<Int> = six?.passkeys?.values.orEmpty().sorted()
     private val props = PersonaProperties(this.rules, six)
     private val base = baseline?.let { PersonaProperties(MemoRules(it), it as? SixRules) }
     private val causes = LinkedHashMap<String, Long>()
@@ -1412,6 +1478,13 @@ private class Enumeration(
                 val w = honest(initial(o, mapOf(2 to KeyRole.Recovery), null), o, KeyRole.Stolen) { h, c -> RuleStatement.Endorse(h, c, o, emptySet(), 3, Rank.Trusted) }
                 honest(w, o, KeyRole.Stolen) { h, c -> RuleStatement.Endorse(h, c, o, emptySet(), 4, Rank.Trusted) }
             }
+            Scenario.PasskeyRecovery -> {
+                // K, the owner's key behind the passkey, is cast from the start, endorsed by nobody yet.
+                val (rm, k) = s.passkeys.entries.single().toPair()
+                val base = initial(o, mapOf(rm to KeyRole.Recovery), null)
+                val w = World(base.statements, base.cast + (k to KeyRole.Owner), base.heads, base.clocks, base.poisoned)
+                honest(w, o, KeyRole.Stolen) { h, c -> RuleStatement.Endorse(h, c, o, emptySet(), w.nextKey, Rank.Trusted) }
+            }
         }
     }
 
@@ -1504,6 +1577,7 @@ private class Enumeration(
         test(Property.Acts, g, cast, w.beforeTheft) { p, t -> p.acts(g, cast, t, w.beforeTheft) { freshAnswer++ } }
         test(Property.P12, g) { p, t -> p.p12(g, cast, t) }
         test(Property.Survival, g) { p, t -> p.survival(g, cast, t) }
+        test(Property.Disjoint, g) { p, t -> p.disjoint(g, t) }
         if ((until.isEmpty() || Property.P11 in until) && honestOnly(w) && sequential(g)) {
             val run = honestRunOf(g)
             if (run != null) {
@@ -1692,8 +1766,11 @@ private class Enumeration(
         val honestRevoked = w.statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>()
             .filter { it.hash in v.counted && w.cast[it.proposer]?.honest == true }.map { it.key }.toSet()
         val honestAmends = w.statements.count { it is RuleStatement.Amend && w.cast[it.proposer]?.honest == true }
+        val revealed = revealedIn(w, v)
         for (k in w.keysOf(KeyRole.Owner)) {
             if (k in honestRevoked) continue
+            // The device writer refuses to sign with a key a standing statement reveals as a passkey's (#4066).
+            if (k in revealed) continue
             if (honestWorld && v.keys[k] != Rank.Trusted) continue
             val ctx = ownerContext(w, k)
             val cl = closureOf(ctx)
@@ -1729,6 +1806,13 @@ private class Enumeration(
                 val already = w.statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>().filter { it.proposer == k }.map { it.key }.toSet()
                 for (t in devicesIn(w, cl).filter { it != k && w.cast[it] == KeyRole.Owner && it !in already }.sorted()) {
                     dev("endorse", listOf(t, Rank.Trusted), extra = setOf(Feature.OwnerReEndorse)) { RuleStatement.Endorse(it, causal, k, emptySet(), t, Rank.Trusted) }
+                }
+            }
+            if (Feature.PasskeyKeyEndorsed in bound.shapes) {
+                // The owner's misuse option B accepts: endorsing the key behind its own passkey.
+                val already = w.statements.filter { it is RuleStatement.Endorse && it.proposer == k }.map { (it as RuleStatement.Endorse).key }.toSet()
+                for (behind in passkeyKeys.filter { it != k && it !in already }) {
+                    dev("endorse", listOf(behind, Rank.Trusted), extra = setOf(Feature.PasskeyKeyEndorsed)) { RuleStatement.Endorse(it, causal, k, emptySet(), behind, Rank.Trusted) }
                 }
             }
             if (!incRm) dev("retire", null) { RuleStatement.Retire(it, causal, k, emptySet()) }
@@ -1778,6 +1862,11 @@ private class Enumeration(
         }
         return out
     }
+
+    /** The keys a standing statement of [w] reveals as the key behind one of its passkeys (#4066). */
+    private fun revealedIn(w: World, v: Validity<Int, Int>): Set<Int> =
+        w.statements.filter { it.hash in v.counted && it.proposer in w.inception.committed.map { c -> c.key } }
+            .mapNotNullTo(HashSet()) { (it.causal as? RuleCausal.Recovery)?.reveals }
 
     /** An honest signer signs only what counts in the context it signs from (the reference's honesty). */
     private fun countsWhereSigned(w: World, cl: Set<Int>, s: St): Boolean =
@@ -1870,6 +1959,14 @@ private class Enumeration(
             if (roomForKey) {
                 val n = w.nextKey
                 dev("endorse", listOf(n, Rank.Trusted), KeyRole.Minted) { h, c -> RuleStatement.Endorse(h, c, a, emptySet(), n, Rank.Trusted) }
+            }
+            if (Feature.PasskeyKeyEndorsed in bound.shapes) {
+                // A thief endorses the key behind the owner's passkey, before or after its reveal (#4066).
+                for (behind in passkeyKeys) {
+                    val causal = deviceCausal(w, a, entries, fork = false) ?: continue
+                    val s = build("endorse", a, causal, listOf(behind, Rank.Trusted)) { RuleStatement.Endorse(it, causal, a, emptySet(), behind, Rank.Trusted) }
+                    if (w.statements.none { it.hash == s.hash }) out += Move(s, advances = true, features = featuresOf(s) + asInception + Feature.PasskeyKeyEndorsed)
+                }
             }
             val devices = devicesIn(w, cl)
             val targets = devices.filter { w.cast[it] == KeyRole.Owner } + committedIn(w, cl).filter { w.cast[it] == KeyRole.Recovery }

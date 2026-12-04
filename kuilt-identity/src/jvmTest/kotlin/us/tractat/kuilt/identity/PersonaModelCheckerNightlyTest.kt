@@ -38,15 +38,15 @@ class PersonaModelCheckerNightlyTest {
     fun everyFeatureIsVisited() {
         val reports = gateReports()
         // The six-rule review's shapes run only in v1's space; SixRulesModelCheckTest asserts each is visited.
-        val missing = (Feature.entries - Feature.reviewOf4005 - Feature.sixRulesReview).filter { f -> reports.all { it.visits.getValue(f) == 0L } }
+        val missing = (Feature.entries - Feature.reviewOf4005 - Feature.sixRulesReview - Feature.passkeyShapes).filter { f -> reports.all { it.visits.getValue(f) == 0L } }
         assertTrue(missing.isEmpty(), "$DEFAULT_BOUND and the scenarios: never visited $missing; visits ${reports.map { it.visits }}")
     }
 
     @Test
     fun everyPropertysPreconditionIsMet() {
         val reports = gateReports()
-        // P12 and P5's survival clause read the six rules' merge and restated recovery; SixRulesModelCheckTest asserts both are reached.
-        val missing = (Property.entries - Property.P12 - Property.Survival).filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
+        // P12, P5's survival clause and Disjoint read the six rules' merge, restated recovery and passkeys; SixRulesModelCheckTest asserts each is reached.
+        val missing = (Property.entries - Property.P12 - Property.Survival - Property.Disjoint).filter { p -> reports.all { it.preconditionsMet.getValue(p) == 0L } }
         assertTrue(missing.isEmpty(), "$DEFAULT_BOUND and the scenarios: precondition never met for $missing; met ${reports.map { it.preconditionsMet }}")
     }
 

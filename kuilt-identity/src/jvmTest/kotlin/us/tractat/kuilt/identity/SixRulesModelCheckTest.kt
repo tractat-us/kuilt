@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 class SixRulesModelCheckTest {
     private val holds = listOf(
         Property.P1, Property.P2, Property.P3, Property.P4, Property.P5, Property.Survival, Property.P8, Property.P9, Property.P10, Property.P11, Property.P12,
+        Property.Disjoint,
     )
 
     private fun pinned(name: String, rep: CheckReport) {
@@ -52,10 +53,16 @@ class SixRulesModelCheckTest {
         val causes = HashSet<String>()
         var survival = 0L
         for (s in SixRulesRuns.scenarios) {
-            val rep = PersonaModelChecker.check(SixRules(), s, bound = SixRulesRuns.gateScenarioBound(s))
+            val rep = PersonaModelChecker.check(SixRulesRuns.rulesFor(s), s, bound = SixRulesRuns.gateScenarioBound(s))
             pinned("in $s", rep)
             causes += rep.causes.keys
             survival += rep.preconditionsMet.getValue(Property.Survival)
+            if (s.passkeys.isNotEmpty()) {
+                assertAll(
+                    { assertTrue(rep.preconditionsMet.getValue(Property.Disjoint) > 0, "in $s: no reveal ever stood") },
+                    { assertTrue(Feature.passkeyShapes.all { rep.visits.getValue(it) > 0 }, "in $s: a passkey shape was never visited: ${rep.visits}") },
+                )
+            }
         }
         assertAll(
             { assertEquals(ACCEPTED, causes, "the scenarios together reach every accepted cause, and no other") },
@@ -70,6 +77,7 @@ class SixRulesModelCheckTest {
             "Acts: trusted only by the thief",
             "Acts: re-endorsed while its revoker stood",
             "Acts: cut itself, an ancestor re-endorsed",
+            "Acts: revealed by its passkey",
         )
     }
 }
@@ -85,8 +93,17 @@ internal object SixRulesRuns {
     /** What `jvmTest`'s heap holds; the deep task runs [v1Bound] and above. */
     val gateBound = v1Bound.copy(statements = 5)
 
-    /** The original scenarios that make sense without amendments, and the three the review of #4005 added. LateRecovery's prefix is an amendment. */
-    val scenarios = listOf(Scenario.RecoveryAfterLoss, Scenario.RecoveryEndorsedTheft, Scenario.RecoveryReEndorseTheft, Scenario.InceptionStolen, Scenario.TwoDeviceTheft)
+    /**
+     * The original scenarios that make sense without amendments, the three the review of #4005
+     * added, and #4066's passkey recovery method (#4124). LateRecovery's prefix is an amendment.
+     */
+    val scenarios = listOf(
+        Scenario.RecoveryAfterLoss, Scenario.RecoveryEndorsedTheft, Scenario.RecoveryReEndorseTheft, Scenario.InceptionStolen, Scenario.TwoDeviceTheft,
+        Scenario.PasskeyRecovery,
+    )
+
+    /** The six rules, or [mutant] of them, with the passkeys [s] is built around. */
+    fun rulesFor(s: Scenario, mutant: SixMutant? = null): SixRules = SixRules(mutant, passkeys = s.passkeys)
 
     fun boundOf(s: Scenario): ModelBound =
         if (s.bound.v1Only) s.bound else s.bound.copy(graceWindows = false, v1Only = true, shapes = s.bound.shapes - Feature.ThiefCoSignsAmendment + Feature.v1Shapes)
