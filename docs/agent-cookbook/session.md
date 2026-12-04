@@ -1180,7 +1180,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 }
 ```
 
-**Writing to a persona:** `incept` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `incept(firstKey, recovery, random)` mints the persona and returns its graph. `endorse`, `revoke` and `retire` sign as a device, through the key's `signNext`, so the statement is the key's head before it leaves; `endorseAsRecovery`, `revokeAsRecovery` and `retireAsRecovery` sign as a recovery method. Each returns `PersonaWrite.Written` with the statement to merge and send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+**Writing to a persona:** `incept` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `incept(firstKey, recovery, random)` mints the persona and returns its graph. `endorse`, `revoke` and `retire` sign as a device, through the key's `signNext`, so the statement is the key's head before it leaves; `endorseAsRecovery`, `revokeAsRecovery` and `retireAsRecovery` sign as a recovery method. Each returns `PersonaWrite.Written` with the statement to merge and send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method, an endorsement of a passkey's key. Pass both endorsements the store's `recoveryMethods(persona)`: a passkey hides its key behind its rpId, and that index is where this device recorded it. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
@@ -1190,8 +1190,10 @@ internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Ran
     var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
 
     // The phone adds a laptop. Every write signs through the key, which keeps it as its head first.
+    // An endorsement reads this device's recovery index (PersonaStore.recoveryMethods) to refuse a
+    // passkey's key; this persona's one method is a written-down key, not a passkey, so it is empty.
     val laptop = keys.newPersonaKey()
-    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
+    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted, recoveryIndex = emptyList())) {
         is PersonaWrite.Written -> graph = graph.merge(listOf(write.statement), KeyScheme.P256).graph
         is PersonaWrite.Refused -> error(write.reason)
     }
@@ -1256,7 +1258,7 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     // Merge every write into the store, so the next launch reads it back.
     val laptop = keys.newPersonaKey()
     val graph = checkNotNull(personas.graph(me.id))
-    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)
+    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted, recoveryIndex = personas.recoveryMethods(me.id))
     personas.merge(me.id, listOf((write as PersonaWrite.Written).statement))
 
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
@@ -1282,7 +1284,7 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 }
 ```
 
-**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, credentialId)` notes on this device which recovery method serves which persona; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, rpId, credentialId)` notes on this device which recovery method serves which persona, with a passkey's rpId, which the writer reads to refuse an endorsement of the passkey's key; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
 ```kotlin
@@ -1292,8 +1294,8 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
     val home = personas.mint(secureRandom)
 
     // Note which recovery method serves which persona, on this device only.
-    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
-    personas.recordRecovery(home.id, passkey)
+    personas.recordRecovery(board.id, passkey, rpId = "example.com", credentialId = byteArrayOf(1, 2, 3))
+    personas.recordRecovery(home.id, passkey, rpId = "example.com")
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
     check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
