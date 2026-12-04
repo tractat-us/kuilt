@@ -46,6 +46,10 @@ of letters, digits, `.`, `_` and `-`.
 
 The browser store needs a secure context: `https:` or `localhost`.
 
+In a test on virtual time, build `InMemoryDeviceKeyStore(clock)` on a clock
+that reads that time. Keeping a pass drops the held passes that ran out, and
+the real clock calls a pass dated in virtual time long expired.
+
 ### When the store is damaged, or cannot answer {id="damage"}
 
 Two kinds of trouble get two different answers, on every platform.
@@ -112,7 +116,7 @@ store's test is the whole pattern:
 ```kotlin
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
-        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+        DeviceKeyStoreFixture.KeepsNothing { clock, beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(clock, beforeKeyIsMade) }
 
     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
         private val medium = InMemoryDeviceKeyStore.Medium()
@@ -139,6 +143,10 @@ a corrupt key, a key that fails its check, a cleared key, a crash mid-write and
 unreadable passes. It also supplies a hook that puts the key out of reach
 without damaging it. The suite then checks damage is replaced and an
 unreadable key is refused. Each built-in store passes the same suite.
+
+The fixture also hands your store a clock, and the store must read the time
+from it. When it keeps a new pass, it drops the passes that ran out, and the
+suite moves that clock to check it.
 
 A store also keeps the device's persona keys, so it has a second fixture.
 That one always reopens over the same storage, even for a store that keeps

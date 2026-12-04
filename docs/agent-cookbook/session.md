@@ -565,7 +565,7 @@ public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby, admiss
 ## Device identity & return
 
 **Intent:** recognise a device when it comes back — a phone that dropped off the Wi-Fi, an app that was closed and reopened — and you are reaching for a device id the device tells you, a token you mint and hand out, or a hand-rolled public-key fingerprint.
-**Primitive:** `DeviceKeyStore` (`us.tractat.kuilt.identity`, `:kuilt-identity`). A device is recognised only if it comes back with the same key, so the key has to outlive the app; this is where it lives. `deviceKey()` makes the key on the first call and returns the same one on every call after, concurrent first calls included. `keepGrant` keeps the newest grant per host and scope — an older one from the same host for the same scope is ignored, while a pass into another room from the same host, or one from another host, sits beside it — and `grants()` reads them back. A grant issued at the same instant as the held one is ignored too, so a replayed or reordered copy cannot displace it. A room keeps passes itself: the renewals its host sends while the device stays connected through `keepGrant`, and the pass on the `Welcome` answering the device's own latest Hello through `keepFreshGrant` (`@IdentityInternalApi`), which also gives up a held pass dated more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS` after it — one the host would refuse as `NotYetValid`. An app calls `keepGrant` only outside a room. Do not hand-roll a key file or a "remember this device" token beside it. Take the store as a parameter: `InMemoryDeviceKeyStore()` keeps everything in memory and forgets it with the process, which is right for tests and for an app that has chosen not to be recognised; a platform store keeps the key across launches (below).
+**Primitive:** `DeviceKeyStore` (`us.tractat.kuilt.identity`, `:kuilt-identity`). A device is recognised only if it comes back with the same key, so the key has to outlive the app; this is where it lives. `deviceKey()` makes the key on the first call and returns the same one on every call after, concurrent first calls included. `keepGrant` keeps the newest grant per host and scope — an older one from the same host for the same scope is ignored, while a pass into another room from the same host, or one from another host, sits beside it — and `grants()` reads them back. A grant issued at the same instant as the held one is ignored too, so a replayed or reordered copy cannot displace it. A room keeps passes itself: the renewals its host sends while the device stays connected through `keepGrant`, and the pass on the `Welcome` answering the device's own latest Hello through `keepFreshGrant` (`@IdentityInternalApi`), which also gives up a held pass dated more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS` after it — one the host would refuse as `NotYetValid`. An app calls `keepGrant` only outside a room. Do not hand-roll a key file or a "remember this device" token beside it. Take the store as a parameter: `InMemoryDeviceKeyStore()` keeps everything in memory and forgets it with the process, which is right for tests and for an app that has chosen not to be recognised; a platform store keeps the key across launches (below). Keeping a pass also drops the held passes that ran out, judged by the store's clock, and `InMemoryDeviceKeyStore()` and `fakeKeyStore(index)` read the system clock, which calls a pass dated in virtual time long expired: a test on virtual time that holds passes in more than one slot builds `InMemoryDeviceKeyStore(clock)` or `fakeKeyStore(index, clock)` on a clock reading that time.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceKeyStore -->
 ```kotlin
@@ -661,9 +661,10 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 
     // One host lets the device back in, the persona, and the persona's key on this device, which is
     // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
-    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
-    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
-    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = now + 3_600_000)
+    // None of them expires, so keeping one never drops another for having run out.
+    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, Grant.NO_EXPIRY)
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
     listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
     check(store.grants().size == 3)
 
@@ -680,7 +681,7 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 ```kotlin
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
-        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade) }
+        DeviceKeyStoreFixture.KeepsNothing { clock, beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(clock, beforeKeyIsMade) }
 
     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
         private val medium = InMemoryDeviceKeyStore.Medium()
