@@ -30,7 +30,9 @@ import us.tractat.kuilt.identity.RevocationList
  * - **One record per holder.** It names the id the latest departure held, so a device with several tabs
  *   that all left is announced under the id that left last. Of their passes it keeps the good one the
  *   host issued last (by [Grant.issuedAt], then the later-ending on a tie), the pass the device's own
- *   store would keep. A revocation voids a device's passes issued before one cutoff, so it can void
+ *   store would keep. For a persona holder, a pass naming the persona comes before one naming a key,
+ *   however much newer: a v12 device of the persona leaves with a pass only its own key can use, and
+ *   it must not displace the pass every device of the persona can. A revocation voids a device's passes issued before one cutoff, so it can void
  *   the kept pass only by voiding every other one too: a voided pass never displaces a good one, at
  *   the departure or later. One exception to "issued last": a pass dated more than
  *   [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] ahead when the record is written, which
@@ -66,7 +68,7 @@ internal class DepartedMembers(
     fun record(holder: GrantSubject, previousId: PeerId, pass: Grant, now: Long) {
         prune(now)
         val earlier = records.remove(holder)?.pass
-        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(holder, now) }.maxWithOrNull(preferredAt(now)) ?: return
+        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(holder, now) }.maxWithOrNull(preferredAt(holder, now)) ?: return
         records[holder] = Record(previousId, kept)
         while (records.size > capacity) records.remove(records.keys.first())
     }
@@ -101,7 +103,10 @@ internal class DepartedMembers(
      * Not run out at [now], and not issued before its subject's cutoff, a key's or a persona's, nor
      * before [holder]'s: a key pass a persona member was issued at protocol 12 is voided by revoking
      * the persona too. The key of a device that returns is checked when it presents the pass
-     * ([GrantTrust.verify]), not here: the device that left need not be the one that returns.
+     * ([GrantTrust.verify]), not here: the device that left need not be the one that returns. A device
+     * coming back on that key pass as its key alone, claiming no persona, finds no record under the
+     * persona; the room voids the pass it presents by the persona's cutoff instead, from the persona it
+     * last signed that key a pass as.
      */
     private fun Grant.isGoodAt(holder: GrantSubject, now: Long): Boolean {
         val cutoffs = listOfNotNull(revocations.notBefore(subject), revocations.notBefore(holder))
@@ -113,10 +118,11 @@ internal class DepartedMembers(
         const val DEFAULT_CAPACITY: Int = 256
 
         /**
-         * The pass not post-dated at [now], then the one issued later, then the one that runs out later
-         * ([Grant.NO_EXPIRY] is the largest `Long`): greatest first under `maxWith`.
+         * The pass not post-dated at [now], then one naming [holder] itself over one naming a key of it,
+         * then the one issued later, then the one that runs out later ([Grant.NO_EXPIRY] is the largest
+         * `Long`): greatest first under `maxWith`.
          */
-        private fun preferredAt(now: Long): Comparator<Grant> =
-            compareBy<Grant>({ !it.isPostDatedAt(now) }, { it.issuedAt }, { it.notAfter })
+        private fun preferredAt(holder: GrantSubject, now: Long): Comparator<Grant> =
+            compareBy<Grant>({ !it.isPostDatedAt(now) }, { it.subject == holder }, { it.issuedAt }, { it.notAfter })
     }
 }
