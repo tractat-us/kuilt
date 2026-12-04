@@ -387,7 +387,7 @@ pred revealThenEndorse[s: Stmt, e: Endorse] {
 pred honestEndorseThenReveal[e: Endorse, s: Stmt] {
   no Adv and no Retire
   e.proposer = Inception.first and e.ekey != Inception.first
-  s.proposer in Inception.incRec and s.proposer.pk = e.ekey
+  s.proposer in Inception.incRec and s.proposer.pk = e.ekey and s not in e.ctx
   s.ctx = writable[s.proposer, { t: Stmt - s | s not in t.ctx }]
 }
 
