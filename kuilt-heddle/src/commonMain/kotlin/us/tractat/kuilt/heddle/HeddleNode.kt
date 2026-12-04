@@ -694,6 +694,9 @@ public class HeddleNode internal constructor(
      * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
+     *   charge that settles the id, on a node whose seam has torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservation
      */
     public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
@@ -708,6 +711,9 @@ public class HeddleNode internal constructor(
      * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
+     *   charge that settles the id, on a node whose seam has torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
      */
     public suspend fun <T> withReservation(
@@ -747,6 +753,8 @@ public class HeddleNode internal constructor(
      * (see the timed form). [withReservation] owns it instead, and is the safe default.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
+     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =

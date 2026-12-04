@@ -1913,10 +1913,11 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
   has let go of the node's lock and the replicator's, and a woken waiter yields before it
   reserves. So on a dispatcher that dispatches, or an immediate one such as
   `Dispatchers.Main.immediate`, a waiter never runs inside the `schedule` or `complete` that woke
-  it. `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported. A call made
-  inside one of the node's writes, or inside a merge from a peer, throws `IllegalStateException`
-  rather than reserving: a fresh one, as from a `ledger` collector the write resumed inline, and a
-  waiter resumed there alike.
+  it. A fresh call made inside a write, as from a `ledger` collector the write resumed inline,
+  yields first too, so on an immediate dispatcher it reserves once the write is over.
+  `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported: a `yield` there stays
+  inside the write, or inside a merge from a peer, so the call, fresh or woken, throws
+  `IllegalStateException` rather than reserving.
   The timer runs on the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
 - **A governed node waits on its write gate too.** `GovernedHeddleNode.awaitReserve` and

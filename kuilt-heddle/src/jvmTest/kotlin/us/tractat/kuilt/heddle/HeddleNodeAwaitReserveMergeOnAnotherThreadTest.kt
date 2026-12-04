@@ -67,6 +67,11 @@ import kotlin.time.Instant
  * timing (#4041: holding a merge for a fixed 200 µs let a busy runner see 80 held merges and no
  * contention at all).
  *
+ * A held merge is let go by whichever call queues first, fresh or woken, so the rig also counts the
+ * holds a woken try (`takeTurn`) met and requires at least one: without it a run whose holds were all
+ * met by fresh calls would pass without a woken try ever asking during a merge. The tallies' "in the
+ * first hold" columns cannot witness that, since any call that asks waits until the hold has ended.
+ *
  * Once one waiter has finished, a merge held then is let go at once and left out of the count. A merge that waits [HOLD_BOUND] with all three still running counts as held and not
  * contended, which reds the rig's arm, and stops later merges waiting.
  *
