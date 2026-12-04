@@ -20,7 +20,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.selects.select
@@ -320,7 +323,7 @@ class KtorHubLinkLoomTest {
             val hub = rig.requestOnlyHub(this)
             try {
                 val personaId = KeyedPeerId(persona.persona.key.id, LABEL).peerId
-                val outcome = phone.dialToTheEnd(rig) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val outcome = phone.dialToTheEnd(rig, hub, personaId) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val deviceKey = phone.store.deviceKey().id
                 val deviceId = KeyedPeerId(deviceKey, LABEL).peerId
                 withTimeout(TIMEOUT) { phone.loom(rig, HUB_URL) { it.hubDialContext(HUB_URL, ActAs.Device, LABEL) }.weave(rig.rendezvous(HUB_URL)) }
@@ -328,7 +331,7 @@ class KtorHubLinkLoomTest {
                 assertAll(
                     { assertEquals(listOf<Pair<String?, Principal?>>(personaId.value to null), rig.extracted.filter { it.first == personaId.value }, "the accept attested nothing for the persona dial") },
                     { assertEquals(listOf<Pair<String?, Principal?>>(deviceId.value to Principal(deviceKey.value)), rig.extracted.filter { it.first == deviceId.value }, "control: it attested the device dial") },
-                    { assertFalse(outcome is HubLinkRefusedException, "no hub code to read: got $outcome") },
+                    { assertTrue(outcome is SeamState.Torn || (outcome is Exception && outcome !is HubLinkRefusedException), "the link ends, torn or failed, with no hub code to read: got $outcome") },
                     { assertNull(roster[personaId], "the persona's id never reached the roster") },
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
                     { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "nobody was put to newcomer") },
@@ -356,14 +359,14 @@ class KtorHubLinkLoomTest {
             try {
                 val personaKey = persona.persona.key.id
                 val personaId = KeyedPeerId(personaKey, LABEL).peerId
-                val outcome = phone.dialToTheEnd(rig) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val outcome = phone.dialToTheEnd(rig, hub, personaId) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val deviceKey = phone.store.deviceKey().id
                 val deviceId = KeyedPeerId(deviceKey, LABEL).peerId
                 withTimeout(TIMEOUT) { phone.loom(rig, HUB_URL) { it.hubDialContext(HUB_URL, ActAs.Device, LABEL) }.weave(rig.rendezvous(HUB_URL)) }
                 val roster = hub.awaitOnRoster(setOf(deviceId))
                 assertAll(
                     { assertEquals(listOf<Pair<String?, Principal?>>(personaId.value to Principal(personaKey.value)), rig.extracted.filter { it.first == personaId.value }, "rig: the old hub attested the persona's bare key at the upgrade") },
-                    { assertFalse(outcome is HubLinkRefusedException, "no hub code to read: got $outcome") },
+                    { assertTrue(outcome is SeamState.Torn || (outcome is Exception && outcome !is HubLinkRefusedException), "the link ends, torn or failed, with no hub code to read: got $outcome") },
                     { assertNull(roster[personaId], "the persona's key never reached the roster") },
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
                     { assertEquals(Principal(deviceKey.value), roster[deviceId], "control: the device dial is on the roster") },
@@ -390,11 +393,18 @@ class KtorHubLinkLoomTest {
         private suspend fun personaStore(): PersonaStore =
             opened ?: PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme).also { opened = it }
 
-        /** Dials the hub as [dial] says and waits for the link to end: the seam torn, or the dial's failure. */
-        suspend fun dialToTheEnd(rig: Rig, dial: suspend (DeviceProofDialer) -> HubDialContext): Any =
+        /**
+         * Dials [hub] as [dial] says, under [id], and answers what settled the link first: the seam
+         * torn, the dial's failure, or [id] on the hub's roster, as `"on the roster as <principal>"`.
+         */
+        suspend fun dialToTheEnd(rig: Rig, hub: Hub, id: PeerId, dial: suspend (DeviceProofDialer) -> HubDialContext): Any =
             withTimeout(TIMEOUT) {
                 try {
-                    loom(rig, HUB_URL, dial).weave(rig.rendezvous(HUB_URL)).state.first { it is SeamState.Torn }
+                    val seam = loom(rig, HUB_URL, dial).weave(rig.rendezvous(HUB_URL))
+                    merge(
+                        seam.state.filter { it is SeamState.Torn },
+                        hub.roster.attestedPrincipals.filter { id in it }.map { "on the roster as ${it[id]}" },
+                    ).first()
                 } catch (failure: Exception) {
                     currentCoroutineContext().ensureActive()
                     failure
