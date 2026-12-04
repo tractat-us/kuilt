@@ -87,6 +87,8 @@ public sealed interface ActAs {
      * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key
      * scheme: [persona] must have been minted in that scheme, or the room's entry point throws
      * [IllegalArgumentException].
+     *
+     * @sample us.tractat.kuilt.session.sampleEphemeralRoom
      */
     public class Ephemeral(public val persona: EphemeralPersona) : ActAs {
         override fun toString(): String = "ActAs.Ephemeral(${persona.id.value})"

@@ -4330,9 +4330,9 @@ internal class SeamRoom(
      * **Host only, acting as a persona.** Put this host's own persona graph into [HostAdmission.personas]
      * and pin it there (personas Task 5.5), so [personaTrust] can tell which of the persona's devices
      * speak for it now, and the cache never evicts it. The graph is the one this device's
-     * [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of it, so a
-     * revocation this device has heard of reaches the check at once and a check costs no write when
-     * nothing is new. A host acting as its device does nothing.
+     * [ActAs.Persona.personas] holds now, or an ephemeral persona's inception, merged only when the
+     * cache lacks a statement of it, so a revocation this device has heard of reaches the check at once
+     * and a check costs no write when nothing is new. A host acting as its device does nothing.
      *
      * Throws what the cache's write throws.
      */
@@ -4447,7 +4447,8 @@ internal class SeamRoom(
      * the room ever signs with, so the proof and the passes cannot name two keys.
      *
      * A store that cannot be read presents nothing: the device is then vetted as a newcomer, not left
-     * unanswered, and the failure is logged.
+     * unanswered, and the failure is logged. A room acting as an ephemeral persona ([ActAs.Ephemeral])
+     * holds no pass and reads no store ([RoomPasses.None]), so it presents nothing.
      */
     /**
      * Whether this pass was issued by the host [hostKey] proved itself as: as that key, or in the name
@@ -4686,6 +4687,10 @@ internal class SeamRoom(
      * persona's key, beside the device's own: the store keeps one per signing device, scope and
      * subject, so none displaces another (personas Tasks 3.9 and 5.5), and each room presents only the
      * passes naming who it acts as ([passesFrom]).
+     *
+     * A room acting as an ephemeral persona ([ActAs.Ephemeral]) checks the pass as any room does, then
+     * keeps it nowhere ([RoomPasses.None]): the persona ends with the process, and the device's store
+     * is not written.
      */
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)

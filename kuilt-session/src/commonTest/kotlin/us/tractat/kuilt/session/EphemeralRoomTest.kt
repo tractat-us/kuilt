@@ -199,6 +199,27 @@ class EphemeralRoomTest {
         hosted.leave()
     }
 
+    /** [sampleEphemeralRoom] joins as its guest, and never reads the device id it is handed. */
+    @Test
+    fun ephemeralRoomSampleRuns() = runTest {
+        val host = device(88)
+        val joiner = device(89)
+        val guest = ephemeralOn(joiner.keys, seed = 6)
+        val ids = mutableListOf<String>()
+        val loom = InMemoryLoom()
+        val hosted = SeamHostRoomFactory(loom, backgroundScope, clock, host.keys, actAs = { ActAs.Device }).host(Pattern("sample"), admission = open())
+
+        val joined = sampleEphemeralRoom(loom, backgroundScope, clock, joiner.keys, { "the-phone".also { ids += it } }, guest, InMemoryTag("sample"))
+        val admitted = hosted.roster.first { it.size == 1 }.single()
+
+        assertAll(
+            { assertEquals(guest.id, admitted.persona) },
+            { assertEquals(emptyList(), ids) },
+        )
+        joined.leave()
+        hosted.leave()
+    }
+
     /**
      * A one-off room: the host is ephemeral too, and admits an ephemeral joiner under open
      * admission. Each sees the other as its persona.
