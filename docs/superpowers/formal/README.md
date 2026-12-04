@@ -6,9 +6,15 @@
 the engine implements them, with the model's `RevealUnchecked` and `RecoveryWritesAll` as the
 engine's mutants of the same names. #4066's guard (no device endorses a committed passkey's key)
 is not in the engine yet, so the theft scenario's assumption is only assumed there. The
-engine's model checker (`SixRulesModelCheckTest`) does not yet enumerate passkey recovery methods,
-so in the engine the reveal rules rest on fixed-graph tests (`PersonaRevealRulesTest`,
-`PersonaRevealWritesTest`) and on this model. It
+engine's model checker (`SixRulesModelCheckTest`) enumerates a passkey recovery method in its
+`PasskeyRecovery` scenario (#4124), where the owner or a thief may endorse the key behind it. There
+`RevealUnchecked` reds its `Disjoint` property and `RecoveryWritesAll` reds P5. The checker does
+not test the theft assumption either. It cannot build the graph that assumption rules out (the
+owner endorses K, the passkey's statement reveals K, the owner endorses T having seen it, and K
+revokes T), and its P3 and P10 do not see that graph when handed it: the engine leaves T trusted,
+P3 excuses it as a fresh owner sponsor, and P10 asks only that some key answers. That hole shows
+only in this model. The fixed-graph tests (`PersonaRevealRulesTest`, `PersonaRevealWritesTest`) pin this model's
+commands. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.

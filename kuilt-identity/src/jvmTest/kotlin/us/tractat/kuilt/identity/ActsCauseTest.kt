@@ -1,6 +1,7 @@
 package us.tractat.kuilt.identity
 
 import us.tractat.kuilt.identity.Committed.Role
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -200,6 +201,32 @@ class ActsCauseTest {
             rest(again, pair)
             statements to setOf(e.hash)
         }
+
+    /**
+     * `inc(1, RM 2)`, where RM is a passkey over 3; 1→4, and the thief holds 4; 1→3; RM revokes 4
+     * from a context without 1→3, as option B writes, and so reveals 3 (#4066). The reveal kills
+     * 1→3, and the device writer refuses to sign with 3: PasskeyRecovery's accepted cost. With a
+     * P-256 method the same graph breaks no Acts, so the reveal is the cause and not the graph.
+     */
+    @Test
+    fun aKeyItsPasskeyRevealedIsRevealedByItsPasskey() {
+        val passkey = SixRules(passkeys = mapOf(2 to 3))
+        fun graph(reveals: Int?) = RuleGraph().run {
+            val inc = incept(1, committed = setOf(Committed(2, Role.Recovery)))
+            val stolen = endorse(by = 1, key = 4, ctx = listOf(inc))
+            endorse(by = 1, key = 3, ctx = listOf(stolen))
+            revokeAsRecovery(rm = 2, key = 4, ctx = listOf(stolen), reveals = reveals)
+            statements
+        }
+        val cast = mapOf(1 to KeyRole.Owner, 2 to KeyRole.Recovery, 3 to KeyRole.Owner, 4 to KeyRole.Stolen)
+        val g = graph(reveals = 3)
+        val detail = PersonaModelChecker.checkGraph(passkey, g, cast).violations[Property.Acts] ?: fail("Acts holds on this graph, so it pins nothing")
+        assertAll(
+            { assertTrue(detail.startsWith("owner key 3 "), "the failure is key 3's, not: $detail") },
+            { assertEquals("revealed by its passkey", actsCause(passkey, passkey, g, cast, emptySet(), detail)) },
+            { assertEquals(null, PersonaModelChecker.checkGraph(six, graph(reveals = null), cast).violations[Property.Acts], "a P-256 method reveals nothing") },
+        )
+    }
 
     /** A recovery method that cannot act is no accepted cause: under the six rules it never happens, so it must red the gate. */
     @Test

@@ -9,9 +9,8 @@
  * a device endorsement of a committed passkey's key, is not in the engine yet, so the theft
  * scenario's assumption below is still only assumed there. Each Flag weakens one rule, so the holes
  * they close can be reproduced (the positive control); the engine's SixMutant has RevealUnchecked
- * and RecoveryWritesAll too. The engine's model checker (SixRulesModelCheckTest) does not yet
- * enumerate passkey recovery methods, so in the engine the reveal rules rest on fixed-graph tests
- * and on this model.
+ * and RecoveryWritesAll too. The engine's model checker (SixRulesModelCheckTest) enumerates a
+ * passkey recovery method in its PasskeyRecovery scenario (#4124), with both mutants as controls.
  *
  * v1 only: an inception with recovery methods and no witnesses, then endorse, revoke and retire,
  * each with one signer. Amendments, abandons, witnesses and receipts are phase 4 (§ Phase 4).

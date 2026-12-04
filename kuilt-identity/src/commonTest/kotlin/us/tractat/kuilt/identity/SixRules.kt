@@ -44,7 +44,7 @@ internal class SixRules(
 
 /**
  * Why an Acts failure under [SixRules] happened, from its [detail]. Acts asks every owner key the
- * owner stands behind to be able to sign; the six rules refuse it in exactly four shapes, all
+ * owner stands behind to be able to sign; the six rules refuse it in exactly five shapes, all
  * intended, and [ActsCauseTest] pins each:
  * - `dead first key`: the key is the inception's first, and a standing revocation of it counts. Rule 5
  *   (and the Alloy model's `- dead`) keeps it out for good, re-endorsed or not.
@@ -52,6 +52,11 @@ internal class SixRules(
  *   leaves it untrusted and only statements the thief signed make it trusted in the whole graph.
  *   The honest write keeps nothing more (ruling A on #3971: a join cannot grant authority the device
  *   lacked).
+ * - `revealed by its passkey`: the key is the device key behind one of the persona's passkeys, and
+ *   a standing statement that passkey signed reveals it (#4066). The reveal kills every endorsement
+ *   of the key, so the device writer refuses to sign with it: option B's accepted cost, when the
+ *   owner endorses a key it committed as a passkey and then signs with that passkey. Only Acts says
+ *   so ([REVEALED_AS_PASSKEY]); this function never infers it.
  * - `re-endorsed while its revoker stood`: an honest endorsement of the key saw a counted
  *   revocation of it, and rule 3 killed it, because its signer was still trusted in the two
  *   contexts joined. Removing the revoker afterwards does not revive it: the recovery method has to
@@ -70,6 +75,9 @@ internal class SixRules(
  */
 internal fun actsCause(rules: RuleSet, six: SixRules, graph: List<SxSt>, cast: Map<Int, KeyRole>, beforeTheft: Set<Int>, detail: String): String {
     val key = Regex("^owner key (\\d+) ").find(detail)?.groupValues?.get(1)?.toInt() ?: return "other"
+    // Read off the detail, never recomputed from the graph: Acts' reveal rule is then the only way
+    // to reach this cause, so the gate reds when that rule stops running (the review of #4124).
+    if (detail == "owner key $key $REVEALED_AS_PASSKEY") return "revealed by its passkey"
     val v = rules.valid(graph)
     val revocations = graph.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { it.key == key && it.hash in v.counted }
     val writer = StalledWriter(six, graph, key, cast, beforeTheft)
