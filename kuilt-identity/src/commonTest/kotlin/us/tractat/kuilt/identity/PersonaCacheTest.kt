@@ -215,23 +215,53 @@ class PersonaCacheTest {
     }
 
     @Test
-    fun revocationForAPersonaWithIssuedPassesIsNeverEvicted() = runTest {
+    fun personaWithAnIssuedPassIsNeverEvicted() = runTest {
+        // No revocation on either side: since #4109 a standing revocation pins an entry by itself,
+        // so this arm isolates the pass.
         val issued = history(first = 1)
         val other = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 2, scheme)
         cache.merge(issued.persona, issued.all, presenterAdmitted = true)
         cache.merge(other.persona, other.all, presenterAdmitted = true)
         cache.recordPassIssuedTo(issued.persona)
-        cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false)
-        cache.merge(other.persona, listOf(revokeB(other, first = 5)), presenterAdmitted = false)
         val floodEvicted = cache.flood(6)
         val kept = cache.graph(issued.persona)
         assertAll(
             { assertTrue(floodEvicted && cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
             { assertNull(cache.graph(other.persona), "the control: the same history, no pass issued, is evicted") },
             { assertNotNull(kept, "a persona the host issued a pass to is kept past the bound") },
-            { assertEquals(false, kept?.isValid(b.id), "and so is its revocation") },
-            { assertEquals(true, kept?.isValid(a.id)) },
+            { assertEquals(true, kept?.isValid(b.id)) },
+        )
+    }
+
+    /**
+     * #4109: under an open policy anyone can be admitted as as many throwaway personas as they like,
+     * and each admission used to push the least recently admitted entry out, a revocation with it.
+     * P holds no pass; its owner revoked B. A flood of admitted throwaways fills the cache past its
+     * bound and evicts the control, a persona with the same history and no revocation. P stays, and
+     * B's statements from before the revocation, merged back in as a returning device's would be,
+     * do not make B valid again.
+     */
+    @Test
+    fun aStandingRevocationOutlivesAFloodOfAdmittedThrowaways() = runTest {
+        val revoked = history(first = 1)
+        val control = history(first = 5)
+        val cache = PersonaCache.inMemory(bound = 2, scheme)
+        cache.merge(revoked.persona, revoked.all, presenterAdmitted = true)
+        cache.merge(revoked.persona, listOf(revokeB(revoked, first = 1)), presenterAdmitted = false)
+        cache.merge(control.persona, control.all, presenterAdmitted = true)
+        val heldBefore = assertNotNull(cache.graph(revoked.persona))
+        val floodEvicted = cache.flood(6)
+        val kept = cache.graph(revoked.persona)
+        val afterStale = kept?.merge(revoked.all, scheme)?.graph
+        assertAll(
+            { assertFalse(heldBefore.isValid(b.id), "the rig: the cache held B's revocation before the flood") },
+            { assertTrue(floodEvicted && cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
+            { assertEquals(3, cache.personas().size, "the rig: the cache is at its bound of 2, plus the one it keeps") },
+            { assertNull(cache.graph(control.persona), "the control: the same history, unrevoked, is evicted") },
+            { assertNotNull(kept, "a persona holding a standing revocation is kept past the bound") },
+            { assertEquals(false, afterStale?.isValid(b.id), "and B's stale statements do not make it valid again") },
+            { assertEquals(true, afterStale?.isValid(a.id), "while A still speaks for P") },
         )
     }
 
