@@ -110,10 +110,10 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   that gave no name is shown, and asked about, under its peer id.
  * - [persona] is **checked against what the joiner showed**: the joiner signed it into its proof,
  *   and the room asks the policy only once the statements the joiner showed hold [key] valid for
- *   that persona now, beside what [HostAdmission.personas] holds of it: a revocation of [key] that
- *   any device carried to the host refuses the joiner before the policy is asked, even when this
- *   joiner left it out. Decide about a *person* on it, and about a device on [key]. `null` for a
- *   joiner admitted as its device.
+ *   that persona now, beside what [HostAdmission.personas] holds of it: a revocation of [key] or a
+ *   retirement the host has merged for a persona it holds refuses the joiner at the latest when the
+ *   host seats it, even when this joiner left it out. Decide about a *person* on it, and about a
+ *   device on [key]. `null` for a joiner admitted as its device.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be
@@ -281,12 +281,17 @@ public data class GrantTerms(
  *   let it back in unvetted either (#3222). They void seats and passes; they do not keep a device out,
  *   which is the [policy]'s job.
  * @property personas What the host knows of other people's personas: their statements, merged from
- *   every joiner that showed them, so a revocation or retirement one device carried refuses every
- *   other device it names, whatever that device shows (personas Task 5.4). Read when the host decides
- *   a joiner, never at its Hello, and written only after the statements it merges are judged. Keep it
- *   as you keep [revocations]: [PersonaCache.inMemory] forgets every revocation it heard on restart,
- *   and [PersonaCache.open] does not. Its signatures are checked in the cache's own `KeyScheme`, which
- *   must be the one the host's device keys sign in: P-256, unless a test builds both on a fake.
+ *   the joiners that showed them, so a revocation or retirement the host has merged for a persona it
+ *   holds refuses every device it names, whatever that device shows (personas Task 5.4). Read when the
+ *   host decides a joiner, never at its Hello, and written only once the statements it merges are
+ *   judged: a joiner's revocations and retirements as soon as its proof is, the rest once it is
+ *   admitted. The cache is bounded: past its bound it evicts the persona least recently admitted, and
+ *   a revocation the host heard for an evicted persona refuses nothing until a device carries it
+ *   again ([PersonaCache] says which entries it never evicts). Keep it as you keep [revocations]:
+ *   [PersonaCache.inMemory] forgets every revocation it heard on restart, and [PersonaCache.open] does
+ *   not. The room refuses, when it is built, a cache that checks signatures in another key scheme
+ *   than its device's: an app's own stores and caches are all P-256, and a test on fake stores builds
+ *   its cache with `fakePersonaCache` from `:kuilt-identity-test`.
  * @sample us.tractat.kuilt.session.hostAdmissionSample
  * @sample us.tractat.kuilt.session.revokeALostDeviceSample
  */
