@@ -1206,7 +1206,8 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
     // A device cannot retire a persona that has a recovery method: only the method can.
     check(after.retire(by = laptop) is PersonaWrite.Refused)
     return after
-}```
+}
+```
 
 **A host's record of other people's personas:** `PersonaCache`. Joiners present their persona's statements, and you are reaching for a per-person list of keys, a cache of what each joiner brought, or a map of every persona anyone ever presented. `PersonaCache.open(store, bound, scheme)` keeps one `PersonaGraph` per persona, across restarts. `merge(persona, statements, presenterAdmitted)` caches a persona only once you admitted a device presenting it or issued it a pass, so throwaway personas buy nothing. `presenterAdmitted` is about the device in front of you: from a joiner you refuse it is `false` even when its persona holds a pass, and then only the revocations and retirements that stand are taken. `recordPassIssuedTo(persona)` pins that persona's entry, a persona holding a standing revocation is pinned by it, and a retired persona keeps a tombstone; none of the three is ever evicted, and everything else is evicted least recently admitted first past `bound`. Throwaway personas under an open policy therefore cannot push a revocation out. The entries pinned by a revocation alone count against `revocationCap`, which logs a warning each time it is reached and evicts nothing. To ask whether a key speaks for a persona now, use `graph(persona)?.isValid(key)`, never `hasAuthority`, which a revoked device keeps in its own context.
 
@@ -1260,7 +1261,8 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
     return nextLaunch.personas().single { it.id == me.id }
-}```
+}
+```
 
 **A mint that threw is finished by the next one:** call `mint` again, and do not check for or dedupe the persona yourself. A mint can throw after its key signed the persona's first statement, when the store's last write fails. The store remembers that key while it is open, and the next `mint` finishes that persona on it, so the device ends with one persona, not two. That holds when the retry passes the same recovery sources, judged by the commitments they make under the first statement's salt. Otherwise it throws `UnfinishedMintException`, naming the key and the persona: mint with the first call's recovery, or `reclaimPending(handle)` and mint anew. A key the store cannot read just now throws `UnreadableMintKeyException`, which names it the same way. A forget that runs meanwhile wins: the mint throws, and the next one makes a new key. A process that dies first leaves the key to the next `open`, which binds it.
 
