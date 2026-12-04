@@ -184,7 +184,24 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
 33. **Post-quantum: future-proof only (Iain, 2026-12-03, #4088, #4089).** Change the formats now so
     that a later hybrid or ML-DSA signature, and a later hybrid sealing key, is an addition rather
     than a break. No ML-KEM or ML-DSA code, and no requests upstream. What that takes is in
-    § Crypto agility, which is proposed and awaits Iain's rulings.
+    § Crypto agility (Decided 34).
+34. **Crypto agility, A1–A9 (Iain, 2026-12-03, #4102; #4089, #4088, #4094).** Every item of
+    § Crypto agility as written there:
+    - **A1.** A persona key's first byte is its algorithm tag. Reference fields stay 33 bytes,
+      introduction fields are framed, and `0x01` is reserved for a digest reference. Decoders give
+      a typed `UnsupportedAlgorithm` reason. This is slice 1.4 (#4104), with no `ProtocolVersion`
+      change. The new reject code goes in 5.5 (#3949).
+    - **A2.** Sealing keys belong to device keys and rotate with their generation, so the inception
+      does not change.
+    - **A3.** No exchange format changes before the freeze. A post-quantum Hello is dropped by
+      today's builds, and that is accepted.
+    - **A4.** The budgets stay in bytes, unchanged.
+    - **A5.** Naming a post-quantum key waits until such keys exist.
+    - **A6.** Device keys go hybrid: P-256 in hardware, plus an ML-DSA seed wrapped at rest.
+    - **A7.** A recovery method that has signed is recorded as a post-quantum residual.
+    - **A8.** The quantum-attacker Alloy run stays outside the gated model.
+    - **A9.** `HostWelcome` version 2 signs `membership`, `returnKind`, `previousPeerId` and a grant
+      digest, in 5.5 (#3949), with the serializer-descriptor test as its enforcer.
 
 ## Goals
 
@@ -660,9 +677,7 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
 
 ## Crypto agility (#4089, #4088 item 3, #4094)
 
-**Status: proposed, awaiting Iain.** Nothing in this section is decided. Each item below is a
-recommendation with the options it rejects; Iain's rulings move them into the rest of this spec,
-and the rejected options into § Rejected.
+Decided 34 (Iain, 2026-12-03, #4102). The options each item rejects are in § Rejected.
 
 **What a quantum computer changes.** Once a large enough one exists, anyone who knows a P-256
 public key can sign as it. A persona's graph publishes every device key it ever endorsed, and the
@@ -689,8 +704,8 @@ change to an exchange format's bytes still takes a `ProtocolVersion` bump.
 
 Every key in a persona layout is today a 33-byte SEC 1 compressed point, written by
 `StatementCodec.key` and read by `StatementCodec.keyOrNull`, which refuses any first byte other
-than `0x02` or `0x03`. That first byte is already an algorithm tag, by accident. **Proposed:** make
-it one on purpose, with no byte of today's encoding changed.
+than `0x02` or `0x03`. That first byte is already an algorithm tag, by accident. It becomes one on
+purpose, with no byte of today's encoding changed.
 
 - **Two kinds of key field.** A *reference* names a key and is always 33 bytes: the dot's key, each
   context entry's key, a revocation's revoked key and its `keep` list, and the signer in each
