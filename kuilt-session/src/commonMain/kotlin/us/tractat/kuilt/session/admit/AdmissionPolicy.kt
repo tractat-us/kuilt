@@ -289,9 +289,9 @@ public data class GrantTerms(
  *   holds refuses every device it names, whatever that device shows (personas Task 5.4). Read when the
  *   host decides a joiner, never at its Hello, and written only once the statements it merges are
  *   judged: a joiner's revocations and retirements as soon as its proof is, the rest once it is
- *   admitted. The cache is bounded: past its bound it evicts the persona least recently admitted, and
- *   a revocation the host heard for an evicted persona refuses nothing until a device carries it
- *   again ([PersonaCache] says which entries it never evicts). Keep it as you keep [revocations]:
+ *   admitted. The cache is bounded: past its bound it evicts the persona least recently admitted, but
+ *   never one holding a standing revocation, a pass or a retirement ([PersonaCache] says why), so a
+ *   revocation the host heard is not forgotten to make room. Keep it as you keep [revocations]:
  *   [PersonaCache.inMemory] forgets every revocation it heard on restart, and [PersonaCache.open] does
  *   not. The room refuses, when it is built, a cache that checks signatures in another key scheme
  *   than its device's: an app's own stores and caches are all P-256, and a test on fake stores builds
