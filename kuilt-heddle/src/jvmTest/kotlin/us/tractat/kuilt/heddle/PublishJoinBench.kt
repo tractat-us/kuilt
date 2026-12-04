@@ -16,6 +16,7 @@ import us.tractat.kuilt.crdt.Quilted
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import java.io.File
+import kotlinx.coroutines.flow.update
 import kotlin.test.Test
 
 /**
@@ -158,9 +159,49 @@ class PublishJoinBench {
             ) { it.holdings(GroupId("root"), r0) }
             val schedule = (0 until 8).fold(cur) { acc, i -> acc.piece(acc.delegate(r0, draft("root") { repeat(lanes) { lane("l$it", Weight.ONE) } }.lower()[i % lanes].id, 1) ?: error("s")) }
             // An 8-grant schedule as one section: delta = join of the 8 grant deltas.
-            val sectionDelta = (0 until 8).map { i -> cur.delegate(r0, draft("root") { repeat(lanes) { lane("l$it", Weight.ONE) } }.lower()[i % lanes].id, 1) ?: error("s") }
-                .map { it.delta }.reduce { a, b -> a.piece(b) }
+            val recsAll = draft("root") { repeat(lanes) { lane("l$it", Weight.ONE) } }.lower()
+            var walk = cur
+            val sectionDelta = (0 until 8).map { i ->
+                val d = (walk.delegate(r0, recsAll[i % lanes].id, 1) ?: error("s")).delta
+                walk = walk.piece(d)
+                d
+            }.reduce { a, b -> a.piece(b) }
             log("  (8-grant section: schedule-state==cur.piece(sectionDelta)? ${schedule == cur.piece(sectionDelta)})")
+        }
+
+        // (a)'s hazard: two sections' deltas published out of order expose a state the replica never held.
+        run {
+            val topo = draft("root") { lane("a", Weight.ONE) }
+            val rec = topo.lower()[0]
+            val r = ReplicaId("peer-0")
+            var p0 = EntitlementLedger.ZERO
+            p0 = p0.piece(p0.prepare(rec) ?: error("p"))
+            p0 = p0.piece(p0.activate(rec.id) ?: error("a"))
+            p0 = p0.piece(p0.mint(MintId("m"), GroupId("root"), r, 100L))
+            val d1 = (p0.delegate(r, rec.id, 10) ?: error("d1")).delta
+            val p1 = p0.piece(d1)
+            val d2 = (p1.spend(r, rec.child, 10) ?: error("d2")).delta
+            val p2 = p1.piece(d2)
+            val skew = p0.piece(d2)
+            log("### delta-join reorder hazard: P0 -> d1 (delegate 10) -> d2 (spend 10)")
+            log("  chain states:  P0 conflicts=${p0.validate().size}  P1=${p1.validate().size}  P2=${p2.validate().size}")
+            log("  P0.piece(d2) (B published before A): conflicts=${skew.validate()} holdings(leaf)=${skew.holdings(rec.child, r)} vs P2 ${p2.holdings(rec.child, r)}; equals any chain state? ${skew == p0 || skew == p1 || skew == p2}")
+            log("  final after both, either order: ${p0.piece(d2).piece(d1) == p2 && p0.piece(d1).piece(d2) == p2}")
+        }
+
+        // (c) the version guard, for scale: one StateFlow.update keeping the higher version.
+        run {
+            data class View(val version: Long, val state: Any)
+            val big = ledger(400, 30, 40)
+            val flow = kotlinx.coroutines.flow.MutableStateFlow(View(0L, big))
+            var v = 0L
+            val t = measure {
+                val cand = View(++v, big)
+                flow.update { if (it.version >= cand.version) it else cand }
+                val stale = View(v - 1, big)
+                flow.update { if (it.version >= stale.version) it else stale }
+            }
+            log(String.format("### version guard: two StateFlow.update (one newer, one stale) %10.0f ns", t))
         }
 
         // Warp's quilters: ORMap<TaskId, LWWRegister<…>>, ORMap<TaskId, GSet<PeerId>>, ORSet<TaskId>.
@@ -168,8 +209,8 @@ class PublishJoinBench {
             val q = orMap(n) { i, r -> LWWRegister.empty<String>().set(r, i.toLong(), "descriptor-$i:payload-bytes") }
             val w = q.put(reps[0], "task-new", LWWRegister.empty<String>().set(reps[0], 1L, "descriptor-new"))
             row("warp queue ORMap<String,LWWRegister<String>> n=$n (put)", q, w.delta, -1)
-            val g = orMap(n) { i, r -> GSet(setOf("claimant-${r.value}")) }
-            val gw = g.put(reps[0], "task-new", GSet(setOf("claimant-x")))
+            val g = orMap(n) { i, r -> GSet.of("claimant-${r.value}") }
+            val gw = g.put(reps[0], "task-new", GSet.of("claimant-x"))
             row("warp intent ORMap<String,GSet<String>> n=$n (put)", g, gw.delta, -1)
         }
 
