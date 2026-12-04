@@ -878,6 +878,9 @@ public class HeddleNode internal constructor(
      */
     internal var afterReservedForTest: (() -> Unit)? = null
 
+    /** Whether this thread is inside a write to the ledger ([LedgerReplicator.isWritingOnThisThread]): a test's witness. */
+    internal val isWritingLedgerOnThisThreadForTest: Boolean get() = ledgerReplicator.isWritingOnThisThread()
+
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
 
