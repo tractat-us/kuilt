@@ -2227,7 +2227,7 @@ public abstract class RoomConformanceSuite {
     public fun everyMemberSeesMemberPersona(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = personaHarnessOrDeclaredGap("every member sees a member's persona") ?: return@runTest
-            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = openAdmission())
+            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = h.openAdmission())
             val before = h.deviceFactory.join(h.joinTag, memberName = "Before")
             host.awaitRoster("the member before is admitted") { roster -> roster.any { it.id == before.selfId } }
             val persona = h.personaFactory.join(h.joinTag, memberName = "Persona")
@@ -2251,6 +2251,51 @@ public abstract class RoomConformanceSuite {
                 after.leave()
                 persona.leave()
                 before.leave()
+                host.leave()
+            }
+        }
+
+    /**
+     * A device of a persona that another of its devices revoked is refused by a host once any device
+     * has carried the revocation there, even though its own statements leave the revocation out
+     * (personas Task 5.4). The host keeps what joiners show of a persona in its persona cache, and
+     * judges every later device of it against that.
+     *
+     * The sibling is admitted first, as the persona, which is the control: its own statements prove its
+     * key. It leaves, the persona's first device revokes it and joins, and its proof carries the
+     * revocation. The sibling then comes back on the statements it holds, which never heard of the
+     * revocation, and is refused [RejectCode.PersonaUnproven].
+     */
+    @Test
+    public fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = personaHarnessOrDeclaredGap("a persona's revoked device is refused once any device carried the revocation") ?: return@runTest
+            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = h.openAdmission())
+            val first = h.siblingFactory.join(h.joinTag, memberName = "Sibling")
+            var carrier: Room? = null
+            var again: Room? = null
+            try {
+                val admitted = host.awaitRoster("the sibling is admitted") { roster -> roster.any { it.id == first.selfId } }
+                    .single { it.id == first.selfId }
+                first.leave()
+                host.awaitRoster("the sibling has left") { roster -> roster.none { it.id == first.selfId } }
+                h.revokeSibling()
+                val carrying = h.personaFactory.join(h.joinTag, memberName = "Carrier").also { carrier = it }
+                val carried = host.awaitRoster("the device carrying the revocation is admitted") { roster -> roster.any { it.id == carrying.selfId } }
+                    .single { it.id == carrying.selfId }
+                val returning = h.siblingFactory.join(h.joinTag, memberName = "Sibling").also { again = it }
+                val refused = returning.awaitEvent("the revoked sibling's AdmissionFailed") { it as? MembershipEvent.AdmissionFailed }
+                assertAll(
+                    { assertEquals(h.siblingKey, admitted.key, "rig: the sibling was admitted under its own key") },
+                    { assertEquals(h.persona, admitted.persona, "control: as the persona, on its own statements") },
+                    { assertEquals(h.personaKey, carried.key, "rig: the carrier was admitted under the persona's first key") },
+                    { assertEquals(RejectCode.PersonaUnproven, (refused.reason as? AdmissionFailure.Rejected)?.code, "the revoked sibling is refused: $refused") },
+                    { assertTrue(host.roster.value.none { it.key == h.siblingKey }, "and holds no seat") },
+                )
+            } finally {
+                again?.leave()
+                carrier?.leave()
+                first.leave()
                 host.leave()
             }
         }
@@ -3336,6 +3381,9 @@ public abstract class RoomConformanceSuite {
      * entry point needs one (#3220). A fresh one per call, so no row shares another's revocations.
      */
     private fun openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
+
+    /** [openAdmission] for the persona rows: its cache checks signatures in the scheme the harness's keys sign in. */
+    private fun PersonaHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
 
     // ── Declared gaps ─────────────────────────────────────────────────────────
 

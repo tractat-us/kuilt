@@ -3,6 +3,7 @@ package us.tractat.kuilt.conformance
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.RoomFactory
 
@@ -38,6 +39,10 @@ public sealed interface PersonaFixture {
  * which is not the device's own. The rows read it back off the host's roster, so a rig whose rooms
  * joined as their devices reds as the rig's own failure rather than passing on a roster with no
  * persona to see.
+ *
+ * [siblingFactory]'s rooms are a second device of the persona, which the first endorsed, proving
+ * [siblingKey]. [revokeSibling] has the first device revoke it (personas Task 5.4): from then on the
+ * first device's rooms carry the revocation to a host, and the sibling's own statements never do.
  */
 public class PersonaHarness(
     /** The host's device, acting as itself. The rows call [RoomFactory.host] on it exactly once. */
@@ -54,4 +59,18 @@ public class PersonaHarness(
     public val persona: PersonaId,
     /** The key a room [personaFactory] makes proves, which a host admits it under. */
     public val personaKey: DidKey,
+    /** Rooms acting as [persona] from a second device, which the one behind [personaFactory] endorsed. */
+    public val siblingFactory: RoomFactory,
+    /** The key a room [siblingFactory] makes proves. */
+    public val siblingKey: DidKey,
+    /**
+     * Has the device behind [personaFactory] revoke [siblingKey], so the proofs of its rooms carry the
+     * revocation from then on. [siblingFactory]'s rooms never hear of it. The rows call it at most once.
+     */
+    public val revokeSibling: suspend () -> Unit,
+    /**
+     * A new, empty persona cache for a host the persona rows open, checking signatures in the scheme
+     * this harness's keys sign in: a cache in another scheme would refuse every statement it is shown.
+     */
+    public val newPersonaCache: () -> PersonaCache,
 )
