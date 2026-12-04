@@ -1,0 +1,326 @@
+@file:OptIn(
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
+    us.tractat.kuilt.identity.IdentityInternalApi::class,
+)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.AdmissionProof
+import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.DeviceRank
+import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
+import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.PersonaDeviceKey
+import us.tractat.kuilt.identity.PersonaId
+import us.tractat.kuilt.identity.PersonaStatement
+import us.tractat.kuilt.identity.PersonaStore
+import us.tractat.kuilt.identity.PersonaWrite
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.StatementSignature
+import us.tractat.kuilt.identity.StoredPersona
+import us.tractat.kuilt.identity.endorse
+import us.tractat.kuilt.identity.proofFor
+import us.tractat.kuilt.identity.revoke
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionDecision
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.GrantTerms
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.admit.ProtocolVersion
+import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.session.admit.ReturnKind
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+
+/**
+ * A persona hosts (personas Task 5.5). A host acting as a persona issues its passes in the
+ * persona's name, so any device of the persona that is valid for it now honours them; a member
+ * admitted as a persona is issued a pass to its persona, and its departure is remembered under the
+ * persona, so any device of it comes back on it. A host acting as its device keeps its passes, as
+ * before, to itself.
+ *
+ * The hosts here are real rooms driven one admit frame at a time ([rawHost]); every joiner is a
+ * hand-built one, so the test chooses each pass it presents.
+ */
+class PersonaHostTablesTest {
+    private val bob = PeerId("bob")
+    private val dave = PeerId("dave")
+
+    /**
+     * Bob is admitted by the persona's laptop and handed a pass in the persona's name. Later the
+     * persona's phone hosts the same room under a policy that admits nobody: Bob comes back on the
+     * laptop's pass, unvetted. The control, Bob without the pass, is refused by that policy.
+     */
+    @Test
+    fun passIssuedByLaptopAdmitsThroughPhone() = runTest {
+        val p = hostPersona()
+        val laptopHost = rawHost(joiners = setOf(bob), store = p.laptopStore, actAs = p.laptopActs(), admission = admitting())
+        laptopHost.admit(bob, TEST_DEVICE_A, nonce = 1)
+        val pass = laptopHost.passesTo(bob).last()
+        laptopHost.room.leave()
+
+        val onPass = phoneHostSees(p, grants = listOf(pass))
+        val without = phoneHostSees(p, grants = emptyList())
+        assertAll(
+            { assertEquals(GrantAuthority.Persona(p.id, p.laptop.id), pass.issuer, "the laptop issued it in the persona's name") },
+            { assertEquals(GrantSubject.Key(TEST_DEVICE_A.id), pass.subject, "to Bob's key, since Bob acts as his device") },
+            { assertEquals(emptyList(), onPass.asked, "the phone let Bob back in without asking its policy") },
+            { assertNotNull(onPass.seated, "on the laptop's pass") },
+            { assertEquals(listOf("bob"), without.asked, "control: without the pass Bob is a newcomer") },
+            { assertNull(without.seated, "and its policy refuses him") },
+        )
+    }
+
+    /**
+     * The phone revokes the laptop. Every pass the laptop issued in the persona's name is void from
+     * then on, at whichever device of the persona hosts. Bob, holding the laptop's later pass and the
+     * phone's earlier one side by side (one per signing device, the ruling of 2026-12-03), comes back
+     * on the phone's. The laptop's pass alone lets him in nowhere.
+     */
+    @Test
+    fun revokingTheHostingDeviceVoidsItsPasses() = runTest {
+        val p = hostPersona()
+        val phonePass = passFrom(p.phoneStore, p.phoneActs())
+        testScheduler.advanceTimeBy(1_000)
+        val laptopPass = passFrom(p.laptopStore, p.laptopActs())
+        val trustedBefore = phoneHostSees(p, grants = listOf(laptopPass))
+        p.revokeLaptop()
+
+        val laptopOnly = phoneHostSees(p, grants = listOf(laptopPass))
+        val both = phoneHostSees(p, grants = listOf(laptopPass, phonePass))
+        assertAll(
+            { assertTrue(laptopPass.issuedAt > phonePass.issuedAt, "rig: the laptop's pass is the later one") },
+            { assertNotNull(trustedBefore.seated, "control: before the revocation the laptop's pass admits Bob") },
+            { assertEquals(listOf("bob"), laptopOnly.asked, "the revoked laptop's pass is not trusted, so Bob is vetted") },
+            { assertNull(laptopOnly.seated, "and refused") },
+            { assertEquals(emptyList(), both.asked, "beside it, the phone's pass lets Bob back in unvetted") },
+            { assertNotNull(both.seated, "on the phone's pass") },
+        )
+    }
+
+    /**
+     * A host acting as its device issues passes as itself, and only it honours them: another device's
+     * host vets the bearer. Its passes name a persona joiner's persona once the joiner declared 13,
+     * and its key at 12, which cannot keep a persona pass.
+     */
+    @Test
+    fun deviceHostKeepsPerDevicePasses() = runTest {
+        val g = guestPersona()
+        val host = rawHost(joiners = setOf(bob, dave), admission = admitting())
+        host.admit(bob, TEST_DEVICE_A, nonce = 1)
+        host.knockAs(dave, g.phone.key, g.id, g.proof(g.phone.key), nonce = 2)
+        host.knockAs(PeerId("erin"), g.laptop, g.id, g.proof(g.laptop), nonce = 3, version = 12)
+        val toBob = host.passesTo(bob).last()
+        val toDave = host.passesTo(dave).last()
+        val toErin = host.passesTo(PeerId("erin")).last()
+        host.room.leave()
+
+        val elsewhere = rawHost(joiners = setOf(bob), store = fakeKeyStore(HOST_DEVICE + 70), admission = refusingAll())
+        elsewhere.admit(bob, TEST_DEVICE_A, nonce = 4, grants = listOf(toBob))
+        val atAnotherDevice = elsewhere.member(bob)
+        elsewhere.room.leave()
+        assertAll(
+            { assertEquals(GrantAuthority.Key(host.hostKey), toBob.issuer, "issued as the host's key") },
+            { assertEquals(GrantSubject.Key(TEST_DEVICE_A.id), toBob.subject, "to Bob's key") },
+            { assertEquals(GrantSubject.Persona(g.id), toDave.subject, "to the persona of a v13 persona joiner") },
+            { assertEquals(GrantAuthority.Key(host.hostKey), toDave.issuer, "still as the host's key") },
+            { assertEquals(GrantSubject.Key(g.laptop.id), toErin.subject, "to the key of a v12 persona joiner") },
+            { assertNull(atAnotherDevice, "another device's host does not honour it") },
+        )
+    }
+
+    /**
+     * Bob's laptop, admitted as his persona, leaves. His phone, another device of the persona, comes
+     * back under a new peer id, presenting nothing, to a host whose policy admits nobody: the host's
+     * record of the departure is the persona's, so the phone takes it back, unvetted, announced as
+     * returning under the laptop's old id. The control, a device of another persona, is refused.
+     */
+    @Test
+    fun heldSeatReturnsToAnotherDeviceOfThePersona() = runTest {
+        val g = guestPersona()
+        val other = guestPersona(device = 61, seed = 7)
+        var asked = 0
+        val policy = AdmissionPolicy { if (asked++ == 0) AdmissionDecision.Admit(GrantTerms(1.hours)) else AdmissionDecision.Reject(RejectCode.Unspecified) }
+        val erin = PeerId("erin")
+        val carol = PeerId("carol")
+        val host = rawHost(joiners = setOf(erin, dave, carol), admission = HostAdmission(policy, RevocationList.inMemory(), fakePersonaCache()))
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
+        val laptopSeated = host.member(erin)
+        host.say(erin, AdmitMessage.Goodbye)
+        host.knockAs(dave, g.phone.key, g.id, g.proof(g.phone.key), nonce = 2)
+        host.knockAs(carol, other.phone.key, other.id, other.proof(other.phone.key), nonce = 3)
+        val direct = host.sentTo(dave).filterIsInstance<AdmitMessage.Welcome>().lastOrNull { it.assignedPeerId == dave.value }
+        assertAll(
+            { assertNotNull(laptopSeated, "rig: the laptop was admitted as the persona") },
+            { assertEquals(2, asked, "the policy was asked about the laptop and the stranger, not the phone") },
+            { assertEquals(g.id, host.member(dave)?.persona, "the phone is seated as the persona") },
+            { assertEquals(ReturnKind.Returning, direct?.returnKind, "as a return") },
+            { assertEquals(erin.value, direct?.previousPeerId, "under the laptop's old id") },
+            { assertNull(host.member(carol), "control: another persona's device is refused") },
+        )
+        host.room.leave()
+    }
+
+    /**
+     * A1: a persona proof among whose statements is one this host cannot read for its algorithm is
+     * refused with [RejectCode.UnsupportedAlgorithm], terminally, rather than as an unproven persona.
+     * Here the endorsement of the laptop is signed by a kind this build does not know. The controls:
+     * the same proof unaltered is admitted, and one with the endorsement truncated is
+     * [RejectCode.PersonaUnproven], so the code follows the algorithm, not any defect.
+     */
+    @Test
+    fun statementWithAnUnsupportedAlgorithmIsRejectedWithItsCode() = runTest {
+        val g = guestPersona()
+        val shows = g.proof(g.laptop)
+        val endorsement = shows.indexOfLast { PersonaStatement.decode(it) !is us.tractat.kuilt.identity.Inception }
+        val unknownKind = shows.toMutableList().also { it[endorsement] = withUnknownSignatureKind(it[endorsement]) }
+        val truncated = shows.toMutableList().also { it[endorsement] = it[endorsement].copyOf(it[endorsement].size - 1) }
+        suspend fun codeFor(statements: List<ByteArray>, nonce: Byte): Pair<List<RejectCode>, Member?> {
+            val host = rawHost(joiners = setOf(erin), admission = admitting())
+            host.knockAs(erin, g.laptop, g.id, statements, nonce)
+            return (host.rejectsTo(erin).map { it.code } to host.member(erin)).also { host.room.leave() }
+        }
+        val (unsupported, _) = codeFor(unknownKind, 1)
+        val (malformed, _) = codeFor(truncated, 2)
+        val (_, honest) = codeFor(shows, 3)
+        assertAll(
+            { assertTrue(endorsement > 0, "rig: the proof holds an endorsement after the inception") },
+            { assertEquals(listOf<RejectCode>(RejectCode.UnsupportedAlgorithm), unsupported, "an unknown signature kind is said so") },
+            { assertEquals(false, RejectCode.UnsupportedAlgorithm.retryable, "terminally") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), malformed, "control: a malformed statement is an unproven persona") },
+            { assertEquals(g.id, honest?.persona, "control: the proof unaltered admits") },
+        )
+    }
+
+    // ── Rigs ──────────────────────────────────────────────────────────────────
+
+    private val erin = PeerId("erin")
+
+    private fun admitting(): HostAdmission =
+        HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(GrantTerms(1.hours)) }, RevocationList.inMemory(), fakePersonaCache())
+
+    private fun refusingAll(): HostAdmission =
+        HostAdmission(AdmissionPolicy { AdmissionDecision.Reject(RejectCode.Unspecified) }, RevocationList.inMemory(), fakePersonaCache())
+
+    /** What a phone host whose policy admits nobody did with Bob presenting [grants]: who it asked, and his seat. */
+    private class Seen(val asked: List<String>, val seated: Member?)
+
+    private suspend fun TestScope.phoneHostSees(p: HostPersona, grants: List<Grant>): Seen {
+        val asked = mutableListOf<String>()
+        val policy = AdmissionPolicy { request ->
+            asked += request.displayName
+            AdmissionDecision.Reject(RejectCode.Unspecified)
+        }
+        val host = rawHost(joiners = setOf(bob), store = p.phoneStore, actAs = p.phoneActs(), admission = HostAdmission(policy, RevocationList.inMemory(), fakePersonaCache()))
+        host.admit(bob, TEST_DEVICE_A, nonce = 9, grants = grants)
+        return Seen(asked.toList(), host.member(bob)).also { host.room.leave() }
+    }
+
+    /** The pass a host on [store] acting as [actAs] issues Bob. */
+    private suspend fun TestScope.passFrom(store: DeviceKeyStore, actAs: ActAs): Grant {
+        val host = rawHost(joiners = setOf(bob), store = store, actAs = actAs, admission = admitting())
+        host.admit(bob, TEST_DEVICE_A, nonce = 1)
+        return host.passesTo(bob).last().also { host.room.leave() }
+    }
+
+    /**
+     * The host's persona: minted on a phone, which endorsed a laptop into it. Each device holds the
+     * persona in a store of its own, so each can host as it.
+     */
+    private class HostPersona(
+        val phoneStore: DeviceKeyStore,
+        val phonePersonas: PersonaStore,
+        val phone: StoredPersona,
+        val laptopStore: DeviceKeyStore,
+        val laptopPersonas: PersonaStore,
+        val laptop: PersonaDeviceKey,
+    ) {
+        val id: PersonaId get() = phone.id
+
+        fun phoneActs(): ActAs = ActAs.Persona(phone, phonePersonas)
+
+        fun laptopActs(): ActAs = ActAs.Persona(checkNotNull(laptopPersonas.personas().single { it.id == id }), laptopPersonas)
+
+        /** The phone revokes the laptop, in its own store. */
+        suspend fun revokeLaptop() {
+            val graph = checkNotNull(phonePersonas.graph(id))
+            val written = assertIs<PersonaWrite.Written<*>>(graph.revoke(phone.key, laptop.id))
+            phonePersonas.merge(id, listOf(written.statement))
+        }
+    }
+
+    private suspend fun hostPersona(): HostPersona {
+        val phoneStore = fakeKeyStore(HOST_DEVICE)
+        val phonePersonas = PersonaStore.open(InMemoryDurableStore(), phoneStore, phoneStore.keyScheme)
+        val phone = phonePersonas.mint(Random(3))
+        val laptopStore = fakeKeyStore(HOST_DEVICE + 1)
+        val laptop = laptopStore.newPersonaKey()
+        val written = assertIs<PersonaWrite.Written<*>>(checkNotNull(phonePersonas.graph(phone.id)).endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
+        phonePersonas.merge(phone.id, listOf(written.statement))
+        val laptopPersonas = PersonaStore.open(InMemoryDurableStore(), laptopStore, laptopStore.keyScheme)
+        assertNotNull(laptopPersonas.adopt(laptop, checkNotNull(phonePersonas.graph(phone.id))), "rig: the laptop adopts the persona")
+        return HostPersona(phoneStore, phonePersonas, phone, laptopStore, laptopPersonas, laptop)
+    }
+
+    /** A guest's persona, minted on a phone that endorsed a laptop into it. */
+    private class GuestPersona(val personas: PersonaStore, val phone: StoredPersona, val laptop: PersonaDeviceKey) {
+        val id: PersonaId get() = phone.id
+
+        /** What a room acting as the persona on [key]'s device shows a host. */
+        fun proof(key: DeviceKey): List<ByteArray> =
+            checkNotNull(personas.graph(id)).proofFor(key.id, hostHasSeen = emptySet(), budgetBytes = 16 * 1024).statements.map { it.wire }
+    }
+
+    private suspend fun guestPersona(device: Int = 51, seed: Int = 5): GuestPersona {
+        val store = fakeKeyStore(device)
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val phone = personas.mint(Random(seed))
+        val laptop = fakeKeyStore(device + 1).newPersonaKey()
+        val written = assertIs<PersonaWrite.Written<*>>(checkNotNull(personas.graph(phone.id)).endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
+        personas.merge(phone.id, listOf(written.statement))
+        return GuestPersona(personas, phone, laptop)
+    }
+
+    /**
+     * One exchange from [from] proving [device] as [claimed], showing [statements], in a Hello that
+     * declares [version].
+     */
+    private suspend fun RawHost.knockAs(
+        from: PeerId,
+        device: DeviceKey,
+        claimed: PersonaId,
+        statements: List<ByteArray>,
+        nonce: Byte,
+        version: Int = ProtocolVersion.CURRENT,
+    ) {
+        say(from, hello(from.value, device.id, nonce).copy(protocolVersion = version))
+        val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
+        val proof = AdmissionProof.signV2(device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce)
+        say(from, AdmitMessage.Proof(proof.wire, emptyList(), statements))
+    }
+
+    /**
+     * [wire] with its last signature's kind byte set to one this build does not know: the signer
+     * list ends with the kind, the value's `u16` length, and the value.
+     */
+    private fun withUnknownSignatureKind(wire: ByteArray): ByteArray {
+        val last: StatementSignature = checkNotNull(PersonaStatement.decode(wire)).signatures.last()
+        val kindAt = wire.size - last.value.size - 3
+        return wire.copyOf().also { it[kindAt] = 0x7f }
+    }
+}
