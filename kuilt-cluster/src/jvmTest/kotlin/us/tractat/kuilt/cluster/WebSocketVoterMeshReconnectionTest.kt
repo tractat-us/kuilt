@@ -28,6 +28,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
@@ -125,6 +126,9 @@ class WebSocketVoterMeshReconnectionTest {
 
     /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
     private var accepted: AcceptedChannels? = null
+
+    /** How many connections [accepted] recorded: [acceptedLeak]'s witness that its check saw any. */
+    private val acceptedCount = AtomicInteger()
 
     @Test
     fun aDroppedEdgeHealsAndRaftCommitsAcrossIt() = runMeshTest {
@@ -231,10 +235,21 @@ class WebSocketVoterMeshReconnectionTest {
      * Run [body] under a real [runBlocking] dispatcher, then tear every resource down **inside the same
      * coroutine** so `cancelChildren()` reaps the mesh scope and any leaked CIO session coroutines that
      * attached to this coroutine — the only place that reclaims them.
+     *
+     * The server's accepted connections are severed **before** `server.stop()`, not left to it (#4095):
+     * Ktor Netty's `stop(0, 500)` can terminate its event loops with an accepted socket still open
+     * (#4087). After `stop()` and `cancelChildren()` the teardown checks that nothing it accepted is
+     * still open ([acceptedLeak]); a leak fails the test, as a suppressed exception on the body's own
+     * failure when the body failed, so the check never hides the reason a test went red. The check comes
+     * after `cancelChildren()` so that a red cannot skip the reaping and park [runBlocking].
      */
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = runBlocking {
+        var bodyFailure: Throwable? = null
         try {
             body()
+        } catch (failure: Throwable) {
+            bodyFailure = failure
+            throw failure
         } finally {
             voterMesh?.let { mesh ->
                 // close() now cancels the mesh scope AND gracefully closes the owned seams (their live
@@ -248,11 +263,15 @@ class WebSocketVoterMeshReconnectionTest {
             hostScope?.cancel()
             httpClient?.close()
             proxy?.close()
-            val severed = accepted?.sever()
-            System.err.println("#4095-measure severed=$severed")
+            accepted?.sever()
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
-            accepted?.requireAllClosed { "seams=${voterMesh?.voterSeams?.mapValues { it.value.state.value }}" }
+            val leak = accepted?.let { channels ->
+                acceptedLeak(channels, acceptedCount.get()) {
+                    "seams=${voterMesh?.voterSeams?.mapValues { (_, seam) -> seam.state.value }}"
+                }
+            }
+            if (leak != null) bodyFailure?.addSuppressed(leak) ?: throw leak
         }
     }
 
@@ -285,7 +304,10 @@ class WebSocketVoterMeshReconnectionTest {
                     port = 0
                     host = "127.0.0.1"
                 }
-                channelPipelineConfig = { accepted.record(this) }
+                channelPipelineConfig = {
+                    acceptedCount.incrementAndGet()
+                    accepted.record(this)
+                }
             },
         ) {
             sources = mountSources(this, specs)
