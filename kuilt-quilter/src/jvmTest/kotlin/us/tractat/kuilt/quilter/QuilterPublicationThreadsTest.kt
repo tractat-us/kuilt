@@ -81,7 +81,11 @@ class QuilterPublicationThreadsTest {
      */
     @Test
     fun aPublishWhoseSnapshotAnotherThreadTookStillPublishesBeforeItReturns() {
-        val pool = Executors.newFixedThreadPool(2) { r -> Thread(r).apply { isDaemon = true } }
+        // The replicator's own coroutines queue behind `hold` on this one thread, so no section of
+        // theirs can take the snapshot first: only the two the test makes run.
+        val pool = Executors.newSingleThreadExecutor { r -> Thread(r).apply { isDaemon = true } }
+        val hold = CountDownLatch(1)
+        pool.execute { hold.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
         val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("snapshot-taken-elsewhere")) }
@@ -111,6 +115,7 @@ class QuilterPublicationThreadsTest {
                 { assertEquals(1L, q.state.value.value, "and b's later landing changed nothing") },
             )
         } finally {
+            hold.countDown()
             scope.cancel()
             pool.shutdownNow()
         }
