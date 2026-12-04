@@ -19,6 +19,7 @@ import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.websocket.KtorConnectionSource
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
@@ -86,6 +87,9 @@ class WebSocketVoterMeshFormationTimeoutTest {
     /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
     private var accepted: AcceptedChannels? = null
 
+    /** How many connections [accepted] recorded: [acceptedLeak]'s witness that its check saw any. */
+    private val acceptedCount = AtomicInteger()
+
     /**
      * Self-skip unless `-Pcluster.realsocket.tests=true` was forwarded to the test JVM (see the build
      * script). Shared with [WebSocketVoterMeshReconnectionTest] — one flag for the whole real-socket
@@ -118,7 +122,10 @@ class WebSocketVoterMeshFormationTimeoutTest {
                     port = 0
                     host = "127.0.0.1"
                 }
-                channelPipelineConfig = { accepted.record(this) }
+                channelPipelineConfig = {
+                    acceptedCount.incrementAndGet()
+                    accepted.record(this)
+                }
             },
         ) {
             KtorConnectionSource(this, "/higher", pingPeriod = pingPeriod)
@@ -192,18 +199,28 @@ class WebSocketVoterMeshFormationTimeoutTest {
      * Run [body] under a real [runBlocking] dispatcher and tear every resource down inside the same
      * coroutine, so `cancelChildren()` reaps any leaked CIO session coroutines that attached here —
      * without it a leaked dial session would park `runBlocking` forever after the assertions pass.
+     *
+     * The server's accepted connections are severed **before** `server.stop()`, not left to it (#4095),
+     * and checked closed after `cancelChildren()` ([acceptedLeak]) — the same teardown, for the same
+     * reasons, as [WebSocketVoterMeshReconnectionTest]'s.
      */
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = kotlinx.coroutines.runBlocking {
+        var bodyFailure: Throwable? = null
         try {
             body()
+        } catch (failure: Throwable) {
+            bodyFailure = failure
+            throw failure
         } finally {
             hostScope?.cancel()
             httpClient?.close()
-            val severed = accepted?.sever()
-            System.err.println("#4095-measure severed=$severed")
+            accepted?.sever()
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
-            accepted?.requireAllClosed { "formation failed, so no seam handle was returned" }
+            val leak = accepted?.let { channels ->
+                acceptedLeak(channels, acceptedCount.get()) { "formation failed, so no seam handle was returned" }
+            }
+            if (leak != null) bodyFailure?.addSuppressed(leak) ?: throw leak
         }
     }
 }
