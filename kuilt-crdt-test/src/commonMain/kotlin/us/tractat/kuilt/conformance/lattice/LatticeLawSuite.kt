@@ -4,11 +4,11 @@ import us.tractat.kuilt.crdt.Quilted
 import kotlin.test.Test
 
 /**
- * Sibling to [us.tractat.kuilt.conformance.QuiltedConformanceSuite]. Subclass and implement
+ * Sibling to `QuiltedConformanceSuite` in `:kuilt-conformance`. Subclass and implement
  * [newHarness] to bind a CRDT type.
  *
  * Provides convergence tests that drive N replicas through random op sequences, then assert every
- * delivery permutation produces the same merged value. Lives in `commonMain` of `:kuilt-conformance`
+ * delivery permutation produces the same merged value. Lives in `commonMain` of `:kuilt-crdt-test`
  * so any module's `commonTest` can subclass it.
  *
  * Multiplatform: runs on JVM, wasmJs, and native.

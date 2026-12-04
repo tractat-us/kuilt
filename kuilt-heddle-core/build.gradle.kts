@@ -26,7 +26,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
-            implementation(project(":kuilt-conformance"))
+            implementation(project(":kuilt-crdt-test"))
             implementation(libs.kotlinx.serialization.json)
             // A snapshot's envelope is checked in a binary format too, not only in JSON.
             implementation(libs.kotlinx.serialization.cbor)
@@ -43,8 +43,8 @@ kotlin {
 //
 // So the check reads the RESOLVED graph, not the build script: every main compilation of every
 // target, compile and runtime classpath both, every component in it, direct or transitive. Test
-// compilations are deliberately out of scope — the tests use `:kuilt-test` and `:kuilt-conformance`,
-// which sit on `:kuilt-core`, and a consumer never sees a test classpath.
+// compilations are deliberately out of scope — the tests use `:kuilt-test`, which sits on
+// `:kuilt-core`, and a consumer never sees a test classpath.
 //
 // Why not a stronger tier: a compiler has no notion of "this module may not depend on that one",
 // and a source scan for imports misses exactly the transitive case. Why not weaker: review is what

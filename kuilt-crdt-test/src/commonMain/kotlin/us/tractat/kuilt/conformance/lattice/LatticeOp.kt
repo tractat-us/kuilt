@@ -19,8 +19,8 @@ import kotlin.random.Random
  *
  * **This is the definition, and it is meant to be stated only here.** A surface that classifies an
  * op cites this section rather than re-deriving it — [VacuityFloors.NOTHING_TO_RETIRE], a
- * binding's alphabet comment, and across the module
- * [us.tractat.kuilt.conformance.QuiltedConformanceSuite.retirementIsMeaningful] all do. Adding a
+ * binding's alphabet comment, and in `:kuilt-conformance`
+ * `QuiltedConformanceSuite.retirementIsMeaningful` all do. Adding a
  * fourth statement of it is the defect, not the documentation.
  *
  * ## Where a surface may answer differently, and the only reason it may
@@ -107,7 +107,7 @@ import kotlin.random.Random
  * column that separates a searching generator from a vacuous one.
  *
  * **The asymmetry is a standing assertion, not only this table.** `VacuityFloorSelfTest`
- * (`:kuilt-conformance`'s `commonTest`) runs the two arms live — the `ORMapConvergenceTest` harness
+ * (`:kuilt-crdt-test`'s `commonTest`) runs the two arms live — the `ORMapConvergenceTest` harness
  * as it stands, and that same harness with every [RETIRE] op filtered out of its alphabet — and
  * asserts the vacuous one breaches the retirement floor while **clearing all three others**. It
  * prints both reports, so the contrast is visible on a green run rather than only here.
