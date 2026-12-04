@@ -103,6 +103,18 @@ android {
     defaultConfig { minSdk = libs.versions.android.minSdk.get().toInt() }
 }
 
+// Android unit tests run for the debug variant only (#4132). Debug and release compile the same
+// sources against the same dependencies: no module declares a build type, no source set is
+// build-type specific, and a library's release variant is not minified. So testReleaseUnitTest ran
+// every Android unit test a second time on identical bytecode, ~580 s of a cold build-jvm run, with
+// its own compile per module. Debug is the one kept because lint analyses the debug variant, so
+// its compile is paid either way; release is still compiled, published and ABI-checked.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.enableUnitTest = false
+    }
+}
+
 // Kover (applied above) measures the JVM variant of each module — KMP common
 // code plus JVM-specific code. Android's generated BuildConfig carries no
 // meaningful logic, so it's filtered out of the report.
