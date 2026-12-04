@@ -412,6 +412,43 @@ class PersonaCacheRoomTest {
         host.room.leave()
     }
 
+    /**
+     * #4109 in a room: under an open policy one member joins as many throwaway personas, each admitted
+     * as itself, until the cache is past its bound and has evicted some of them. The laptop, revoked
+     * by the phone before the flood, comes back on the statements it showed before and is refused.
+     *
+     * Green before #4109's fix as well: a room issues every member admitted as a persona a pass, and
+     * the pass pins the persona's entry, so in a room the flood evicts nothing. The cache's own rule,
+     * which a server's gate relies on, is pinned in `:kuilt-identity`'s `PersonaCacheOpenFloodTest`;
+     * this arm keeps the room's composition from losing it.
+     */
+    @Test
+    fun revokedKeyIsRefusedAfterAFloodOfThrowawayPersonas() = runTest {
+        val f = phoneAndLaptop()
+        val personas = cache(bound = 2)
+        val throwawayPeers = (0 until 6).map { PeerId("throwaway-$it") }
+        val host = rawHost(joiners = setOf(bob, dave, erin) + throwawayPeers, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
+        val laptopShows = f.proof(f.laptop)
+
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
+        val laptopBefore = host.member(erin)?.persona
+        f.revokeLaptop()
+        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
+        val throwaways = throwawayPeers.mapIndexed { i, peer ->
+            phoneAndLaptop(device = 101 + 2 * i, seed = 10 + i).also { t -> host.knock(peer, t.phone.key, t.phone.id, t.proof(t.phone.key), nonce = (10 + i).toByte()) }
+        }
+        host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 3)
+        assertAll(
+            { assertEquals(f.phone.id, laptopBefore, "control: the laptop's statements admitted it before the revocation") },
+            { assertEquals(f.phone.id, host.member(bob)?.persona, "rig: the phone, carrying the revocation, was admitted") },
+            { assertEquals(throwaways.map { it.phone.id }, throwawayPeers.map { host.member(it)?.persona }, "rig: every throwaway was admitted as its own persona") },
+            { assertNotNull(personas.graph(f.phone.id), "the persona outlived the flood") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "the laptop is refused") },
+            { assertNull(host.member(dave), "and seated nowhere") },
+        )
+        host.room.leave()
+    }
+
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
     /** A cache that checks signatures in the fake scheme every key here signs in. */
