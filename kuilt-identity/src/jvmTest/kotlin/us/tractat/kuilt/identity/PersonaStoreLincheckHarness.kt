@@ -34,7 +34,8 @@ import kotlin.test.assertTrue
  * endorsed, a signer key whose endorsement only a copy of A's graph holds, and a pass to each of A's
  * keys.
  *
- * **Where Lincheck switches threads.** In `jvmTest` Lincheck cannot instrument [PersonaStore]: ASM fails on
+ * **Where Lincheck switches threads.** Under the Kover agent of `jvmTest`, where these classes ran until
+ * #4116 took them out of every build, Lincheck cannot instrument [PersonaStore]: ASM fails on
  * the class (an irreducible control-flow graph in its coroutine state machines), so the store's own
  * reads of its state and its lock are not switch points. Lincheck switches inside what the store calls:
  * the key store, the durable store, the atomics and locks of both, and the passkey prompt. That still
@@ -436,8 +437,9 @@ abstract class PersonaStoreLincheckHarness {
         private val RECOVERY: DidKey = fakeDidKey(4072)
 
         /**
-         * `jvmTest`'s run: a regression gate for what breaks in a handful of interleavings, too small
-         * to find a race. It runs every operation and every custom pair, validates each invocation,
+         * The budget of the classes `jvmTest` ran until #4116 took them out of every build: by hand
+         * now, through `personaStoreLincheckDeep` with `-Ppersona.lincheck.tests`. It checks what
+         * breaks in a handful of interleavings, too small to find a race. It runs every operation and every custom pair, validates each invocation,
          * and fails when the store answers what it does not document, leaves a key busy or a mark
          * standing, or keeps a forgotten persona: a mutant of each was red at this budget. It does
          * not catch a regression of #4069: with the mint's forget epoch removed Lincheck first broke

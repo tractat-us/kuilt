@@ -11,8 +11,8 @@ import kotlin.test.Test
  * of A (#4085).
  *
  * The random scenarios sample which pairs run on two threads; the custom ones name the pairs this
- * class is about, and are the only guarantee. At [PersonaStoreLincheckHarness.DEFAULT] the run is a
- * regression gate: 2 random scenarios cover a few of the 55 cross-thread pairs, and 5 invocations
+ * class is about, and are the only guarantee. No build runs this class (#4116); run it by hand through
+ * `personaStoreLincheckDeep`. At [PersonaStoreLincheckHarness.DEFAULT] the run is small: 2 random scenarios cover a few of the 55 cross-thread pairs, and 5 invocations
  * per custom scenario is too few to find a race. [PersonaStoreLincheckDeepTest] runs the same class
  * at [PersonaStoreLincheckHarness.DEEP].
  */
@@ -69,7 +69,7 @@ class PersonaStoreLincheckDeepTest : PersonaStoreLincheckTest() {
 /**
  * [PersonaStore.forgetPersonas] and [PersonaStore.forgetAll] against mints and retried mints (#4069),
  * adopts (#4085), merges, a forget of one persona, a reclaim, the reads and each other. The random
- * scenarios sample pairs, the custom ones are the guarantee, and
+ * scenarios sample pairs, the custom ones are the guarantee, no build runs it (#4116), and
  * [PersonaStoreWholeDeviceLincheckDeepTest] runs the class at [PersonaStoreLincheckHarness.DEEP].
  * The `adoptIntoA; mergeIntoA ‖ mint` scenario is there so an adopt answers and a merge runs at any
  * budget: in 4 random scenarios at 5 invocations each, no adopt answered. The last two pair an adopt
