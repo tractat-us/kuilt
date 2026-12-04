@@ -614,6 +614,7 @@ class PersonaStoreTest {
         }
 
         suspend fun adoptFirst(): StoredPersona {
+            xGraph() // opens both stores and mints x on first use
             val y1 = yKeys.newPersonaKey()
             written(xStore.endorse(x.id, x.key, y1.id, y1.sealingKey, DeviceRank.Trusted))
             return y.adopt(y1, xGraph()) ?: fail("y1 not adopted")
