@@ -169,7 +169,8 @@ public class UnreadableMintKeyException internal constructor(
  * **The recovery index is local.** [recordRecovery] notes that a recovery method serves a persona,
  * on this device only: no statement carries it, since a key shared between two personas' inceptions
  * would link them (spec Decided 26). [recoveryMethodsServingOnly] reads it back for a persona being
- * retired, so the app can offer to remove what nothing else needs (Decided 23).
+ * retired, so the app can offer to remove what nothing else needs (Decided 23), and [endorse] reads
+ * its passkeys' rpIds to refuse an endorsement of a passkey's key (#4105).
  *
  * **Forgetting.** [forget] erases one persona from this device and tells no one; a retired persona
  * leaves its [tombstone]. [forgetPersonas] erases every persona and keeps the device's own key;

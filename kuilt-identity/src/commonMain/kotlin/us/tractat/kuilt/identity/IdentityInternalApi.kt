@@ -14,6 +14,10 @@ package us.tractat.kuilt.identity
  * annotation too, not with `@OptIn`: the marker carries the gate to callers of the concrete type,
  * where an `@OptIn` on the override would lift it for them.
  *
+ * So are the graph-level [PersonaGraph.endorse] and [PersonaGraph.endorseAsRecovery], which trust
+ * the recovery index their caller passes. An app endorses through [PersonaStore.endorse], which reads
+ * its own; tests and harnesses that build a graph by hand opt in (#4105).
+ *
  * An annotated declaration may change shape or disappear in any release, patch releases included.
  * Opting in from outside kuilt's own modules means depending on that.
  *
