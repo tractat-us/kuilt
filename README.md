@@ -155,6 +155,7 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 |--------|-------------------|
 | `kuilt-conformance` | `SeamConformanceSuite` — verifies any fabric impl with one subclass. |
 | `kuilt-test` | Shared fakes and test utilities built on `kuilt-core`. |
+| `kuilt-crdt-test` | `LatticeLawSuite` — checks that your own shared data type ends up the same on every device, whatever order the changes arrive in. |
 
 **Observability**
 

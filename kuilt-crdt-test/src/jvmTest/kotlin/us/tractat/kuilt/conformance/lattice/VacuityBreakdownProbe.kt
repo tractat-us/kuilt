@@ -37,7 +37,7 @@ import kotlin.test.fail
  * this probe's numbers trustworthy, that is exactly the row a reader must not be misled by.
  *
  * ```
- * ./gradlew :kuilt-conformance:jvmTest --tests "*VacuityBreakdownProbe*" \
+ * ./gradlew :kuilt-crdt-test:jvmTest --tests "*VacuityBreakdownProbe*" \
  *     -Plattice.vacuity.breakdown=true --rerun-tasks
  * ```
  */

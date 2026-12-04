@@ -32,7 +32,7 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-raft-test"))
-            implementation(project(":kuilt-conformance"))
+            implementation(project(":kuilt-crdt-test"))
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {

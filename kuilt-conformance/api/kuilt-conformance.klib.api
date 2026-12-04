@@ -7,17 +7,6 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-conformance>
-final enum class us.tractat.kuilt.conformance.lattice/OpKind : kotlin/Enum<us.tractat.kuilt.conformance.lattice/OpKind> { // us.tractat.kuilt.conformance.lattice/OpKind|null[0]
-    enum entry ASSERT // us.tractat.kuilt.conformance.lattice/OpKind.ASSERT|null[0]
-    enum entry RETIRE // us.tractat.kuilt.conformance.lattice/OpKind.RETIRE|null[0]
-
-    final val entries // us.tractat.kuilt.conformance.lattice/OpKind.entries|#static{}entries[0]
-        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance.lattice/OpKind> // us.tractat.kuilt.conformance.lattice/OpKind.entries.<get-entries>|<get-entries>#static(){}[0]
-
-    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance.lattice/OpKind // us.tractat.kuilt.conformance.lattice/OpKind.valueOf|valueOf#static(kotlin.String){}[0]
-    final fun values(): kotlin/Array<us.tractat.kuilt.conformance.lattice/OpKind> // us.tractat.kuilt.conformance.lattice/OpKind.values|values#static(){}[0]
-}
-
 final enum class us.tractat.kuilt.conformance/WireRejectionMode : kotlin/Enum<us.tractat.kuilt.conformance/WireRejectionMode> { // us.tractat.kuilt.conformance/WireRejectionMode|null[0]
     enum entry ReturningNull // us.tractat.kuilt.conformance/WireRejectionMode.ReturningNull|null[0]
     enum entry Throwing // us.tractat.kuilt.conformance/WireRejectionMode.Throwing|null[0]
@@ -27,14 +16,6 @@ final enum class us.tractat.kuilt.conformance/WireRejectionMode : kotlin/Enum<us
 
     final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/WireRejectionMode // us.tractat.kuilt.conformance/WireRejectionMode.valueOf|valueOf#static(kotlin.String){}[0]
     final fun values(): kotlin/Array<us.tractat.kuilt.conformance/WireRejectionMode> // us.tractat.kuilt.conformance/WireRejectionMode.values|values#static(){}[0]
-}
-
-abstract fun interface <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CrdtCompactor { // us.tractat.kuilt.conformance.lattice/CrdtCompactor|null[0]
-    abstract fun compactOnce(#A, us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector): us.tractat.kuilt.conformance.lattice/CompactionStep<#A>? // us.tractat.kuilt.conformance.lattice/CrdtCompactor.compactOnce|compactOnce(1:0;us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector){}[0]
-}
-
-abstract fun interface <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/OperationGenerator { // us.tractat.kuilt.conformance.lattice/OperationGenerator|null[0]
-    abstract fun applyRandomOp(#A, kotlin/Int, kotlin.random/Random): #A // us.tractat.kuilt.conformance.lattice/OperationGenerator.applyRandomOp|applyRandomOp(1:0;kotlin.Int;kotlin.random.Random){}[0]
 }
 
 abstract fun interface us.tractat.kuilt.conformance/PassPlanter { // us.tractat.kuilt.conformance/PassPlanter|null[0]
@@ -566,29 +547,6 @@ abstract class <#A: kotlin/Any?> us.tractat.kuilt.conformance/DurableStoreFilena
 
     // Targets: [wasmJs]
     final fun theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreFilenameConformanceSuite.theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne|theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne(){}[0]
-}
-
-abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite : us.tractat.kuilt.conformance.lattice/LatticeLawSuite<#A> { // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite|null[0]
-    constructor <init>() // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.<init>|<init>(){}[0]
-
-    abstract val compactionFloors // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionFloors|{}compactionFloors[0]
-        abstract fun <get-compactionFloors>(): us.tractat.kuilt.conformance.lattice/CompactionFloors // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionFloors.<get-compactionFloors>|<get-compactionFloors>(){}[0]
-
-    final fun compactionIsReachedAndBigEnoughToDiscriminate() // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionIsReachedAndBigEnoughToDiscriminate|compactionIsReachedAndBigEnoughToDiscriminate(){}[0]
-}
-
-abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/LatticeLawSuite { // us.tractat.kuilt.conformance.lattice/LatticeLawSuite|null[0]
-    constructor <init>() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.<init>|<init>(){}[0]
-
-    abstract fun newHarness(): us.tractat.kuilt.conformance.lattice/LatticeLawHarness<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.newHarness|newHarness(){}[0]
-    final fun associativeJoinLawsHoldOverEveryShortWord() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverEveryShortWord|associativeJoinLawsHoldOverEveryShortWord(){}[0]
-    final fun associativeJoinLawsHoldOverLowerSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverLowerSeeds|associativeJoinLawsHoldOverLowerSeeds(){}[0]
-    final fun associativeJoinLawsHoldOverUpperSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverUpperSeeds|associativeJoinLawsHoldOverUpperSeeds(){}[0]
-    final fun convergesAcrossSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.convergesAcrossSeeds|convergesAcrossSeeds(){}[0]
-    final fun convergesAtSeedZero() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.convergesAtSeedZero|convergesAtSeedZero(){}[0]
-    final fun decodedStateJoinsIdenticallyToTheOriginal() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.decodedStateJoinsIdenticallyToTheOriginal|decodedStateJoinsIdenticallyToTheOriginal(){}[0]
-    final fun generatorIsNotVacuous() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.generatorIsNotVacuous|generatorIsNotVacuous(){}[0]
-    final fun joinCommutesAbsorbsAndIsIdempotent() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.joinCommutesAbsorbsAndIsIdempotent|joinCommutesAbsorbsAndIsIdempotent(){}[0]
 }
 
 abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/QuiltedConformanceSuite { // us.tractat.kuilt.conformance/QuiltedConformanceSuite|null[0]
@@ -2245,66 +2203,6 @@ abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tr
     final fun theHarnessProvesAtLeastOneObligation() // us.tractat.kuilt.conformance/WireCodecConformanceSuite.theHarnessProvesAtLeastOneObligation|theHarnessProvesAtLeastOneObligation(){}[0]
 }
 
-final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CompactionStep { // us.tractat.kuilt.conformance.lattice/CompactionStep|null[0]
-    constructor <init>(#A, kotlin/Int) // us.tractat.kuilt.conformance.lattice/CompactionStep.<init>|<init>(1:0;kotlin.Int){}[0]
-
-    final val droppedCount // us.tractat.kuilt.conformance.lattice/CompactionStep.droppedCount|{}droppedCount[0]
-        final fun <get-droppedCount>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionStep.droppedCount.<get-droppedCount>|<get-droppedCount>(){}[0]
-    final val state // us.tractat.kuilt.conformance.lattice/CompactionStep.state|{}state[0]
-        final fun <get-state>(): #A // us.tractat.kuilt.conformance.lattice/CompactionStep.state.<get-state>|<get-state>(){}[0]
-}
-
-final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeOp { // us.tractat.kuilt.conformance.lattice/LatticeOp|null[0]
-    constructor <init>(kotlin/String, us.tractat.kuilt.conformance.lattice/OpKind, kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A>) // us.tractat.kuilt.conformance.lattice/LatticeOp.<init>|<init>(kotlin.String;us.tractat.kuilt.conformance.lattice.OpKind;kotlin.Function3<1:0,kotlin.Int,kotlin.random.Random,1:0>){}[0]
-
-    final val apply // us.tractat.kuilt.conformance.lattice/LatticeOp.apply|{}apply[0]
-        final fun <get-apply>(): kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A> // us.tractat.kuilt.conformance.lattice/LatticeOp.apply.<get-apply>|<get-apply>(){}[0]
-    final val kind // us.tractat.kuilt.conformance.lattice/LatticeOp.kind|{}kind[0]
-        final fun <get-kind>(): us.tractat.kuilt.conformance.lattice/OpKind // us.tractat.kuilt.conformance.lattice/LatticeOp.kind.<get-kind>|<get-kind>(){}[0]
-    final val name // us.tractat.kuilt.conformance.lattice/LatticeOp.name|{}name[0]
-        final fun <get-name>(): kotlin/String // us.tractat.kuilt.conformance.lattice/LatticeOp.name.<get-name>|<get-name>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/LatticeOp.toString|toString(){}[0]
-}
-
-final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/LatticeLawHarness { // us.tractat.kuilt.conformance.lattice/LatticeLawHarness|null[0]
-    constructor <init>(#A, kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>, kotlinx.serialization/KSerializer<#A>, kotlin.collections/List<kotlin.collections/List<kotlin/String>> = ..., us.tractat.kuilt.conformance.lattice/VacuityFloors = ..., kotlin/Int = ..., kotlin/Int = ..., us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<1:0>>;kotlinx.serialization.KSerializer<1:0>;kotlin.collections.List<kotlin.collections.List<kotlin.String>>;us.tractat.kuilt.conformance.lattice.VacuityFloors;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.CrdtCompactor<1:0>?){}[0]
-    constructor <init>(#A, us.tractat.kuilt.conformance.lattice/OperationGenerator<#A>, kotlinx.serialization/KSerializer<#A>, kotlin/Int = ..., kotlin/Int = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;us.tractat.kuilt.conformance.lattice.OperationGenerator<1:0>;kotlinx.serialization.KSerializer<1:0>;kotlin.Int;kotlin.Int){}[0]
-
-    final val alphabet // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.alphabet|{}alphabet[0]
-        final fun <get-alphabet>(): kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.alphabet.<get-alphabet>|<get-alphabet>(){}[0]
-    final val compactionCoverage // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactionCoverage|{}compactionCoverage[0]
-        final fun <get-compactionCoverage>(): us.tractat.kuilt.conformance.lattice/CompactionCoverage // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactionCoverage.<get-compactionCoverage>|<get-compactionCoverage>(){}[0]
-    final val compactor // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactor|{}compactor[0]
-        final fun <get-compactor>(): us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactor.<get-compactor>|<get-compactor>(){}[0]
-    final val criticalShapes // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.criticalShapes|{}criticalShapes[0]
-        final fun <get-criticalShapes>(): kotlin.collections/List<kotlin.collections/List<kotlin/String>> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.criticalShapes.<get-criticalShapes>|<get-criticalShapes>(){}[0]
-    final val floors // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.floors|{}floors[0]
-        final fun <get-floors>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.floors.<get-floors>|<get-floors>(){}[0]
-    final val gen // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.gen|{}gen[0]
-        final fun <get-gen>(): us.tractat.kuilt.conformance.lattice/OperationGenerator<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.gen.<get-gen>|<get-gen>(){}[0]
-    final val initial // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.initial|{}initial[0]
-        final fun <get-initial>(): #A // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.initial.<get-initial>|<get-initial>(){}[0]
-    final val opsPerReplica // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.opsPerReplica|{}opsPerReplica[0]
-        final fun <get-opsPerReplica>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.opsPerReplica.<get-opsPerReplica>|<get-opsPerReplica>(){}[0]
-    final val replicaCount // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.replicaCount|{}replicaCount[0]
-        final fun <get-replicaCount>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.replicaCount.<get-replicaCount>|<get-replicaCount>(){}[0]
-    final val serializer // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.serializer|{}serializer[0]
-        final fun <get-serializer>(): kotlinx.serialization/KSerializer<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.serializer.<get-serializer>|<get-serializer>(){}[0]
-
-    final fun checkVacuityFloors(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/VacuityReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.checkVacuityFloors|checkVacuityFloors(kotlin.ranges.LongRange){}[0]
-    final fun measureVacuity(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/VacuityReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.measureVacuity|measureVacuity(kotlin.ranges.LongRange){}[0]
-    final fun run(kotlin/Long): #A // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.run|run(kotlin.Long){}[0]
-    final fun runAssociativeLaws(kotlin/Long) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runAssociativeLaws|runAssociativeLaws(kotlin.Long){}[0]
-    final fun runAssociativeLawsSeeds(kotlin.ranges/LongRange) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runAssociativeLawsSeeds|runAssociativeLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runCodecLaws(kotlin/Long): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runCodecLaws|runCodecLaws(kotlin.Long){}[0]
-    final fun runCodecLawsSeeds(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runCodecLawsSeeds|runCodecLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runExhaustiveSmall(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runExhaustiveSmall|runExhaustiveSmall(){}[0]
-    final fun runOtherJoinLaws(kotlin/Long) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLaws|runOtherJoinLaws(kotlin.Long){}[0]
-    final fun runOtherJoinLawsSeeds(kotlin.ranges/LongRange) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLawsSeeds|runOtherJoinLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runSeeds(kotlin.ranges/LongRange): kotlin.collections/List<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runSeeds|runSeeds(kotlin.ranges.LongRange){}[0]
-}
-
 final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/RetirementReAssertion { // us.tractat.kuilt.conformance/RetirementReAssertion|null[0]
     constructor <init>(kotlin/String, #A, #A, #A, kotlin/Function1<#A, kotlin/Boolean>) // us.tractat.kuilt.conformance/RetirementReAssertion.<init>|<init>(kotlin.String;1:0;1:0;1:0;kotlin.Function1<1:0,kotlin.Boolean>){}[0]
 
@@ -2318,103 +2216,6 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance
         final fun <get-shows>(): kotlin/Function1<#A, kotlin/Boolean> // us.tractat.kuilt.conformance/RetirementReAssertion.shows.<get-shows>|<get-shows>(){}[0]
     final val subject // us.tractat.kuilt.conformance/RetirementReAssertion.subject|{}subject[0]
         final fun <get-subject>(): kotlin/String // us.tractat.kuilt.conformance/RetirementReAssertion.subject.<get-subject>|<get-subject>(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CodecReport { // us.tractat.kuilt.conformance.lattice/CodecReport|null[0]
-    constructor <init>(kotlin/Int, kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Long) // us.tractat.kuilt.conformance.lattice/CodecReport.<init>|<init>(kotlin.Int;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Long){}[0]
-
-    final val absorbingJoinPairs // us.tractat.kuilt.conformance.lattice/CodecReport.absorbingJoinPairs|{}absorbingJoinPairs[0]
-        final fun <get-absorbingJoinPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.absorbingJoinPairs.<get-absorbingJoinPairs>|<get-absorbingJoinPairs>(){}[0]
-    final val distinctEncodings // us.tractat.kuilt.conformance.lattice/CodecReport.distinctEncodings|{}distinctEncodings[0]
-        final fun <get-distinctEncodings>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.distinctEncodings.<get-distinctEncodings>|<get-distinctEncodings>(){}[0]
-    final val distinctStates // us.tractat.kuilt.conformance.lattice/CodecReport.distinctStates|{}distinctStates[0]
-        final fun <get-distinctStates>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.distinctStates.<get-distinctStates>|<get-distinctStates>(){}[0]
-    final val joinPairs // us.tractat.kuilt.conformance.lattice/CodecReport.joinPairs|{}joinPairs[0]
-        final fun <get-joinPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.joinPairs.<get-joinPairs>|<get-joinPairs>(){}[0]
-    final val seeds // us.tractat.kuilt.conformance.lattice/CodecReport.seeds|{}seeds[0]
-        final fun <get-seeds>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CodecReport.seeds.<get-seeds>|<get-seeds>(){}[0]
-    final val states // us.tractat.kuilt.conformance.lattice/CodecReport.states|{}states[0]
-        final fun <get-states>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.states.<get-states>|<get-states>(){}[0]
-
-    final fun plus(us.tractat.kuilt.conformance.lattice/CodecReport): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/CodecReport.plus|plus(us.tractat.kuilt.conformance.lattice.CodecReport){}[0]
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/CodecReport.toString|toString(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CompactionCoverage { // us.tractat.kuilt.conformance.lattice/CompactionCoverage|null[0]
-    constructor <init>(kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ...) // us.tractat.kuilt.conformance.lattice/CompactionCoverage.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int){}[0]
-
-    final val postMergeMaxDroppedInOneStep // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeMaxDroppedInOneStep|{}postMergeMaxDroppedInOneStep[0]
-        final fun <get-postMergeMaxDroppedInOneStep>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeMaxDroppedInOneStep.<get-postMergeMaxDroppedInOneStep>|<get-postMergeMaxDroppedInOneStep>(){}[0]
-    final val postMergeRunsWithCompaction // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeRunsWithCompaction|{}postMergeRunsWithCompaction[0]
-        final fun <get-postMergeRunsWithCompaction>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeRunsWithCompaction.<get-postMergeRunsWithCompaction>|<get-postMergeRunsWithCompaction>(){}[0]
-    final val preMergeRunsWithTwoOrMoreCompacting // us.tractat.kuilt.conformance.lattice/CompactionCoverage.preMergeRunsWithTwoOrMoreCompacting|{}preMergeRunsWithTwoOrMoreCompacting[0]
-        final fun <get-preMergeRunsWithTwoOrMoreCompacting>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.preMergeRunsWithTwoOrMoreCompacting.<get-preMergeRunsWithTwoOrMoreCompacting>|<get-preMergeRunsWithTwoOrMoreCompacting>(){}[0]
-    final val runs // us.tractat.kuilt.conformance.lattice/CompactionCoverage.runs|{}runs[0]
-        final fun <get-runs>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.runs.<get-runs>|<get-runs>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/CompactionCoverage.toString|toString(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CompactionFloors { // us.tractat.kuilt.conformance.lattice/CompactionFloors|null[0]
-    constructor <init>(kotlin/Int, kotlin/Int, kotlin/Int) // us.tractat.kuilt.conformance.lattice/CompactionFloors.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int){}[0]
-
-    final val postMergeMaxDroppedInOneStep // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeMaxDroppedInOneStep|{}postMergeMaxDroppedInOneStep[0]
-        final fun <get-postMergeMaxDroppedInOneStep>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeMaxDroppedInOneStep.<get-postMergeMaxDroppedInOneStep>|<get-postMergeMaxDroppedInOneStep>(){}[0]
-    final val postMergeRunsWithCompaction // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeRunsWithCompaction|{}postMergeRunsWithCompaction[0]
-        final fun <get-postMergeRunsWithCompaction>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeRunsWithCompaction.<get-postMergeRunsWithCompaction>|<get-postMergeRunsWithCompaction>(){}[0]
-    final val preMergeRunsWithTwoOrMoreCompacting // us.tractat.kuilt.conformance.lattice/CompactionFloors.preMergeRunsWithTwoOrMoreCompacting|{}preMergeRunsWithTwoOrMoreCompacting[0]
-        final fun <get-preMergeRunsWithTwoOrMoreCompacting>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.preMergeRunsWithTwoOrMoreCompacting.<get-preMergeRunsWithTwoOrMoreCompacting>|<get-preMergeRunsWithTwoOrMoreCompacting>(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/VacuityFloors { // us.tractat.kuilt.conformance.lattice/VacuityFloors|null[0]
-    constructor <init>(kotlin/Double = ..., kotlin/Double = ..., kotlin/Double = ..., kotlin/Double = ..., kotlin/Boolean = ...) // us.tractat.kuilt.conformance.lattice/VacuityFloors.<init>|<init>(kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Boolean){}[0]
-
-    final val concurrentPairs // us.tractat.kuilt.conformance.lattice/VacuityFloors.concurrentPairs|{}concurrentPairs[0]
-        final fun <get-concurrentPairs>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.concurrentPairs.<get-concurrentPairs>|<get-concurrentPairs>(){}[0]
-    final val effectiveRetireSteps // us.tractat.kuilt.conformance.lattice/VacuityFloors.effectiveRetireSteps|{}effectiveRetireSteps[0]
-        final fun <get-effectiveRetireSteps>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.effectiveRetireSteps.<get-effectiveRetireSteps>|<get-effectiveRetireSteps>(){}[0]
-    final val maxNoOpSteps // us.tractat.kuilt.conformance.lattice/VacuityFloors.maxNoOpSteps|{}maxNoOpSteps[0]
-        final fun <get-maxNoOpSteps>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.maxNoOpSteps.<get-maxNoOpSteps>|<get-maxNoOpSteps>(){}[0]
-    final val strictAncestorPairs // us.tractat.kuilt.conformance.lattice/VacuityFloors.strictAncestorPairs|{}strictAncestorPairs[0]
-        final fun <get-strictAncestorPairs>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.strictAncestorPairs.<get-strictAncestorPairs>|<get-strictAncestorPairs>(){}[0]
-    final val totalOrder // us.tractat.kuilt.conformance.lattice/VacuityFloors.totalOrder|{}totalOrder[0]
-        final fun <get-totalOrder>(): kotlin/Boolean // us.tractat.kuilt.conformance.lattice/VacuityFloors.totalOrder.<get-totalOrder>|<get-totalOrder>(){}[0]
-
-    final object Companion { // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion|null[0]
-        final val DEFAULT // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.DEFAULT|{}DEFAULT[0]
-            final fun <get-DEFAULT>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.DEFAULT.<get-DEFAULT>|<get-DEFAULT>(){}[0]
-        final val NOTHING_TO_RETIRE // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.NOTHING_TO_RETIRE|{}NOTHING_TO_RETIRE[0]
-            final fun <get-NOTHING_TO_RETIRE>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.NOTHING_TO_RETIRE.<get-NOTHING_TO_RETIRE>|<get-NOTHING_TO_RETIRE>(){}[0]
-    }
-}
-
-final class us.tractat.kuilt.conformance.lattice/VacuityReport { // us.tractat.kuilt.conformance.lattice/VacuityReport|null[0]
-    constructor <init>(kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Int, kotlin/Int, kotlin/Int, us.tractat.kuilt.conformance.lattice/VacuityFloors) // us.tractat.kuilt.conformance.lattice/VacuityReport.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Int;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.VacuityFloors){}[0]
-
-    final val concurrentPairs // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentPairs|{}concurrentPairs[0]
-        final fun <get-concurrentPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentPairs.<get-concurrentPairs>|<get-concurrentPairs>(){}[0]
-    final val concurrentRate // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentRate|{}concurrentRate[0]
-        final fun <get-concurrentRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentRate.<get-concurrentRate>|<get-concurrentRate>(){}[0]
-    final val effectiveRetireRate // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireRate|{}effectiveRetireRate[0]
-        final fun <get-effectiveRetireRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireRate.<get-effectiveRetireRate>|<get-effectiveRetireRate>(){}[0]
-    final val effectiveRetireSteps // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireSteps|{}effectiveRetireSteps[0]
-        final fun <get-effectiveRetireSteps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireSteps.<get-effectiveRetireSteps>|<get-effectiveRetireSteps>(){}[0]
-    final val floors // us.tractat.kuilt.conformance.lattice/VacuityReport.floors|{}floors[0]
-        final fun <get-floors>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityReport.floors.<get-floors>|<get-floors>(){}[0]
-    final val noOpRate // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpRate|{}noOpRate[0]
-        final fun <get-noOpRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpRate.<get-noOpRate>|<get-noOpRate>(){}[0]
-    final val noOpSteps // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpSteps|{}noOpSteps[0]
-        final fun <get-noOpSteps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpSteps.<get-noOpSteps>|<get-noOpSteps>(){}[0]
-    final val pairs // us.tractat.kuilt.conformance.lattice/VacuityReport.pairs|{}pairs[0]
-        final fun <get-pairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.pairs.<get-pairs>|<get-pairs>(){}[0]
-    final val steps // us.tractat.kuilt.conformance.lattice/VacuityReport.steps|{}steps[0]
-        final fun <get-steps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.steps.<get-steps>|<get-steps>(){}[0]
-    final val strictAncestorPairs // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorPairs|{}strictAncestorPairs[0]
-        final fun <get-strictAncestorPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorPairs.<get-strictAncestorPairs>|<get-strictAncestorPairs>(){}[0]
-    final val strictAncestorRate // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorRate|{}strictAncestorRate[0]
-        final fun <get-strictAncestorRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorRate.<get-strictAncestorRate>|<get-strictAncestorRate>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/VacuityReport.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/DelayedWovenLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.conformance/DelayedWovenLoom|null[0]
@@ -2624,7 +2425,6 @@ final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.c
 final const val us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR|{}DISTINCT_SAMPLE_FLOOR[0]
     final fun <get-DISTINCT_SAMPLE_FLOOR>(): kotlin/Int // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR.<get-DISTINCT_SAMPLE_FLOOR>|<get-DISTINCT_SAMPLE_FLOOR>(){}[0]
 
-final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/defaultCriticalShapes(kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>): kotlin.collections/List<kotlin.collections/List<kotlin/String>> // us.tractat.kuilt.conformance.lattice/defaultCriticalShapes|defaultCriticalShapes(kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<0:0>>){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance/canonicalDigest(kotlinx.serialization/KSerializer<#A>, #A): kotlin/Long // us.tractat.kuilt.conformance/canonicalDigest|canonicalDigest(kotlinx.serialization.KSerializer<0:0>;0:0){0§<kotlin.Any?>}[0]
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/checkSampleEvidenceFloor(kotlin.collections/List<#A>): us.tractat.kuilt.conformance/SampleEvidenceReport // us.tractat.kuilt.conformance/checkSampleEvidenceFloor|checkSampleEvidenceFloor(kotlin.collections.List<0:0>){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun us.tractat.kuilt.conformance/renderMatrix(kotlin.collections/List<us.tractat.kuilt.conformance/MatrixEntry>): kotlin/String // us.tractat.kuilt.conformance/renderMatrix|renderMatrix(kotlin.collections.List<us.tractat.kuilt.conformance.MatrixEntry>){}[0]
