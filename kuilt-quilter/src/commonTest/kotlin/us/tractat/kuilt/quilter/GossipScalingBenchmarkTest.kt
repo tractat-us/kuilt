@@ -16,7 +16,7 @@
  * ## Modelling choice
  *
  * Standing up N real Quilters per scenario would be too heavy for a virtual-time test
- * (N×100 real seams, N coroutine scopes). Instead we use the **ControllablePeersSeam**
+ * (N×100 real seams, N coroutine scopes). Instead we use the **PeersOverrideSeam**
  * pattern (established in [QuilterDeltaTargetGcTest] and [QuilterUniversalAckFlowTest]):
  *
  * - 1 sender Quilter backed by a real seam whose `peers` StateFlow is injected.
