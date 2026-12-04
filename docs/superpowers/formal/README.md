@@ -12,8 +12,8 @@ engine's model checker (`SixRulesModelCheckTest`) enumerates a passkey recovery 
 not test the theft assumption either. It cannot build the graph that assumption rules out (the
 owner endorses K, the passkey's statement reveals K, the owner endorses T having seen it, and K
 revokes T), and its P3 and P10 do not see that graph when handed it: the engine leaves T trusted,
-P3 excuses it as a fresh owner sponsor, and P10 asks only that some key answers. Only this model
-checks it. The fixed-graph tests (`PersonaRevealRulesTest`, `PersonaRevealWritesTest`) pin this model's
+P3 excuses it as a fresh owner sponsor, and P10 asks only that some key answers. That hole shows
+only in this model. The fixed-graph tests (`PersonaRevealRulesTest`, `PersonaRevealWritesTest`) pin this model's
 commands. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
