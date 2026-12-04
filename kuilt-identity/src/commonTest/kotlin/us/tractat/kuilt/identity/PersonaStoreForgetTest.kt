@@ -557,30 +557,38 @@ class PersonaStoreForgetTest {
     }
 
     /**
-     * An adopt already working on an unbound key that signed for the persona keeps it: the adopt commits
-     * after the forget, and binds it, so the forget must not erase a key the adopt is about to bind.
+     * A forget wins over an adopt under way (#4085). The adopt has read its key, an unbound one whose
+     * last statement is about the persona, when the forget runs: the forget erases the key and the pass
+     * to it, and the adopt, refused because a forget ran meanwhile, binds nothing.
      */
     @Test
-    fun forgetLeavesAKeyAnAdoptIsWorkingOn() = runTest {
+    fun aForgetWinsOverAnAdoptUnderWay() = runTest {
         val store = open()
         val p = store.mint(Random(1))
         val k = keys.newPersonaKey()
         store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
         written(assertNotNull(store.graph(p.id)).endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
         val graph = assertNotNull(store.graph(p.id))
+        val host = scheme.generate()
+        keys.keepGrant(Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(k.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY))
         var forgotten = false
-        keys.beforeRead = k.handle to {
+        keys.afterRead = k.handle to {
             store.forget(p.id)
             forgotten = true
         }
 
-        val adopted = store.adopt(k, graph)
+        val refused = runCatchingIse { store.adopt(k, graph) }
 
         val handles = keys.personaKeyHandles()
+        val grants = keys.grants()
+        val reopened = open()
         assertAll(
-            { assertTrue(forgotten, "rig: the forget ran while the adopt held the key") },
-            { assertEquals(k.handle, adopted?.key?.handle, "the adopt binds the key after the forget") },
-            { assertEquals(listOf(k.handle), handles, "the key it bound is still kept") },
+            { assertTrue(forgotten, "rig: the forget ran after the adopt read its key") },
+            { assertTrue("a forget ran while this adopt was under way" in refused?.message.orEmpty(), "the adopt is refused: $refused") },
+            { assertEquals(emptyList(), handles, "the forget erased the key the adopt was working on") },
+            { assertEquals(emptyList(), grants, "and the pass to it") },
+            { assertEquals(emptyList(), store.personas(), "the adopt bound nothing") },
+            { assertEquals(emptyList(), reopened.personas(), "nor does a reopen find anything") },
         )
     }
 
@@ -787,8 +795,8 @@ class PersonaStoreForgetTest {
 
         override suspend fun newPersonaKey(): PersonaDeviceKey = counting(inner.newPersonaKey())
 
-        /** Runs once, before the next read of its handle, and is cleared before it runs. */
-        var beforeRead: Pair<PersonaKeyHandle, suspend () -> Unit>? = null
+        /** Runs once, after the next read of its handle and before that read returns, and is cleared before it runs. */
+        var afterRead: Pair<PersonaKeyHandle, suspend () -> Unit>? = null
 
         /** Runs once, before the next [forgetGrants], and is cleared before it runs. */
         var beforeForgetGrants: (suspend () -> Unit)? = null
@@ -797,11 +805,12 @@ class PersonaStoreForgetTest {
         var afterForget: (suspend () -> Unit)? = null
 
         override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
-            beforeRead?.takeIf { it.first == handle }?.let { (_, hook) ->
-                beforeRead = null
+            val read = inner.personaKey(handle)?.let(::counting)
+            afterRead?.takeIf { it.first == handle }?.let { (_, hook) ->
+                afterRead = null
                 hook()
             }
-            return inner.personaKey(handle)?.let(::counting)
+            return read
         }
 
         override suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>) {
