@@ -2,6 +2,10 @@
 
 `personas.als` is a small Alloy 6 model of the six rules in
 `docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002). It
+leads the spec by #4066's reveal rules and option B's honest write until #4105 brings the spec in
+line. Three spec sentences are ahead of it: the first-key bullet's "the device and recovery roles
+are disjoint", "A recovery method writes the same way" in *How an honest device writes*, and
+"signed from its authority context" in P5 and Q6.1. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.
@@ -22,7 +26,7 @@ that is not docs-only, and `ci-required` needs it to pass there. A change to any
 this directory is never docs-only, so editing the model or its expected verdicts always runs it.
 A spec-only `.md` edit to the persona rules is docs-only and does not run the model, so change the
 model in the same PR as the rule. A full solve takes about 4 minutes
-on CI and about 70 s on a 16-core laptop. The script downloads the pinned Alloy jar and checks its
+on CI and about 6 minutes one command at a time on a loaded 16-core laptop. The script downloads the pinned Alloy jar and checks its
 SHA-256. It fails on a changed verdict, a timeout, or a command missing from either file. It also
 fails when any of the six positive controls below is missing or not SAT, which it checks apart
 from the file. It needs Java 17 or newer.
@@ -98,9 +102,11 @@ means none exists within the scope.
 - **The owner's passkey misuse.** Each scenario assumes only what dropping it shows it needs.
   Recovery and K3 assume the owner commits no passkey to its first key, since #4025 refuses that
   passkey's every reveal; under option B the owner, like the thief, may endorse the key behind a
-  committed passkey. Theft assumes instead that the owner endorses no committed passkey's key:
-  that passkey's own reveal kills the endorsement, so the device answering the theft can stop
-  being one (`P3P10_six_rec` and `_small` go SAT without it).
+  committed passkey. Theft assumes instead that no passkey whose key the owner endorsed ever
+  signs: that passkey's own reveal kills the endorsement, so the device answering the theft can stop
+  being one (`P3P10_six_rec` and `_small` go SAT without it). The narrowest form is assumed: the
+  owner may endorse such a key, which is checked, but that passkey then never signs. #4105's
+  guard makes this hold in the engine, by refusing the endorsement outright.
 - **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
   owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
@@ -143,17 +149,18 @@ at a 5-minute load of about 25.
 | `endorseThenReveal_bothRoles` | UNSAT | a reveal over a context holding its key's endorsement never leaves both roles |
 | `P4_six`, `P8_six` | UNSAT | standing and kills hold in every superset; a retirement is final, and no device retires a persona with a recovery method |
 | `FourKey_six`, `item2_union_neverFalls` | UNSAT | Q2's four-key graph keeps the stolen key out; the union write's answer in item 2 stands |
-| `theftAnswerStands`, `recoveryAgainstAThief`, `recoveryPastAThiefsEndorsement`, `k3ThiefNamesN`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, a standing thief endorsement of the passkey's key, the thief's revocation of N standing) |
+| `theftAnswerStands`, `recoveryAgainstAThief`, `recoveryPastAThiefsEndorsement`, `k3ThiefNamesN`, `k3PastAThiefsEndorsement`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, a thief's endorsement of the passkey's key standing before its first reveal, the thief's revocation of N standing) |
+| `recoveryByAP256Method`, `recoveryAgainstTwoThiefDevices`, `k3SecondThiefDevice` | SAT | scope pins: P5 and K3 keep room for a P-256 recovery method and a thief with two devices. Each was UNSAT before a fix to the adversary fact, which had put every recovery method with no key behind it in the thief's hands |
 | `endorseThenReveal_revealRefused`, `revealThenEndorse_endorseRefused`, `concurrent_revealKills` | SAT | #4066 in each order: the later statement is refused; concurrent, the reveal kills the endorsement |
 | `honestEndorseThenReveal_revealWins` / `honestEndorseThenReveal_kNeverValid` | SAT / UNSAT | option B's accepted cost: after the owner endorses K and then writes honestly with K's passkey, the reveal wins and K is never a valid device |
 | `q3_reading2_keptKeyValid` / `q3_reading2_keptKeyInvalid` | UNSAT / SAT | Reading 2: a `keep` on a lower device keeps nothing |
 | `K3_noJoinedContext`, `K3_recoveryKillsOnlyWhatItSaw` | SAT | positive control: judging a revocation in its own context alone lets the thief's minted key remove N, and so does dropping rule 3's recovery arm (K3); the engine's `k3ReopensWithoutRule3sJoinedContext` agrees on the first |
 | `item2_perStatement_answerFalls` | SAT | positive control: a per-statement honest write signs an answer that does not stand (#3971 item 2) |
 | `P8_deviceRetires` | SAT | positive control: letting a device retire breaks P8 |
-| `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead |
+| `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead. `P5_recoveryWritesAll` assumes the owner endorses no passkey's key, so the hole is the thief's. K3 has no seen set, so `K3_recoveryWritesAll` shows only that a context keeping the endorsement is refused |
 | `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | today's engine (`RevealUnchecked`): a key holds both roles (#4066's gap) |
 
-Run one at a time, every command finished in under 110 s; the suite took about 5 minutes.
+Run one at a time, every command finished in under 110 s; the suite took about 6 minutes.
 
 Known gaps:
 - The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
