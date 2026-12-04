@@ -825,7 +825,7 @@ jobs:
   # ── alloy-personas ──────────────────────────────────────────────────────────
   # Runs every command in the Alloy model of the persona rules
   # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
-  # personas.expected beside it, on a timeout, and when any of the four positive controls the
+  # personas.expected beside it, on a timeout, and when any of the six positive controls the
   # script pins is missing or not SAT (#4002). It carries the build jobs' docs-only guard, per the
   # 2026-12-03 ruling that a docs PR should run no checks. The model and its expected verdicts live
   # under docs/, but detect does not count a non-.md file under docs/superpowers/formal/ as
