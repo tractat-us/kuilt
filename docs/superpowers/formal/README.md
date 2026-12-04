@@ -2,6 +2,10 @@
 
 `personas.als` is a small Alloy 6 model of the six rules in
 `docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002). It
+leads the spec by #4066's reveal rules and option B's honest write until #4105 brings the spec in
+line. Three spec sentences are ahead of it: the first-key bullet's "the device and recovery roles
+are disjoint", "A recovery method writes the same way" in *How an honest device writes*, and
+"signed from its authority context" in P5 and Q6.1. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.
@@ -22,9 +26,9 @@ that is not docs-only, and `ci-required` needs it to pass there. A change to any
 this directory is never docs-only, so editing the model or its expected verdicts always runs it.
 A spec-only `.md` edit to the persona rules is docs-only and does not run the model, so change the
 model in the same PR as the rule. A full solve takes about 4 minutes
-on CI and about 70 s on a 16-core laptop. The script downloads the pinned Alloy jar and checks its
+on CI and about 6 minutes one command at a time on a loaded 16-core laptop. The script downloads the pinned Alloy jar and checks its
 SHA-256. It fails on a changed verdict, a timeout, or a command missing from either file. It also
-fails when any of the four positive controls below is missing or not SAT, which it checks apart
+fails when any of the six positive controls below is missing or not SAT, which it checks apart
 from the file. It needs Java 17 or newer.
 
 ```bash
@@ -59,13 +63,18 @@ means none exists within the scope.
   whole graph. A statement stands when its signer had authority in its own context (rules 1, 2).
   A standing revocation kills an endorsement of its key that it saw, any endorsement when a
   recovery method signed it, or one whose contexts joined leave the revoker trusted (rule 3). Rules
-  4–6 then give validity. Recovery methods are roots, never valid keys. `Device` and `Recovery`
-  are disjoint by construction. The implementation enforces it for the first key only: since the
-  ruling on #4019 an inception that commits its own first key as a recovery method is refused, and
-  since #4025 the first key's passkey assertion opens no commitment, because a passkey commitment
-  hides its key. An endorsed key whose passkey the inception commits can still be both (#4066).
-  The model has no reveals: a recovery method is known from the inception on, so the first-key
-  refusal is the implementation's to keep, and the Kotlin tests gate it.
+  4–6 then give validity. Recovery methods are roots, never valid keys.
+- **Reveals (#4066).** A recovery method committed as a passkey hides the device key behind it
+  (`pk`) until a statement it signs reveals it. The roles are disjoint by the rules: a reveal of
+  the first key opens nothing (#4025); a reveal does not stand when a standing endorsement of its
+  key is in its context; an endorsement does not stand when a standing reveal of its key is in its
+  context; and a standing reveal kills every endorsement of its key, which is the only way two
+  concurrent statements resolve in either arrival order.
+- **Option B (ruled 2026-12-03 on #4066).** A passkey's honest write (`writable`) leaves out every
+  standing endorsement of the key behind it, and everything that saw one, as a revoked device's
+  write leaves out its revoker. Without it a thief's endorsement of that key, made before the
+  passkey's first reveal, refuses every later reveal, and recovery is dead. The accepted cost:
+  after the owner's own endorse-then-reveal, the reveal wins and the key stops being a device.
 - **Left out**, all of which only widens what the adversary can do: dots, `prev` chains, forks,
   holding, and the appearance rule for a revoked key (a thief may name a key before it sees it).
 - **The honest write** is a union: the writer's own path, with authority, and maximal against
@@ -85,10 +94,21 @@ means none exists within the scope.
   an owner device, written honestly. Every other statement is the thief's, who holds every key the
   owner never made but forges no owner signature. The check: no thief key is valid.
 - **Recovery (P5, restated):** in any graph `X` that is not retired, a recovery method the thief
-  does not hold revokes every adversary key valid in `X`, from all of `X`, then endorses a key
-  nobody has named. The check: that key is trusted, and no thief key is valid.
-- **K3:** the recovery method revokes T, then endorses N; the thief may name N afterwards. The
-  check: N stays valid.
+  does not hold revokes every adversary key valid in `X`, then endorses a key nobody has named,
+  each written honestly from all it has seen (option B). The check: that key is trusted, and no
+  thief key is valid.
+- **K3:** the recovery method revokes T, then endorses N, each written honestly; the thief may
+  name N afterwards. The check: N stays valid.
+- **The owner's passkey misuse.** Each scenario assumes only what dropping it shows it needs.
+  Recovery and K3 assume the owner commits no passkey to its first key, since #4025 refuses that
+  passkey's every reveal; under option B the owner, like the thief, may endorse the key behind a
+  committed passkey. Theft assumes instead that no passkey whose key the owner endorsed ever
+  signs: that passkey's own reveal kills the endorsement, so the device answering the theft can stop
+  being one (`P3P10_six_rec` and `_small` go SAT without it). The narrowest form is assumed: the
+  owner may endorse such a key, which is checked, but that passkey then never signs. #4105's
+  guard makes this hold in the engine, by refusing the endorsement outright.
+- **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
+  owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
   a recovery method no device retirement stands.
 - **Fixed graphs from #3971:** item 2 (the honest write on the union), Q2's four-key graph and Q3
@@ -104,6 +124,8 @@ Each `Flag` weakens one rule; with none set the model is the six rules.
 | `RecoveryKillsOnlyWhatItSaw` | rule 3 loses "a recovery method signed it" |
 | `PerStatementWrite` | the honest write checks each statement alone, with its own path |
 | `DeviceRetires` | rule 2 lets a trusted device retire when a recovery method is committed |
+| `RevealUnchecked` | today's engine: a device key may reveal as a recovery method and stays a device, and a passkey writes all it saw |
+| `RecoveryWritesAll` | option A: the #4066 rules, but a passkey's honest write keeps the endorsements of its own key |
 
 ## Scope
 
@@ -111,26 +133,34 @@ Each `Flag` weakens one rule; with none set the model is the six rules.
   `P3P10_six_small` at 5 statements and 4 keys.
 - **Recovery and K3 checks:** 7 statements, 5 keys, 24 points.
 - **P4, P8:** 6 statements, 5 keys.
+- **#4066:** `Disjoint` at 6 statements, 22 points; the order checks at 4 statements, 12 points.
 
-## Results (2026-12-02, Alloy 6.2.0, glucose)
+## Results (2026-12-03, Alloy 6.2.0, glucose)
 
 Every counterexample below is the solver's own; none was hand-built. Times are on a 16-core Mac
-at a 5-minute load of about 8.
+at a 5-minute load of about 25.
 
 | Command | Result | Meaning |
 |---|---|---|
 | `P3P10_six`, `P3P10_six_rec`, `P3P10_six_small` | UNSAT | after the owner's honest answer no thief key is valid, with and without a recovery method |
-| `P5_six` | UNSAT | recovery establishes a trusted fresh key and leaves no thief key valid |
+| `P5_six` | UNSAT | recovery establishes a trusted fresh key and leaves no thief key valid, even after the thief endorses the key behind the passkey |
 | `K3_six` | UNSAT | the thief naming N after recovery endorsed it cannot remove N |
+| `Disjoint_six` | UNSAT | no key a standing reveal names is a valid device, at any point (#4066) |
+| `endorseThenReveal_bothRoles` | UNSAT | a reveal over a context holding its key's endorsement never leaves both roles |
 | `P4_six`, `P8_six` | UNSAT | standing and kills hold in every superset; a retirement is final, and no device retires a persona with a recovery method |
 | `FourKey_six`, `item2_union_neverFalls` | UNSAT | Q2's four-key graph keeps the stolen key out; the union write's answer in item 2 stands |
-| `theftAnswerStands`, `recoveryAgainstAThief`, `k3ThiefNamesN`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, the thief's revocation of N standing) |
+| `theftAnswerStands`, `recoveryAgainstAThief`, `recoveryPastAThiefsEndorsement`, `k3ThiefNamesN`, `k3PastAThiefsEndorsement`, `honestKeep`, `fourKeyExists`, `item2_union_answerStands` | SAT | non-vacuity: each scenario exists with its subject in play (a thief's revocation standing, a valid thief key for recovery to answer, a thief's endorsement of the passkey's key standing before its first reveal, the thief's revocation of N standing) |
+| `recoveryByAP256Method`, `recoveryAgainstTwoThiefDevices`, `k3SecondThiefDevice`, `theftWithAP256MethodSigning` | SAT | scope pins: P5 and K3 keep room for a P-256 recovery method and for two thief devices in play (two valid for recovery to answer; a second one signing a standing statement in K3), and in theft a P-256 method may sign beside a standing answer. The first three were UNSAT under an adversary fact that put every recovery method with no key behind it in the thief's hands; the fourth was UNSAT under a theft assumption that kept P-256 methods from signing. Both read an empty `r.pk` as inside a set, so every predicate over `r.pk` now guards `some r.pk` |
+| `endorseThenReveal_revealRefused`, `revealThenEndorse_endorseRefused`, `concurrent_revealKills` | SAT | #4066 in each order: the later statement is refused; concurrent, the reveal kills the endorsement |
+| `honestEndorseThenReveal_revealWins` / `honestEndorseThenReveal_kNeverValid` | SAT / UNSAT | option B's accepted cost: after the owner endorses K and then writes honestly with K's passkey, the reveal wins and K is never a valid device |
 | `q3_reading2_keptKeyValid` / `q3_reading2_keptKeyInvalid` | UNSAT / SAT | Reading 2: a `keep` on a lower device keeps nothing |
 | `K3_noJoinedContext`, `K3_recoveryKillsOnlyWhatItSaw` | SAT | positive control: judging a revocation in its own context alone lets the thief's minted key remove N, and so does dropping rule 3's recovery arm (K3); the engine's `k3ReopensWithoutRule3sJoinedContext` agrees on the first |
 | `item2_perStatement_answerFalls` | SAT | positive control: a per-statement honest write signs an answer that does not stand (#3971 item 2) |
 | `P8_deviceRetires` | SAT | positive control: letting a device retire breaks P8 |
+| `P5_recoveryWritesAll`, `K3_recoveryWritesAll` | SAT | positive control: under option A a thief's endorsement of the key behind the passkey refuses every later reveal, so recovery is dead. `P5_recoveryWritesAll` assumes the owner endorses no passkey's key, so the hole is the thief's. K3 has no seen set, so `K3_recoveryWritesAll` shows only that a context keeping the endorsement is refused |
+| `endorseThenReveal_bothRoles_unchecked`, `Disjoint_revealUnchecked` | SAT | today's engine (`RevealUnchecked`): a key holds both roles (#4066's gap) |
 
-Every command finished in under 70 s.
+Run one at a time, every command finished in under 130 s; the suite took about 5 to 7 minutes.
 
 Known gaps:
 - The honest write is one-step-maximal here and greedy in the engine (see *What it models*).
