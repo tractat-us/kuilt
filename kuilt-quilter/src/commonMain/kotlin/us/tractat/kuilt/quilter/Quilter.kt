@@ -374,7 +374,7 @@ public class Quilter<S : Quilted<S>>(
      */
     private val lock: ReplicatorLock<S> = ReplicatorLock(
         initial = truth.view(),
-        snapshot = truth::snapshotIfChanged,
+        snapshot = truth::snapshot,
         checkPublish = if (runsOnATestDispatcher(scope)) ::checkPublishIsTheJoin else null,
     )
 
@@ -2154,7 +2154,7 @@ private class FullStateSlot(val job: Job, var plainOwed: Boolean) {
 /**
  * A [Quilter]'s truth: its state and the views derived from it, which it publishes as one [View]
  * (#4128). Read and written only under the replicator's lock. Each setter notes a change, and
- * [snapshotIfChanged] turns the changes since the last snapshot into one view with the next version.
+ * [snapshot] turns the changes since the last snapshot into one view with the next version.
  */
 private class Truth<S>(initial: S) {
     private var changed = false
@@ -2204,12 +2204,16 @@ private class Truth<S>(initial: S) {
 
     fun view(): View<S> = View(version, state, delivered, cut, universalAck)
 
-    /** The view with the next version, or `null` when nothing changed since the last one. */
-    fun snapshotIfChanged(): View<S>? {
-        if (!changed) return null
-        changed = false
-        version++
-        return view()
+    private var last: View<S> = view()
+
+    /** The view with the next version when anything changed since the last snapshot, else that last one. */
+    fun snapshot(): View<S> {
+        if (changed) {
+            changed = false
+            version++
+            last = view()
+        }
+        return last
     }
 }
 

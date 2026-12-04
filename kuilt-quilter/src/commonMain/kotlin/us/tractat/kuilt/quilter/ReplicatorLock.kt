@@ -42,17 +42,20 @@ internal class View<S>(
  *
  * Publication is a max-register on [View.version]: two threads that left their sections in one
  * order may publish in the other, and the later version wins whichever lands last. A write is
- * published before its call returns, since [exit] publishes before it returns.
+ * published before its call returns: every outermost section publishes the latest snapshot as it
+ * leaves, changed or not. That matters for a [deferred] write: another thread's section can take
+ * the snapshot holding it and not have published it yet when the writer's own next section ends,
+ * so that section publishes the same view itself, and whichever lands second changes nothing.
  *
  * @param initial the view published before any section ran.
- * @param snapshot called under the lock as the outermost section ends: the view to publish, or
- *   `null` when nothing in it changed.
+ * @param snapshot called under the lock as the outermost section ends: the view with the next
+ *   version when anything in it changed, or else the last one it returned.
  * @param checkPublish called with the published view and the one replacing it, at every
  *   replacement. `null` in production; tests assert the max-register is the join with it.
  */
 internal class ReplicatorLock<S>(
     initial: View<S>,
-    private val snapshot: () -> View<S>?,
+    private val snapshot: () -> View<S>,
     private val checkPublish: ((old: View<S>, new: View<S>) -> Unit)?,
 ) {
     /**

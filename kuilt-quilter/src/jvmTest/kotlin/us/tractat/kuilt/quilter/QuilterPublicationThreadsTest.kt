@@ -73,6 +73,50 @@ class QuilterPublicationThreadsTest {
     }
 
     /**
+     * A write made with [Quilter.writeWithoutPublishing] is snapshotted by thread b's section, which
+     * is parked before it publishes; the writer's own [Quilter.publish] must still publish the write
+     * before it returns. Before every outermost section published the latest snapshot, the writer's
+     * section found nothing changed and returned with the flow still behind (`AwaitReserveStress`'s
+     * "the leaf was not funded" on `macosArm64`).
+     */
+    @Test
+    fun aPublishWhoseSnapshotAnotherThreadTookStillPublishesBeforeItReturns() {
+        val pool = Executors.newFixedThreadPool(2) { r -> Thread(r).apply { isDaemon = true } }
+        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
+        try {
+            val seam = runBlocking { InMemoryLoom().host(Pattern("snapshot-taken-elsewhere")) }
+            val q = Quilter(seam, GCounter.ZERO, GCounter.serializer(), scope)
+            val parked = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            lateinit var threadB: Thread
+            var publishedWhenBParked = -1L
+            q.beforePublishForTest {
+                if (Thread.currentThread() === threadB) {
+                    publishedWhenBParked = q.state.value.value
+                    parked.countDown()
+                    resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                }
+            }
+            q.writeWithoutPublishing { q.mutate { it.inc(q.replica, 1L) } }
+            threadB = Thread { q.publish() }.apply { isDaemon = true; name = "section-b" }
+            threadB.start()
+            assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "b took the snapshot and parked before publishing it")
+            q.publish()
+            val afterOwnPublish = q.state.value.value
+            resume.countDown()
+            threadB.join(TEST_WEDGE_BACKSTOP.inWholeMilliseconds)
+            assertAll(
+                { assertEquals(0L, publishedWhenBParked, "the rig: b parked holding the write's only snapshot, unpublished") },
+                { assertEquals(1L, afterOwnPublish, "the writer's publish() returned with its write published") },
+                { assertEquals(1L, q.state.value.value, "and b's later landing changed nothing") },
+            )
+        } finally {
+            scope.cancel()
+            pool.shutdownNow()
+        }
+    }
+
+    /**
      * [QuilterPublishesUnlockedTest]'s matrix on an immediate dispatcher, `Main.immediate`'s shape:
      * every replica on one thread, which resumes inline from that thread and dispatches from any other.
      */
