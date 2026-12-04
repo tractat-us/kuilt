@@ -432,7 +432,9 @@ quilter.mutate { it.set("title", title) }
 // Outside a replicator, absorb the patch to hold the resulting document:
 val doc = JsonCrdt.empty(ReplicaId("my-peer")).piece { it.set("title", title) }
 
-// After deserialization, restore the replica id before mutating:
+// After deserialization, set the replica id before mutating. Reuse an earlier id only
+// if `bytes` holds every write ever made under it and nobody else is writing as it
+// (the `ReplicaId` KDoc states the rule); otherwise use a fresh one.
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
     .withReplica(ReplicaId("my-peer"))
 ```
