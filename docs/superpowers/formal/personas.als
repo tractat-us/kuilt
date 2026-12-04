@@ -39,7 +39,9 @@ abstract sig Key {}
 /* A key is a device or a recovery method. A recovery method is a root from the inception on. When
  * it is a passkey, the device key behind it is its `pk`, which its statements reveal. A P-256
  * recovery method has none: its key is the recovery method itself, which never signs as a device.
- * Both kinds may be committed (recoveryByAP256Method). The roles are disjoint by the rules, not by construction: a reveal of the first key
+ * Both kinds may be committed (recoveryByAP256Method). For a P-256 method `r.pk` is empty, and
+ * `none in S` is true, so every predicate over `r.pk` must guard it with `some r.pk` or test
+ * `some r.pk & S`; twice an unguarded one took P-256 methods out of a scenario. The roles are disjoint by the rules, not by construction: a reveal of the first key
  * opens nothing (#4025), a reveal by a key holding a device role does not stand, a device
  * endorsement of a revealed key does not stand, and a standing reveal kills every endorsement of
  * its key (#4066). `RevealUnchecked` drops the last three, and option B's honest write below. */
@@ -62,7 +64,7 @@ pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
 fun ownerEndorsed: set Device { { e: Endorse | e.proposer not in Adv }.ekey }
 pred ownerEndorsesNoPasskey { no ownerEndorsed & Inception.incRec.pk }
 pred noOwnerEndorsedPasskeySigns {
-  no s: Stmt | s.proposer in Inception.incRec and s.proposer.pk in ownerEndorsed
+  no s: Stmt | s.proposer in Inception.incRec and some s.proposer.pk & ownerEndorsed
 }
 
 /* The keys a thief holds. Every key outside it is the owner's. */
@@ -488,6 +490,11 @@ check FourKey_six { sixRules => all k4: Device | fourKey[k4] => k4 not in Top.va
 run theftAnswerStands { sixRules and
   some t: Device, a: Revoke | theft[t, a] and a in Top.counted and some (Adv & Revoke.proposer) and some Top.valid }
   for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext
+// Scope pin: in the theft scenario a P-256 recovery method may sign, and the answer still counts.
+run theftWithAP256MethodSigning { sixRules and
+  some t: Device, a: Revoke | theft[t, a] and a in Top.counted and
+    some s: Standing | s.proposer in Inception.incRec and no s.proposer.pk }
+  for 5 but 6 Stmt, 28 Point, 9 Pair, 5 Ext, 1 Recovery
 run recoveryAgainstAThief { sixRules and some (Adv & Device) and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and some xp.valid & Adv }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
@@ -503,10 +510,11 @@ run recoveryByAP256Method { sixRules and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and no rm.pk }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 run recoveryAgainstTwoThiefDevices { sixRules and
-  some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and #(Adv & Device) > 1 }
+  some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and #(xp.valid & Adv) > 1 }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 run k3SecondThiefDevice { sixRules and
-  some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and #(Adv & Device) > 1 }
+  some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and
+    some t2: Adv & Device - t | t2 in Standing.proposer }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 // K3 with option B in play: the thief endorsed the key behind the passkey before its first reveal.
 run k3PastAThiefsEndorsement { sixRules and
