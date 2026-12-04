@@ -1,4 +1,4 @@
-@file:OptIn(TestOnlyKeyScheme::class)
+@file:OptIn(TestOnlyKeyScheme::class, IdentityInternalApi::class)
 
 package us.tractat.kuilt.websocket
 
@@ -10,6 +10,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
@@ -46,18 +47,19 @@ class DeviceProofDialerPersonaTest {
     fun dialerProvesThePersonaDeviceKey(): TestResult = runTest {
         val store = fakeKeyStore(DEVICE)
         val persona = persona(store)
+        val deviceKey = store.deviceKey().id
         val dialer = DeviceProofDialer(store, host.id, ROOM, someNonce)
 
         val asPersona = proofIn(dialer.hubDialContext(BOARD_URL, persona, LABEL))
         val asDevice = proofIn(dialer.hubDialContext(BOARD_URL, ActAs.Device, LABEL))
 
         assertAll(
-            { assertNotEquals(store.deviceKey().id, persona.persona.key.id, "rig: the persona's key is not the device's") },
+            { assertNotEquals(deviceKey, persona.persona.key.id, "rig: the persona's key is not the device's") },
             { assertEquals(persona.persona.key.id, asPersona.subject, "the persona dial is signed by the persona's key") },
             { assertEquals(persona.persona.id, asPersona.persona, "and names the persona inside the signed bytes") },
             { assertEquals("https://boards.example", asPersona.audience, "for the dialled origin") },
             { assertEquals("/board", asPersona.resource, "and path") },
-            { assertEquals(store.deviceKey().id, asDevice.subject, "control: the device dial is signed by the device key") },
+            { assertEquals(deviceKey, asDevice.subject, "control: the device dial is signed by the device key") },
             { assertNull(asDevice.persona, "control: and names no persona") },
         )
     }
@@ -72,11 +74,12 @@ class DeviceProofDialerPersonaTest {
         val first = dialer.hubDialContext(BOARD_URL, persona, "tab-1")
         val second = dialer.hubDialContext(BOARD_URL, persona, "tab-2")
         val device = dialer.hubDialContext(BOARD_URL, ActAs.Device, "tab-1")
+        val deviceKey = store.deviceKey().id
 
         assertAll(
             { assertEquals(KeyedPeerId(persona.persona.key.id, "tab-1").peerId, first.peerId) },
             { assertEquals(KeyedPeerId(persona.persona.key.id, "tab-2").peerId, second.peerId, "each dial takes the caller's label") },
-            { assertEquals(KeyedPeerId(store.deviceKey().id, "tab-1").peerId, device.peerId, "control: the device dials under its own key") },
+            { assertEquals(KeyedPeerId(deviceKey, "tab-1").peerId, device.peerId, "control: the device dials under its own key") },
         )
     }
 
@@ -161,9 +164,10 @@ class DeviceProofDialerPersonaTest {
         val presented = passIn(dialer.hubDialContext(BOARD_URL, persona, LABEL))
         val next = passIn(DeviceProofDialer(withoutTheKeys, host.id, ROOM, someNonce).hubDialContext(BOARD_URL, persona, LABEL))
         val asDevice = passIn(dialer.hubDialContext(BOARD_URL, ActAs.Device, LABEL))
+        val held = store.grants().size
 
         assertAll(
-            { assertEquals(7, store.grants().size, "rig: the store holds all seven passes") },
+            { assertEquals(7, held, "rig: the store holds all seven passes") },
             { assertTrue(decoys.all { it.issuedAt > toPersonaKey.issuedAt }, "rig: every decoy is newer than both") },
             { assertEquals(toPersonaKey, presented, "the newest pass naming the persona's key") },
             { assertEquals(toPersona, next, "without it, the one naming the persona") },

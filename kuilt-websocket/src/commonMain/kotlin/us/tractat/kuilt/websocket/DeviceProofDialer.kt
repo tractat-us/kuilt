@@ -114,6 +114,8 @@ public class DeviceProofDialer(
         const val PASS_QUERY_PARAM: String = "kuilt-pass"
 
         val WIRE_BASE64: Base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+
+        const val PERSONA_PROOF_BUDGET_BYTES: Int = 16 * 1024
     }
 }
 
