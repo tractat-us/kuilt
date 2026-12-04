@@ -1042,10 +1042,6 @@ internal fun honestRunOf(graph: List<St>): HonestRun? {
     val ordered = graph.filter { it !is RuleStatement.Receipt }.distinctBy { it.hash }.sortedBy { closures.down(it.hash).size }
     val inc = ordered.firstOrNull() as? RuleStatement.Inception<Int, Int> ?: return null
     if (inc.committed.any { it.role == Committed.Role.Witness } || inc.graceWindowMillis != null) return null
-    // The reference has no reveals (#4066): a run in which a statement reveals the first key, or a
-    // key the run endorses, is outside it. A reveal of a key nothing endorses changes no verdict.
-    val revealed = ordered.mapNotNull { (it.causal as? RuleCausal.Recovery)?.reveals }.toSet()
-    if (revealed.any { k -> k == inc.first || ordered.any { it is RuleStatement.Endorse && it.key == k } }) return null
     val rms = inc.committed.map { it.key }.toSet()
     val actions = mutableListOf<HonestAction>(HonestAction.Incept(inc.first, rms))
     for (s in ordered.drop(1)) {
@@ -1346,7 +1342,8 @@ internal enum class Scenario(val bound: ModelBound, val passkeys: Map<Int, Int> 
      * `inc(O, RM)`, where RM is a passkey with owner key K (3) behind it (#4066); O→T. The owner or
      * the thief may endorse K, and every statement RM signs reveals it: the reveal rules and option
      * B's honest write. Run it with [passkeys], [SixRules.passkeys]'s map, which the enumeration
-     * checks. Mutants `RevealUnchecked` (Disjoint) and `RecoveryWritesAll` (P5).
+     * checks. Mutants `RevealUnchecked` (Disjoint) and `RecoveryWritesAll` (P5). Every world here
+     * holds the thief, so P11, whose honest reference has no reveals, never runs in it.
      */
     PasskeyRecovery(
         ModelBound(keys = 5, statements = 6, graceWindows = false, shapes = Feature.v1Shapes + Feature.recoveryReEndorsement + Feature.passkeyShapes, v1Only = true),
