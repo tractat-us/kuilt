@@ -120,6 +120,38 @@ class HostWelcomeTest {
         )
     }
 
+    /**
+     * The signer list is a persona statement's, whose readers throw on a signature kind or key tag
+     * this build cannot read. A welcome arrives from the network, so decode must still answer `null`
+     * for both, never throw.
+     */
+    @Test
+    fun anUnknownSignatureKindDoesNotDecode() = runTest {
+        val welcome = signFixed(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
+        val hex = welcome.wire.toHexString()
+        val kindAt = hex.lastIndexOf("0001$GENERATOR_COMPRESSED_HEX") + 4 + GENERATOR_COMPRESSED_HEX.length
+        val unknownKind = hex.substring(0, kindAt) + "09" + hex.substring(kindAt + 2)
+        assertAll(
+            { assertEquals("01", hex.substring(kindAt, kindAt + 2), "rig: the byte replaced is the kind") },
+            { assertNull(HostWelcome.decode(unknownKind.hexToByteArray()), "kind 0x09 does not decode") },
+            { assertNotNull(HostWelcome.decode(welcome.wire), "the control: the untouched wire does") },
+        )
+    }
+
+    /** See [anUnknownSignatureKindDoesNotDecode]: the same for a signer whose tag is unassigned. */
+    @Test
+    fun aSignerLedByAnUnassignedTagDoesNotDecode() = runTest {
+        val welcome = signFixed(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
+        val hex = welcome.wire.toHexString()
+        val leadAt = hex.lastIndexOf("0001$GENERATOR_COMPRESSED_HEX") + 4
+        val laterSigner = hex.substring(0, leadAt) + "05" + hex.substring(leadAt + 2)
+        assertAll(
+            { assertEquals(GENERATOR_COMPRESSED_HEX.take(2), hex.substring(leadAt, leadAt + 2), "rig: the byte replaced is the signer's lead") },
+            { assertNull(HostWelcome.decode(laterSigner.hexToByteArray()), "a signer led by 0x05 does not decode") },
+            { assertNotNull(HostWelcome.decode(welcome.wire), "the control: the untouched wire does") },
+        )
+    }
+
     private suspend fun signFixed(host: DeviceKey): HostWelcome =
         HostWelcome.sign(host, ROOM, JOINER, HOST_PERSONA, null, JOINER_NONCE, HOST_NONCE)
 

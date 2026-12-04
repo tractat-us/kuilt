@@ -861,6 +861,7 @@ public abstract interface class us/tractat/kuilt/identity/PersonaStatement {
 
 public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/PersonaStatement;
+	public final fun decodeOrRefusal ([B)Lus/tractat/kuilt/identity/StatementDecoding;
 }
 
 public final class us/tractat/kuilt/identity/PersonaStore {
@@ -1043,6 +1044,17 @@ public final class us/tractat/kuilt/identity/SignedNext {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/identity/StatementDecoding {
+}
+
+public final class us/tractat/kuilt/identity/StatementDecoding$Decoded : us/tractat/kuilt/identity/StatementDecoding {
+	public final fun getStatement ()Lus/tractat/kuilt/identity/PersonaStatement;
+}
+
+public final class us/tractat/kuilt/identity/StatementDecoding$Refused : us/tractat/kuilt/identity/StatementDecoding {
+	public final fun getReason ()Lus/tractat/kuilt/identity/StatementRefusal;
+}
+
 public final class us/tractat/kuilt/identity/StatementHash : java/lang/Comparable {
 	public static final field Companion Lus/tractat/kuilt/identity/StatementHash$Companion;
 	public static final field SIZE I
@@ -1056,6 +1068,14 @@ public final class us/tractat/kuilt/identity/StatementHash : java/lang/Comparabl
 }
 
 public final class us/tractat/kuilt/identity/StatementHash$Companion {
+}
+
+public final class us/tractat/kuilt/identity/StatementRefusal : java/lang/Enum {
+	public static final field Malformed Lus/tractat/kuilt/identity/StatementRefusal;
+	public static final field UnsupportedAlgorithm Lus/tractat/kuilt/identity/StatementRefusal;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/StatementRefusal;
+	public static fun values ()[Lus/tractat/kuilt/identity/StatementRefusal;
 }
 
 public final class us/tractat/kuilt/identity/StatementSignature {

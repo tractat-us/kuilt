@@ -8,6 +8,12 @@ package us.tractat.kuilt.identity
  *
  * Holds a compressed point: 33 bytes led by `0x02` or `0x03`. Syntax only, as with a [DidKey] read
  * off the wire: whether the point is on the curve is for whatever seals to it to check.
+ *
+ * In a statement it is an introduction: its first byte is a tag from the registry shared with
+ * `:kuilt-seal` ([PersonaStatementCodec] gives the rule), so a later sealing key takes a new tag at
+ * its own length. A statement carrying any lead but `0x02`/`0x03` and the never-tags `0x00`,
+ * `0x06`, `0x07` is refused as [StatementRefusal.UnsupportedAlgorithm], `0x04` included: it is
+ * assigned, to the uncompressed point a `SealPublicKey` holds, and this build cannot read it here.
  */
 public class PersonaSealingKey(compressedPoint: ByteArray) {
     private val point: ByteArray = compressedPoint.copyOf()
@@ -28,8 +34,21 @@ public class PersonaSealingKey(compressedPoint: ByteArray) {
 
     override fun toString(): String = "PersonaSealingKey(${point.toHexString()})"
 
-    private companion object {
-        const val EVEN_Y: Byte = 0x02
-        const val ODD_Y: Byte = 0x03
+    internal companion object {
+        private const val EVEN_Y: Byte = 0x02
+        private const val ODD_Y: Byte = 0x03
+
+        /**
+         * The sealing key a statement's sealing-key field holds, or `null` when it is empty, led by a
+         * byte that is never a tag, or a compressed point not 33 bytes long.
+         *
+         * @throws UnsupportedAlgorithmException for any other lead (unassigned, `0x01` or `0x04`), at
+         *   any length: the tag is read before the length.
+         */
+        fun introductionOrNull(bytes: ByteArray): PersonaSealingKey? {
+            PersonaStatementCodec.requireReadableTag(bytes.firstOrNull() ?: return null)
+            if (bytes.size != COMPRESSED_POINT_SIZE || (bytes[0] != EVEN_Y && bytes[0] != ODD_Y)) return null
+            return PersonaSealingKey(bytes)
+        }
     }
 }

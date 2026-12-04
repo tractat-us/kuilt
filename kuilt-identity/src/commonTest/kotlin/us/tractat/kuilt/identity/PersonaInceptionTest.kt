@@ -261,7 +261,11 @@ class PersonaInceptionTest {
             { assertNull(decoded(recoveryB + recoveryA), "recovery entries out of hash order") },
             { assertNull(decoded(low + EVEN_POINT_HEX + "0000000000000005" + "44".repeat(32)), "two seqs for one device") },
             { assertNull(decoded(low.dropLast(2)), "a short entry") },
-            { assertNull(decoded("04" + low.drop(2)), "a point that is not compressed") },
+            // 0x04 is assigned, to an uncompressed point, and unreadable here: refused as an unsupported algorithm.
+            {
+                val read = PersonaStatementCodec.readTotally { decoded("04" + low.drop(2)) }
+                assertEquals(StatementRefusal.UnsupportedAlgorithm, (read as? PersonaStatementCodec.Read.Refused)?.reason, "a point that is not compressed")
+            },
             { assertNull(decoded(EVEN_POINT_HEX + "8000000000000000" + "11".repeat(32)), "a negative seq") },
         )
     }
@@ -295,8 +299,9 @@ class PersonaInceptionTest {
             { assertNull(PersonaStatementCodec.causalOrNull(listOf(encoded[0], encoded[2])), "no signer") },
             { assertNull(PersonaStatementCodec.causalOrNull(encoded.withField(1, encoded[1].copyOf(32))), "a short signer") },
             {
-                val notAPoint = ("04" + encoded[1].toHexString().drop(2)).hexToByteArray()
-                assertNull(PersonaStatementCodec.causalOrNull(encoded.withField(1, notAPoint)), "a signer that is not a point")
+                val uncompressed = ("04" + encoded[1].toHexString().drop(2)).hexToByteArray()
+                val read = PersonaStatementCodec.readTotally { PersonaStatementCodec.causalOrNull(encoded.withField(1, uncompressed)) }
+                assertEquals(StatementRefusal.UnsupportedAlgorithm, (read as? PersonaStatementCodec.Read.Refused)?.reason, "a signer led by 0x04")
             },
             // A device arm's four fields under the recovery tag are refused, and the reverse.
             { assertNull(PersonaStatementCodec.causalOrNull(encoded + listOf(byteArrayOf())), "a fourth field") },
