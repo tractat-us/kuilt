@@ -729,7 +729,8 @@ private const val MEMBERSHIP_ID_BYTES = 16
  * honest device presents two per subject per signing device — its pass for this room and its pass for
  * any room of this host — so four for a persona joiner of a host acting as its device, and two more
  * for each further device of a persona host that ever hosted it (personas Task 5.5). Presented newest
- * first, so a cap reached checks the likeliest good ones.
+ * first, so a cap reached checks the likeliest good ones; a pass from a device the host's persona no
+ * longer holds valid is set aside before the cap, as a pass for another room is.
  */
 private const val MAX_PRESENTED_PASSES = 8
 
@@ -4239,10 +4240,11 @@ internal class SeamRoom(
      * **The cheap fields first.** A pass that does not decode, or whose issuer, subject, scope or end
      * already rules it out, is set aside before any signature is checked. Only what is left costs a
      * signature check, and at most [MAX_PRESENTED_PASSES] are made, since anyone sent a challenge may
-     * send a Proof. An honest joiner presents four at most ([passesFrom]), two naming its key and, in a
-     * persona room, two naming its persona, and only those naming the key survive the cheap fields
-     * here, so the cap never reaches them; a Proof crowded with passes for other rooms still has its
-     * good pass found.
+     * send a Proof. An honest joiner presents two per subject per signing device, newest first
+     * ([passesFrom], [MAX_PRESENTED_PASSES]). A pass signed in this host's persona's name by a device
+     * the persona no longer holds valid is set aside with the cheap fields ([mayApply]), so a revoked
+     * sibling's newer passes cannot use up the checks before a valid sibling's older one; a Proof
+     * crowded with passes for other rooms still has its good pass found.
      *
      * **A check that throws is the host's failure** ([PassCheck.CheckFailed]): the platform's
      * provider could not run, which says nothing of the pass. The caller refuses the joiner with a
