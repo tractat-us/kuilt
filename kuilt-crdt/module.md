@@ -84,7 +84,7 @@ sorting around them helps. Values are passed straight through, so a
 `Map<String, GCounter>` is canonical only once `GCounter` itself is.
 
 Two checks hold the invariant, along different axes. `LatticeLawHarness`
-(`:kuilt-conformance`) asserts that every merge permutation of a value encodes
+(`:kuilt-crdt-test`) asserts that every merge permutation of a value encodes
 identically — the within-target axis. `CanonicalGoldenVectorTest` pins checked-in
 CBOR byte strings, and because `commonTest` runs on JVM, Android, iOS, macOS and
 wasmJs, that file *is* the cross-target axis. Add a vector for a new type rather
