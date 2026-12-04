@@ -65,6 +65,7 @@ internal class RoomDevice private constructor(
         suspend fun of(store: DeviceKeyStore, actAs: ActAs): RoomDevice = when (actAs) {
             ActAs.Device -> RoomDevice(store, store.deviceKey(), store.keyScheme, actAs)
             is ActAs.Persona -> RoomDevice(store, actAs.persona.key, store.keyScheme, actAs)
+            is ActAs.Ephemeral -> TODO("ephemeral personas: not yet")
         }
     }
 }

@@ -393,6 +393,7 @@ internal suspend fun TestScope.rawHost(
     val hostKey = when (actAs) {
         ActAs.Device -> store.deviceKey().id
         is ActAs.Persona -> actAs.persona.key.id
+        is ActAs.Ephemeral -> actAs.persona.key.id
     }
     return RawHost(this, seam, room, hold, events, hostKey)
 }

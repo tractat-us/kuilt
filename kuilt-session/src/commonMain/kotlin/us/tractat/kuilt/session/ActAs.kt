@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.StoredPersona
 
@@ -69,5 +70,25 @@ public sealed interface ActAs {
         }
 
         override fun toString(): String = "ActAs.Persona(${persona.id.value})"
+    }
+
+    /**
+     * A throwaway persona, [persona], that lives only in this process: a room for which nothing
+     * should be saved (personas Task 8.1).
+     *
+     * The room signs with the persona's in-memory key and shows a host its inception, which is all
+     * the proof the persona has, so a host admits it as a persona like any other. It sends no device
+     * id: the factory's `deviceId` provider is never called, and the host's roster shows none. It
+     * writes nothing to any store, on this device or, beyond what a host's own caches keep, on the
+     * host's: a pass a host hands it is dropped rather than kept, since a pass for a persona that ends
+     * with the process could never be presented again, and the device store's passes are never read.
+     *
+     * One persona may act in several rooms, which a host can then link as one; mint one per room for
+     * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key
+     * scheme: [persona] must have been minted in that scheme, or the room's entry point throws
+     * [IllegalArgumentException].
+     */
+    public class Ephemeral(public val persona: EphemeralPersona) : ActAs {
+        override fun toString(): String = "ActAs.Ephemeral(${persona.id.value})"
     }
 }

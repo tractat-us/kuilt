@@ -404,6 +404,7 @@ public class SeamRoomFactory(
             }
             // 32 lowercase hex characters, made by the persona store: never empty, always signable.
             is ActAs.Persona -> actAs.persona.localDeviceId
+            is ActAs.Ephemeral -> TODO("ephemeral personas: not yet")
         }
         return JoiningDevice(id, rooms.device(actAs))
     }
