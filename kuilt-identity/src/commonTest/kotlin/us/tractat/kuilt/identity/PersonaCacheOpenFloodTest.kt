@@ -33,7 +33,7 @@ import kotlin.time.Instant
 class PersonaCacheOpenFloodTest {
     @Test
     fun revokedKeyIsRefusedAfterAFloodOfAdmittedThrowaways() = runTest {
-        val server = Server(this)
+        val server = server()
         val first = Graphs.key(P_FIRST)
         val laptop = fakeDeviceKey(LAPTOP)
         val inception = Graphs.incept(P_FIRST)
@@ -60,13 +60,16 @@ class PersonaCacheOpenFloodTest {
         )
     }
 
-    /** A server with one gate over one [cache], admitting every device that proves its persona. */
-    private class Server(private val test: TestScope) {
-        private val keyStore = fakeKeyStore(SERVER)
-        private val wall = object : Clock {
-            override fun now(): Instant = Instant.fromEpochMilliseconds(T + test.testScheduler.currentTime)
+    private suspend fun TestScope.server(): Server {
+        val wall = object : Clock {
+            override fun now(): Instant = Instant.fromEpochMilliseconds(T + testScheduler.currentTime)
         }
-        private val nonces = ProofNonces.create(1.seconds, ProofNonces.DEFAULT_CAPACITY, test.testScheduler.timeSource, wall)
+        return Server(wall, ProofNonces.create(1.seconds, ProofNonces.DEFAULT_CAPACITY, testScheduler.timeSource, wall))
+    }
+
+    /** A server with one gate over one [cache], admitting every device that proves its persona. */
+    private class Server(private val wall: Clock, private val nonces: ProofNonces) {
+        private val keyStore = fakeKeyStore(SERVER)
         val cache = PersonaCache.inMemory(bound = BOUND, keyStore.keyScheme)
         private val gate = DeviceProofGate(keyStore, RevocationList.inMemory(), cache, setOf(AUDIENCE), nonces, ROOM)
 
