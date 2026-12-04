@@ -15,6 +15,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -93,8 +94,10 @@ class QuilterPublishesUnlockedTest {
         testScheduler.runCurrent()
 
         rig.phase = "join"
-        val c = replicator(rig.seam("c", loom.join(InMemoryTag("c"))), backgroundScope, 3)
+        val inboundOpen = CompletableDeferred<Unit>()
+        val c = replicator(rig.seam("c", loom.join(InMemoryTag("c")), inboundOpen), backgroundScope, 3)
         rig.watch("c", c, backgroundScope)
+        inboundOpen.complete(Unit)
         testScheduler.runCurrent()
         rig.phase = "done"
     }

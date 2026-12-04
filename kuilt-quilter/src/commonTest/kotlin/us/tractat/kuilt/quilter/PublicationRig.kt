@@ -2,13 +2,18 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.serializer
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.RgaId
@@ -41,8 +46,16 @@ internal class PublicationRig {
 
     private fun anyHeld(): Boolean = watched.any { it.isLockHeldByThisThread() }
 
-    /** Wraps [seam] so that each send records whether a watched lock is held. */
-    fun seam(replica: String, seam: Seam): Seam = object : Seam by seam {
+    /**
+     * Wraps [seam] so that each send records whether a watched lock is held. Nothing comes in until
+     * [inboundOpen] completes, so a replicator built on it can be watched before its first merge.
+     */
+    fun seam(replica: String, seam: Seam, inboundOpen: Deferred<Unit> = CompletableDeferred(Unit)): Seam = object : Seam by seam {
+        override val incoming: Flow<Swatch> = flow {
+            inboundOpen.await()
+            emitAll(seam.incoming)
+        }
+
         override suspend fun broadcast(payload: ByteArray) {
             sends += Send(replica, "broadcast", anyHeld())
             seam.broadcast(payload)
