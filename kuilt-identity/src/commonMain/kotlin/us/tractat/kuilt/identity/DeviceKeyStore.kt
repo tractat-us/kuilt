@@ -58,11 +58,25 @@ public interface DeviceKeyStore : PersonaKeyStore {
      *
      * The store does not check the grant: whether it is signed, names this device or is still good
      * is the room's question when the grant is presented.
+     *
+     * **Keeping a grant drops the held ones that have run out**, from every issuer and in every scope:
+     * each whose [Grant.notAfter] is [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] or more behind the store's
+     * clock. A host that makes a room per connection hands out a pass per connection, each good in that
+     * room only, so without this the store would grow by one dead pass every time the device dialled
+     * (#4044). The allowance is there because the host's clock, not the device's, decides whether a
+     * pass is good, and a pass the device's clock calls a little expired may still be good on it. The
+     * drop happens only when [grant] is kept, so a grant the rule above ignores drops nothing. It never
+     * changes whether [grant] replaces the pass in its slot, though it can empty another slot. A pass
+     * that never expires ([Grant.NO_EXPIRY]) is never dropped, and nor is a pass a newer build wrote
+     * that this build cannot read, since its expiry cannot be read either. A platform store reads the
+     * system clock; an [InMemoryDeviceKeyStore] reads the clock it was built with, the system clock
+     * unless it was given another.
      */
     public suspend fun keepGrant(grant: Grant)
 
     /**
-     * Keeps [grant] as [keepGrant] does, with one exception: a held grant from the same issuer for the
+     * Keeps [grant] as [keepGrant] does, dropping the held grants that have run out as it does, with
+     * one exception: a held grant from the same issuer for the
      * same scope and subject dated more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] after [grant] gives way to it,
      * although [grant] is older (identity Task 2.5, #3221).
      *
@@ -168,15 +182,39 @@ public interface DeviceKeyStore : PersonaKeyStore {
  * ([DeviceKeyStore.keepFreshGrant]), when that held grant is dated beyond the clock-skew allowance past
  * it ([isPostDatedPast]); it is ignored otherwise, and added when none is held under its slot. The one
  * rule every [DeviceKeyStore] applies, so stores cannot disagree about which grant survives.
+ *
+ * When [grant] is kept, every other grant that has run out at [now] goes with it ([hasRunOutAt]), from
+ * any issuer and in any slot (#4044). Whether [grant] replaces the grant in its slot is decided
+ * first, by the rule above alone, so the drop never changes that decision: it only removes grants
+ * nobody can come back on, which can leave another slot empty. [grant] itself
+ * is kept whatever its date, since whether it is good is the room's question. When the rule ignores
+ * [grant] this is the same list, with nothing dropped, so a store writes nothing.
+ *
+ * @param now the store's clock, in epoch milliseconds.
  */
-internal fun List<Grant>.keeping(grant: Grant, fresh: Boolean = false): List<Grant> {
+internal fun List<Grant>.keeping(grant: Grant, now: Long, fresh: Boolean = false): List<Grant> {
     val slot = grant.keptUnder()
     val held = firstOrNull { it.keptUnder() == slot }
-    return when {
+    val kept = when {
         held == null -> this + grant
         grant.issuedAt > held.issuedAt || (fresh && held.isPostDatedPast(grant)) -> map { if (it === held) grant else it }
-        else -> this
+        else -> return this
     }
+    return kept.filterNot { it !== grant && it.hasRunOutAt(now) }
+}
+
+/**
+ * Whether this grant ran out more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] before [now]: at or past
+ * its [Grant.notAfter] by the allowance, so it is expired however far the clock of the host checking it
+ * lags the store's own by up to the allowance. [GrantTrust] calls a grant expired at its
+ * [Grant.notAfter] exactly, on the host's clock; the store's clock is another one, and a pass a host
+ * would still take must not be dropped because the device's clock runs ahead. The allowance is the one
+ * a host gives a grant's [Grant.issuedAt] for the same reason, read here at the other end of the pass.
+ * [Grant.NO_EXPIRY] never runs out. Saturates.
+ */
+private fun Grant.hasRunOutAt(now: Long): Boolean {
+    val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+    return notAfter != Grant.NO_EXPIRY && notAfter <= Long.MAX_VALUE - allowance && now >= notAfter + allowance
 }
 
 /**

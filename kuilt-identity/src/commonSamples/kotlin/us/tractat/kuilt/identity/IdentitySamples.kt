@@ -243,9 +243,10 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 
     // One host lets the device back in, the persona, and the persona's key on this device, which is
     // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
-    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = now + 3_600_000)
-    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, now + 3_600_000)
-    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = now + 3_600_000)
+    // None of them expires, so keeping one never drops another for having run out.
+    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, Grant.NO_EXPIRY)
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
     listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
     check(store.grants().size == 3)
 
