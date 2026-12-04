@@ -452,7 +452,11 @@ internal object KeyAdmission {
      *   names the exchange the challenge did — its room, its host key and persona, both nonces — and
      *   this joiner as [joiner] and [joinerPersona], is signed by the challenge's key, and signs the
      *   very Hello nonce the `Welcome` answers ([AdmitMessage.Welcome.answers]), which travels
-     *   unsigned beside it. That is checked first, and only then are the host's statements read: when
+     *   unsigned beside it. This joiner declares protocol 13, so the signed welcome must be its
+     *   version 2 (spec § A9), which also signs what the `Welcome` carries beside it: its membership,
+     *   its return kind ([signedByte]), the previous peer id it names, and its pass, by digest. Any of
+     *   them rewritten, stripped or swapped on the path is refused, so a pass the joiner keeps is the
+     *   one its host signed for this exchange. That is checked first, and only then are the host's statements read: when
      *   the challenge named a host persona, [judgeStatements] must find the challenge key valid in it
      *   now. A host acting as its device shows none, and anything beside its `Welcome` is not read.
      *
