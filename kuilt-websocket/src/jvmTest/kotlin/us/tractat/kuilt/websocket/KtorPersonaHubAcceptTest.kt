@@ -454,7 +454,10 @@ class KtorPersonaHubAcceptTest {
             val phone = Phone.create()
             val device = server.deviceHoldingAPass().deviceKey()
             val source = server.personaSource(this, HUB_PATH) { false }
-            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val deviceSource = server.personaSource(this, DEVICE_PATH) { false }
+            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val accepted = Accepted(scope, source)
+            val devicesAccepted = Accepted(scope, deviceSource)
             val dialer = HandRolledDialer(wsClient())
             val graph = phone.graph.statements.map { it.wire }
             val persona = HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona))
@@ -467,11 +470,11 @@ class KtorPersonaHubAcceptTest {
                 dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id)).also { dialer.sendGraph(it, graph) }
                 val next = accepted.principal()
                 val closed = replayed.closeCodeWithin(2.seconds)
-                val deviceProof = DeviceProof.sign(device, AUDIENCE, HUB_PATH, server.nonce())
-                dialer.upgrade(server, deviceProof, server.passFor(device.id))
-                val deviceFirst = accepted.principal()
-                dialer.upgrade(server, deviceProof, server.passFor(device.id))
-                val deviceReplayed = accepted.principal()
+                val deviceProof = DeviceProof.sign(device, AUDIENCE, DEVICE_PATH, server.nonce())
+                dialer.upgrade(server, deviceProof, server.passFor(device.id), DEVICE_PATH)
+                val deviceFirst = devicesAccepted.principal()
+                dialer.upgrade(server, deviceProof, server.passFor(device.id), DEVICE_PATH)
+                val deviceReplayed = devicesAccepted.principal()
                 assertAll(
                     { assertEquals(persona, first, "rig: the proof was good the first time") },
                     { assertEquals(HubCloseCode.PersonaUnproven, closed, "the replayed persona proof is closed unproven") },
@@ -731,12 +734,13 @@ class KtorPersonaHubAcceptTest {
                 val emittedWhileWaiting = accepted.poll()
                 val openWhileWaiting = !link.closeReason.isCompleted
                 permits.release()
-                val principal = accepted.principal()
+                // A link emitted while it should have waited is the one to judge; reading another would only time out.
+                val principal = emittedWhileWaiting?.let { (it as? PrincipalAttested)?.principal } ?: accepted.principal()
                 val heldAgain = permits.tryAcquire()
                 val late = dialer.upgrade(server, phone.proof(server, TIMED_PATH), server.passFor(phone.key.id), TIMED_PATH)
                 dialer.sendGraph(late, graph)
                 val lateAsked = withTimeoutOrNull(5_000) { permits.acquiring.receive() }
-                val closed = late.closeCode()
+                val closed = late.closeCodeWithin(5.seconds)
                 repeat(2) { permits.release() }
                 assertAll(
                     { assertEquals(listOf(true, true, true), held + heldAgain, "rig: the test held both permits each time") },
@@ -916,6 +920,7 @@ class KtorPersonaHubAcceptTest {
         const val ADMIT_PATH = "/admit"
         const val OLD_PATH = "/old"
         const val TIMED_PATH = "/timed"
+        const val DEVICE_PATH = "/device"
         const val JUDGEMENTS = 4
         const val CONTROL_PATH = "/control"
         val HUB_ID = PeerId("hub")
