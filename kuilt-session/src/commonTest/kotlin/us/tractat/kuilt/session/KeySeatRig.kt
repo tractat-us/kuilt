@@ -374,6 +374,7 @@ internal suspend fun TestScope.rawHost(
     roomId: RoomId? = KEY_SEAT_ROOM,
     adopted: (FakeSeam) -> Seam = { it },
     actAs: ActAs = ActAs.Device,
+    roomKey: String? = null,
 ): RawHost {
     val seam = FakeSeam(selfId = KEY_SEAT_HOST, initialPeers = setOf(KEY_SEAT_HOST) + joiners)
     val room = SeamRoomFactory(
@@ -386,7 +387,7 @@ internal suspend fun TestScope.rawHost(
         heartbeatConfig = KEY_SEAT_HEARTBEAT,
         admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
         reconnectControllerFactory = hold.factory,
-    ).adopt(adopted(seam), AdoptRole.Host(admission, roomId = roomId), memberName = "Host")
+    ).adopt(adopted(seam), AdoptRole.Host(admission, roomId = roomId), memberName = "Host", roomKey = roomKey)
     val events = EventLog(room, backgroundScope)
     testScheduler.runCurrent()
     val hostKey = when (actAs) {

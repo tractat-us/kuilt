@@ -31,6 +31,14 @@ import us.tractat.kuilt.session.admit.HostAdmission
  *
  * [deviceKeyStore] holds this device's key, [actAs] says who the room speaks as, and [admission] decides
  * who the room lets in; see [LoomRoomHost].
+ *
+ * **[sessionConfig] must carry the session's code in [Pattern.roomKey]**, the same code the loom was
+ * built with (`appleNwLoom(serviceType, roomKey)`). A joiner's [NwTag] names that code as the room it
+ * wants, and a host that declares no room cannot vouch for it: it signs no target into its challenge,
+ * so the joiner refuses it and times out (#4086). The constructor refuses a `null` room key rather
+ * than let every such join fail 30 seconds later.
+ *
+ * @throws IllegalArgumentException when [sessionConfig] has no [Pattern.roomKey].
  */
 public class NwRoomHost(
     loom: Loom,
@@ -38,4 +46,12 @@ public class NwRoomHost(
     deviceKeyStore: DeviceKeyStore,
     actAs: () -> ActAs,
     admission: HostAdmission,
-) : RoomHost by LoomRoomHost(loom, sessionConfig, deviceKeyStore, actAs, admission)
+) : RoomHost by LoomRoomHost(loom, sessionConfig.withRoomKeyRequired(), deviceKeyStore, actAs, admission)
+
+/** [this], once it is known to carry a room key; see [NwRoomHost]. */
+private fun Pattern.withRoomKeyRequired(): Pattern = apply {
+    requireNotNull(roomKey) {
+        "NwRoomHost requires a non-null Pattern.roomKey: set it to the code the loom was built with. A joiner's " +
+            "NwTag names that code as its room, and a host that declares none signs no target, so the joiner refuses it."
+    }
+}

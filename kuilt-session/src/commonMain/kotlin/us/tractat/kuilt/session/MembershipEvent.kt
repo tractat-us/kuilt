@@ -302,7 +302,9 @@ public sealed interface AdmissionFailure {
     /**
      * No [us.tractat.kuilt.session.admit.AdmitMessage.Welcome] arrived within the admit deadline —
      * the host may be absent, or the joiner's `Hello` was dropped. Unlike [Rejected] this is silence,
-     * not a refusal, so a later retry may succeed.
+     * not a refusal, so a later retry may succeed. It may also be the joiner's own refusal: a joiner
+     * whose tag names a room refuses a host that declares none (#4086), and retrying that host
+     * changes nothing.
      */
     public data object TimedOut : AdmissionFailure
 }

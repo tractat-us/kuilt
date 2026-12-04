@@ -1049,7 +1049,9 @@ internal class SeamRoom(
      *   ([us.tractat.kuilt.core.Tag.roomKey]).
      *
      * Null (the default) is permissive on both sides: a host without a declared room
-     * key can't gate; a joiner without one names no target and is admitted anywhere.
+     * key can't gate; a joiner without one names no target and is admitted anywhere. A host
+     * without one also signs no target into its version-2 challenge, so a joiner that named
+     * one refuses it rather than take an unchecked echo for the room it asked for (F4, #4086).
      */
     private val roomKey: String? = null,
     /**
@@ -2077,7 +2079,7 @@ internal class SeamRoom(
                             )
                             runCatchingCancellable { seam.sendTo(sender, rejectBytes) }
                         }
-                    } else if (KeyAdmission.challengeForm(msg) == null) {
+                    } else if (KeyAdmission.challengeForm(msg, roomKey) == null) {
                         // A v11 Hello's target is echoed inside the signed challenge (F4, personas
                         // Task 5.2), and a target with no UTF-8 or more than 65 534 bytes of it cannot
                         // be. No room key is that long, so it names no room this host serves.
@@ -2092,7 +2094,9 @@ internal class SeamRoom(
                         // Room-bound admission gate (A2, #1172). Reject only a *positive*
                         // mismatch — both sides name a room and they differ. A null target
                         // (transport already bound the room) or a host without a declared
-                        // room key stays permissive, preserving existing single-room fabrics.
+                        // room key stays permissive, preserving existing single-room fabrics —
+                        // but a host without one signs no target into its challenge, so a
+                        // current joiner that named one refuses it (F4, #4086).
                         logger.debug {
                             "Rejecting Hello from $sender: room-mismatch ($target != $roomKey)"
                         }
@@ -3745,7 +3749,7 @@ internal class SeamRoom(
     private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long, helloPrincipal: Principal?) {
         val statement = try {
             // The Hello gate refused a Hello whose target cannot be echoed, so this always has a form.
-            val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello)) { "the Hello gate lets through only a Hello it can challenge" }
+            val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello, roomKey)) { "the Hello gate lets through only a Hello it can challenge" }
             KeyAdmission.signChallenge(device.key, device.persona, form, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()

@@ -32,9 +32,9 @@ package us.tractat.kuilt.identity
  *
  * The [hostPersona] is signed, not carried beside the signature, so nobody on the path can swap it
  * for a persona of their own that also lists the host's key. The [targetRoom] echoes the room the
- * joiner's Hello asked for, so a joiner that compares it with its own Hello learns whether the host
- * saw the target it sent: the Hello is unsigned, and a target rewritten on the way would otherwise
- * go unseen.
+ * joiner's Hello asked for, once the host has checked it against its own room, so a joiner that
+ * compares it with its own Hello learns whether the host saw the target it sent and serves that room:
+ * the Hello is unsigned, and a target rewritten on the way would otherwise go unseen.
  *
  * [decode] reads the layout only; it does not check the signature. [isSignedByHost] does that, under
  * the [hostKey] the challenge itself names — which proves the challenge came from whoever holds that
@@ -61,8 +61,9 @@ public class Challenge internal constructor(
     /** The persona the host acts as, or `null` when it acts as its device. Always `null` at version 1. */
     public val hostPersona: PersonaId?,
     /**
-     * The target room the joiner's Hello named, echoed, or `null` when it named none. Always `null` at
-     * version 1, which echoes nothing.
+     * The target room the joiner's Hello named, echoed by a host whose own room it is, or `null` when
+     * it named none or the host has no room to check it against. Always `null` at version 1, which
+     * echoes nothing.
      */
     public val targetRoom: String?,
     wire: ByteArray,
@@ -146,7 +147,8 @@ public class Challenge internal constructor(
          * The version-2 challenge [host] signs for the joiner [joinerPeerId], answering the
          * [joinerNonce] it sent with a fresh [hostNonce]: [sign]'s fields, plus the [hostPersona] the
          * host acts as (`null` when it acts as its device) and the [targetRoom] the joiner's Hello
-         * named (`null` when it named none), both inside the signed bytes. The target comes from the
+         * named, once the host has checked it against its own room (`null` when it named none, or
+         * the host has no room), both inside the signed bytes. The target comes from the
          * joiner's unsigned Hello, so it is taken as an [EchoedTarget], already checked: a host
          * refuses a Hello whose target [EchoedTarget.ofOrNull] refuses, and nothing about the target
          * can make this throw.

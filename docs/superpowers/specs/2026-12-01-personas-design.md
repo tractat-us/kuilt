@@ -565,8 +565,8 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   `ProtocolVersion` + 1. Every field below is **inside** the signed bytes, never beside the
   signature:
   - **Challenge v2** signs the host's persona id (F2), and the target room from the joiner's `Hello`
-    (F4). An id riding beside the signature lets the network swap the host's persona with no key
-    stolen.
+    (F4) only when it equals the host's room key, else `null` (#4086). An id riding beside the
+    signature lets the network swap the host's persona with no key stolen.
   - **Proof v2** signs the joiner's persona id and the **host's** persona id too (F1). Without the
     host's, a thief holding the host's device key can show the joiner one host persona while the
     host admits it as another.
