@@ -414,13 +414,14 @@ class PersonaCacheRoomTest {
 
     /**
      * #4109 in a room: under an open policy one member joins as many throwaway personas, each admitted
-     * as itself, until the cache is past its bound and has evicted some of them. The laptop, revoked
-     * by the phone before the flood, comes back on the statements it showed before and is refused.
+     * as itself, until the cache holds far more personas than its bound. The laptop, revoked by the
+     * phone before the flood, comes back on the statements it showed before and is refused.
      *
-     * Green before #4109's fix as well: a room issues every member admitted as a persona a pass, and
-     * the pass pins the persona's entry, so in a room the flood evicts nothing. The cache's own rule,
-     * which a server's gate relies on, is pinned in `:kuilt-identity`'s `PersonaCacheOpenFloodTest`;
-     * this arm keeps the room's composition from losing it.
+     * The flood evicts nothing, and that is asserted: a room issues every member admitted as a persona
+     * a pass, and the pass pins the persona's entry, so in a room every admitted persona is kept
+     * (#4159). So this arm was green before #4109's fix as well. The cache's own rule, which a
+     * server's gate relies on, is pinned in `:kuilt-identity`'s `PersonaCacheOpenFloodTest`; this arm
+     * keeps the room's composition from losing it.
      */
     @Test
     fun revokedKeyIsRefusedAfterAFloodOfThrowawayPersonas() = runTest {
@@ -443,6 +444,7 @@ class PersonaCacheRoomTest {
             { assertEquals(f.phone.id, host.member(bob)?.persona, "rig: the phone, carrying the revocation, was admitted") },
             { assertEquals(throwaways.map { it.phone.id }, throwawayPeers.map { host.member(it)?.persona }, "rig: every throwaway was admitted as its own persona") },
             { assertNotNull(personas.graph(f.phone.id), "the persona outlived the flood") },
+            { assertTrue(throwaways.all { personas.graph(it.phone.id) != null }, "the flood evicted nothing: every throwaway holds a pass, past a bound of 2") },
             { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "the laptop is refused") },
             { assertNull(host.member(dave), "and seated nowhere") },
         )
