@@ -68,8 +68,14 @@ public data class Member(
  * All of it is self-asserted, and none of it recognises a returning member. The member's device
  * [Member.key] does that, through the host's table of which key holds which seat (#3159).
  *
- * [deviceId] is the app's own id for the device, which every joiner a [SeamRoomFactory] builds sends,
- * read from the factory's required provider (#3868). The joiner's device key signs it into the
+ * [deviceId] is the id the joiner sends for its device, which every joiner a [SeamRoomFactory] builds
+ * sends. A room acting as the device sends the app's own id, read from the factory's required provider
+ * (#3868). A room acting as a persona sends the persona's
+ * [us.tractat.kuilt.identity.StoredPersona.localDeviceId] instead, random per persona, so one device
+ * shows a different id under each persona (personas Decided 16). That keeps personas apart only at
+ * kuilt's layer: an app that puts one id of its own for the device in its own frames, tokens or seat
+ * keys links its personas above kuilt, whatever this field says. Such an app reads the persona's
+ * `localDeviceId` instead. The joiner's key signs [deviceId] into the
  * admission proof, which binds the id to that key, and the host records it here. A host's own
  * [deviceId] is never sent, so it is null on every joiner's roster; it is null too for a joiner whose
  * `Hello` carried none, which no [SeamRoomFactory] sends. [sessionId] is minted by the joiner when it

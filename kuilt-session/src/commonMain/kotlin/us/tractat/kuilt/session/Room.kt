@@ -520,7 +520,8 @@ public interface RoomFactory : HostRoomFactory {
      *
      * The device id the joiner sends is not a parameter: every join from one factory speaks for one
      * device, so the factory holds it. [SeamRoomFactory] takes it as a required provider it reads at
-     * each join, and the host records it as the member's [MemberIdentity.deviceId] (#3868).
+     * each join, and the host records it as the member's [MemberIdentity.deviceId] (#3868). A room
+     * acting as a persona sends the persona's own id instead, and reads no provider.
      */
     public suspend fun join(tag: Tag, memberName: String? = null): Room
 }

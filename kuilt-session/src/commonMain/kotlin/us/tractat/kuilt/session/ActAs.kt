@@ -56,9 +56,10 @@ public sealed interface ActAs {
      * device store keeps one per issuer, scope and subject, and it presents only the passes naming
      * the persona or its key, never the device's or another persona's.
      *
-     * The room still sends the factory's `deviceId` with that key, the same id the device sends as
-     * itself. So until a persona room sends an id of its own, a host can link the persona's key to
-     * this device.
+     * The room sends the persona's own device id, [StoredPersona.localDeviceId], in its `Hello` and
+     * proof, never the factory's `deviceId`, whose provider it does not call. Each persona's id is
+     * random and kept only in [personas], so a host cannot link two personas on this device, or a
+     * persona to the device as itself, by the id they send.
      */
     public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
         init {
