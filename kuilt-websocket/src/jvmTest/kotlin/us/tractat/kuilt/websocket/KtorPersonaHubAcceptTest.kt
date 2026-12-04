@@ -15,6 +15,7 @@ import io.ktor.websocket.Frame
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -52,6 +53,7 @@ import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.incept
+import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
@@ -63,6 +65,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -541,8 +544,9 @@ class KtorPersonaHubAcceptTest {
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val oldHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
             val controlHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(2L), admission = LinkAdmission.keyed())
-            val scope = CoroutineScope(currentCoroutineContext() + Job())
-            scope.launch { oldHub.addLink(oldSource.accept()) }
+            // A supervisor: the old arm's spoke fails when its link drops, and must not take the control arm down with it.
+            val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            val oldLink = scope.async { oldHub.addLink(oldSource.accept()) }
             scope.launch { controlHub.addLink(controlSource.accept()) }
             val dialer = HandRolledDialer(wsClient())
             val spokeId = KeyedPeerId(phone.key.id, "tab-1").peerId
@@ -551,12 +555,19 @@ class KtorPersonaHubAcceptTest {
                 val atOld = dialer.upgrade(server, phone.proof(server, OLD_PATH), server.passFor(phone.key.id), OLD_PATH)
                 dialer.sendGraph(atOld, phone.graph.statements.map { it.wire })
                 scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atOld)), dispatcher, Random(7L)) }
-                withTimeout(5_000) { atOld.closeReason.await() }
+                val refused = withTimeout(5_000) { assertFailsWith<IllegalArgumentException> { oldLink.await() } }
                 val atControl = dialer.upgrade(server, phone.proof(server, CONTROL_PATH), server.passFor(phone.key.id), CONTROL_PATH)
                 scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atControl)), dispatcher, Random(8L)) }
                 val controlRoster = withTimeout(5_000) { controlHub.attestedPrincipals.first { spokeId in it } }
                 assertAll(
                     { assertEquals(1, dialer.sent.size, "rig: the old hub was sent the graph frame") },
+                    {
+                        assertEquals(
+                            "unknown mesh frame type 0x81",
+                            refused.message.orEmpty().substringBefore(" —"),
+                            "the old hub's mesh refused the graph frame's lead byte as no frame type",
+                        )
+                    },
                     { assertNull(oldHub.attestedPrincipals.value[spokeId], "the old hub never attested the persona dialer") },
                     { assertEquals(Principal(phone.key.id.value), controlRoster[spokeId], "control: with no graph frame it is admitted") },
                 )
