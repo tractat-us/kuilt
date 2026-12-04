@@ -16,6 +16,10 @@ check FourKey_six UNSAT
 run theftAnswerStands SAT
 run recoveryAgainstAThief SAT
 run recoveryPastAThiefsEndorsement SAT
+run recoveryByAP256Method SAT
+run recoveryAgainstTwoThiefDevices SAT
+run k3SecondThiefDevice SAT
+run k3PastAThiefsEndorsement SAT
 run k3ThiefNamesN SAT
 run honestKeep SAT
 run item2_union_answerStands SAT
