@@ -225,9 +225,11 @@ class PersonaRevealRulesTest {
     @Test
     fun theTheftHoleLeavesTTrustedWhenTheGraphBypassesTheGuard() {
         fun graph(reveals: Int?): Triple<List<Rs>, Rs, Rs> = RuleGraph().run {
-            val ok = endorse(by = O, key = K, ctx = listOf(inception()))
-            val reveal = endorseAsRecovery(rm = RM, key = N, ctx = listOf(ok), reveals = reveals)
-            val ot = endorse(by = O, key = T, ctx = listOf(reveal))
+            val inc = inception()
+            val ok = endorse(by = O, key = K, ctx = listOf(inc))
+            // RM's honest write under option B leaves O's endorsement of K out.
+            val reveal = endorseAsRecovery(rm = RM, key = N, ctx = listOf(inc), reveals = reveals)
+            val ot = endorse(by = O, key = T, ctx = listOf(ok, reveal))
             val answer = revoke(by = K, key = T, ctx = listOf(ot))
             Triple(statements, ok, answer)
         }

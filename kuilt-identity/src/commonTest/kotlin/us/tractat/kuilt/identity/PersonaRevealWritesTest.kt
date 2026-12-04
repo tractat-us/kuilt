@@ -76,15 +76,17 @@ class PersonaRevealWritesTest {
     @Test
     fun theGuardRefusesToEndorseARecordedPasskeysKey() = runTest {
         suspend fun arm(passkey: Boolean): List<() -> Unit> {
-            val r = rig(passkey)
-            fun asDevice(index: List<RecordedRecovery>) = suspend { r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index) }
-            fun asMethod(index: List<RecordedRecovery>) = suspend { r.graph.endorseAsRecovery(r.method, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index) }
-            val recorded = indexOf(r, "a.example")
-            val device = asDevice(recorded)()
-            val method = asMethod(recorded)()
-            val unrecorded = asDevice(emptyList())()
-            val otherRp = asDevice(indexOf(r, "b.example"))()
-            val asP256 = asDevice(indexOf(r, rpId = null))()
+            // Each write on a fresh rig: one that signs moves O's head, and the next write from the
+            // same graph would be refused for that instead.
+            suspend fun asDevice(index: (Rig) -> List<RecordedRecovery>) =
+                rig(passkey).let { r -> r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index(r)) }
+            suspend fun asMethod(index: (Rig) -> List<RecordedRecovery>) =
+                rig(passkey).let { r -> r.graph.endorseAsRecovery(r.method, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index(r)) }
+            val device = asDevice { indexOf(it, "a.example") }
+            val method = asMethod { indexOf(it, "a.example") }
+            val unrecorded = asDevice { emptyList() }
+            val otherRp = asDevice { indexOf(it, "b.example") }
+            val asP256 = asDevice { indexOf(it, rpId = null) }
             fun refusedAsPasskey(w: PersonaWrite<*>) = (w as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey")
             return listOf(
                 { assertTrue(refusedAsPasskey(device) == passkey, "passkey=$passkey: a device's endorsement of K, $device") },
