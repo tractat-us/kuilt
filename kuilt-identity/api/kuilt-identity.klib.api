@@ -935,6 +935,7 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
 }
 
 final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identity/PersonaCache|null[0]
+    final fun checksSignaturesLike(us.tractat.kuilt.identity/KeyScheme): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.checksSignaturesLike|checksSignaturesLike(us.tractat.kuilt.identity.KeyScheme){}[0]
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaCache.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun isRetired(us.tractat.kuilt.identity/PersonaId): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.isRetired|isRetired(us.tractat.kuilt.identity.PersonaId){}[0]
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin/Boolean): us.tractat.kuilt.identity/PersonaMerge? // us.tractat.kuilt.identity/PersonaCache.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.Boolean){}[0]
