@@ -9551,8 +9551,9 @@ val verifyTestResultParity by tasks.registering {
     // run built to hold one class would otherwise owe every commonTest class the targets ran.
     // `:kuilt-identity`'s real-Keychain run (#3310) is one iosTest suite in a booted simulator, which
     // checks its own row count. Its `sixRulesModelCheck` (#4097) runs one jvmTest class under its own
-    // timeout, and the class is in jvmTest's source set, not commonTest's.
-    val singleSuiteRuns = setOf("iosSimulatorArm64RealKeychainTest", "sixRulesModelCheck")
+    // timeout, and the class is in jvmTest's source set, not commonTest's. So is
+    // `deviceProofGateConstruction`'s (#4132), the one task that takes every module's ABI dumps.
+    val singleSuiteRuns = setOf("iosSimulatorArm64RealKeychainTest", "sixRulesModelCheck", "deviceProofGateConstruction")
     val ci = providers.environmentVariable("CI")
     val askedForByName = gradle.startParameter.taskNames.any { it.substringAfterLast(':') == name }
     doLast {

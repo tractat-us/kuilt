@@ -24,8 +24,9 @@ import kotlin.test.assertTrue
  *   function, here or in another module. The JVM dump names a default by its synthetic
  *   `$default`/`DefaultConstructorMarker` form; the klib dump keeps a suspend function's return
  *   type. A suspend factory in a JVM-only module is erased in the one dump it has, so it is the
- *   case neither reading sees. The dumps are this task's declared inputs (`build.gradle.kts`), so
- *   another module's new builder re-runs it rather than being served from the cache.
+ *   case neither reading sees. The dumps are declared inputs of `deviceProofGateConstruction`, the
+ *   task that runs this class alone (`build.gradle.kts`, #4132), so another module's new builder
+ *   re-runs it rather than being served from the cache, and no other identity test re-runs with it.
  */
 class DeviceProofGateConstructionTest {
     @Test

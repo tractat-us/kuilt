@@ -353,6 +353,7 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // -Ppersona.modelcheck.shapes=<Feature,…> and
 // -Ppersona.modelcheck.scenarioBound=keys,statements and -Ppersona.modelcheck.sixOnly=true tune it.
 val sixRulesClass = "us.tractat.kuilt.identity.SixRulesModelCheckTest"
+val proofGateClass = "us.tractat.kuilt.identity.DeviceProofGateConstructionTest"
 tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerDeepTest")
     filter.excludeTestsMatching("us.tractat.kuilt.identity.PersonaModelCheckerNightlyTest")
@@ -360,19 +361,8 @@ tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching("us.tractat.kuilt.identity.*LincheckDeepTest")
     // Runs in sixRulesModelCheck, below, under its own timeout (#4097).
     filter.excludeTestsMatching(sixRulesClass)
-    // DeviceProofGateConstructionTest reads every module's committed ABI dumps for a builder of a
-    // device-proof gate. They are inputs here, so a builder added in another module re-runs it
-    // rather than being served the cached green of a classpath that never changed. One tree per
-    // module's own `api/` directory, never one at the repo root: a root tree also fingerprints every
-    // top-level directory its leading `*` can enter, so the root `.kotlin` or `build` appearing
-    // between two runs re-ran this test and redded the stamp-invariance check (#4112).
-    inputs.files(
-        rootProject.subprojects.map { module ->
-            fileTree(module.projectDir.resolve("api")) { include("jvm/*.api", "*.klib.api") }
-        },
-    )
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-        .withPropertyName("abiDumps")
+    // Runs in deviceProofGateConstruction, below, the one task that takes the ABI dumps as inputs (#4132).
+    filter.excludeTestsMatching(proofGateClass)
 }
 // SixRulesModelCheckTest, the six rules' gate, in a task of its own (#4097). It was two-thirds of
 // jvmTest, and on a slow runner jvmTest crossed the root build's 15-minute timeout: the work is
@@ -395,6 +385,32 @@ val sixRulesModelCheck = tasks.register<Test>("sixRulesModelCheck") {
     timeout.set(Duration.ofMinutes(20))
 }
 tasks.named("check") { dependsOn(sixRulesModelCheck) }
+// DeviceProofGateConstructionTest, in a task of its own (#4132). It reads every module's committed
+// ABI dumps for a builder of a device-proof gate, so the dumps must be inputs of whatever task runs
+// it: a builder added in another module then re-runs it rather than being served the cached green
+// of a classpath that never changed. As inputs of jvmTest they re-ran all of identity's tests,
+// about 320 s, on any public-API change anywhere, for a class that takes about a second. Here they
+// re-run that class alone. One tree per module's own `api/` directory, never one at the repo root:
+// a root tree also fingerprints every top-level directory its leading `*` can enter, so the root
+// `.kotlin` or `build` appearing between two runs re-ran this test and redded the stamp-invariance
+// check (#4112). Not gated, and in `check`, as sixRulesModelCheck is; its results directory holds
+// one class, so verifyTestResultParity lists it as a single-suite run.
+val deviceProofGateConstruction = tasks.register<Test>("deviceProofGateConstruction") {
+    description = "Runs DeviceProofGateConstructionTest over every module's committed ABI dumps (#4132)."
+    group = "verification"
+    val jvmTest = tasks.named<Test>("jvmTest").get()
+    testClassesDirs = jvmTest.testClassesDirs
+    classpath = jvmTest.classpath
+    filter.includeTestsMatching(proofGateClass)
+    inputs.files(
+        rootProject.subprojects.map { module ->
+            fileTree(module.projectDir.resolve("api")) { include("jvm/*.api", "*.klib.api") }
+        },
+    )
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("abiDumps")
+}
+tasks.named("check") { dependsOn(deviceProofGateConstruction) }
 if (providers.gradleProperty("persona.modelcheck.deep").orNull == "true") {
     val deepBound = providers.gradleProperty("persona.modelcheck.bound").orElse("4,6")
     val deepGrace = providers.gradleProperty("persona.modelcheck.graceWindows").orElse("true")
