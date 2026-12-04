@@ -38,7 +38,7 @@ class PersonaPassesTest {
      */
     @Test
     fun passesFromOffersAPersonaPassOnlyToThatPersonasKeys() = runTest {
-        val store = fakeKeyStore(1)
+        val store = fakeKeyStore(1, virtualTimeClock())
         val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
         val work = personas.mint(Random(1))
         val home = personas.mint(Random(2))
@@ -78,7 +78,7 @@ class PersonaPassesTest {
      */
     @Test
     fun personaRoomKeepsItsPassBesideTheDevicesOwn() = runTest {
-        val store = fakeKeyStore(41)
+        val store = fakeKeyStore(41, virtualTimeClock())
         val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
         val work = personas.mint(Random(1))
         val device = store.deviceKey().id

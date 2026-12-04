@@ -6,6 +6,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Executes the documentation samples on every target, so the snippets the cookbook quotes verbatim
@@ -43,10 +45,17 @@ class IdentitySamplesRunTest {
         sampleForgetDevice { store }
     }
 
+    /**
+     * On a store reading virtual time: the sample's passes are dated in 2023, which the system clock
+     * reads as run out, so keeping the second would drop the first.
+     */
     @Test
     fun passesPerPersonaSampleRuns(): TestResult = runTest {
         val persona = checkNotNull(PersonaId.parse("persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"))
-        samplePassesPerPersona(InMemoryDeviceKeyStore(), persona, DeviceKey.generate().id)
+        val virtualTime = object : Clock {
+            override fun now(): Instant = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+        }
+        samplePassesPerPersona(InMemoryDeviceKeyStore(virtualTime), persona, DeviceKey.generate().id)
     }
 
     @Test

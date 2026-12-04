@@ -250,7 +250,7 @@ class ReturningAdmissionTest {
         val board = Switchboard(setOf(KEY_SEAT_HOST, bob))
         val counted = Counted()
         val host = boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host, admission = counted.admission)
-        val bobStore = fakeKeyStore(1)
+        val bobStore = fakeKeyStore(1, virtualTimeClock())
         val hostSigner = fakeDeviceKey(HOST_DEVICE)
         val now = testScheduler.currentTime
         (1..5).forEach { n ->
@@ -362,7 +362,7 @@ class ReturningAdmissionTest {
     private suspend fun TestScope.firstProofFromAStoreHolding(oldKeysScope: GrantScope, currentKeysScope: GrantScope?): PresentedProof {
         val board = Switchboard(setOf(KEY_SEAT_HOST, bob))
         val host = boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host)
-        val bobStore = fakeKeyStore(1)
+        val bobStore = fakeKeyStore(1, virtualTimeClock())
         val current = bobStore.deviceKey().id
         val now = testScheduler.currentTime
         val term = now + 1.hours.inWholeMilliseconds
