@@ -16,9 +16,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 
@@ -35,7 +35,7 @@ class RoomEventsReplayTest {
     @Test
     fun `a late events subscriber still receives a join emitted before it subscribed`() = runTest {
         val loom = InMemoryLoom()
-        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val host = LoomRoomHost(loom, Pattern("server"), fakeKeyStore(0), actAs = { ActAs.Device }, clock = zeroClock, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val hostRoomReady = CompletableDeferred<Room>()
         val hostJob = backgroundScope.launch { host.start { room -> hostRoomReady.complete(room) } }
         val hostRoom = hostRoomReady.await()

@@ -19,9 +19,9 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -210,7 +210,7 @@ class StarTopologyPresenceFanoutTest {
             // One factory per device: the host and both joiners each have their own key.
             fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, hostConfig)
 
-            val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
             val droppedRoom = device(1).adopt(droppedLink, AdoptRole.Joiner)
             val bystander = device(2).join(InMemoryTag("Bystander"))
@@ -559,7 +559,7 @@ class StarTopologyPresenceFanoutTest {
         // The two joiners are two devices: one factory, and one key, each.
         fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
-        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
         val droppedRoom = joinerDevice(2).adopt(droppedLink, AdoptRole.Joiner)
         val bystanderWire = AdmitWireTap(loom.join(InMemoryTag("Bystander")))

@@ -14,9 +14,9 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
@@ -83,7 +83,7 @@ class ElectionPriorityTest {
         val winner = lobbies[2]
 
         val members = lobbies.filter { it !== winner }.map { lobby -> async { lobby.awaitRoom(memberName = lobby.selfId.value) } }
-        val hostRoom = winner.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val hostRoom = winner.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val memberRooms = members.map { (it.await() as ElectionOutcome.Adopted).room }
         hostRoom.roster.first { it.size == 2 }
 

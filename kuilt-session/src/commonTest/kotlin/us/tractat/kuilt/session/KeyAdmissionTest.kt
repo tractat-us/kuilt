@@ -26,13 +26,13 @@ import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.FakeKeyOperation
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -79,7 +79,7 @@ class KeyAdmissionTest {
     ): Pair<FakeSeam, Room> {
         val seam = FakeSeam(selfId = hostId, initialPeers = setOf(hostId) + joiners)
         val room = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock(), store, actAs = { ActAs.Device }, deviceId = { "test-device" }, admitTimeout = ADMIT_TIMEOUT)
-            .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), roomId = ROOM), memberName = "Host")
+            .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()), roomId = ROOM), memberName = "Host")
         runCurrent()
         return seam to room
     }
@@ -132,7 +132,7 @@ class KeyAdmissionTest {
         val joinerStore = fakeKeyStore(1)
         val hostSeam = AdmitTap(loom.weave(Rendezvous.New(Pattern("room"))))
         val joinerSeam = AdmitTap(loom.weave(Rendezvous.Existing(InMemoryTag("room"))))
-        val host = SeamRoomFactory(loom, backgroundScope, clock(), hostStore, actAs = { ActAs.Device }, deviceId = { "test-device" }).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))), memberName = "Host")
+        val host = SeamRoomFactory(loom, backgroundScope, clock(), hostStore, actAs = { ActAs.Device }, deviceId = { "test-device" }).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
         val joiner = SeamRoomFactory(loom, backgroundScope, clock(), joinerStore, actAs = { ActAs.Device }, deviceId = { "test-device" }).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob")
 
         val joinerOnHost = host.roster.first { it.size == 1 }.single()
@@ -277,7 +277,7 @@ class KeyAdmissionTest {
             }
         }
 
-        val host = SeamRoomFactory(loom, backgroundScope, clock(), hostStore, actAs = { ActAs.Device }, deviceId = { "test-device" }).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))), memberName = "Host")
+        val host = SeamRoomFactory(loom, backgroundScope, clock(), hostStore, actAs = { ActAs.Device }, deviceId = { "test-device" }).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
         val joiner = SeamRoomFactory(loom, backgroundScope, clock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
             .adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob")
 
@@ -596,7 +596,7 @@ class KeyAdmissionTest {
     fun joinerPresentingTheHostsKeyIsAdmitted() = runTest {
         val loom = InMemoryLoom()
         val shared = fakeKeyStore(0)
-        val host = SeamRoomFactory(loom, backgroundScope, clock(), shared, actAs = { ActAs.Device }, deviceId = { "test-device" }).host(Pattern("room"), memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val host = SeamRoomFactory(loom, backgroundScope, clock(), shared, actAs = { ActAs.Device }, deviceId = { "test-device" }).host(Pattern("room"), memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val tab = SeamRoomFactory(loom, backgroundScope, clock(), shared, actAs = { ActAs.Device }, deviceId = { "test-device" }).join(InMemoryTag("room"), memberName = "Tab")
 
         val tabOnHost = host.roster.first { it.size == 1 }.single()

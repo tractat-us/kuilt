@@ -1221,6 +1221,15 @@ internal class SeamRoom(
      */
     private val grantTrust: GrantTrust? = admission?.let { GrantTrust(device.key.id, it.revocations, device.scheme) }
 
+    init {
+        // A cache in another scheme refuses every statement a joiner signs, so it would cache nothing
+        // and refuse no revoked device, silently. Refused here, where the two first meet.
+        require(admission?.personas?.checksSignaturesLike(device.scheme) != false) {
+            "HostAdmission.personas checks signatures in another key scheme than this room's device (${device.scheme}): " +
+                "build it with that scheme, as PersonaCache.inMemory(bound, scheme) or PersonaCache.open(store, bound, scheme)"
+        }
+    }
+
     /**
      * **Host only.** For each seat a Proof exchange is asking the window controller about, that
      * exchange's claim, held from the pass that decided to ask until the pass that acts on the
@@ -2279,9 +2288,9 @@ internal class SeamRoom(
         pass: ReturnPass?,
         helloPrincipal: Principal?,
         hostWelcome: ByteArray?,
-    ): Boolean {
+    ) {
         val exchange = SeatExchange()
-        return try {
+        try {
             seatProvenJoiner(joinerPeerId, keyed, standing, generation, deadline, pass, helloPrincipal, hostWelcome, exchange)
         } finally {
             // Every pass that does not ask releases the claim already; this covers a throw, a
@@ -2309,7 +2318,7 @@ internal class SeamRoom(
         helloPrincipal: Principal?,
         hostWelcome: ByteArray?,
         exchange: SeatExchange,
-    ): Boolean {
+    ) {
         var asked: AskedWindow? = null
         var released: PeerId? = null
         var vetted: AdmissionDecision? = null
@@ -2318,10 +2327,7 @@ internal class SeamRoom(
             val seating = settleSeat(joinerPeerId, keyed, standing, generation, pass, helloPrincipal, asked, released, vetted, exchange)
             seatSettledForTest?.invoke(seating::class.simpleName.orEmpty())
             when (seating) {
-                SeatOutcome.Stale -> {
-                    logStaleAdmission(joinerPeerId)
-                    return false
-                }
+                SeatOutcome.Stale -> return logStaleAdmission(joinerPeerId)
                 // Outside the lock: a judgement checks signatures. The answers this exchange holds are
                 // about its key and its seats, which a persona's statements do not change, so they stand.
                 is SeatOutcome.Rejudge -> standing = rejudge(joinerPeerId, seating.claim)
@@ -2329,18 +2335,15 @@ internal class SeamRoom(
                     is PolicyAnswer.Decided -> vetted = answer.decision
                     // The challenge ran out while the policy decided: nothing is owed, and the joiner's
                     // own admit deadline ends the attempt. A later Hello is asked about afresh.
-                    PolicyAnswer.TimedOut -> return false
-                    PolicyAnswer.Failed -> {
-                        refuseOnHelloLink(
-                            joinerPeerId,
-                            keyed,
-                            generation,
-                            helloPrincipal,
-                            "admission-policy-failed: the host's admission policy failed",
-                            RejectCode.AdmissionPolicyFailed,
-                        )
-                        return false
-                    }
+                    PolicyAnswer.TimedOut -> return
+                    PolicyAnswer.Failed -> return refuseOnHelloLink(
+                        joinerPeerId,
+                        keyed,
+                        generation,
+                        helloPrincipal,
+                        "admission-policy-failed: the host's admission policy failed",
+                        RejectCode.AdmissionPolicyFailed,
+                    )
                 }
                 is SeatOutcome.AwaitWindow -> {
                     logger.debug { "room.admit.await-window peer=${joinerPeerId.value} seat=${seating.seat.value}" }
@@ -2360,7 +2363,7 @@ internal class SeamRoom(
                     if (asked?.peerId != seating.peerId) asked = null
                     val answer = askWindow(seating.peerId, keyed.key)
                     if (answer == WindowAnswer.Failed) {
-                        refuseOnHelloLink(
+                        return refuseOnHelloLink(
                             joinerPeerId,
                             keyed,
                             generation,
@@ -2368,7 +2371,6 @@ internal class SeamRoom(
                             "host-failed: the host could not consult its reconnect window",
                             RejectCode.HostFailed,
                         )
-                        return false
                     }
                     asked = AskedWindow(seating.peerId, seating.episode, answer)
                 }
@@ -2383,9 +2385,10 @@ internal class SeamRoom(
                 }
                 is SeatOutcome.Refused -> {
                     runCatchingCancellable { seam.sendTo(joinerPeerId, AdmitMessage.encode(seating.reject)) }
-                    return false
+                    return
                 }
                 is SeatOutcome.Restored -> {
+                    rememberAdmitted(joinerPeerId, standing)
                     // Its `Unpaused` was enqueued in the section that restored the seat ([restoreSeat]).
                     if (seating.endedPause) {
                         // The window this partition opened, or is about to open, is not needed any
@@ -2395,13 +2398,15 @@ internal class SeamRoom(
                         }
                     }
                     seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, hostWelcome) }
-                    return true
+                    return
                 }
                 is SeatOutcome.Admitted -> {
+                    rememberAdmitted(joinerPeerId, standing)
                     sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, hostWelcome)
-                    return true
+                    return
                 }
                 is SeatOutcome.Superseded -> {
+                    rememberAdmitted(joinerPeerId, standing)
                     seating.detached.close()
                     // A window `Success` is spent; any other answer left it to open, or open already,
                     // over a seat that is gone, and its expiry would only re-announce the departure.
@@ -2415,7 +2420,7 @@ internal class SeamRoom(
                     val farewell = AdmitMessage.Farewell(seating.previous.value, supersededBy = joinerPeerId.value)
                     runCatchingCancellable { seam.sendTo(seating.previous, AdmitMessage.encode(farewell)) }
                         .onFailure { logger.debug { "room.supersede.farewell-unsent peer=${seating.previous.value}: $it" } }
-                    return true
+                    return
                 }
             }
         }
@@ -2631,7 +2636,7 @@ internal class SeamRoom(
         // A persona no longer proven acts on no window answer, so a spent one is settled here first.
         val outcome = settleSpentWindow(joinerPeerId, current, decision, asked, refusing = standing is PersonaStanding.Refused)
             ?: toldSuperseded(joinerPeerId, keyed, generation, asked)
-            ?: settlePersona(joinerPeerId, keyed, generation, current, standing)
+            ?: settlePersona(joinerPeerId, keyed, generation, current, standing, asked)
             ?: when (decision) {
             is SeatDecision.Restore ->
                 refusedForPersona(joinerPeerId, keyed, persona, generation, seat = joinerPeerId)
@@ -2683,8 +2688,11 @@ internal class SeamRoom(
      *   [HostAdmission.personas] holds for its persona now. A merge changed it after the judgement — a
      *   revocation another joiner carried, say — so the host judges again before it seats anyone
      *   (ProVerif finding F5): the cache is read here, under the lock that decides, and a judgement
-     *   made against an older entry decides nothing. Compared by identity, since the cache replaces an
-     *   entry whole on every change, so an equal entry merged again only costs a second judgement.
+     *   made against an older entry decides nothing. Compared by identity: the cache replaces an entry
+     *   whole on every change and keeps it on a merge that adds nothing, so a revocation is never
+     *   missed and another admission of the persona costs no second judgement.
+     * - [SeatOutcome.Stale] instead of a rejudge when the challenge is no longer current and [asked]
+     *   holds no spent window `Success`: nothing is owed such an exchange, so it is not judged again.
      *   This holds on every pass, the one after a [SeatOutcome.Released] included: a joiner whose
      *   policy `Admit` released a seat, and whose key a revocation then reached before the pass that
      *   seats it, is refused, and the released seat stays released. That seat was given up on what the
@@ -2697,11 +2705,21 @@ internal class SeamRoom(
      * suspends, and the cache calls nothing back while it holds its lock, so the two never wait on each
      * other the other way round.
      */
-    private fun settlePersona(joinerPeerId: PeerId, keyed: KeyedHello, generation: Long, current: Boolean, standing: PersonaStanding): SeatOutcome? =
+    private fun settlePersona(
+        joinerPeerId: PeerId,
+        keyed: KeyedHello,
+        generation: Long,
+        current: Boolean,
+        standing: PersonaStanding,
+        asked: AskedWindow?,
+    ): SeatOutcome? =
         when (standing) {
             PersonaStanding.AsDevice -> null
-            is PersonaStanding.Proven ->
-                if (hostPersonas().graph(standing.claim.persona) === standing.against) null else SeatOutcome.Rejudge(standing.claim)
+            is PersonaStanding.Proven -> when {
+                hostPersonas().graph(standing.claim.persona) === standing.against -> null
+                !current && asked?.answer != WindowAnswer.Restored -> SeatOutcome.Stale
+                else -> SeatOutcome.Rejudge(standing.claim)
+            }
             is PersonaStanding.Refused ->
                 if (current && retire(joinerPeerId, generation)) {
                     SeatOutcome.Refused(AdmitMessage.Reject(standing.reason, standing.code, keyed.joinerNonce))
@@ -3026,10 +3044,14 @@ internal class SeamRoom(
     /**
      * **Under [lock].** Hold [exchange]'s claim on the seat an [SeatOutcome.AskWindow] asks about
      * ([windowClaims]), or, when another exchange holds it, turn the ask into
-     * [SeatOutcome.AwaitWindow]. Every other outcome acts on the last answer, so it releases the
-     * exchange's claim in the section that acted.
+     * [SeatOutcome.AwaitWindow]. Every other outcome but one acts on the last answer, so it releases
+     * the exchange's claim in the section that acted. The one is [SeatOutcome.Rejudge], which acts on
+     * nothing: the exchange still holds its answer, a spent window `Success` included, and acts on it
+     * once judged again. Released there, another exchange for the seat could ask the controller about
+     * the spent window, be told it is closed, and release the seat this one won.
      */
     private fun claimOrRelease(exchange: SeatExchange, outcome: SeatOutcome): SeatOutcome {
+        if (outcome is SeatOutcome.Rejudge) return outcome
         if (outcome !is SeatOutcome.AskWindow) {
             releaseWindowClaim(exchange)
             return outcome
@@ -3798,39 +3820,26 @@ internal class SeamRoom(
             }
             null -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check the persona", RejectCode.HostFailed)
         }
-        val admitted = admitProven(sender, msg, pending, standing)
-        // Merged only now, once decided, so nothing it showed is cached before it was judged, and an
-        // admitted joiner's statements go in whole while a refused one's give only their news.
-        if (standing is PersonaStanding.Proven) rememberPersona(sender, standing.claim, admitted)
-    }
-
-    /**
-     * **Host only.** The rest of [handleProof] for a proof whose key and persona have been judged
-     * ([standing]): the pass it may return on, the signed `Welcome`, and the seat. Whether it was
-     * admitted: seated, a seat restored, or a seat taken over.
-     */
-    private suspend fun admitProven(sender: PeerId, msg: AdmitMessage.Proof, pending: PendingChallenges.Pending, standing: PersonaStanding): Boolean {
+        // Judged, and not yet decided: the news it carries goes in now, so a revocation it brings
+        // refuses the revoked device while this joiner waits on the policy (ProVerif finding F5). The
+        // rest of what it showed goes in whole only once it is admitted ([seatProvenJoiner]).
+        if (standing is PersonaStanding.Proven) rememberPersona(sender, standing.claim, admitted = false)
         val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
         val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key)) {
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
-            PassCheck.CheckFailed -> {
-                refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
-                return false
-            }
+            PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
         // A v12 joiner reads a signed Welcome, over this exchange (personas Task 5.3); an older one reads
         // none. Signed here, before anything is seated, so a host that cannot sign refuses retryably,
         // as it does a challenge it cannot sign, rather than seat a joiner that must refuse its Welcome.
         val hostWelcome = if (ProtocolVersion.signsWelcome(pending.keyed.hello.protocolVersion)) {
-            signWelcome(sender, pending.keyed, persona, pending.hostNonce) ?: run {
-                refuseOnHelloLink(sender, pending, "host-failed: the host could not sign its Welcome", RejectCode.HostFailed)
-                return false
-            }
+            signWelcome(sender, pending.keyed, persona, pending.hostNonce)
+                ?: return refuseOnHelloLink(sender, pending, "host-failed: the host could not sign its Welcome", RejectCode.HostFailed)
         } else {
             null
         }
-        return seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, hostWelcome)
+        seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, hostWelcome)
     }
 
     /**
@@ -3880,8 +3889,10 @@ internal class SeamRoom(
 
     /**
      * **Host only.** Merge what [sender]'s proof showed about its persona, [claim], into
-     * [HostAdmission.personas], once the host has decided it: whole when [admitted], and otherwise only
-     * the revocations and retirements that stand ([PersonaCache.merge]). Only statements about the
+     * [HostAdmission.personas], once the host has judged it: whole when [admitted], and otherwise only
+     * the revocations and retirements that stand ([PersonaCache.merge]). A proven joiner's news goes in
+     * before it is decided, and the rest once it is seated ([rememberAdmitted]); a refused one's news
+     * alone. Only statements about the
      * persona the signed proof names are offered, and the cache checks every signature again, so a
      * statement that does not verify or link to that persona is never cached.
      *
@@ -3901,6 +3912,17 @@ internal class SeamRoom(
         if (forks.isNotEmpty()) {
             logger.warn { "room.persona.fork peer=${sender.value} persona=${claim.persona.value} keys=${forks.joinToString { it.key.value }}" }
         }
+    }
+
+    /**
+     * **Host only.** A joiner [seatProvenJoiner] has just seated, restored or let take a seat over,
+     * as the persona [standing] proves: what it showed goes into [HostAdmission.personas] whole, and
+     * the persona becomes the most recently admitted. Straight after the pass that decided, before its
+     * burst, so the next joiner of the persona is judged against it as soon as it can be. Its news went
+     * in before it was decided ([handleProof]).
+     */
+    private suspend fun rememberAdmitted(joinerPeerId: PeerId, standing: PersonaStanding) {
+        if (standing is PersonaStanding.Proven) rememberPersona(joinerPeerId, standing.claim, admitted = true)
     }
 
     /**

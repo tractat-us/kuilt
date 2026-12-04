@@ -12,9 +12,9 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -171,7 +171,7 @@ class LivenessRouteGateTest {
             fun slowDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, slowConfig)
             val fastFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig)
 
-            val hostRoom = slowDevice(0).host(Pattern("Mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            val hostRoom = slowDevice(0).host(Pattern("Mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
             val droppedRoom = slowDevice(2).adopt(droppedLink, AdoptRole.Joiner)
             val bystander = fastFactory.join(InMemoryTag("Bystander"))
@@ -235,7 +235,7 @@ class LivenessRouteGateTest {
         val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
 
         val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }, fastConfig)
-        val hostRoom = hostFactory.host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+        val hostRoom = hostFactory.host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
         val aLoom = fabric.clientLoom(PeerId("joiner-a"), Random(1L))
         val bLoom = fabric.clientLoom(PeerId("joiner-b"), Random(2L))

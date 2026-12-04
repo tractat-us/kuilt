@@ -8,9 +8,9 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -45,13 +45,13 @@ class UnsignableEntryValueTest {
 
     @Test
     fun hostRefusesAnUnsignableRoomId() = runTest {
-        for (bad in UNSIGNABLE) refusal("roomId") { factory().host(Pattern("room"), roomId = RoomId(bad), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) }
+        for (bad in UNSIGNABLE) refusal("roomId") { factory().host(Pattern("room"), roomId = RoomId(bad), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) }
     }
 
     @Test
     fun hostAdoptRefusesAnUnsignableRoomId() = runTest {
         for (bad in UNSIGNABLE) {
-            refusal("roomId") { factory().adopt(FakeSeam(PeerId("h")), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), roomId = RoomId(bad))) }
+            refusal("roomId") { factory().adopt(FakeSeam(PeerId("h")), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()), roomId = RoomId(bad))) }
         }
     }
 
@@ -96,7 +96,7 @@ class UnsignableEntryValueTest {
     /** The longest values that do fit are accepted: the rule refuses past the field, not at it. */
     @Test
     fun theLongestSignableValuesAreAccepted() = runTest {
-        val host = factory().adopt(FakeSeam(PeerId("h")), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), roomId = RoomId(LONGEST)))
+        val host = factory().adopt(FakeSeam(PeerId("h")), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()), roomId = RoomId(LONGEST)))
         val joiner = factory(store = 1, deviceId = LONGEST).adopt(FakeSeam(PeerId("j")), AdoptRole.Joiner)
         assertAll(
             { assertEquals(FIELD_LIMIT, LONGEST.encodeToByteArray().size, "rig: the value fills the field exactly") },
@@ -117,7 +117,7 @@ class UnsignableEntryValueTest {
                 clock = { Instant.fromEpochMilliseconds(0) },
                 device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             )
         }
         assertTrue(e.message.orEmpty().contains("roomId"), "refused for its missing room id: ${e.message}")

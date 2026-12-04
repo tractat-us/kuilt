@@ -7,12 +7,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.FakeKeyOperation
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
@@ -99,7 +99,7 @@ class ProofRefusalOnHelloLinkTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
-            PersonaCache.inMemory(64),
+            fakePersonaCache(),
         )
         val host = rawHost(joiners = setOf(joiner), store = fakeKeyStore(HOST_DEVICE, scheme), admission = admission, adopted = { RosteredSeam(it, roster) })
 

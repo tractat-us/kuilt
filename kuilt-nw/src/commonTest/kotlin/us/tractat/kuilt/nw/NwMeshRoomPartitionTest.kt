@@ -10,9 +10,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.Liveness
@@ -102,7 +102,7 @@ class NwMeshRoomPartitionTest {
             // sequential setup would deadlock (peer 0 has no one to connect to yet). Mirrors
             // NwMeshConformanceTest.newMeshOfSize. The dropped peer weaves its NwSeam, wraps it in a
             // FaultySeam, then adopts it (adopt takes an already-woven seam — no second weave).
-            val hostD = async { hostFactory.host(Pattern("mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))) }
+            val hostD = async { hostFactory.host(Pattern("mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) }
             val droppedD = async {
                 val seam = droppedLoom.join(InMemoryTag(sessionName = "mesh", peerKey = "dev-1"))
                 val faulty = FaultySeam(seam, backgroundScope)

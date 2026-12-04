@@ -16,11 +16,11 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -56,7 +56,7 @@ class GrantRenewalRetryTest {
     private val periodMs: Long = assertNotNull(GrantIssuer.refreshPeriodMillis(GrantTerms(term)))
 
     private fun admitting(revocations: RevocationList = RevocationList.inMemory()) =
-        HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(GrantTerms(term)) }, revocations, PersonaCache.inMemory(64))
+        HostAdmission(AdmissionPolicy { AdmissionDecision.Admit(GrantTerms(term)) }, revocations, fakePersonaCache())
 
     private suspend fun trust() = GrantTrust(hostKey, RevocationList.inMemory(), fakeKeyStore(HOST_DEVICE).keyScheme)
 
@@ -378,7 +378,7 @@ class GrantRenewalRetryTest {
                 AdmissionDecision.Admit(GrantTerms(term))
             },
             RevocationList.inMemory(),
-            PersonaCache.inMemory(64),
+            fakePersonaCache(),
         )
         val host = rawHost(joiners = setOf(bob, bobAgain, bobTab), store = store, admission = admission)
         host.admit(bob, bobKey, nonce = 1)

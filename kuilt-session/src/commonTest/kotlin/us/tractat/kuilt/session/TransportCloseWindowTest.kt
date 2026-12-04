@@ -15,9 +15,9 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.fabric.hubMesh
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -70,7 +70,7 @@ class TransportCloseWindowTest {
                 device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -128,7 +128,7 @@ class TransportCloseWindowTest {
                 device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -189,7 +189,7 @@ class TransportCloseWindowTest {
                 device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val client = PeerId("client")
@@ -274,7 +274,7 @@ class TransportCloseWindowTest {
                 device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val client = PeerId("client")
@@ -363,7 +363,7 @@ class TransportCloseWindowTest {
                 device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()

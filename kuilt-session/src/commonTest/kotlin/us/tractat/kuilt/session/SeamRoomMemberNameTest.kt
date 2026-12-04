@@ -7,9 +7,9 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
@@ -27,7 +27,7 @@ class SeamRoomMemberNameTest {
         val loom = InMemoryLoom()
         val clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
         val host = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" })
-            .host(Pattern(sessionName = "Alice's game"), memberName = "Alice", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            .host(Pattern(sessionName = "Alice's game"), memberName = "Alice", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         // Joiner discovers the session ("Alice's game") but names itself "Bob".
         val joiner = SeamRoomFactory(loom, backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
             .join(InMemoryTag("Alice's game"), memberName = "Bob")

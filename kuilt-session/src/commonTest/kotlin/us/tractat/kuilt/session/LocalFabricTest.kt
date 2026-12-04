@@ -19,9 +19,9 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -234,7 +234,7 @@ class LocalFabricTest {
                 clock = { AT },
                 device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
@@ -312,7 +312,7 @@ class LocalFabricTest {
                 clock = { AT },
                 device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             )
             capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             room.start()
@@ -345,7 +345,7 @@ class LocalFabricTest {
             val loom = InMemoryLoom()
             // One factory per device: every room here is its own device, with its own key.
             fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
-            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
@@ -403,7 +403,7 @@ class LocalFabricTest {
             )
             val host = device(0).adopt(
                 CapabilitySeam(loom.host(Pattern("Table")), capability),
-                AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))),
+                AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())),
             )
             val joinerLink = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
             device(1).adopt(joinerLink, AdoptRole.Joiner)
@@ -450,7 +450,7 @@ class LocalFabricTest {
             // Adopting the host's seam keeps a handle on it, so the authoritative Paused can be sent
             // by hand rather than waiting for a detector inside an advanceTimeBy.
             val hostLink = loom.host(Pattern("Table"))
-            device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))))
+            device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
             )
@@ -494,7 +494,7 @@ class LocalFabricTest {
             val loom = InMemoryLoom()
             // One factory per device: every room here is its own device, with its own key.
             fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
-            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val radio = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
             val joiner = device(1).adopt(radio, AdoptRole.Joiner)
@@ -576,7 +576,7 @@ class LocalFabricTest {
             clock = { AT },
             device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = HeartbeatConfig(),
-            admission = if (role == SessionRole.Host) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)) else null,
+            admission = if (role == SessionRole.Host) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
         ).also { it.start() }
 }
 
