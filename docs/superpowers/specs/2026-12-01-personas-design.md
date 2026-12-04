@@ -741,7 +741,7 @@ purpose, with no byte of today's encoding changed.
 **What the freeze needs, and nothing more:** the rule written down (this section, then the
 `PersonaStatementCodec` KDoc), and today's decoders telling the two refusals apart. Today
 `PersonaStatement.decode` answers `null` for both, and so does an unknown signature kind byte
-(`PersonaStatementCodec.kindOrNull`). **Proposed:** an internal decode result with a typed reason,
+(`PersonaStatementCodec.kindOrNull`). So an internal decode result carries a typed reason,
 `Malformed` or `UnsupportedAlgorithm`, behind the unchanged public `decode`. An unknown key tag, an
 unknown kind byte, or a reserved `0x01` reference is `UnsupportedAlgorithm`. A host that refuses a
 joiner's proof for that reason answers with a new `RejectCode.UnsupportedAlgorithm`. An older peer
@@ -753,24 +753,9 @@ newer key, and that build is the one that will meet such personas.
   byte in each key field, an unknown kind byte, and a `0x01` reference, and assert the typed
   reason. A codec test is the strongest tier here: the rule is about bytes, and a type cannot
   forbid a byte value.
-- **Size.** About 150–250 lines with tests, almost all in `:kuilt-identity`. The `RejectCode` half
-  is a wire change, so it rides 5.5's bump (#3949). **Slice:** a new 1.4, before the freeze, with
-  no `ProtocolVersion` change. The reject code folds into 5.5.
-
-**Rejected (proposed):**
-- *A multicodec prefix on every key in a layout*, as `did:key` does. It adds 2 bytes to every key
-  mention, changes every golden vector and `PersonaId`, and needs a varint parse in each field. The
-  lead byte gives the same agility with no byte changed, and `:kuilt-seal` already chose it (#4090).
-- *Every key inline, at its own length, everywhere.* A hybrid key would repeat in the dot, every
-  context entry and the signer list, so a hybrid endorsement is 12,694 bytes, against 6,835 with
-  references.
-- *A hybrid key named by its P-256 half*, with the ML-DSA half bound in by its endorsement. A
-  quantum attacker holding an old P-256 key could introduce the same 33-byte name again without the
-  ML-DSA half, from a context before the honest introduction, and the two introductions would
-  disagree on what that name needs. A digest reference commits to both halves, so it has one
-  meaning.
-- *A hybrid as two signer entries by two keys.* A statement has one proposer, one dot and one hash
-  chain per key (Decided 27), and ruling B stores one signature per committed key.
+- **Size and slice.** About 150–250 lines with tests, almost all in `:kuilt-identity`, in slice 1.4
+  (#4104), before the freeze and with no `ProtocolVersion` change. The `RejectCode` half is a wire
+  change, so it rides 5.5's bump (#3949).
 
 ### A2. The persona's sealing key (#4088 item 3)
 
@@ -783,14 +768,11 @@ The first key is replaced the same way, by rule 5's revocation with `keep`. A pe
 can therefore move to hybrid sealing keys without changing its inception. It waits for phase 5,
 which seals to "the sealing keys of the persona's valid devices".
 
-**Proposed:** the sealing-key field is an introduction under A1, in the shared registry, so
-`0x02`/`0x03` already means compressed P-256 there: no byte changes. `PersonaSealingKey` refuses
-another lead byte with the typed reason. When phase 5 seals to one, `SealPublicKey.decode` must
-first learn to read the compressed P-256 form, which #4090 already reserves for exactly that. Size:
-inside A1's slice.
-
-**Rejected (proposed):** *an `Amendment` that rotates the persona's sealing key.* There is no
-persona-level sealing key to rotate, and amendments wait for phase 4 (#3971 S2).
+The sealing-key field is an introduction under A1, in the shared registry, so `0x02`/`0x03`
+already means compressed P-256 there: no byte changes. `PersonaSealingKey` refuses another lead
+byte with the typed reason. When phase 5 seals to one, `SealPublicKey.decode` must first learn to
+read the compressed P-256 form, which #4090 already reserves for exactly that. Size: inside slice
+1.4 (#4104).
 
 ### A3. The exchange formats keep their trailing signature
 
