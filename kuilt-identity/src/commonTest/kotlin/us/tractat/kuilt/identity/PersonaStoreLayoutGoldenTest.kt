@@ -63,6 +63,7 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
             { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
             { assertEquals(listOf(null, null), record.recovery.map { it.rpId }, "version 2 keeps no rpId") },
+            { assertEquals(listOf(false, true), record.recovery.map { it.missingRpId }, "so its passkey, the method with a credential id, reads back flagged") },
             { assertEquals(listOf(B_ID), decoded.tombstones.map { it.persona.value }) },
             { assertEquals(2, decoded.tombstones.single().statements.size) },
             { assertContentEquals(forgetting(V3, rpId = null).hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 3") },
@@ -79,6 +80,7 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
             { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
             { assertEquals(listOf(null, "a.example"), record.recovery.map { it.rpId }) },
+            { assertEquals(listOf(false, false), record.recovery.map { it.missingRpId }, "control: a passkey with its rpId is not flagged") },
             { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
             { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
         )
