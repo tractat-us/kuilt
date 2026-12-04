@@ -86,8 +86,17 @@ public suspend fun incept(
  * persona is retired, [by] has no authority there (an ordinary device, a stranger, a device that cut
  * its own chain), [by] is the key behind a passkey of the persona's whose reveal counts here (#4066: its device role is
  * over, and what it signed would stand only in its own stale context), [key] is one of the persona's
- * recovery methods, or this graph does not hold [by]'s last statement (merge
- * [PersonaDeviceKey.lastSigned] first).
+ * recovery methods or the key behind one of its passkeys, or this graph does not hold [by]'s last
+ * statement (merge [PersonaDeviceKey.lastSigned] first).
+ *
+ * **The passkey guard (#4105).** A passkey's commitment hides its key behind its rpId, so the
+ * writer reads the rpIds in [recoveryIndex], this device's record of the persona's recovery methods
+ * (pass [PersonaStore.recoveryMethods]), and refuses [key] when the persona commits a passkey over
+ * it under one of them. It also refuses [key] once a statement by its passkey counts here, record or
+ * none. A device that endorses a passkey's key and then signs with the passkey loses that key as a
+ * device for good (#4066), and a theft that key answers stops being answered; the guard keeps an
+ * honest app out of it. What it cannot see, a passkey this device never recorded that has not
+ * signed yet, it does not refuse.
  *
  * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
  * @sample us.tractat.kuilt.identity.samplePersonaWrites
@@ -97,9 +106,10 @@ public suspend fun PersonaGraph.endorse(
     key: DidKey,
     sealingKey: PersonaSealingKey,
     rank: DeviceRank,
+    recoveryIndex: Collection<RecordedRecovery>,
 ): PersonaWrite<Endorsement> {
     refusedForAuthority(by.id)?.let { return it }
-    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
+    refusedEndorsee(key, recoveryIndex)?.let { return it }
     val causal = nextCausal(by.id)
     return signAsDevice(by, causal, Endorsement.layout(persona, causal, key, sealingKey, rank)) { it as? Endorsement }
 }
@@ -161,7 +171,8 @@ public suspend fun PersonaGraph.retire(by: PersonaDeviceKey): PersonaWrite<Retir
  * one. Recovery-signed: the layout names [by] and carries no dot, so no counter is kept.
  *
  * [Refused][PersonaWrite.Refused] when the persona is retired, [by] is not a recovery method the
- * inception commits, or [key] is one.
+ * inception commits, or [key] is one, or is the key behind one of the persona's passkeys as
+ * [endorse]'s guard reads it from [recoveryIndex].
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */
@@ -170,9 +181,10 @@ public suspend fun PersonaGraph.endorseAsRecovery(
     key: DidKey,
     sealingKey: PersonaSealingKey,
     rank: DeviceRank,
+    recoveryIndex: Collection<RecordedRecovery>,
 ): PersonaWrite<Endorsement> {
     if (isRetired) return PersonaWrite.Refused(RETIRED)
-    if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
+    refusedEndorsee(key, recoveryIndex)?.let { return it }
     val causal = CausalFields.Recovery(by.key, recoveryContext(by.key))
     return signAsRecovery(by, Endorsement.layout(persona, causal, key, sealingKey, rank)) { it as? Endorsement }
 }
@@ -229,6 +241,16 @@ private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? 
         "${by.value} has revealed as one of the persona's recovery methods, so it never signs as a device again",
     )
     !deviceHasAuthority(by) -> PersonaWrite.Refused("${by.value} has no authority to sign for this persona: it is not a trusted key in its own context")
+    else -> null
+}
+
+/**
+ * Why [key] may not be endorsed, or `null`: it is one of the persona's P-256 recovery methods, which
+ * nothing endorses (rule 2), or the key behind one of its passkeys (#4105's guard), which the writer
+ * knows from a passkey's rpId in [recoveryIndex] or from a reveal of [key] that counts here.
+ */
+private fun PersonaGraph.refusedEndorsee(key: DidKey, recoveryIndex: Collection<RecordedRecovery>): PersonaWrite.Refused? = when {
+    namesARecoveryMethod(key) -> PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
     else -> null
 }
 
