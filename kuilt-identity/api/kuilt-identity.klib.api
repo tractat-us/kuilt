@@ -978,13 +978,16 @@ final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identit
     final suspend fun recordPassIssuedTo(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaCache.recordPassIssuedTo|recordPassIssuedTo(us.tractat.kuilt.identity.PersonaId){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaCache.Companion|null[0]
+        final const val DEFAULT_REVOCATION_CAP // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_REVOCATION_CAP|{}DEFAULT_REVOCATION_CAP[0]
+            final fun <get-DEFAULT_REVOCATION_CAP>(): kotlin/Int // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_REVOCATION_CAP.<get-DEFAULT_REVOCATION_CAP>|<get-DEFAULT_REVOCATION_CAP>(){}[0]
+
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
             final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
 
-        final fun inMemory(kotlin/Int): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int){}[0]
-        final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/KeyScheme): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.KeyScheme){}[0]
-        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey){}[0]
-        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.store/StoreKey = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.store.StoreKey){}[0]
+        final fun inMemory(kotlin/Int, kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;kotlin.Int){}[0]
+        final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/KeyScheme, kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.KeyScheme;kotlin.Int){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ..., kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey;kotlin.Int){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.store/StoreKey = ..., kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.store.StoreKey;kotlin.Int){}[0]
     }
 }
 
