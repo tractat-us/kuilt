@@ -245,7 +245,7 @@ public class PersonaCache private constructor(
      * [commit]s [next], and warns if the entries kept for their revocations reached [revocationCap]
      * from below [before]'s count: once per crossing, and only once the change is the cache's. The
      * warning is part of the commit, so a caller cancelled while the change is being written still
-     * warns once the write lands, rather than using the crossing up in silence.
+     * warns once the write lands.
      */
     private suspend fun commitAlerting(before: State, next: State) {
         val was = revocationPinned(before.entries, before.issued)
@@ -276,8 +276,10 @@ public class PersonaCache private constructor(
             // Shielded, so cancelling a change cannot release `changes` while its write is still in
             // flight, which would let the next change's newer snapshot be overwritten by this one,
             // and so a write that returned is always seen: memory never lags what the store holds.
-            // [committed] runs inside the shield too: `withContext` returns to a cancelled caller by
-            // throwing, so anything after it would be skipped for a change that did land.
+            // [committed] runs inside the shield too, so what follows a change that landed does not
+            // rest on how `withContext` returns to a cancelled caller. Today it returns normally,
+            // since `NonCancellable` keeps the caller's dispatcher, but a check between the two would
+            // use the crossing up in silence.
             is Keeping.InStore -> withContext(NonCancellable) {
                 keeping.store.write(keeping.key, snapshot(next))
                 lock.withLock { state = next }

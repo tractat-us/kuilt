@@ -386,8 +386,12 @@ class PersonaCacheTest {
 
     /**
      * A caller cancelled while the change that reaches the cap is being written still warns: the
-     * write runs to its end in a shield, and the warning goes with it, rather than after the shield
-     * where the cancelled caller never returns to.
+     * write runs to its end in a shield, and the warning goes with it.
+     *
+     * What this does not see: moving the warning to just after the shield stays green, because
+     * `withContext(NonCancellable)` keeps the caller's dispatcher and so returns to a cancelled caller
+     * normally. It reds when anything between the landed write and the warning checks for
+     * cancellation, which is the way the warning would be lost.
      */
     @Test
     fun aCallerCancelledDuringTheWriteThatReachesTheCapStillWarns() = runTest {
