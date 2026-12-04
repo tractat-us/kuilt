@@ -69,7 +69,7 @@ class AndroidKeystoreDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSu
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
         val directory = Files.createTempDirectory("kuilt-keystore-grants").toFile()
         return DeviceKeyStoreFixture.Durable(
-            reopen = { beforeKeyIsMade, clock ->
+            reopen = { clock, beforeKeyIsMade ->
                 AndroidKeystoreDeviceKeyStore(alias, directory, keystore, SDK, { clock.now().toEpochMilliseconds() }, beforeKeyIsMade = beforeKeyIsMade)
             },
             corruptKey = { keystore.damage(alias) { AospKeystore.signFailure(AospKeystore.VALUE_CORRUPTED) } },

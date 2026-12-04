@@ -55,7 +55,7 @@ import kotlin.time.Instant
  *     override suspend fun newFixture(): DeviceKeyStoreFixture {
  *         val place = freshKeychainService()
  *         return DeviceKeyStoreFixture.Durable(
- *             reopen = { beforeKeyIsMade, clock -> SecureEnclaveDeviceKeyStore(place, clock, beforeKeyIsMade) },
+ *             reopen = { clock, beforeKeyIsMade -> SecureEnclaveDeviceKeyStore(place, clock, beforeKeyIsMade) },
  *             corruptKey = { place.overwriteKeyItem(byteArrayOf(1, 2, 3)) },
  *             // …one hook per failure the store must survive
  *         )
@@ -1279,9 +1279,9 @@ public sealed interface DeviceKeyStoreFixture {
      * @param start opens a new store, passing it `beforeKeyIsMade` and the clock it reads.
      */
     public class KeepsNothing(
-        private val start: suspend (beforeKeyIsMade: suspend () -> Unit, clock: Clock) -> DeviceKeyStore,
+        private val start: suspend (clock: Clock, beforeKeyIsMade: suspend () -> Unit) -> DeviceKeyStore,
     ) : DeviceKeyStoreFixture {
-        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = start(beforeKeyIsMade, clock)
+        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = start(clock, beforeKeyIsMade)
     }
 
     /**
@@ -1311,7 +1311,7 @@ public sealed interface DeviceKeyStoreFixture {
      *   undo it; see [UnreadableGrants].
      */
     public class Durable(
-        private val reopen: suspend (beforeKeyIsMade: suspend () -> Unit, clock: Clock) -> DeviceKeyStore,
+        private val reopen: suspend (clock: Clock, beforeKeyIsMade: suspend () -> Unit) -> DeviceKeyStore,
         public val corruptKey: suspend () -> Unit,
         public val plantMismatchedKey: suspend () -> DidKey,
         public val clearKey: suspend () -> Unit,
@@ -1320,7 +1320,7 @@ public sealed interface DeviceKeyStoreFixture {
         public val makeKeyUnreadable: suspend () -> UnreadableKey,
         public val makeGrantsUnreadable: suspend () -> UnreadableGrants,
     ) : DeviceKeyStoreFixture {
-        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = reopen(beforeKeyIsMade, clock)
+        override suspend fun open(clock: Clock, beforeKeyIsMade: suspend () -> Unit): DeviceKeyStore = reopen(clock, beforeKeyIsMade)
     }
 
     /**

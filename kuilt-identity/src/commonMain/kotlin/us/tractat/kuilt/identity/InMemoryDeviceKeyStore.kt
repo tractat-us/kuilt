@@ -290,7 +290,7 @@ public class InMemoryDeviceKeyStore private constructor(
          * A store that calls [beforeKeyIsMade] each time it is about to make a key: the conformance
          * suite's gate. Its medium is its own.
          */
-        fun gatedBy(beforeKeyIsMade: suspend () -> Unit, clock: Clock): InMemoryDeviceKeyStore =
+        fun gatedBy(clock: Clock, beforeKeyIsMade: suspend () -> Unit): InMemoryDeviceKeyStore =
             InMemoryDeviceKeyStore(Medium(), beforeKeyIsMade, KeyScheme.P256, ::p256SealingKey, clock)
 
         /** A store over [medium], with real P-256 keys: the persona suite's reopen. */

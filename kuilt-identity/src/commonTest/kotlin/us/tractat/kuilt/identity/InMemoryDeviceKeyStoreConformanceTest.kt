@@ -22,7 +22,7 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  */
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
-        DeviceKeyStoreFixture.KeepsNothing { beforeKeyIsMade, clock -> InMemoryDeviceKeyStore.gatedBy(beforeKeyIsMade, clock) }
+        DeviceKeyStoreFixture.KeepsNothing { clock, beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(clock, beforeKeyIsMade) }
 
     override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
         private val medium = InMemoryDeviceKeyStore.Medium()
