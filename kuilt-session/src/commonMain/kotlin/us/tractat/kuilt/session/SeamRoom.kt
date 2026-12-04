@@ -725,11 +725,13 @@ private const val MEMBERSHIP_ID_BYTES = 16
 
 /**
  * How many signature checks a host makes on the passes of one Proof (#3222), once the passes whose
- * fields already rule them out are set aside. Anyone who is sent a challenge may send a Proof. An honest
- * device presents two at most — its pass for this room and its pass for any room of this host — so
- * the cap is never reached by one.
+ * fields already rule them out are set aside. Anyone who is sent a challenge may send a Proof. An
+ * honest device presents two per subject per signing device — its pass for this room and its pass for
+ * any room of this host — so four for a persona joiner of a host acting as its device, and two more
+ * for each further device of a persona host that ever hosted it (personas Task 5.5). Presented newest
+ * first, so a cap reached checks the likeliest good ones.
  */
-private const val MAX_PRESENTED_PASSES = 4
+private const val MAX_PRESENTED_PASSES = 8
 
 /**
  * Buffer depth of [Room.incoming] — how far behind a subscriber of that one shared stream may fall
@@ -4367,7 +4369,7 @@ internal class SeamRoom(
      * of [hostPersona], the persona its signed challenge named, by any signer.
      */
     private fun Grant.issuedBy(hostKey: DidKey, hostPersona: PersonaId?): Boolean = when (val issuer = issuer) {
-        is GrantAuthority.Key -> issuer.key == hostKey
+        is GrantAuthority.Key -> issuer.signer == hostKey
         is GrantAuthority.Persona -> hostPersona != null && issuer.persona == hostPersona
     }
 
