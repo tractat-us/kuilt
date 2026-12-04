@@ -12,14 +12,16 @@ import kotlin.test.assertTrue
 class SixRulesMutantTest {
     private val bound = SixRulesRuns.gateBound
 
-    private fun reds(mutant: SixMutant, property: Property, scenario: Scenario? = null, at: ModelBound = bound) {
-        val report = if (scenario == null) {
+    /** [without] drops shapes from [scenario]'s gate bound, so a control reds through the shapes left. */
+    private fun reds(mutant: SixMutant, property: Property, scenario: Scenario? = null, at: ModelBound = bound, without: Set<Feature> = emptySet()) {
+        val scenarioBound = scenario?.let { s -> SixRulesRuns.gateScenarioBound(s).let { it.copy(shapes = it.shapes - without) } }
+        val report = if (scenario == null || scenarioBound == null) {
             PersonaModelChecker.check(SixRules(mutant), at, setOf(property), baseline = SixRules())
         } else {
-            PersonaModelChecker.check(SixRulesRuns.rulesFor(scenario, mutant), scenario, setOf(property), SixRulesRuns.rulesFor(scenario), SixRulesRuns.gateScenarioBound(scenario))
+            PersonaModelChecker.check(SixRulesRuns.rulesFor(scenario, mutant), scenario, setOf(property), SixRulesRuns.rulesFor(scenario), scenarioBound)
         }
         val rules = SixRules(mutant)
-        val where = scenario?.let { "$it at ${SixRulesRuns.gateScenarioBound(it)}" } ?: "$at"
+        val where = scenario?.let { "$it at $scenarioBound" } ?: "$at"
         assertTrue(report.violationsOf(property).isNotEmpty(), "$rules does not red $property in $where (${report.states} states)")
         println("$rules reds $property in $where after ${report.states} states\n${report.violationsOf(property).first()}")
     }
@@ -92,9 +94,12 @@ class SixRulesMutantTest {
 
     /**
      * Option A: the passkey's honest write keeps a thief's endorsement of its key, so its reveal is
-     * refused and recovery cannot revoke the thief (the Alloy model's `P5_recoveryWritesAll`).
+     * refused and recovery cannot revoke the thief (the Alloy model's `P5_recoveryWritesAll`). Run
+     * without the owner's endorsement of the key, as the Alloy control is with
+     * `ownerEndorsesNoPasskey`, so it reds through the thief's (the review of #4124, finding 2).
      */
-    @Test fun recoveryWritesAllRedsP5() = reds(SixMutant.RecoveryWritesAll, Property.P5, Scenario.PasskeyRecovery)
+    @Test fun recoveryWritesAllRedsP5() =
+        reds(SixMutant.RecoveryWritesAll, Property.P5, Scenario.PasskeyRecovery, without = setOf(Feature.PasskeyKeyEndorsedByOwner))
 
     /** The honest reference sees a re-endorsement the mutant kills: no other property does at the gate bounds. */
     @Test fun noJoinedContextRedsP11() = reds(SixMutant.NoJoinedContext, Property.P11, Scenario.RecoveryReEndorseTheft)

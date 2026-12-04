@@ -60,7 +60,7 @@ class SixRulesModelCheckTest {
             if (s.passkeys.isNotEmpty()) {
                 assertAll(
                     { assertTrue(rep.preconditionsMet.getValue(Property.Disjoint) > 0, "in $s: no reveal ever stood") },
-                    { assertTrue(Feature.passkeyShapes.all { rep.visits.getValue(it) > 0 }, "in $s: a passkey shape was never visited: ${rep.visits}") },
+                    { assertEquals(emptyList(), Feature.passkeyShapes.filter { rep.visits.getValue(it) == 0L }, "in $s: passkey shapes never visited") },
                 )
             }
         }

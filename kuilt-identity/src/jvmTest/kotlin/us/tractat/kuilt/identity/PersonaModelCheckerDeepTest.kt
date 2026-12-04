@@ -128,8 +128,9 @@ class PersonaModelCheckerDeepTest {
         val variants = if (System.getProperty("persona.modelcheck.sixOnly") == "true") listOf(SixRules()) else listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false))
         val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
             listOf<Pair<String, () -> CheckReport>>("$r at $v1" to { PersonaModelChecker.check(r, v1) }) +
-                scenarios.map { s ->
-                    // A passkey scenario's six rules name its passkeys (#4124); V3e has none to name.
+                // A passkey scenario's six rules name its passkeys (#4124). V3e has none to name, so
+                // there it would be a plain scenario under a passkey label: it skips them.
+                scenarios.filter { r is SixRules || it.passkeys.isEmpty() }.map { s ->
                     val rules = if (r is SixRules) SixRules(r.mutant, r.merge, s.passkeys) else r
                     "$rules in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(rules, s, bound = scenarioBoundOf(s)) }
                 }

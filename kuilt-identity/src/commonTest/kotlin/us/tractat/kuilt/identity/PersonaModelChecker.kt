@@ -129,11 +129,19 @@ internal enum class Feature {
     RevokesUnseen,
 
     /**
-     * An owner or adversary device endorses the device key behind a committed passkey (#4066): the
-     * owner's misuse whose accepted cost option B names, or a thief's endorsement before the
-     * passkey's first reveal. Generated only where the rule set names passkeys ([SixRules.passkeys]).
+     * An owner device endorses the device key behind a committed passkey (#4066): the owner's misuse
+     * whose accepted cost option B names. Generated only where the rule set names passkeys
+     * ([SixRules.passkeys]).
      */
-    PasskeyKeyEndorsed,
+    PasskeyKeyEndorsedByOwner,
+
+    /**
+     * An adversary device endorses the device key behind the owner's committed passkey (#4066),
+     * before or after its first reveal: the form the Alloy model's P5 control keeps once it excludes
+     * the owner's with `ownerEndorsesNoPasskey`. Split from [PasskeyKeyEndorsedByOwner] by the
+     * review of #4124, finding 2, so each is asked for on its own.
+     */
+    PasskeyKeyEndorsedByThief,
     ;
 
     companion object {
@@ -169,7 +177,7 @@ internal enum class Feature {
         val recoveryReEndorsement: Set<Feature> = setOf(RecoveryReEndorse, StolenRecoveryEndorsed)
 
         /** The shapes only a world with a passkey recovery method makes ([Scenario.PasskeyRecovery]). */
-        val passkeyShapes: Set<Feature> = setOf(PasskeyKeyEndorsed)
+        val passkeyShapes: Set<Feature> = setOf(PasskeyKeyEndorsedByOwner, PasskeyKeyEndorsedByThief)
     }
 }
 
@@ -1387,7 +1395,7 @@ private class Enumeration(
         if (six != null && scenario != null) require(six.passkeys == scenario.passkeys) { "$scenario needs SixRules(passkeys = ${scenario.passkeys}), not $six" }
     }
 
-    /** The device keys behind the passkeys the rule set names: what [Feature.PasskeyKeyEndorsed] endorses. */
+    /** The device keys behind the passkeys the rule set names: what [Feature.passkeyShapes] endorse. */
     private val passkeyKeys: List<Int> = six?.passkeys?.values.orEmpty().sorted()
     private val props = PersonaProperties(this.rules, six)
     private val base = baseline?.let { PersonaProperties(MemoRules(it), it as? SixRules) }
@@ -1823,11 +1831,11 @@ private class Enumeration(
                     dev("endorse", listOf(t, Rank.Trusted), extra = setOf(Feature.OwnerReEndorse)) { RuleStatement.Endorse(it, causal, k, emptySet(), t, Rank.Trusted) }
                 }
             }
-            if (Feature.PasskeyKeyEndorsed in bound.shapes) {
+            if (Feature.PasskeyKeyEndorsedByOwner in bound.shapes) {
                 // The owner's misuse option B accepts: endorsing the key behind its own passkey.
                 val already = w.statements.filter { it is RuleStatement.Endorse && it.proposer == k }.map { (it as RuleStatement.Endorse).key }.toSet()
                 for (behind in passkeyKeys.filter { it != k && it !in already }) {
-                    dev("endorse", listOf(behind, Rank.Trusted), extra = setOf(Feature.PasskeyKeyEndorsed)) { RuleStatement.Endorse(it, causal, k, emptySet(), behind, Rank.Trusted) }
+                    dev("endorse", listOf(behind, Rank.Trusted), extra = setOf(Feature.PasskeyKeyEndorsedByOwner)) { RuleStatement.Endorse(it, causal, k, emptySet(), behind, Rank.Trusted) }
                 }
             }
             if (!incRm) dev("retire", null) { RuleStatement.Retire(it, causal, k, emptySet()) }
@@ -1910,7 +1918,9 @@ private class Enumeration(
             if (Feature.RecoveryReEndorse in bound.shapes) {
                 val already = w.statements.filterIsInstance<RuleStatement.Endorse<Int, Int>>().filter { it.proposer == r }.map { it.key }.toSet()
                 // Owner keys only: an honest recovery method re-endorsing the stolen key is the owner
-                // trusting the thief again, which no property protects against.
+                // trusting the thief again, which no property protects against. A passkey may
+                // re-endorse the key behind it: the endorsement reveals that key and so kills itself,
+                // a harmless shape that Acts reports as `revealed by its passkey`, the cause it names.
                 for (t in devicesIn(w, cl).filter { w.cast[it] == KeyRole.Owner && it !in already }.sorted()) {
                     rec("endorse", listOf(t, Rank.Trusted), feature = Feature.RecoveryReEndorse) { RuleStatement.Endorse(it, causal, r, emptySet(), t, Rank.Trusted) }
                 }
@@ -1970,12 +1980,12 @@ private class Enumeration(
                 val n = w.nextKey
                 dev("endorse", listOf(n, Rank.Trusted), KeyRole.Minted) { h, c -> RuleStatement.Endorse(h, c, a, emptySet(), n, Rank.Trusted) }
             }
-            if (Feature.PasskeyKeyEndorsed in bound.shapes) {
+            if (Feature.PasskeyKeyEndorsedByThief in bound.shapes) {
                 // A thief endorses the key behind the owner's passkey, before or after its reveal (#4066).
                 for (behind in passkeyKeys) {
                     val causal = deviceCausal(w, a, entries, fork = false) ?: continue
                     val s = build("endorse", a, causal, listOf(behind, Rank.Trusted)) { RuleStatement.Endorse(it, causal, a, emptySet(), behind, Rank.Trusted) }
-                    if (w.statements.none { it.hash == s.hash }) out += Move(s, advances = true, features = featuresOf(s) + asInception + Feature.PasskeyKeyEndorsed)
+                    if (w.statements.none { it.hash == s.hash }) out += Move(s, advances = true, features = featuresOf(s) + asInception + Feature.PasskeyKeyEndorsedByThief)
                 }
             }
             val devices = devicesIn(w, cl)
