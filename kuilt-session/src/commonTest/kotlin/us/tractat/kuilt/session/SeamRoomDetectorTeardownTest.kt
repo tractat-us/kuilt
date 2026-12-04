@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -51,7 +52,7 @@ class SeamRoomDetectorTeardownTest {
                 device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
                 roomId = RoomId("room-1"),
-                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             // Joiner on backgroundScope — only the host's scope is inspected.

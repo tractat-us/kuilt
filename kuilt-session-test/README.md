@@ -43,7 +43,7 @@ Each side's roster is seeded with the other as a `Liveness.Connected` member. `b
 
 ```kotlin
 val factory = FakeRoomFactory()
-val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 // room.selfId == PeerId("alice"), room.role.value == SessionRole.Host
 ```
 

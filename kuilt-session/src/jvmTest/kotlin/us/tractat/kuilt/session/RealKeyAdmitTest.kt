@@ -15,6 +15,7 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -53,7 +54,7 @@ class RealKeyAdmitTest {
         val loom = InMemoryLoom()
         val hostStore = InMemoryDeviceKeyStore()
         val bobStore = InMemoryDeviceKeyStore()
-        val host = factory(loom, backgroundScope, hostStore).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val host = factory(loom, backgroundScope, hostStore).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         val bob = factory(loom, backgroundScope, bobStore).join(InMemoryTag("Bob"), memberName = "Bob")
 
         val bobOnHost = host.roster.first { it.size == 1 }.single()
@@ -81,7 +82,7 @@ class RealKeyAdmitTest {
         val hostId = PeerId("host")
         val seam = FakeSeam(selfId = hostId, initialPeers = setOf(hostId, bob))
         val room = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = { Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" })
-            .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = RoomId("room-1")), memberName = "Host")
+            .adopt(seam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), roomId = RoomId("room-1")), memberName = "Host")
         runCurrent()
         val hello = AdmitMessage.Hello(
             displayName = "Bob",

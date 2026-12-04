@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -799,7 +800,7 @@ class WindowLevelTest {
         // SessionRole.Host still mints a RoomId, so the reconnect controller exists — the
         // characterization test above depends on that.
         val faultedLink = FaultySeam(loom.host(Pattern("Host")), backgroundScope)
-        val hostRoom = device(0).adopt(faultedLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())))
+        val hostRoom = device(0).adopt(faultedLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
         val joinerRoom = device(1).join(InMemoryTag("Joiner"))
         hostRoom.roster.first { it.size == 1 }
         joinerRoom.roster.first { it.size == 1 }
@@ -812,7 +813,7 @@ class WindowLevelTest {
     private suspend fun TestScope.joinerFaultedPair(): JoinerFaultedPair {
         val loom = InMemoryLoom()
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
-        val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val faultedLink = FaultySeam(loom.join(InMemoryTag("Joiner")), backgroundScope)
         val joinerRoom = device(1).adopt(faultedLink, AdoptRole.Joiner)
         hostRoom.roster.first { it.size == 1 }
@@ -906,7 +907,7 @@ class WindowLevelTest {
             device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = RoomId("room-1"),
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val clientId = PeerId("client")
@@ -947,7 +948,7 @@ class WindowLevelTest {
         // The two joiners are two devices: one factory, and one key, each.
         fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
-        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
         val droppedRoom = joinerDevice(3).adopt(droppedLink, AdoptRole.Joiner)
         val bystander = joinerDevice(4).join(InMemoryTag("Bystander"))

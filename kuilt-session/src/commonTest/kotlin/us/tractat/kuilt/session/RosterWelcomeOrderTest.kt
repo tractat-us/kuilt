@@ -12,6 +12,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -215,7 +216,7 @@ class RosterWelcomeOrderTest {
             heartbeatConfig = KEY_SEAT_HEARTBEAT,
             admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
             reconnectControllerFactory = hold.factory,
-        ).adopt(parking, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), roomId = KEY_SEAT_ROOM), memberName = "Host")
+        ).adopt(parking, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()), roomId = KEY_SEAT_ROOM), memberName = "Host")
         val events = EventLog(room, backgroundScope)
         testScheduler.runCurrent()
         return RawHost(this, fake, room, hold, events, fakeDidKey(HOST_DEVICE)) to park

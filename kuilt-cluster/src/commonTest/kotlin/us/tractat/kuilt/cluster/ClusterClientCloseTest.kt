@@ -36,6 +36,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
@@ -486,7 +487,7 @@ class ClusterClientCloseTest {
     private suspend fun TestScope.rig(): Rig {
         val inMemory = InMemoryLoom()
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val server = SeamRoomFactory(inMemory, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern(SERVER), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         return Rig(DialRecordingLoom(inMemory), server, backgroundScope, clock)
     }
 

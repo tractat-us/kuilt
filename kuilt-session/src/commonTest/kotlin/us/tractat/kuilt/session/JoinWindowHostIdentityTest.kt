@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -185,7 +186,7 @@ class JoinWindowHostIdentityTest {
         }
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
-        val hostRoom = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         return admitSequentially(hostRoom, coJoiners) { index ->
             val loom = fabric.clientLoom(PeerId("joiner-$index"), Random(index.toLong() + 1L))
             // `adopt` (rather than `join`) mirrors LivenessRouteGateTest.star(): the spoke's own
@@ -201,7 +202,7 @@ class JoinWindowHostIdentityTest {
         val loom = InMemoryLoom()
         // One factory per device, each with its own key store, so every member is its own device.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" })
-        val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         return admitSequentially(hostRoom, coJoiners) { index ->
             val seam = loom.join(InMemoryTag("joiner-$index"))
             device(index + 3).adopt(seam, AdoptRole.Joiner) to seam

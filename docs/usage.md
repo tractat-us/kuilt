@@ -115,7 +115,7 @@ val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeySto
 val room: Room = factory.host(
     Pattern(sessionName = "alice", maxPeers = 4),
     // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
-    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
 )
 // val room = factory.join(someTag)   // on the joining peer
 
@@ -544,7 +544,7 @@ val host = KtorRoomHost(
     pattern = Pattern("cluster-room"),
     deviceKeyStore = serverKeyStore,          // this server's key; each server has its own
     actAs = { ActAs.Device },                 // each room speaks as this server itself
-    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()), // who each room lets in
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), // who each room lets in
 )
 
 val serverScope = CoroutineScope(coroutineContext + Job())

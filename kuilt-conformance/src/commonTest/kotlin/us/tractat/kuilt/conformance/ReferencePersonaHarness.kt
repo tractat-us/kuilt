@@ -9,7 +9,12 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.DeviceRank
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
+import us.tractat.kuilt.identity.PersonaWrite
+import us.tractat.kuilt.identity.endorse
+import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
@@ -24,7 +29,8 @@ import kotlin.time.Instant
 /**
  * The reference persona rig: [SeamRoomFactory]s over one [InMemoryLoom], on the test's clock. The host
  * is fake device 100, each device room a fake device of its own from 101, and the persona rooms fake
- * device 200, which mints the persona in an in-memory [PersonaStore] before any room acts as it.
+ * device 200, which mints the persona in an in-memory [PersonaStore] before any room acts as it, and
+ * endorses fake device 201, the sibling, whose own store adopts the persona as it stood then.
  */
 internal suspend fun TestScope.referencePersonaHarness(): PersonaHarness {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
@@ -34,6 +40,12 @@ internal suspend fun TestScope.referencePersonaHarness(): PersonaHarness {
     val personaStore = fakeKeyStore(200)
     val personas = PersonaStore.open(InMemoryDurableStore(), personaStore, personaStore.keyScheme)
     val persona = personas.mint(Random(200))
+    val siblingStore = fakeKeyStore(201)
+    val siblingKey = siblingStore.newPersonaKey()
+    val endorsed = personas.graph(persona.id)?.endorse(persona.key, siblingKey.id, siblingKey.sealingKey, DeviceRank.Trusted)
+    personas.merge(persona.id, listOf(checkNotNull(endorsed as? PersonaWrite.Written<*>) { "rig: the persona device endorses the sibling: $endorsed" }.statement))
+    val siblingPersonas = PersonaStore.open(InMemoryDurableStore(), siblingStore, siblingStore.keyScheme)
+    val onSibling = checkNotNull(siblingPersonas.adopt(siblingKey, checkNotNull(personas.graph(persona.id)))) { "rig: the sibling adopts the persona" }
     val nextDevice = atomic(101)
     val devices = object : RoomFactory {
         private fun next(): RoomFactory = nextDevice.getAndIncrement().let { factory(fakeKeyStore(it), ActAs.Device, it) }
@@ -51,5 +63,12 @@ internal suspend fun TestScope.referencePersonaHarness(): PersonaHarness {
         personaFactory = factory(personaStore, ActAs.Persona(persona, personas), 200),
         persona = persona.id,
         personaKey = persona.key.id,
+        siblingFactory = factory(siblingStore, ActAs.Persona(onSibling, siblingPersonas), 201),
+        siblingKey = siblingKey.id,
+        revokeSibling = {
+            val revoked = personas.graph(persona.id)?.revoke(persona.key, siblingKey.id)
+            personas.merge(persona.id, listOf(checkNotNull(revoked as? PersonaWrite.Written<*>) { "rig: the persona device revokes the sibling: $revoked" }.statement))
+        },
+        newPersonaCache = { PersonaCache.inMemory(64, personaStore.keyScheme) },
     )
 }

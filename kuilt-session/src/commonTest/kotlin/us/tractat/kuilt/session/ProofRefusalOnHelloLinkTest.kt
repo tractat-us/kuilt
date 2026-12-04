@@ -12,6 +12,7 @@ import us.tractat.kuilt.identity.test.FakeKeyOperation
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
@@ -98,6 +99,7 @@ class ProofRefusalOnHelloLinkTest {
                 AdmissionDecision.Admit(GrantTerms(1.hours))
             },
             RevocationList.inMemory(),
+            fakePersonaCache(),
         )
         val host = rawHost(joiners = setOf(joiner), store = fakeKeyStore(HOST_DEVICE, scheme), admission = admission, adopted = { RosteredSeam(it, roster) })
 

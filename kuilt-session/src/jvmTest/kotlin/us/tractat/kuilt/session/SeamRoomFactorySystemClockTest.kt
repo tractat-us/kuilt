@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.Pattern
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -25,7 +26,7 @@ class SeamRoomFactorySystemClockTest {
     fun `systemClock factory produces a Host room`() = runBlocking {
         val loom = InMemoryLoom()
         val factory = SeamRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" })
-        val room = factory.host(Pattern("SystemClockTest"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val room = factory.host(Pattern("SystemClockTest"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()
     }

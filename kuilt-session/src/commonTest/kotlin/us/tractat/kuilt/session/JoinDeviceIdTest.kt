@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.ElectionOutcome
@@ -38,7 +39,7 @@ import kotlin.time.Instant
  */
 class JoinDeviceIdTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
-    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
 
     /** A device-id provider that counts its reads, so a test can say when it was consulted. */
     private class CountingId(var current: String) {

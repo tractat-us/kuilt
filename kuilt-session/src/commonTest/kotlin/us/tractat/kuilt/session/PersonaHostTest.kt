@@ -35,6 +35,7 @@ import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.test.FakeKeyOperation
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -64,7 +65,7 @@ import kotlin.time.Instant
  */
 class PersonaHostTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
-    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
     private val bob = PeerId("bob")
 
     // ── What the host sends ───────────────────────────────────────────────────

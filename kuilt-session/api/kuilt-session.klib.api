@@ -1274,8 +1274,10 @@ final class us.tractat.kuilt.session.admit/GrantTerms { // us.tractat.kuilt.sess
 }
 
 final class us.tractat.kuilt.session.admit/HostAdmission { // us.tractat.kuilt.session.admit/HostAdmission|null[0]
-    constructor <init>(us.tractat.kuilt.session.admit/AdmissionPolicy, us.tractat.kuilt.identity/RevocationList) // us.tractat.kuilt.session.admit/HostAdmission.<init>|<init>(us.tractat.kuilt.session.admit.AdmissionPolicy;us.tractat.kuilt.identity.RevocationList){}[0]
+    constructor <init>(us.tractat.kuilt.session.admit/AdmissionPolicy, us.tractat.kuilt.identity/RevocationList, us.tractat.kuilt.identity/PersonaCache) // us.tractat.kuilt.session.admit/HostAdmission.<init>|<init>(us.tractat.kuilt.session.admit.AdmissionPolicy;us.tractat.kuilt.identity.RevocationList;us.tractat.kuilt.identity.PersonaCache){}[0]
 
+    final val personas // us.tractat.kuilt.session.admit/HostAdmission.personas|{}personas[0]
+        final fun <get-personas>(): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.session.admit/HostAdmission.personas.<get-personas>|<get-personas>(){}[0]
     final val policy // us.tractat.kuilt.session.admit/HostAdmission.policy|{}policy[0]
         final fun <get-policy>(): us.tractat.kuilt.session.admit/AdmissionPolicy // us.tractat.kuilt.session.admit/HostAdmission.policy.<get-policy>|<get-policy>(){}[0]
     final val revocations // us.tractat.kuilt.session.admit/HostAdmission.revocations|{}revocations[0]

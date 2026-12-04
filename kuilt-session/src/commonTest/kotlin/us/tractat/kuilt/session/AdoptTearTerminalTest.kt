@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -121,7 +122,7 @@ class AdoptTearTerminalTest {
             // current `adopt` overload wires NO reweave.
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Host")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
             val joinerRoom = device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner")
 
             hostRoom.roster.first { it.size == 1 }
@@ -201,7 +202,7 @@ class AdoptTearTerminalTest {
 
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Host")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
             // The fix: adopt the self-healing seam WITH reweave = { seam }.
             val joinerRoom =
                 device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
@@ -273,7 +274,7 @@ class AdoptTearTerminalTest {
 
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Host")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
             val joinerRoom =
                 device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
 

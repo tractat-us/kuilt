@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.assertAll
@@ -12,7 +13,7 @@ import kotlin.test.assertFailsWith
 import kotlin.time.Instant
 
 /**
- * Runs [RoomConformanceSuite]'s five fault-injection-gated obligations, its twenty-six return rows and its persona row, against a harness that
+ * Runs [RoomConformanceSuite]'s five fault-injection-gated obligations, its twenty-six return rows and its two persona rows, against a harness that
  * declares [RoomConformanceSuite.FaultInjection.Unsupported] — **the first time in this suite's
  * life that its skip path has been executed at all** (#2306).
  *
@@ -28,7 +29,7 @@ import kotlin.time.Instant
  *  - a **blank** tracking URL fails every gated obligation — this is the one runtime hole the sealed
  *    fixture leaves, since `Unsupported("")` is the only way left to write a declaration that
  *    declares nothing;
- *  - a **real** tracking URL lets all thirty-two skip cleanly, which is the survivability check above.
+ *  - a **real** tracking URL lets all thirty-three skip cleanly, which is the survivability check above.
  *
  * ## Why `jvmTest` and not `commonTest`
  *
@@ -78,6 +79,7 @@ class RoomConformanceGapDeclarationTest {
                     faults = FaultInjection.Unsupported(trackingUrl),
                     clock = clock,
                     advanceClock = { ms -> clockMs += ms },
+                    newPersonaCache = { PersonaCache.inMemory(64) },
                 )
             }
 
@@ -157,21 +159,24 @@ class RoomConformanceGapDeclarationTest {
         )
     }
 
-    /** The persona row is gated by [PersonaFixture], declared [PersonaFixture.Unsupported] with the same URL. A blank one fails it. */
+    /** The persona rows are gated by [PersonaFixture], declared [PersonaFixture.Unsupported] with the same URL. A blank one fails each. */
     @Test
-    fun blankTrackingUrlFailsThePersonaRow() {
+    fun blankTrackingUrlFailsThePersonaRows() {
         val suite = unsupported("")
-        assertFailsWith<AssertionError> { suite.everyMemberSeesMemberPersona() }
+        assertAll(
+            { assertFailsWith<AssertionError> { suite.everyMemberSeesMemberPersona() } },
+            { assertFailsWith<AssertionError> { suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() } },
+        )
     }
 
     // ── A declared gap skips cleanly — the survivability half ──
 
     /**
-     * All thirty-two gated obligations skip without throwing, without hanging and without leaking a
+     * All thirty-three gated obligations skip without throwing, without hanging and without leaking a
      * coroutine, so a harness that genuinely cannot partition its links can still subclass this
-     * suite. Deliberately **one** test over all thirty-two rather than thirty-two: what is under assertion is
+     * suite. Deliberately **one** test over all thirty-three rather than thirty-three: what is under assertion is
      * that the declared-gap path is survivable as a whole, and a per-obligation split would report
-     * thirty-two identical greens for one property.
+     * thirty-three identical greens for one property.
      *
      * Note what this cannot do: it cannot tell a harness that *truly* cannot fault-inject from one
      * that could and declared otherwise. Nothing at this layer can — the declaration is a claim
@@ -213,6 +218,7 @@ class RoomConformanceGapDeclarationTest {
         suite.aReturnAfterTheLostRenewalRanOutIsVetted()
         suite.anotherKeyUnderTheIdGainsNothingFromALostRenewal()
         suite.everyMemberSeesMemberPersona()
+        suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation()
     }
 
     // ── The forging hooks inside a supported return rig (#3710) ──

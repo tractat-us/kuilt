@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.Direction
@@ -74,7 +75,7 @@ class RoomLifecycleFlapTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
-        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
 
         // Both rooms reach a non-empty roster (admit handshake completed).
@@ -101,7 +102,7 @@ class RoomLifecycleFlapTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
-        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
@@ -130,7 +131,7 @@ class RoomLifecycleFlapTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
-        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
@@ -170,7 +171,7 @@ class RoomLifecycleFlapTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -221,7 +222,7 @@ class RoomLifecycleFlapTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
         // One factory per device: the host and the joiner each have their own key.
         fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
-        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
@@ -278,7 +279,7 @@ class RoomLifecycleFlapTest {
             clock = clock,
             device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
-            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
         SeamRoom(
             seam = joinerSeam,

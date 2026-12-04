@@ -2,6 +2,7 @@ package us.tractat.kuilt.session.admit
 
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.Principal
@@ -109,10 +110,10 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   that gave no name is shown, and asked about, under its peer id.
  * - [persona] is **checked against what the joiner showed**: the joiner signed it into its proof,
  *   and the room asks the policy only once the statements the joiner showed hold [key] valid for
- *   that persona now (personas Task 5.2). The host keeps no statements of its own yet, so a
- *   revocation of [key] the joiner leaves out is not yet seen; the host's persona cache (personas
- *   Task 5.4) closes this. Decide about a *person* on it, and about a device on [key]. `null` for a
- *   joiner admitted as its device.
+ *   that persona now, beside what [HostAdmission.personas] holds of it: a revocation of [key] or a
+ *   retirement the host has merged for a persona it holds refuses the joiner at the latest when the
+ *   host seats it, even when this joiner left it out. Decide about a *person* on it, and about a
+ *   device on [key]. `null` for a joiner admitted as its device.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be
@@ -265,8 +266,9 @@ public data class GrantTerms(
 }
 
 /**
- * Everything a host needs to decide who comes in: the app's [policy] for newcomers, and the host's
- * [revocations] for devices whose passes it no longer honours.
+ * Everything a host needs to decide who comes in: the app's [policy] for newcomers, the host's
+ * [revocations] for devices whose passes it no longer honours, and its [personas], what it has heard
+ * about the personas its joiners act as.
  *
  * There is deliberately no host key here. The room checks every pass against its own device key,
  * the one it signs passes with, so the key that issues passes and the key that checks them cannot
@@ -278,12 +280,25 @@ public data class GrantTerms(
  *   but the room stops renewing its pass (Decided 14). A pass issued before its device's cutoff does not
  *   let it back in unvetted either (#3222). They void seats and passes; they do not keep a device out,
  *   which is the [policy]'s job.
+ * @property personas What the host knows of other people's personas: their statements, merged from
+ *   the joiners that showed them, so a revocation or retirement the host has merged for a persona it
+ *   holds refuses every device it names, whatever that device shows (personas Task 5.4). Read when the
+ *   host decides a joiner, never at its Hello, and written only once the statements it merges are
+ *   judged: a joiner's revocations and retirements as soon as its proof is, the rest once it is
+ *   admitted. The cache is bounded: past its bound it evicts the persona least recently admitted, and
+ *   a revocation the host heard for an evicted persona refuses nothing until a device carries it
+ *   again ([PersonaCache] says which entries it never evicts). Keep it as you keep [revocations]:
+ *   [PersonaCache.inMemory] forgets every revocation it heard on restart, and [PersonaCache.open] does
+ *   not. The room refuses, when it is built, a cache that checks signatures in another key scheme
+ *   than its device's: an app's own stores and caches are all P-256, and a test on fake stores builds
+ *   its cache with `fakePersonaCache` from `:kuilt-identity-test`.
  * @sample us.tractat.kuilt.session.hostAdmissionSample
  * @sample us.tractat.kuilt.session.revokeALostDeviceSample
  */
 public class HostAdmission(
     public val policy: AdmissionPolicy,
     public val revocations: RevocationList,
+    public val personas: PersonaCache,
 ) {
     override fun toString(): String = "HostAdmission(policy=$policy)"
 }

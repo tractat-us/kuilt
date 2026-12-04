@@ -18,9 +18,11 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
@@ -92,7 +94,10 @@ class ReturningAdmissionTest {
     private val thisHostsKey: DeviceKey = fakeDeviceKey(HOST_DEVICE)
 
     /** A policy that counts the requests it is asked about and admits each on [terms]. */
-    private class Counted(private val terms: (AdmissionRequest) -> GrantTerms = { GrantTerms(1.hours) }) {
+    private class Counted(
+        personas: PersonaCache = fakePersonaCache(),
+        private val terms: (AdmissionRequest) -> GrantTerms = { GrantTerms(1.hours) },
+    ) {
         val asked = mutableListOf<AdmissionRequest>()
         val revocations: RevocationList = RevocationList.inMemory()
         val admission = HostAdmission(
@@ -101,6 +106,7 @@ class ReturningAdmissionTest {
                 AdmissionDecision.Admit(terms(request))
             },
             revocations = revocations,
+            personas = personas,
         )
 
         fun keys(): List<DidKey> = asked.map { it.key }
@@ -391,8 +397,9 @@ class ReturningAdmissionTest {
      */
     @Test
     fun aGoodPassBehindManyThatCannotApplyIsStillFound() = runTest {
-        val counted = Counted()
         val hostStore = FailsPassChecks(fakeKeyStore(HOST_DEVICE))
+        // In the store's own scheme, the one the room checks with: a room refuses a cache in another.
+        val counted = Counted(PersonaCache.inMemory(64, hostStore.keyScheme))
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val good = host.passesTo(bob).single()
@@ -463,8 +470,9 @@ class ReturningAdmissionTest {
      */
     @Test
     fun atMostFourPassSignaturesAreCheckedPerProof() = runTest {
-        val counted = Counted()
         val hostStore = FailsPassChecks(fakeKeyStore(HOST_DEVICE))
+        // In the store's own scheme, the one the room checks with: a room refuses a cache in another.
+        val counted = Counted(PersonaCache.inMemory(64, hostStore.keyScheme))
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         val hostSigner = fakeDeviceKey(HOST_DEVICE)
         val now = testScheduler.currentTime
@@ -501,8 +509,9 @@ class ReturningAdmissionTest {
      */
     @Test
     fun aPassTheHostCannotCheckIsAHostFailureNotAVetting() = runTest {
-        val counted = Counted()
         val hostStore = FailsPassChecks(fakeKeyStore(HOST_DEVICE))
+        // In the store's own scheme, the one the room checks with: a room refuses a cache in another.
+        val counted = Counted(PersonaCache.inMemory(64, hostStore.keyScheme))
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val pass = host.passesTo(bob).single()

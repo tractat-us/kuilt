@@ -11,7 +11,7 @@ pick — with `electLobby`:
 ```kotlin
 val lobby = roomFactory.electLobby(Pattern("table-7"), priority = 0)
 // Whoever ends up hosting decides who gets in. This lets everyone in.
-val admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+val admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))
 // lobby.host is a live value every phone agrees on.
 if (lobby.host.value == lobby.selfId) lobby.start(admission = admission) else lobby.awaitRoom()
 ```

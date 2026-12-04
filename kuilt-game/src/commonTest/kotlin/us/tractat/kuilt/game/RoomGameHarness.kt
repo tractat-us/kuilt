@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.AdoptRole
@@ -76,7 +77,7 @@ internal suspend fun adopt3PeerMeshRoom(
     val memberDeferred = listOf(s2, s3).mapIndexed { index, seam ->
         scope.async { factory(device = index + 1).adopt(seam, AdoptRole.Joiner, memberName = seam.selfId.value) }
     }
-    val hostRoom = factory(device = 0).adopt(s1, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())), memberName = "Host")
+    val hostRoom = factory(device = 0).adopt(s1, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
     val members = memberDeferred.map { it.await() }
 
     // Host admitted both members → detectors are running for each.

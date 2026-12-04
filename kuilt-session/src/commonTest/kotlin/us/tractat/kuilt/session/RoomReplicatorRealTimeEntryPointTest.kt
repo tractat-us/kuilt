@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -33,7 +34,7 @@ class RoomReplicatorRealTimeEntryPointTest {
                 fakeKeyStore(0),
                 actAs = { ActAs.Device },
                 deviceId = { "device-0" },
-            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory()))
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             assertRealTimeCheckNames("RoomReplicator", "clock", "random") {
                 RoomReplicator(
                     room = room,

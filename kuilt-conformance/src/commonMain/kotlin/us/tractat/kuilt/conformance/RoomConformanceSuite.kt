@@ -13,6 +13,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -35,8 +36,11 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultProfile
@@ -350,6 +354,11 @@ public abstract class RoomConformanceSuite {
         val faults: FaultInjection,
         val clock: () -> Instant,
         val advanceClock: (Long) -> Unit,
+        /**
+         * A new persona cache for a room [hostFactory] hosts, checking signatures in that room's key
+         * scheme: a room refuses a cache in another. The suite calls it once per host it opens.
+         */
+        val newPersonaCache: () -> PersonaCache,
     )
 
     /**
@@ -410,7 +419,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a healed link restores the held seat under the same id")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -474,7 +483,7 @@ public abstract class RoomConformanceSuite {
     public fun resumeWithinWindowFiresResumed(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("Resumed fires once per partition") ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -562,7 +571,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a different key on a connected member's id is refused")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val victimDevice = h.newDevice()
             val app = AppCalls()
@@ -638,7 +647,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a different key on a partitioned member's id releases the seat")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -726,7 +735,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a partitioned member's id taken under another key refuses the member's return")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val victimDevice = h.newDevice()
             val bystanderDevice = h.newDevice()
@@ -837,7 +846,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a rebuilt process with the same id restores the held seat")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -892,7 +901,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a rebuilt process with a fresh id inherits the held seat")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val bystander = h.newDevice().launch().join(h.joinTag)
@@ -958,7 +967,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a second live process on one key gets an additional seat")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -1057,7 +1066,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a joiner presenting the host's own key gets a joiner seat")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val bystander = h.newDevice().launch().join(h.joinTag)
             val app = AppCalls()
@@ -1163,7 +1172,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a return after the seat went is readmitted") ?: return@runTest
             h.requireReadmissionReachable()
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -1239,7 +1248,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap("a readmitted joiner drops a peer who left during the outage")
                 ?: return@runTest
             h.requireReadmissionReachable()
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val hostTape = EventTape(host, backgroundScope)
             val stayer = h.newDevice().launch().join(h.joinTag)
@@ -1324,7 +1333,7 @@ public abstract class RoomConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("an away joiner hears a supersede through its roster rebuild")
                 ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val rebuiltDevice = h.newDevice()
             val firstProcess = rebuiltDevice.launch().join(h.joinTag)
@@ -1439,7 +1448,7 @@ public abstract class RoomConformanceSuite {
     public fun returnInsideGrantNoVetting(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a relaunch inside its pass comes back unvetted") ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val bystander = h.newDevice().launch().join(h.joinTag)
             val device = h.newDevice()
@@ -1510,7 +1519,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap("a return after its pass ran out is vetted") ?: return@runTest
             // Long enough for a return inside it after the host lets the seat go, short against a test.
             val term = h.hostHeartbeat.timeout + h.hostHeartbeat.reconnectWindow + 4.seconds
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -1579,7 +1588,7 @@ public abstract class RoomConformanceSuite {
     public fun revokedSubjectIsVetted(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = returnHarnessOrDeclaredGap("a revoked device's return is vetted") ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -1658,7 +1667,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1695,7 +1704,7 @@ public abstract class RoomConformanceSuite {
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             // Long enough that every later departure fits inside the lost pass, with room to spare.
             val term = 60.seconds
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1743,7 +1752,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1780,7 +1789,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1816,7 +1825,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -2001,7 +2010,7 @@ public abstract class RoomConformanceSuite {
             val obligation = "a process under a superseded id ends superseded"
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.reusedIdLaunch.rigOrDeclaredGap(obligation) ?: return@runTest
-            val vetting = VettingCount()
+            val vetting = VettingCount(h.newPersonaCache())
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = rig.newDevice()
             val first = device.launch().join(h.joinTag)
@@ -2064,7 +2073,7 @@ public abstract class RoomConformanceSuite {
     public fun hostFactoryAssignsHostRole(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val room = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val room = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             assertEquals(SessionRole.Host, room.role.value, "host() must produce SessionRole.Host")
             assertTrue(room.selfId.value.isNotBlank(), "selfId must be non-blank")
             room.leave()
@@ -2076,7 +2085,7 @@ public abstract class RoomConformanceSuite {
     public fun joinFactoryAssignsJoinerRole(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joiner = h.joinerFactory.join(InMemoryTag("Bob"))
             assertEquals(SessionRole.Joiner, joiner.role.value, "join() must produce SessionRole.Joiner")
             joiner.leave()
@@ -2096,12 +2105,12 @@ public abstract class RoomConformanceSuite {
     public fun hostRoomKnowsItsRoomIdAtConstruction(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val first = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val first = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val firstId = first.roomId.value
             assertTrue(firstId != null, "a host room must know its RoomId at construction")
             first.leave()
 
-            val second = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val second = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             assertTrue(
                 second.roomId.value != firstId,
                 "a RoomId must name one room, not the host: two rooms shared $firstId",
@@ -2122,7 +2131,7 @@ public abstract class RoomConformanceSuite {
     public fun joinerLearnsHostRoomIdOnAdmission(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val host = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val host = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joiner = h.joinerFactory.join(InMemoryTag("Alice"))
             val beforeAdmission = joiner.roomId.value
 
@@ -2152,7 +2161,7 @@ public abstract class RoomConformanceSuite {
     public fun membersAppearUnderTheirOwnMemberName(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val host = h.hostFactory.host(Pattern("Alice's game"), memberName = "Alice", admission = openAdmission())
+            val host = h.hostFactory.host(Pattern("Alice's game"), memberName = "Alice", admission = h.openAdmission())
             val joiner = h.joinerFactory.join(InMemoryTag("Alice's game"), memberName = "Bob")
 
             val hostRoster = host.awaitRoster("roster.size == 1 — Bob is admitted") { it.size == 1 }
@@ -2177,7 +2186,7 @@ public abstract class RoomConformanceSuite {
     public fun rosterIsEmptyBeforeAnyHandshake(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             assertEquals(
                 emptySet<Member>(),
                 hostRoom.roster.value,
@@ -2192,7 +2201,7 @@ public abstract class RoomConformanceSuite {
     public fun broadcastDeliversRoomFrameTaggedWithSender(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
 
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
@@ -2226,7 +2235,7 @@ public abstract class RoomConformanceSuite {
     public fun everyMemberSeesMemberPersona(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = personaHarnessOrDeclaredGap("every member sees a member's persona") ?: return@runTest
-            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = openAdmission())
+            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = h.openAdmission())
             val before = h.deviceFactory.join(h.joinTag, memberName = "Before")
             host.awaitRoster("the member before is admitted") { roster -> roster.any { it.id == before.selfId } }
             val persona = h.personaFactory.join(h.joinTag, memberName = "Persona")
@@ -2254,6 +2263,58 @@ public abstract class RoomConformanceSuite {
             }
         }
 
+    /**
+     * A device of a persona that another of its devices revoked is refused by a host once any device
+     * has carried the revocation there, even though its own statements leave the revocation out
+     * (personas Task 5.4). The host keeps what joiners show of a persona in its persona cache, and
+     * judges every later device of it against that.
+     *
+     * The sibling is admitted first, as the persona, which is the control: its own statements prove its
+     * key. It leaves, the persona's first device revokes it and joins, and its proof carries the
+     * revocation. Once the host's cache holds the revocation, the sibling comes back on the statements
+     * it holds, which never heard of it, and is refused [RejectCode.PersonaUnproven].
+     */
+    @Test
+    public fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = personaHarnessOrDeclaredGap("a persona's revoked device is refused once any device carried the revocation") ?: return@runTest
+            val personas = h.newPersonaCache()
+            val host = h.hostFactory.host(
+                h.hostPattern,
+                memberName = "Host",
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas),
+            )
+            val first = h.siblingFactory.join(h.joinTag, memberName = "Sibling")
+            var carrier: Room? = null
+            var again: Room? = null
+            try {
+                val admitted = host.awaitRoster("the sibling is admitted") { roster -> roster.any { it.id == first.selfId } }
+                    .single { it.id == first.selfId }
+                first.leave()
+                host.awaitRoster("the sibling has left") { roster -> roster.none { it.id == first.selfId } }
+                h.revokeSibling()
+                val carrying = h.personaFactory.join(h.joinTag, memberName = "Carrier").also { carrier = it }
+                val carried = host.awaitRoster("the device carrying the revocation is admitted") { roster -> roster.any { it.id == carrying.selfId } }
+                    .single { it.id == carrying.selfId }
+                val heard = awaitRevocationCached(personas, h.persona, h.siblingKey)
+                val returning = h.siblingFactory.join(h.joinTag, memberName = "Sibling").also { again = it }
+                val refused = returning.awaitEvent("the revoked sibling's AdmissionFailed") { it as? MembershipEvent.AdmissionFailed }
+                assertAll(
+                    { assertEquals(h.siblingKey, admitted.key, "rig: the sibling was admitted under its own key") },
+                    { assertEquals(h.persona, admitted.persona, "control: as the persona, on its own statements") },
+                    { assertEquals(h.personaKey, carried.key, "rig: the carrier was admitted under the persona's first key") },
+                    { assertTrue(heard, "rig: the host's persona cache held the revocation before the sibling came back") },
+                    { assertEquals(RejectCode.PersonaUnproven, (refused.reason as? AdmissionFailure.Rejected)?.code, "the revoked sibling is refused: $refused") },
+                    { assertTrue(host.roster.value.none { it.key == h.siblingKey }, "and holds no seat") },
+                )
+            } finally {
+                again?.leave()
+                carrier?.leave()
+                first.leave()
+                host.leave()
+            }
+        }
+
     // ── (4a) incomingFrom holds an admitted member's frames from admission (#2802) ──
 
     /**
@@ -2271,7 +2332,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromHoldsFramesAMemberSentBeforeCollection(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
 
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
@@ -2310,7 +2371,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromHoldsEachMembersFramesApart(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val first = h.joinerFactory.join(InMemoryTag("Bob"), memberName = "Bob")
             val firstId = hostRoom.awaitRoster("roster.size == 1 — the first joiner is admitted") { it.size == 1 }.single().id
             val second = h.joinerFactory.join(InMemoryTag("Bob"), memberName = "Carol")
@@ -2347,7 +2408,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromHoldsAFullInboxUnclaimed(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2368,7 +2429,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromClaimedAfterAnUnclaimedOverflowFailsNamingTheLoss(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2408,7 +2469,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromClaimedOverflowDeliversTheHeldFramesThenFails(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2435,7 +2496,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromCompletesWhenTheMemberLeaves(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2482,7 +2543,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromForAPeerWithNoAdmissionCompletes(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
 
             val got = mutableListOf<RoomFrame>()
             val failure = hostRoom.awaitEnd(hostRoom.incomingFrom(PeerId("never-admitted")), got, "a peer that was never admitted")
@@ -2500,7 +2561,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromRefusesAConcurrentCollectorAndResumesASequentialOne(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2554,7 +2615,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromCollectionCancelledAsAFrameArrivesLeavesItForTheNext(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2592,7 +2653,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromCompletesWhenTheRoomItselfLeaves(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2651,7 +2712,7 @@ public abstract class RoomConformanceSuite {
     public fun incomingFromCollectionCancelledBetweenTakeAndHandOverLosesNothing(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2699,7 +2760,7 @@ public abstract class RoomConformanceSuite {
     public fun leaveEmptiesAHostsRosterBeforeItCompletesAMembersReader(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val joinerId = hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }.single().id
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2714,7 +2775,7 @@ public abstract class RoomConformanceSuite {
     public fun leaveEmptiesAJoinersRosterBeforeItCompletesTheHostsReader(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
             val hostId = joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }.single().id
@@ -2732,7 +2793,7 @@ public abstract class RoomConformanceSuite {
             val faultyLoom = h.faults.injectorOrDeclaredGap("HostLost empties the roster before completing the host's reader")
                 ?: return@runTest
 
-            h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             val hostId = joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }.single().id
 
@@ -2781,7 +2842,7 @@ public abstract class RoomConformanceSuite {
     public fun channelStateTornAfterLeave(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
@@ -2844,7 +2905,7 @@ public abstract class RoomConformanceSuite {
     public fun leaveNormalFiresLeftEventAndShrinksRoster(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
 
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
@@ -2868,7 +2929,7 @@ public abstract class RoomConformanceSuite {
     public fun rejoinAfterLeaveWorks(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
 
             val firstJoiner = h.joinerFactory.join(InMemoryTag("Bob"), memberName = "Bob")
             hostRoom.awaitRoster("roster.size == 1 — Bob's first join is admitted") { it.size == 1 }
@@ -2915,7 +2976,7 @@ public abstract class RoomConformanceSuite {
             val faultyLoom = h.faults.injectorOrDeclaredGap("Partitioned/Recovered fire on liveness transitions")
                 ?: return@runTest
 
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
 
@@ -2977,7 +3038,7 @@ public abstract class RoomConformanceSuite {
             val faultyLoom = h.faults.injectorOrDeclaredGap("HostLost is terminal and broadcast after it is a no-op")
                 ?: return@runTest
 
-            h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
             joinerRoom.awaitRoster("roster.isNotEmpty() — the host is visible") { it.isNotEmpty() }
 
@@ -3001,7 +3062,7 @@ public abstract class RoomConformanceSuite {
     public fun memberThatLeftNoLongerReceivesFrames(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Bob"))
 
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
@@ -3057,7 +3118,7 @@ public abstract class RoomConformanceSuite {
     public fun leaveIsIdempotent(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Alice"))
 
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
@@ -3091,7 +3152,7 @@ public abstract class RoomConformanceSuite {
     public fun leaveDoesNotReportFailureAsCancellation(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val h = newHarness(backgroundScope)
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val joinerRoom = h.joinerFactory.join(InMemoryTag("Alice"))
 
             hostRoom.awaitRoster("roster.size == 1 — the joiner is admitted") { it.size == 1 }
@@ -3166,7 +3227,7 @@ public abstract class RoomConformanceSuite {
             // One room, purely so the fabric is joinable; the two links measured below are woven
             // straight off the injector and no Room owns either. See the KDoc — this is what makes
             // the exactly-once claims measurements of the fixture rather than of the reference.
-            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val hostRoom = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val failingSeam = faultyLoom.join(InMemoryTag("Alice"))
             val slowSeam = faultyLoom.join(InMemoryTag("Alice"))
 
@@ -3245,7 +3306,7 @@ public abstract class RoomConformanceSuite {
                 h.faults.injectorOrDeclaredGap("leave() stays idempotent when the transport's teardown fails")
                     ?: return@runTest
 
-            val room = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val room = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val seam = faultyLoom.requireLink()
             seam.setTeardownFault(TeardownFault.Fails(IllegalStateException(INJECTED_TEARDOWN_FAILURE)))
 
@@ -3300,7 +3361,7 @@ public abstract class RoomConformanceSuite {
                 h.faults.injectorOrDeclaredGap("leave() mints no cancellation when the transport's teardown suspends")
                     ?: return@runTest
 
-            val room = h.hostFactory.host(Pattern("Alice"), admission = openAdmission())
+            val room = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
             val seam = faultyLoom.requireLink()
             seam.setTeardownFault(TeardownFault.Slow(SLOW_TEARDOWN))
 
@@ -3334,7 +3395,22 @@ public abstract class RoomConformanceSuite {
      * An admission that lets everyone in, for the rows that are not about who gets in: every host
      * entry point needs one (#3220). A fresh one per call, so no row shares another's revocations.
      */
-    private fun openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())
+    private fun RoomHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
+
+    /**
+     * Wait, within [awaitBudget], until [personas] no longer holds [key] valid for [persona]: whether it
+     * came to, so a row asserts its rig fired rather than leaning on the order a host happens to merge in.
+     */
+    private suspend fun awaitRevocationCached(personas: PersonaCache, persona: PersonaId, key: DidKey): Boolean {
+        fun heard() = personas.graph(persona)?.isValid(key) == false
+        val budget = awaitBudget ?: return heard()
+        return withTimeoutOrNull(budget) {
+            while (!heard()) delay(REVOCATION_POLL)
+        } != null || heard()
+    }
+
+    /** [openAdmission] for the persona rows: its cache checks signatures in the scheme the harness's keys sign in. */
+    private fun PersonaHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
 
     // ── Declared gaps ─────────────────────────────────────────────────────────
 
@@ -3570,7 +3646,7 @@ public abstract class RoomConformanceSuite {
         rig: PlantedPassRig,
         plant: suspend (statement: AdmissionProof, sender: DidKey, bystander: DidKey) -> List<Grant>,
     ): PlantedOutcome {
-        val vetting = VettingCount()
+        val vetting = VettingCount(h.newPersonaCache())
         val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
         val bystander = h.newDevice().launch().join(h.joinTag)
         var joiner: Room? = null
@@ -3968,10 +4044,14 @@ public abstract class RoomConformanceSuite {
             faults = FaultInjection.Supported(faultyLoom),
             clock = clock,
             advanceClock = { ms -> clockMs += ms },
+            newPersonaCache = { fakePersonaCache() },
         )
     }
 
     private companion object {
+        /** How often [awaitRevocationCached] reads the host's persona cache again. Virtual time. */
+        val REVOCATION_POLL = 10.milliseconds
+
         /**
          * How long [TeardownFault.Slow] suspends a teardown in
          * [leaveDoesNotMintACancellationWhenTeardownIsSlow] — **virtual** time, so it costs nothing.

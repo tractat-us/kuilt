@@ -933,7 +933,8 @@ public final class us/tractat/kuilt/session/admit/GrantTerms {
 }
 
 public final class us/tractat/kuilt/session/admit/HostAdmission {
-	public fun <init> (Lus/tractat/kuilt/session/admit/AdmissionPolicy;Lus/tractat/kuilt/identity/RevocationList;)V
+	public fun <init> (Lus/tractat/kuilt/session/admit/AdmissionPolicy;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/PersonaCache;)V
+	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
 	public final fun getPolicy ()Lus/tractat/kuilt/session/admit/AdmissionPolicy;
 	public final fun getRevocations ()Lus/tractat/kuilt/identity/RevocationList;
 	public fun toString ()Ljava/lang/String;

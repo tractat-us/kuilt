@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
@@ -132,7 +133,7 @@ class NwRejoinTest {
                     heartbeat,
                 )
             val (host, joiner) = coroutineScope {
-                val h = async { hostFactory.host(Pattern("session"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory())) }
+                val h = async { hostFactory.host(Pattern("session"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) }
                 val j = async { joinerFactory.join(tag) }
                 h.await() to j.await()
             }
