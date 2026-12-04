@@ -40,47 +40,9 @@ final enum class us.tractat.kuilt.websocket/NetworkReachability : kotlin/Enum<us
     final fun values(): kotlin/Array<us.tractat.kuilt.websocket/NetworkReachability> // us.tractat.kuilt.websocket/NetworkReachability.values|values#static(){}[0]
 }
 
-abstract fun interface us.tractat.kuilt.websocket/HubFirstFrame { // us.tractat.kuilt.websocket/HubFirstFrame|null[0]
-    abstract suspend fun read(): kotlin/ByteArray? // us.tractat.kuilt.websocket/HubFirstFrame.read|read(){}[0]
-}
-
 abstract interface us.tractat.kuilt.websocket/ConnectivityObserver { // us.tractat.kuilt.websocket/ConnectivityObserver|null[0]
     abstract val reachability // us.tractat.kuilt.websocket/ConnectivityObserver.reachability|{}reachability[0]
         abstract fun <get-reachability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.websocket/NetworkReachability?> // us.tractat.kuilt.websocket/ConnectivityObserver.reachability.<get-reachability>|<get-reachability>(){}[0]
-}
-
-sealed interface us.tractat.kuilt.websocket/HubLinkAcceptance { // us.tractat.kuilt.websocket/HubLinkAcceptance|null[0]
-    final class Attest : us.tractat.kuilt.websocket/HubLinkAcceptance { // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest|null[0]
-        constructor <init>(us.tractat.kuilt.core/Principal) // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.<init>|<init>(us.tractat.kuilt.core.Principal){}[0]
-
-        final val principal // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.principal|{}principal[0]
-            final fun <get-principal>(): us.tractat.kuilt.core/Principal // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.principal.<get-principal>|<get-principal>(){}[0]
-
-        final fun component1(): us.tractat.kuilt.core/Principal // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.component1|component1(){}[0]
-        final fun copy(us.tractat.kuilt.core/Principal = ...): us.tractat.kuilt.websocket/HubLinkAcceptance.Attest // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.copy|copy(us.tractat.kuilt.core.Principal){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.websocket/HubLinkAcceptance.Attest.toString|toString(){}[0]
-    }
-
-    final class Close : us.tractat.kuilt.websocket/HubLinkAcceptance { // us.tractat.kuilt.websocket/HubLinkAcceptance.Close|null[0]
-        constructor <init>(us.tractat.kuilt.websocket/HubCloseCode) // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.<init>|<init>(us.tractat.kuilt.websocket.HubCloseCode){}[0]
-
-        final val code // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.code|{}code[0]
-            final fun <get-code>(): us.tractat.kuilt.websocket/HubCloseCode // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.code.<get-code>|<get-code>(){}[0]
-
-        final fun component1(): us.tractat.kuilt.websocket/HubCloseCode // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.component1|component1(){}[0]
-        final fun copy(us.tractat.kuilt.websocket/HubCloseCode = ...): us.tractat.kuilt.websocket/HubLinkAcceptance.Close // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.copy|copy(us.tractat.kuilt.websocket.HubCloseCode){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.websocket/HubLinkAcceptance.Close.toString|toString(){}[0]
-    }
-
-    final object Unattested : us.tractat.kuilt.websocket/HubLinkAcceptance { // us.tractat.kuilt.websocket/HubLinkAcceptance.Unattested|null[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/HubLinkAcceptance.Unattested.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/HubLinkAcceptance.Unattested.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.websocket/HubLinkAcceptance.Unattested.toString|toString(){}[0]
-    }
 }
 
 final class us.tractat.kuilt.websocket/DeviceProofDialer { // us.tractat.kuilt.websocket/DeviceProofDialer|null[0]

@@ -111,8 +111,8 @@ public final class us/tractat/kuilt/websocket/KtorDeviceProof {
 	public static final field NONCE_PATH Ljava/lang/String;
 	public final fun principal (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;)Lkotlin/jvm/functions/Function2;
 	public static synthetic fun principal$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function2;
-	public final fun principal-exY8QGI (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlin/time/Clock;)Lkotlin/jvm/functions/Function3;
-	public static synthetic fun principal-exY8QGI$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function3;
+	public final fun principal-1Y68eR8 (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlinx/coroutines/sync/Semaphore;Lkotlin/time/Clock;)Lkotlin/jvm/functions/Function3;
+	public static synthetic fun principal-1Y68eR8$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlinx/coroutines/sync/Semaphore;Lkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function3;
 }
 
 public final class us/tractat/kuilt/websocket/KtorDeviceProofKt {
