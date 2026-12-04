@@ -37,7 +37,11 @@ public interface Tag {
      * the host admits without comparing. A non-null value is only required on a
      * *flat* fabric where one mesh carries several rooms (e.g. a shared
      * [InMemoryLoom]): there the host must reject a joiner whose target names a
-     * different room than its own [Pattern.roomKey]. Note this is room identity,
+     * different room than its own [Pattern.roomKey]. A non-null value is admitted only
+     * by a host whose [Pattern.roomKey] equals it: a host that declares no room cannot
+     * vouch for the one named here, so the joiner refuses it. (A host older than session
+     * protocol 11 signs no target at all, and a joiner admitted as its device still answers
+     * it.) Note this is room identity,
      * **not** [sessionName]/[peerKey] (member/peer identity) — do not conflate them.
      */
     public val roomKey: String? get() = null
