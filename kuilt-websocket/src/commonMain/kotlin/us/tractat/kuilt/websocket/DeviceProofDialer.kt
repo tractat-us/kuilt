@@ -10,6 +10,8 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.StoredPersona
+import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.session.ActAs
 import kotlin.io.encoding.Base64
 
@@ -93,7 +95,66 @@ public class DeviceProofDialer(
         )
     }
 
-    public suspend fun hubDialContext(url: String, actAs: ActAs, label: String): HubDialContext = TODO("#3953 part two")
+    /**
+     * The dial a [KtorHubLinkLoom] makes to the hub at [url] as [actAs], under the label [label]: the
+     * proof and pass in the query as [dialContext] puts them, the [KeyedPeerId] the link announces,
+     * and, for a persona, the persona's statements to send as the link's first frame.
+     *
+     * - **[ActAs.Device]** is [dialContext]'s dial: a version 1 proof under the device's key, the
+     *   device's pass, and the id `KeyedPeerId(deviceKey, label)`. It sends no first frame.
+     * - **[ActAs.Persona]** proves the persona's key on this device, [StoredPersona.key], with a
+     *   version 2 proof that names the persona inside the signed bytes. It presents the newest of
+     *   [issuer]'s passes covering [roomId] that names the persona or that key, and never the
+     *   device's own, another persona's, or one issued in a persona's name: beside the persona's proof
+     *   any of those would tell the hub which device, or which other persona, this is. Its id is
+     *   `KeyedPeerId(personaKey, label)`. Its first frame holds the statements that show the hub the
+     *   key is the persona's now, the persona's minimal proof and then whatever news fits in
+     *   [PERSONA_PROOF_BUDGET_BYTES], read from [ActAs.Persona.personas] at this call. It is sent on
+     *   every persona dial, an empty list when the store no longer holds the persona, so the hub
+     *   always reads one frame and judges on its own graph when it holds one.
+     *
+     * The label is the caller's, so one device can keep several links to a hub under one key, one per
+     * tab, and a caller that needs a fresh id on every dial passes a fresh label. Two personas on
+     * one device dial under two keys, so a hub cannot tell from their ids, proofs or passes that they
+     * share a device.
+     *
+     * [url] must be the one the loom dials, as for [dialContext].
+     *
+     * @throws IllegalArgumentException when [label] is empty or contains [KeyedPeerId.SEPARATOR], or
+     *   for any [url] [dialContext] refuses. Nothing is fetched then.
+     */
+    public suspend fun hubDialContext(url: String, actAs: ActAs, label: String): HubDialContext {
+        val target = DialTarget.of(url)
+        require(label.isNotEmpty() && KeyedPeerId.SEPARATOR !in label) {
+            "a hub dial's label must be non-empty with no '${KeyedPeerId.SEPARATOR}', got \"$label\""
+        }
+        return when (actAs) {
+            ActAs.Device -> {
+                val nonce = fetchNonce(url)
+                val key = keyStore.deviceKey()
+                val proof = DeviceProof.sign(key, target.audience, target.resource, nonce)
+                HubDialContext(query(proof, passFor(setOf(GrantSubject.Key(key.id)))), KeyedPeerId(key.id, label).peerId)
+            }
+            is ActAs.Persona -> {
+                val persona = actAs.persona
+                val nonce = fetchNonce(url)
+                val proof = DeviceProof.sign(persona.key, target.audience, target.resource, nonce, persona.id)
+                val pass = passFor(setOf(GrantSubject.Key(persona.key.id), GrantSubject.Persona(persona.id)))
+                val statements = actAs.personas.graph(persona.id)
+                    ?.proofFor(persona.key.id, hostHasSeen = emptySet(), budgetBytes = PERSONA_PROOF_BUDGET_BYTES)
+                    ?.statements.orEmpty()
+                HubDialContext(query(proof, pass), KeyedPeerId(persona.key.id, label).peerId, PersonaGraphFrame.encode(statements.map { it.wire }))
+            }
+        }
+    }
+
+    private fun query(proof: DeviceProof, pass: Grant?): WebSocketDialContext =
+        WebSocketDialContext(
+            queryParams = buildMap {
+                put(PROOF_QUERY_PARAM, WIRE_BASE64.encode(proof.wire))
+                if (pass != null) put(PASS_QUERY_PARAM, WIRE_BASE64.encode(pass.wire))
+            },
+        )
 
     /**
      * [issuer]'s newest pass covering [roomId] that names [signer], the key the proof beside it is
@@ -101,9 +162,12 @@ public class DeviceProofDialer(
      * key replacement or written after [DeviceKeyStore.forget]; beside the new key's proof it would
      * tell the server the two keys are one device.
      */
-    private suspend fun passFor(signer: DidKey): Grant? =
+    private suspend fun passFor(signer: DidKey): Grant? = passFor(setOf(GrantSubject.Key(signer)))
+
+    /** [issuer]'s newest pass, signed as its key, covering [roomId], that names one of [subjects]. */
+    private suspend fun passFor(subjects: Set<GrantSubject>): Grant? =
         keyStore.grants()
-            .filter { it.issuer == GrantAuthority.Key(issuer) && it.subject == GrantSubject.Key(signer) && it.covers(roomId) }
+            .filter { it.issuer == GrantAuthority.Key(issuer) && it.subject in subjects && it.covers(roomId) }
             .maxByOrNull { it.issuedAt }
 
     internal companion object {
@@ -115,6 +179,12 @@ public class DeviceProofDialer(
 
         val WIRE_BASE64: Base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
 
+        /**
+         * The bytes of persona statements a persona dial shows a hub beyond the minimal proof, news
+         * included: 16 KiB, what a room's joiner shows its host. A minimal proof larger than this is
+         * still sent whole, since a cut path proves nothing; the hub's own ceiling is
+         * [us.tractat.kuilt.identity.DeviceProofGate.MAX_PRESENTED_BYTES].
+         */
         const val PERSONA_PROOF_BUDGET_BYTES: Int = 16 * 1024
     }
 }
