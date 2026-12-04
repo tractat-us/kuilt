@@ -45,23 +45,24 @@ public sealed interface PersonaStatement {
          * the wrong size or out of order, a non-empty reserved field, a dot that is not its
          * proposer's, a device-signed context that does not name exactly the proposer's previous
          * statement, an inception committing its own first key as a recovery method, or a signer
-         * list that is cut short, empty, or runs on.
+         * list that is cut short, empty, or runs on. Also when a key's first byte is a tag this build
+         * cannot read there, or a signature's kind byte is one it does not know: a later build may
+         * decode that statement, and [decodeOrRefusal] tells the two refusals apart.
          *
          * Checks the bytes only. Whether the signatures are good is [verifiedSigners]'s question.
          */
-        @OptIn(IdentityInternalApi::class)
         public fun decode(wire: ByteArray): PersonaStatement? = (decodeOrRefusal(wire) as? StatementDecoding.Decoded)?.statement
 
         /**
          * What [decode] decides about [wire], with the reason when it refuses: [StatementRefusal.Malformed],
-         * or [StatementRefusal.UnsupportedAlgorithm] when a key or signature names an algorithm this
-         * build does not know ([PersonaStatementCodec] gives the rule). Never throws.
+         * or [StatementRefusal.UnsupportedAlgorithm] when a key's tag or a signature's kind is one this
+         * build cannot read there ([PersonaStatementCodec] gives the rule). Never throws.
          */
         @IdentityInternalApi
         public fun decodeOrRefusal(wire: ByteArray): StatementDecoding {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
-            val statement = try {
+            val read = PersonaStatementCodec.readTotally {
                 when (Layout.tagOrNull(bytes)) {
                     Inception.TAG -> Inception.decode(bytes)
                     Endorsement.TAG -> Endorsement.decode(bytes)
@@ -71,10 +72,11 @@ public sealed interface PersonaStatement {
                     Abandoned.TAG -> Abandoned.decode(bytes)
                     else -> null
                 }
-            } catch (_: UnsupportedAlgorithmException) {
-                return StatementDecoding.Refused(StatementRefusal.UnsupportedAlgorithm)
             }
-            return statement?.let(StatementDecoding::Decoded) ?: StatementDecoding.Refused(StatementRefusal.Malformed)
+            return when (read) {
+                is PersonaStatementCodec.Read.Value -> StatementDecoding.Decoded(read.value)
+                is PersonaStatementCodec.Read.Refused -> StatementDecoding.Refused(read.reason)
+            }
         }
     }
 }
@@ -86,8 +88,9 @@ public enum class StatementRefusal {
     Malformed,
 
     /**
-     * A key's first byte names an algorithm this build does not know, or the reserved digest
-     * reference `0x01`, or a signature's kind byte is one it does not know. A later build may decode it.
+     * A key's first byte is a tag this build cannot read in that field (an unassigned byte, the
+     * reserved digest reference `0x01`, or `0x04`), or a signature's kind byte is one it does not
+     * know. A later build may decode it.
      */
     UnsupportedAlgorithm,
 }

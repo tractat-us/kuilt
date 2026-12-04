@@ -152,13 +152,11 @@ public class HostWelcome internal constructor(
             val hostNonce = fields[HOST_NONCE_FIELD]
             if (joinerNonce.size != Challenge.NONCE_SIZE || hostNonce.size != Challenge.NONCE_SIZE) return null
             val hostKey = StatementCodec.keyOrNull(hostKeyBytes) ?: return null
-            // The signer list is a persona statement's, whose readers signal an unknown kind or key tag
-            // by throwing; a welcome has no typed refusal (yet, A9), so either one is a refusal here.
-            val signature = try {
+            // The signer list is a persona statement's, read totally: a welcome has no typed refusal,
+            // so an unknown kind or key tag is a refusal here like any other.
+            val signature = PersonaStatementCodec.readTotally {
                 PersonaStatementCodec.signaturesOrNull(wire, end, proposer = hostKey)?.singleOrNull()
-            } catch (_: UnsupportedAlgorithmException) {
-                null
-            } ?: return null
+            }.orNull() ?: return null
             return HostWelcome(
                 roomId = StatementCodec.textOrNull(roomId) ?: return null,
                 hostKey = hostKey,

@@ -6,8 +6,8 @@ import us.tractat.kuilt.crdt.Dot
  * The encodings persona statements share, over [Layout] and [StatementCodec]: causal fields,
  * commitment lists, and the signer list after the layout. Each reader returns `null` for bytes the
  * matching writer could not have produced, and throws nothing but [UnsupportedAlgorithmException]
- * (below), which [PersonaStatement.decodeOrRefusal] catches, so [PersonaStatement.decode] stays
- * total.
+ * (below). Every decoder calls them inside [readTotally], the one place that exception is caught,
+ * so [PersonaStatement.decode] stays total.
  *
  * **Causal fields** are layout fields of their own, after a one-byte causal tag:
  *
@@ -31,30 +31,37 @@ import us.tractat.kuilt.crdt.Dot
  * whose first signer is any other key.
  *
  * **A key's first byte names its algorithm** (personas spec § Crypto agility, A1 and A2). It is a
- * tag from one registry shared with `:kuilt-seal`, whose `SealPublicKey` encoding starts with the
- * same byte:
- *
- * | First byte | Meaning |
- * |---|---|
- * | `0x02`, `0x03` | P-256, compressed point, 33 bytes: every key this build writes |
- * | `0x04` | P-256, uncompressed, 65 bytes: a `SealPublicKey`, never a persona key |
- * | `0x01` | reserved: a digest reference, `0x01` and the SHA-256 of a longer key's introduction |
- * | `0x00`, `0x06`, `0x07` | never a tag: point forms no key starts with, and a zeroed buffer |
- * | anything else | unassigned: a later algorithm takes one, with its own length |
+ * tag from the one registry shared with `:kuilt-seal`, whose table lives on `SealPublicKey`'s KDoc:
+ * `0x02`/`0x03` P-256 compressed (every key this build writes), `0x04` P-256 uncompressed (a
+ * `SealPublicKey`, never a persona signing key), `0x01` reserved for a digest reference, `0x00`,
+ * `0x06` and `0x07` never a tag, and anything else unassigned.
  *
  * Every key in a persona layout is one of two kinds. A **reference** names a key at a fixed 33
  * bytes: the dot's key, each context entry's key, a revocation's revoked key and each kept key, and
  * each signer-list signer ([referenceOrNull]). An **introduction** carries a key whole in a field
  * of its own, whose `u16` length frames it: an inception's first key, an endorsement's endorsed
  * key, a recovery-signed statement's signer, and every sealing key ([introductionOrNull],
- * [PersonaSealingKey.introductionOrNull]).
+ * [PersonaSealingKey.introductionOrNull]). A later key longer than 33 bytes is introduced whole once
+ * and referenced everywhere else by `0x01` and the SHA-256 of its introduction bytes.
  *
- * Decoding refuses a key whose first byte is unassigned or `0x01`, and a signature whose kind byte
- * is neither of the two above, as [StatementRefusal.UnsupportedAlgorithm]: a later build may
- * decode it. Everything else it refuses is [StatementRefusal.Malformed], `0x00`, `0x04`, `0x06` and
- * `0x07` leads included, as is a known tag at the wrong length. The readers signal the first by
- * throwing [UnsupportedAlgorithmException], which [PersonaStatement.decodeOrRefusal] catches, so the
- * first refusal met in reading order is the reason given.
+ * **One principle decides the refusal.** A lead byte that is never a tag (`0x00`, `0x06`, `0x07`)
+ * is [StatementRefusal.Malformed]. Any other lead this build cannot read in this field is
+ * [StatementRefusal.UnsupportedAlgorithm], whether it is unassigned or assigned to something this
+ * build does not read here: `0x01`, and `0x04` in every persona key field, the sealing keys
+ * included. The tag is read before the length, so a later key at its own length is refused as an
+ * unknown algorithm, never as a wrong length; a tag this build reads (`0x02`/`0x03`) at any length
+ * but 33 is [StatementRefusal.Malformed]. A signature whose kind byte is neither of the two above
+ * is [StatementRefusal.UnsupportedAlgorithm] too. The readers signal it by throwing
+ * [UnsupportedAlgorithmException], so the first refusal met in reading order is the reason given.
+ *
+ * Two more rules make a later algorithm an addition rather than a migration:
+ *
+ * - **A signature counts only in a kind its signer's algorithm allows.** Today a device-signed
+ *   statement's proposer counts only as [SignatureKind.P256] ([proposerKind]); a later hybrid key's
+ *   statement will stand only on a hybrid signature, never on a P-256 one alone. The kind byte
+ *   stays, since one P-256 key signs two ways.
+ * - **A commitment covers the key's introduction bytes** ([Commitment]): for every key today that
+ *   is its 33-byte compressed point, so the bytes are the same, and a later key needs no new rule.
  */
 internal object PersonaStatementCodec {
     const val CAUSAL_DEVICE: Byte = 0x01
@@ -244,44 +251,68 @@ internal object PersonaStatementCodec {
      * The key a reference holds: [bytes] must be 33 bytes, led by `0x02` or `0x03`. `null` for any
      * other width or lead, syntax only, as [StatementCodec.keyOrNull].
      *
-     * @throws UnsupportedAlgorithmException when the lead is unassigned or the digest reference `0x01`.
+     * @throws UnsupportedAlgorithmException for a lead this build cannot read here: unassigned, `0x01` or `0x04`.
      */
     fun referenceOrNull(bytes: ByteArray): DidKey? {
         if (bytes.size != COMPRESSED_POINT_SIZE) return null
-        requireKnownAlgorithm(bytes[0])
+        requireReadableTag(bytes[0])
         return StatementCodec.keyOrNull(bytes)
     }
 
     /**
      * The key an introduction holds: a field whose own length frames it, so a later algorithm's key
-     * may be any length. `null` for an empty field, or a known lead this build cannot read here: a
-     * P-256 key not 33 bytes long, or a lead that is never a tag.
+     * may be any length. `null` for an empty field, a lead that is never a tag, or a P-256 key not
+     * 33 bytes long.
      *
-     * @throws UnsupportedAlgorithmException when the lead is unassigned or `0x01`, at any length.
+     * @throws UnsupportedAlgorithmException for a lead this build cannot read here (unassigned,
+     *   `0x01` or `0x04`), at any length: the tag is read before the length.
      */
     fun introductionOrNull(bytes: ByteArray): DidKey? {
-        requireKnownAlgorithm(bytes.firstOrNull() ?: return null)
+        requireReadableTag(bytes.firstOrNull() ?: return null)
         return StatementCodec.keyOrNull(bytes)
     }
 
     /**
-     * Returns when [lead] is a byte the registry gives this build a meaning for, whether that is a
-     * key it reads or one it refuses as malformed.
+     * Returns when [lead] is a key this build reads in a persona key field (`0x02`/`0x03`) or a
+     * byte that is never a tag (`0x00`, `0x06`, `0x07`), which the caller refuses as malformed.
      *
-     * @throws UnsupportedAlgorithmException otherwise: the digest reference `0x01`, or an unassigned byte.
+     * @throws UnsupportedAlgorithmException for any other lead: unassigned, `0x01`, or `0x04`.
      */
-    fun requireKnownAlgorithm(lead: Byte) {
-        if (lead !in KNOWN_LEADS) throw UnsupportedAlgorithmException("key tag 0x${lead.toHexString()}")
+    fun requireReadableTag(lead: Byte) {
+        if (lead !in READABLE_OR_NEVER_A_TAG) throw UnsupportedAlgorithmException("key tag 0x${lead.toHexString()}")
     }
 
-    /** `0x02`/`0x03` compressed P-256, `0x04` uncompressed, and the never-tags `0x00`, `0x06`, `0x07`. */
-    private val KNOWN_LEADS: Set<Byte> = setOf<Byte>(0x00, 0x02, 0x03, 0x04, 0x06, 0x07)
+    /** `0x02`/`0x03` compressed P-256, and the never-tags `0x00`, `0x06`, `0x07`. */
+    private val READABLE_OR_NEVER_A_TAG: Set<Byte> = setOf<Byte>(0x00, 0x02, 0x03, 0x06, 0x07)
+
+    /**
+     * What [read] came to, over this codec's readers: its value, [StatementRefusal.Malformed] for
+     * `null`, or [StatementRefusal.UnsupportedAlgorithm] when a reader threw
+     * [UnsupportedAlgorithmException]. The one place that exception is caught, so no decoder built on
+     * these readers can let it escape.
+     */
+    inline fun <T : Any> readTotally(read: () -> T?): Read<T> = try {
+        read()?.let { Read.Value(it) } ?: Read.Refused(StatementRefusal.Malformed)
+    } catch (_: UnsupportedAlgorithmException) {
+        Read.Refused(StatementRefusal.UnsupportedAlgorithm)
+    }
+
+    /** What [readTotally] came to. */
+    sealed interface Read<out T : Any> {
+        /** The value, or `null` for either refusal. */
+        fun orNull(): T? = (this as? Value)?.value
+
+        class Value<out T : Any>(val value: T) : Read<T>
+
+        class Refused(val reason: StatementRefusal) : Read<Nothing>
+    }
 }
 
 /**
  * A persona statement names a key tag or signature kind this build does not know: the signal
  * [PersonaStatementCodec]'s readers use for [StatementRefusal.UnsupportedAlgorithm]. Thrown only by
- * those readers, and caught by [PersonaStatement.decodeOrRefusal] (and by [HostWelcome.decode],
- * which shares the signer list), so it never leaves a decode.
+ * those readers, and caught only by [PersonaStatementCodec.readTotally], which every decoder over
+ * them ([PersonaStatement.decodeOrRefusal], and [HostWelcome.decode] for the signer list it shares)
+ * runs them inside, so it never leaves a decode.
  */
 internal class UnsupportedAlgorithmException(what: String) : Exception("unsupported algorithm: $what")
