@@ -186,6 +186,9 @@ class PublishJoinBench {
             log("### delta-join reorder hazard: P0 -> d1 (delegate 10) -> d2 (spend 10)")
             log("  chain states:  P0 conflicts=${p0.validate().size}  P1=${p1.validate().size}  P2=${p2.validate().size}")
             log("  P0.piece(d2) (B published before A): conflicts=${skew.validate()} holdings(leaf)=${skew.holdings(rec.child, r)} vs P2 ${p2.holdings(rec.child, r)}; equals any chain state? ${skew == p0 || skew == p1 || skew == p2}")
+            for ((nm, st) in listOf("P0" to p0, "P1" to p1, "P2" to p2, "P0+d2" to skew)) {
+                log("  $nm: holdings(root)=${st.holdings(GroupId("root"), r)} holdings(leaf)=${st.holdings(rec.child, r)} validate=${st.validate()}")
+            }
             log("  final after both, either order: ${p0.piece(d2).piece(d1) == p2 && p0.piece(d1).piece(d2) == p2}")
         }
 
