@@ -2217,7 +2217,7 @@ private fun runsOnATestDispatcher(scope: CoroutineScope): Boolean =
  * lock-guarded state, which only ever grows by `piece`, so they lie on one chain, where the join is
  * the max. A failure means a snapshot came from somewhere else, or `S`'s `piece` is not a join.
  */
-private fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) {
+internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) {
     val joined = old.state.piece(new.state)
     if (joined != new.state) {
         throw AssertionError(
