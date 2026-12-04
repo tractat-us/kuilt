@@ -65,11 +65,12 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * room only, so without this the store would grow by one dead pass every time the device dialled
      * (#4044). The allowance is there because the host's clock, not the device's, decides whether a
      * pass is good, and a pass the device's clock calls a little expired may still be good on it. The
-     * drop happens only when [grant] is kept, so a grant the rule above ignores drops nothing, and it
-     * never changes which grant a slot holds. A pass that never expires ([Grant.NO_EXPIRY]) is never
-     * dropped, and nor is a pass a newer build wrote that this build cannot read, since its expiry
-     * cannot be read either. A platform store reads the system clock; an [InMemoryDeviceKeyStore] reads
-     * the clock it was built with.
+     * drop happens only when [grant] is kept, so a grant the rule above ignores drops nothing. It never
+     * changes whether [grant] replaces the pass in its slot, though it can empty another slot. A pass
+     * that never expires ([Grant.NO_EXPIRY]) is never dropped, and nor is a pass a newer build wrote
+     * that this build cannot read, since its expiry cannot be read either. A platform store reads the
+     * system clock; an [InMemoryDeviceKeyStore] reads the clock it was built with, the system clock
+     * unless it was given another.
      */
     public suspend fun keepGrant(grant: Grant)
 
@@ -183,8 +184,9 @@ public interface DeviceKeyStore : PersonaKeyStore {
  * rule every [DeviceKeyStore] applies, so stores cannot disagree about which grant survives.
  *
  * When [grant] is kept, every other grant that has run out at [now] goes with it ([hasRunOutAt]), from
- * any issuer and in any slot (#4044). Which grant a slot keeps is decided first, by the rule above
- * alone, so the drop never changes it: it only removes grants nobody can come back on. [grant] itself
+ * any issuer and in any slot (#4044). Whether [grant] replaces the grant in its slot is decided
+ * first, by the rule above alone, so the drop never changes that decision: it only removes grants
+ * nobody can come back on, which can leave another slot empty. [grant] itself
  * is kept whatever its date, since whether it is good is the room's question. When the rule ignores
  * [grant] this is the same list, with nothing dropped, so a store writes nothing.
  *

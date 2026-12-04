@@ -150,8 +150,15 @@ public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme = FakeKeyScheme(Random
  * two hosts or a device and a persona, passes a [clock] reading its virtual time.
  */
 @TestOnlyKeyScheme
-public fun fakeKeyStore(index: Int, clock: Clock): DeviceKeyStore =
-    FakeDeviceKeyStore(index, FakeKeyScheme(Random(index)), clock)
+public fun fakeKeyStore(index: Int, clock: Clock): DeviceKeyStore = fakeKeyStore(index, FakeKeyScheme(Random(index)), clock)
+
+/**
+ * The fake device numbered [index] on [scheme], as `fakeKeyStore(index, scheme)` makes, which judges
+ * whether a held grant has run out by [clock]: for a test on virtual time that shares a `before` hook
+ * across devices and holds passes in more than one slot.
+ */
+@TestOnlyKeyScheme
+public fun fakeKeyStore(index: Int, scheme: FakeKeyScheme, clock: Clock): DeviceKeyStore = FakeDeviceKeyStore(index, scheme, clock)
 
 /**
  * [fakeKeyStore]'s store: the key is [FakeKeyScheme.generateFixed]'s until a [forget], and a
