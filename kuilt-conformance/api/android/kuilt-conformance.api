@@ -479,14 +479,18 @@ public final class us/tractat/kuilt/conformance/PersonaFixture$Unsupported : us/
 }
 
 public final class us/tractat/kuilt/conformance/PersonaHarness {
-	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/session/RoomFactory;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getDeviceFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getHostPattern ()Lus/tractat/kuilt/core/Pattern;
 	public final fun getJoinTag ()Lus/tractat/kuilt/core/Tag;
+	public final fun getNewPersonaCache ()Lkotlin/jvm/functions/Function0;
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getPersonaFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getPersonaKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRevokeSibling ()Lkotlin/jvm/functions/Function1;
+	public final fun getSiblingFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getSiblingKey-UjzFoJQ ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBackup {
@@ -821,6 +825,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun resumeWithinWindowFiresResumed ()V
 	public final fun returnInsideGrantNoVetting ()V
 	public final fun returnRestoresHeldSeatSameId ()V
+	public final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation ()V
 	public final fun revokedSubjectIsVetted ()V
 	public final fun rosterIsEmptyBeforeAnyHandshake ()V
 	public final fun theTeardownFaultReallyFires ()V
