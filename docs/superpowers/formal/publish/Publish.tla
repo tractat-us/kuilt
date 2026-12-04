@@ -16,6 +16,10 @@
 (*                  it else v }`.                                          *)
 (*   "join"         after release, `update { it join v }` over the         *)
 (*                  lattice (sets of write ids under union). No version.   *)
+(*   "joinDelta"    after release, `update { it join delta }`: only what   *)
+(*                  this write added, not the whole state.                 *)
+(*   "joinDeltaGuarded" as joinDelta when the view already holds the       *)
+(*                  state the delta was made from, else the whole state.   *)
 (*   "drainFlag"    after release; one thread at a time drains: the        *)
 (*                  first publisher takes a flag and keeps publishing      *)
 (*                  `cur` until nobody marked it dirty; a publisher that   *)
@@ -51,7 +55,11 @@ CONSTANTS
     MaxWrites,      \* writes in the whole run, nested ones included
     MaxDepth        \* deepest collector resumed inline
 
-Variants == {"underLock", "plainSet", "versionGuard", "join", "drainFlag"}
+Variants == {"underLock", "plainSet", "versionGuard", "join", "joinDelta",
+             "joinDeltaGuarded", "drainFlag"}
+
+\* Variants whose published view has no version.
+JoinVariants == {"join", "joinDelta", "joinDeltaGuarded"}
 ASSUME Variant \in Variants
 ASSUME NoOne \notin Threads
 
@@ -129,6 +137,15 @@ begin
         end if;
     elsif Variant = "join" then
         pubVal := pubVal \union v.val;
+    elsif Variant = "joinDelta" then
+        \* v.ver is this write's id, and {v.ver} the delta it made.
+        pubVal := pubVal \union {v.ver};
+    elsif Variant = "joinDeltaGuarded" then
+        if v.val \ {v.ver} \subseteq pubVal then
+            pubVal := pubVal \union {v.ver};
+        else
+            pubVal := pubVal \union v.val;
+        end if;
     else \* drainFlag
         if drainer = NoOne then
             drainer := self;
@@ -346,14 +363,26 @@ PubSet(self) == /\ pc[self] = "PubSet"
                                                  /\ pc' = [pc EXCEPT ![self] = "PubResume"]
                                                  /\ UNCHANGED << drainer, 
                                                                  dirty >>
-                                            ELSE /\ IF drainer = NoOne
-                                                       THEN /\ drainer' = self
-                                                            /\ pc' = [pc EXCEPT ![self] = "DrainSet"]
-                                                            /\ dirty' = dirty
-                                                       ELSE /\ dirty' = TRUE
-                                                            /\ pc' = [pc EXCEPT ![self] = "PubRet"]
-                                                            /\ UNCHANGED drainer
-                                                 /\ UNCHANGED pubVal
+                                            ELSE /\ IF Variant = "joinDelta"
+                                                       THEN /\ pubVal' = (pubVal \union {v[self].ver})
+                                                            /\ pc' = [pc EXCEPT ![self] = "PubResume"]
+                                                            /\ UNCHANGED << drainer, 
+                                                                            dirty >>
+                                                       ELSE /\ IF Variant = "joinDeltaGuarded"
+                                                                  THEN /\ IF v[self].val \ {v[self].ver} \subseteq pubVal
+                                                                             THEN /\ pubVal' = (pubVal \union {v[self].ver})
+                                                                             ELSE /\ pubVal' = (pubVal \union v[self].val)
+                                                                       /\ pc' = [pc EXCEPT ![self] = "PubResume"]
+                                                                       /\ UNCHANGED << drainer, 
+                                                                                       dirty >>
+                                                                  ELSE /\ IF drainer = NoOne
+                                                                             THEN /\ drainer' = self
+                                                                                  /\ pc' = [pc EXCEPT ![self] = "DrainSet"]
+                                                                                  /\ dirty' = dirty
+                                                                             ELSE /\ dirty' = TRUE
+                                                                                  /\ pc' = [pc EXCEPT ![self] = "PubRet"]
+                                                                                  /\ UNCHANGED drainer
+                                                                       /\ UNCHANGED pubVal
                                       /\ UNCHANGED pubVer
                 /\ UNCHANGED << owner, count, cur, writesLeft, stack, cd, v, 
                                 pd, kind, d, i, wid, snap, ops >>
@@ -587,10 +616,34 @@ OwnWriteOnReturn ==
 AtRest ==
     (\A t \in Threads : stack[t] = <<>>)
         => /\ pubVal = cur.val
-           /\ (Variant \notin {"join"} => pubVer = cur.ver)
+           /\ (Variant \notin JoinVariants => pubVer = cur.ver)
 
-\* Sanity: nothing is published that was never the state.
+\* Sanity: nothing is published that was never written.
 PubWithinCur == pubVal \subseteq cur.val
+
+\* The published view is a state the replicator was in. `cur` only ever
+\* holds 1..n, so a state is a prefix.
+PubIsAState ==
+    /\ pubVal = 1..Cardinality(pubVal)
+    /\ (Variant \notin JoinVariants => pubVer = Cardinality(pubVal))
+
+(***************************************************************************)
+(* Witnesses. Each is the negation of a state the properties above must    *)
+(* be checked through, so TLC must report each one VIOLATED: a witness     *)
+(* that holds means the scope never reached that state, and the passes     *)
+(* above are vacuous there.                                                *)
+(***************************************************************************)
+
+\* A write made by a collector at the deepest level reaches its return.
+WitnessNestedWriteReturns == ~\E t \in Threads : pc[t] = "WRet" /\ d[t] = MaxDepth
+
+\* Two threads stand between their release and their publish at once.
+WitnessTwoPublishersRace ==
+    ~\E t, u \in Threads : t # u /\ pc[t] = "WPubOut" /\ pc[u] = "WPubOut"
+
+\* Every write is spent and every thread is done.
+WitnessRestAfterAllWrites ==
+    ~((\A t \in Threads : pc[t] = "Done") /\ cur.ver = MaxWrites)
 
 \* The published view never falls: <= in the lattice, and by version.
 NeverFalls ==
