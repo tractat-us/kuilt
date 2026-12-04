@@ -122,6 +122,7 @@ public class DeviceProofDialer(
      *
      * @throws IllegalArgumentException when [label] is empty or contains [KeyedPeerId.SEPARATOR], or
      *   for any [url] [dialContext] refuses. Nothing is fetched then.
+     * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
      */
     public suspend fun hubDialContext(url: String, actAs: ActAs, label: String): HubDialContext {
         val target = DialTarget.of(url)

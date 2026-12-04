@@ -12,4 +12,7 @@ import kotlin.test.Test
 class WebSocketSamplesRunTest {
     @Test
     fun deviceProofDialerSampleRuns(): TestResult = runTest { sampleDeviceProofDialer() }
+
+    @Test
+    fun personaHubDialSampleRuns(): TestResult = runTest { samplePersonaHubDial() }
 }

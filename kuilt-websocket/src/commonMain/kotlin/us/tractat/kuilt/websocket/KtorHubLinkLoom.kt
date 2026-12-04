@@ -60,6 +60,7 @@ import kotlin.random.Random
  * @param random source of each link's mesh nonce; a test passes a seeded one.
  * @param policy delivery policy for each spoke seam's inbound spool.
  * @see KtorMeshClientLoom the same spoke under one fixed peer id.
+ * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
  */
 public class KtorHubLinkLoom(
     private val httpClient: HttpClient,
