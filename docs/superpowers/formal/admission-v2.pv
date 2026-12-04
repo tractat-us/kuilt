@@ -226,9 +226,11 @@ query jk: pkey, jP: persona, t: room, r: room, hk: pkey, hP: persona, nH: nonce;
 query k: pkey, p: persona, a: bitstring, res: bitstring, n: nonce;
   event(ServerAccepts(k, p, a, res, n)).
 query p: persona, k: pkey; event(AdmittedAfterRevocation(p, k)).
-(* S5 B6's rig: a Welcomed joiner keeps a membership and a pass. *)
+(* S5 B6's rig: a Welcomed joiner keeps a membership and a pass with its host's key NOT stolen.
+   Plain reachability cannot tell B6 from vacuity, since a stolen host key reaches JoinerKeeps even
+   when the honest path deadlocks. Wanted verdict false: some run keeps them with the key intact. *)
 query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: bitstring;
-  event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)).
+  event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)) ==> event(Compromised(hk)).
 
 (* ---------------- processes ---------------- *)
 

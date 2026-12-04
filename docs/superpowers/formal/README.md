@@ -243,7 +243,7 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 | What rides beside the Welcome | | B6 | the membership id and the pass a Welcomed joiner keeps are the ones its host gave that exchange, so a rewritten membership, or a pass stripped or swapped, is refused (spec § A9) |
 | Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
 | Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
-| Rigs fire | S1–S3 | S1–S5 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's: a Welcomed joiner keeps a membership and a pass |
+| Rigs fire | S1–S3 | S1–S5 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps` |
 
 Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
 of a persona never lets the attacker be admitted as another device of it.
@@ -303,6 +303,11 @@ Known gaps:
   signatures, the returning-device path, and timing (ttl, expiry, the admission timeout) are out
   of scope.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
+- A 13→12 downgrade of the Hello. The protocol version is not signed, so a path can rewrite a
+  joiner's 13 to 12, and the host then answers with a version 1 `HostWelcome`. The model has one
+  Welcome version per run and does not see this. The joiner refuses it: a v13 joiner's
+  `checkWelcome` accepts only version 2 (`WelcomeV2Test`), so the downgrade costs the joiner its
+  admission, not the binding.
 
 ## A passkey signing recovery statements (ProVerif)
 

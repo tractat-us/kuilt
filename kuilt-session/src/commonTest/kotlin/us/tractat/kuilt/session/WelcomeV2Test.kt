@@ -130,6 +130,25 @@ class WelcomeV2Test {
         )
     }
 
+    /**
+     * A 13→12 downgrade on the path: the protocol version is not signed, so a v13 joiner's Hello
+     * rewritten to 12 draws a version-1 signed welcome, which its v13 check refuses. The control is
+     * the v13 joiner's own version-2 welcome.
+     */
+    @Test
+    fun aVersionOneWelcomeIsRefusedByAV13Joiner() = runTest {
+        val host = rawHost(joiners = setOf(bob, dave))
+        val downgraded = admitted(host, bob, nonce = 1, version = 12)
+        val current = admitted(host, dave, nonce = 2)
+        host.room.leave()
+        val refused = refusal(downgraded, downgraded.welcome)
+        val taken = refusal(current, current.welcome)
+        assertAll(
+            { assertEquals("it is signed as version 1, not the version 2 this joiner asked for", refused) },
+            { assertNull(taken, "control: version 2 is taken") },
+        )
+    }
+
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
     /** One admission as its joiner heard it: the challenge its Hello drew, the key it proved, and its direct `Welcome`. */
