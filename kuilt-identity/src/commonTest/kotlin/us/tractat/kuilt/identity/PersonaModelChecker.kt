@@ -38,6 +38,24 @@ internal enum class Property { P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12
 /** A key outside every cast: the stranger P12 and [Feature.StrangerCoSigns] have co-sign copies. */
 internal const val OUTSIDER = 61
 
+/**
+ * How [PersonaProperties.acts] ends its detail when the key cannot act because a standing statement
+ * reveals it as a passkey's. [actsCause] reads its `revealed by its passkey` cause off this text and
+ * nothing else, so the cause exists only where Acts' reveal rule ran (the review of #4124, finding 1).
+ */
+internal const val REVEALED_AS_PASSKEY = "cannot act: a standing statement reveals it as the key behind a passkey"
+
+/**
+ * The keys a standing statement in [statements] reveals: the device key behind the inception's
+ * recovery method that signed it (#4066), read off the statement as the engine reads it. The one
+ * copy Acts, Disjoint and the walk share.
+ */
+internal fun revealedKeys(statements: List<RuleStatement<Int, Int>>, v: Validity<Int, Int>): Set<Int> {
+    val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash } ?: return emptySet()
+    val committed = inc.committed.filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
+    return statements.filter { it.hash in v.counted && it.proposer in committed }.mapNotNullTo(HashSet()) { (it.causal as? RuleCausal.Recovery)?.reveals }
+}
+
 /** A signer whose entry never verifies: P12's garbage entry. */
 private const val GARBAGE_SIGNER = 62
 
@@ -880,7 +898,9 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
      *
      * A device whose key a standing statement reveals as a passkey's (#4066) cannot act, whatever
      * its authority context: the device writer refuses to sign with it ([PersonaGraph.revealedAsRecovery]),
-     * since what it signed would stand only in a context that leaves the reveal out.
+     * since what it signed would stand only in a context that leaves the reveal out. A reveal is
+     * permanent, so its failure is returned last: every other device and recovery method is still
+     * checked in that state.
      */
     fun acts(statements: List<St>, cast: Map<Int, KeyRole>, met: () -> Unit = {}, beforeTheft: Set<Int> = emptySet(), fresh: () -> Int): String? {
         if (cast.values.none { it == KeyRole.Stolen || it == KeyRole.Minted }) return null
@@ -888,9 +908,13 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
         if (v.retired) return null
         val closures = Closures(statements)
         val revealed = revealedKeys(statements, v)
+        var revealedFailure: String? = null
         for (h in standingOwnerDevices(statements, cast, closures)) {
             met()
-            if (h in revealed) return "owner key $h cannot act: a standing statement reveals it as the key behind a passkey"
+            if (h in revealed) {
+                revealedFailure = revealedFailure ?: "owner key $h $REVEALED_AS_PASSKEY"
+                continue
+            }
             val cl = closures.ofEntries(ownerContext(statements, h, honestOf(cast, beforeTheft)))
             val here = rules.valid(restrict(statements, cl))
             if (here.keys[h] != Rank.Trusted) return "owner key $h cannot act: its authority context gives ${here.keys}"
@@ -911,7 +935,7 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
                 return "recovery method $r cannot act: an endorsement from its authority context ${ctxString(ctx)} does not count"
             }
         }
-        return null
+        return revealedFailure
     }
 
     /**
@@ -926,16 +950,6 @@ internal class PersonaProperties(private val rules: RuleSet, private val six: Si
         met()
         val both = revealed.filter { it in v.keys }.sorted()
         return if (both.isEmpty()) null else "keys $both are revealed as the keys behind passkeys by standing statements, and are valid devices: ${v.keys}"
-    }
-
-    /**
-     * The keys a standing statement in [statements] reveals: the device key behind the inception's
-     * recovery method that signed it (#4066), read off the statement as the engine reads it.
-     */
-    private fun revealedKeys(statements: List<St>, v: Validity<Int, Int>): Set<Int> {
-        val inc = statements.filterIsInstance<RuleStatement.Inception<Int, Int>>().minByOrNull { it.hash } ?: return emptySet()
-        val committed = inc.committed.filter { it.role == Committed.Role.Recovery }.map { it.key }.toSet()
-        return statements.filter { it.hash in v.counted && it.proposer in committed }.mapNotNullTo(HashSet()) { (it.causal as? RuleCausal.Recovery)?.reveals }
     }
 
     /**
@@ -1763,13 +1777,14 @@ private class Enumeration(
         val honestRevoked = w.statements.filterIsInstance<RuleStatement.Revoke<Int, Int>>()
             .filter { it.hash in v.counted && w.cast[it.proposer]?.honest == true }.map { it.key }.toSet()
         val honestAmends = w.statements.count { it is RuleStatement.Amend && w.cast[it.proposer]?.honest == true }
-        val revealed = revealedIn(w, v)
+        val revealed = revealedKeys(w.statements, v)
         for (k in w.keysOf(KeyRole.Owner)) {
             if (k in honestRevoked) continue
             // The device writer refuses to sign with a key a standing statement reveals as a passkey's
-            // (#4066). It reaches no graph the walk would not: what the key signs from a context that
-            // leaves the reveal out, it could sign before the reveal, and a graph is a set (cut 1).
-            // Measured on #4124: PasskeyRecovery is 104,753 states with this line and without it.
+            // (#4066). Under the six rules it reaches no graph the walk would not: what the key signs
+            // from a context that leaves the reveal out, it could sign before the reveal, and a graph
+            // is a set (cut 1). Measured on #4124: PasskeyRecovery is 104,753 states with this line
+            // and without it. Under a mutant it prunes (RevealUnchecked 106,789 against 106,885).
             if (k in revealed) continue
             if (honestWorld && v.keys[k] != Rank.Trusted) continue
             val ctx = ownerContext(w, k)
@@ -1862,11 +1877,6 @@ private class Enumeration(
         }
         return out
     }
-
-    /** The keys a standing statement of [w] reveals as the key behind one of its passkeys (#4066). */
-    private fun revealedIn(w: World, v: Validity<Int, Int>): Set<Int> =
-        w.statements.filter { it.hash in v.counted && it.proposer in w.inception.committed.map { c -> c.key } }
-            .mapNotNullTo(HashSet()) { (it.causal as? RuleCausal.Recovery)?.reveals }
 
     /** An honest signer signs only what counts in the context it signs from (the reference's honesty). */
     private fun countsWhereSigned(w: World, cl: Set<Int>, s: St): Boolean =

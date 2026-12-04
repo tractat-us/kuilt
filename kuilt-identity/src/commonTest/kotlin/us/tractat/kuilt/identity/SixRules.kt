@@ -55,7 +55,8 @@ internal class SixRules(
  * - `revealed by its passkey`: the key is the device key behind one of the persona's passkeys, and
  *   a standing statement that passkey signed reveals it (#4066). The reveal kills every endorsement
  *   of the key, so the device writer refuses to sign with it: option B's accepted cost, when the
- *   owner endorses a key it committed as a passkey and then signs with that passkey.
+ *   owner endorses a key it committed as a passkey and then signs with that passkey. Only Acts says
+ *   so ([REVEALED_AS_PASSKEY]); this function never infers it.
  * - `re-endorsed while its revoker stood`: an honest endorsement of the key saw a counted
  *   revocation of it, and rule 3 killed it, because its signer was still trusted in the two
  *   contexts joined. Removing the revoker afterwards does not revive it: the recovery method has to
@@ -74,13 +75,15 @@ internal class SixRules(
  */
 internal fun actsCause(rules: RuleSet, six: SixRules, graph: List<SxSt>, cast: Map<Int, KeyRole>, beforeTheft: Set<Int>, detail: String): String {
     val key = Regex("^owner key (\\d+) ").find(detail)?.groupValues?.get(1)?.toInt() ?: return "other"
+    // Read off the detail, never recomputed from the graph: Acts' reveal rule is then the only way
+    // to reach this cause, so the gate reds when that rule stops running (the review of #4124).
+    if (detail == "owner key $key $REVEALED_AS_PASSKEY") return "revealed by its passkey"
     val v = rules.valid(graph)
     val revocations = graph.filterIsInstance<RuleStatement.Revoke<Int, Int>>().filter { it.key == key && it.hash in v.counted }
     val writer = StalledWriter(six, graph, key, cast, beforeTheft)
     return when {
         key == writer.first && revocations.isNotEmpty() -> "dead first key"
         writer.trustedOnlyByTheThief() -> "trusted only by the thief"
-        revealedByItsPasskey(six, graph, key, v) -> "revealed by its passkey"
         reEndorsedWhileRevokerStood(six, graph, key, revocations, cast, beforeTheft) -> "re-endorsed while its revoker stood"
         writer.cutItselfAndAnAncestorReEndorsed() -> "cut itself, an ancestor re-endorsed"
         else -> "other"
@@ -151,11 +154,6 @@ private class StalledWriter(
     }
 }
 
-
-/** A standing statement by a passkey [six] names reveals [key], the device key behind it (#4066). */
-private fun revealedByItsPasskey(six: SixRules, graph: List<SxSt>, key: Int, v: Validity<Int, Int>): Boolean = graph.any { s ->
-    s.hash in v.counted && six.passkeys[s.proposer] == key && (s.causal as? RuleCausal.Recovery)?.reveals == key
-}
 
 private fun reEndorsedWhileRevokerStood(
     six: SixRules,
