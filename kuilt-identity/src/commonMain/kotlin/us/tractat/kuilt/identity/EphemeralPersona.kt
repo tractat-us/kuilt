@@ -18,6 +18,7 @@ import kotlin.random.Random
  * any statement after its inception. A room acting as one keeps no pass a host hands it, since there
  * is no store to keep one in.
  *
+ * @sample us.tractat.kuilt.identity.sampleEphemeralPersona
  */
 public class EphemeralPersona private constructor(
     /** The persona: the hash of its inception, as every persona's id is. */
@@ -67,8 +68,11 @@ public class EphemeralPersona private constructor(
          * Incepts on a new key from [keys], a store of this mint's own that no one else holds and that
          * goes out of reach when this returns.
          */
-        private suspend fun mint(random: Random, keys: InMemoryDeviceKeyStore, scheme: KeyScheme): EphemeralPersona =
-            TODO("ephemeral personas: not yet")
+        private suspend fun mint(random: Random, keys: InMemoryDeviceKeyStore, scheme: KeyScheme): EphemeralPersona {
+            val key = keys.newPersonaKey()
+            val graph = incept(key, recovery = emptyList(), random, scheme)
+            return EphemeralPersona(graph.persona, SpeaksOnly(key), graph, scheme)
+        }
     }
 
     /**
