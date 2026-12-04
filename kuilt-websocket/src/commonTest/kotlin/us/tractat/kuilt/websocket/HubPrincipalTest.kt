@@ -85,7 +85,8 @@ class HubPrincipalTest {
 
     /**
      * The keyed admission binds an id to the KEY in a persona principal: the persona's own device
-     * under its own key joins, and a sibling device of the same persona cannot take that id.
+     * under its own key joins, under as many labels as it likes, and a sibling device of the same
+     * persona cannot take that id.
      */
     @Test
     fun keyedBindsAPersonaLinksIdToItsKeyNotItsPersona() = runTest {
@@ -101,9 +102,11 @@ class HubPrincipalTest {
         val bareKeyOfB = admission.admit(HubPrincipal.of(GrantPresenter.Key(keyB)), tabOfA)
         val foreign = admission.admit(Principal("$KEY_A "), tabOfA)
         val unkeyedId = admission.admit(HubPrincipal.of(GrantPresenter.PersonaKey(keyA, persona)), PeerId("tab-1"))
+        val secondLabel = admission.admit(HubPrincipal.of(GrantPresenter.PersonaKey(keyA, persona)), KeyedPeerId(keyA, "tab-2").peerId)
 
         assertAll(
             { assertTrue(ownKey, "a persona device under its own key joins") },
+            { assertTrue(secondLabel, "and joins again under a second label of the same key") },
             { assertFalse(siblingDevice, "another device of the same persona cannot take the id") },
             { assertTrue(asDevice, "control: the same key as a device joins, as before personas") },
             { assertFalse(bareKeyOfB, "control: another key as a device is refused, as before personas") },

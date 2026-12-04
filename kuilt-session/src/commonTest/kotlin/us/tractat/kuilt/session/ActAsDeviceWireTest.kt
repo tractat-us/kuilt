@@ -25,8 +25,8 @@ import kotlin.time.Instant
  * persona could join (personas Task 5.2), `0c` once a host proved its persona in the Welcome
  * (personas Task 5.3), `0d` once that Welcome's signature covered what travels beside it
  * (personas Task 5.5), and is `0e` since a hub link carries a persona's graph (personas Task 7.2), a
- * change to the hub's wire and not to this exchange. Version 11 also challenges a current joiner with a version-2 challenge, and has
- * it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
+ * change to the hub's wire and not to this exchange. Version 11 also challenges a current joiner
+ * with a version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
  * room. Version 12 signs the direct Welcome: it ends with `hostWelcome`, a `kuilt/welcome` statement
  * whose two personas are empty and whose signer list holds the host's one signature. Version 13 signs

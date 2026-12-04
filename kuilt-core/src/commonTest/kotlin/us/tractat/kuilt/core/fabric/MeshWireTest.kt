@@ -52,6 +52,27 @@ class MeshWireTest {
         }
     }
 
+    /**
+     * No frame type's code is a CBOR array header, `0x80` to `0x9f`. A persona device's first frame
+     * on a hub link is a CBOR array of statements (`:kuilt-websocket`'s `PersonaGraphFrame`), and a
+     * hub from before personas hands that frame straight to the mesh. It is safe only because the
+     * mesh refuses its lead byte as no frame type, so that link drops instead of being read as mesh
+     * traffic. A new frame type in this range would make the old hub read a persona's graph as one.
+     */
+    @Test
+    fun noFrameTypeCodeIsACborArrayHeader() {
+        assertAll(
+            *MeshFrameType.entries.map { type ->
+                {
+                    assertTrue(
+                        type.code.toInt() and 0xe0 != 0x80,
+                        "${type.name}'s code 0x${type.code.toUByte().toString(16)} is a CBOR array header, the lead byte of a persona graph frame",
+                    )
+                }
+            }.toTypedArray(),
+        )
+    }
+
     // --- round trips ---------------------------------------------------------------------------
 
     @Test
