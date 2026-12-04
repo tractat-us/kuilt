@@ -128,7 +128,11 @@ class PersonaModelCheckerDeepTest {
         val variants = if (System.getProperty("persona.modelcheck.sixOnly") == "true") listOf(SixRules()) else listOf(SixRules(), RuleMutants.candidateV3e(readingOne = false))
         val runs: List<Pair<String, () -> CheckReport>> = variants.flatMap { r ->
             listOf<Pair<String, () -> CheckReport>>("$r at $v1" to { PersonaModelChecker.check(r, v1) }) +
-                scenarios.map { s -> "$r in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(r, s, bound = scenarioBoundOf(s)) } }
+                scenarios.map { s ->
+                    // A passkey scenario's six rules name its passkeys (#4124); V3e has none to name.
+                    val rules = if (r is SixRules) SixRules(r.mutant, r.merge, s.passkeys) else r
+                    "$rules in $s at ${scenarioBoundOf(s)}" to { PersonaModelChecker.check(rules, s, bound = scenarioBoundOf(s)) }
+                }
         }
         // ALLOW-selfSkipGate: a thread count, never whether the run happens
         val pool = java.util.concurrent.Executors.newFixedThreadPool(System.getProperty("persona.modelcheck.threads")?.toInt() ?: 4)
