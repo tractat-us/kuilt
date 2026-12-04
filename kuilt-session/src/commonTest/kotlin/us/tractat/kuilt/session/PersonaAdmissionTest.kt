@@ -359,12 +359,13 @@ class PersonaAdmissionTest {
     /**
      * A v11 Hello's target is echoed inside the signed challenge, so the host refuses one it cannot
      * echo: 65 535 bytes of UTF-8 is refused `RoomMismatch`, and 65 534, the most an echo holds, is
-     * challenged with the target signed in.
+     * challenged with the target signed in. The host's room key is that longest target, since a host
+     * signs only a target it has checked against its own room (#4086).
      */
     @Test
     fun aTargetTooLongToEchoIsRefused() = runTest {
-        val host = rawHost(joiners = setOf(bob, CAROL))
         val longest = "a".repeat(65_534)
+        val host = rawHost(joiners = setOf(bob, CAROL), roomKey = longest)
         host.say(bob, host.hello("bob", TEST_KEY_A, nonce = 1).copy(targetRoom = longest + "a"))
         host.say(CAROL, host.hello("carol", TEST_KEY_B, nonce = 2).copy(targetRoom = longest))
         assertAll(
