@@ -52,4 +52,18 @@ internal enum class SixMutant {
 
     /** The honest write: each held statement checked alone beside the writer's own path, not on the union (#4006's honest write). */
     HonestWritePerStatement,
+
+    /**
+     * #4066 dropped, the engine before it: a key may reveal as a recovery method and stay a device,
+     * and a passkey's honest write keeps all it saw. The first key's reveal is still refused (#4025).
+     * The Alloy model's `RevealUnchecked`.
+     */
+    RevealUnchecked,
+
+    /**
+     * #4066's option A: the reveal rules hold, but a passkey's honest write keeps the endorsements of
+     * its own key, so a thief's endorsement of that key refuses every later reveal. The Alloy
+     * model's `RecoveryWritesAll`.
+     */
+    RecoveryWritesAll,
 }
