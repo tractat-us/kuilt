@@ -23,6 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
@@ -67,6 +68,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -300,7 +302,7 @@ class KtorPersonaHubAcceptTest {
             val phone = Phone.create()
             val newcomers = mutableListOf<GrantPresenter>()
             val waiting = Channel<Unit>(Channel.UNLIMITED)
-            val inner = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, 30.seconds, server.wall)
+            val inner = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, 30.seconds, server.judgements, server.wall)
             val source = KtorConnectionSource(application, HUB_PATH, DEFAULT_PING_PERIOD) { call, frame ->
                 inner(call, HubFirstFrame { waiting.send(Unit); frame.read() })
             }
@@ -629,7 +631,7 @@ class KtorPersonaHubAcceptTest {
             server.personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
             val revocation = assertIs<PersonaWrite.Written<*>>(graph.revoke(owner, phoneKey.id)).statement
             val waiting = Channel<Unit>(Channel.UNLIMITED)
-            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.wall)
+            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.judgements, server.wall)
             val source = KtorConnectionSource(application, HUB_PATH, DEFAULT_PING_PERIOD) { call, frame ->
                 inner(call, HubFirstFrame { waiting.send(Unit); frame.read() })
             }
@@ -672,7 +674,7 @@ class KtorPersonaHubAcceptTest {
             val server = Server.create()
             val phone = Phone.create()
             val handlers = Channel<Job>(Channel.UNLIMITED)
-            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.wall)
+            val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.judgements, server.wall)
             val source = KtorConnectionSource(application, HUB_PATH, DEFAULT_PING_PERIOD) { call, frame ->
                 inner(call, HubFirstFrame { handlers.send(currentCoroutineContext().job); frame.read() })
             }
@@ -702,6 +704,89 @@ class KtorPersonaHubAcceptTest {
             }
         }
 
+    /**
+     * A bound of two judgements, both held here as two already running: the next persona link's
+     * graph waits for a permit, neither emitted nor closed meanwhile, and is attested once one is
+     * given back. The wait counts against `graphFrameTimeout`: the same wait on a source whose
+     * timeout runs out first closes the link `GraphTimeout` though its frame came, and gives back
+     * no permit it never took.
+     */
+    @Test
+    fun aPersonaLinkWaitsForAJudgementPermitWithinItsTimeout() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val permits = WatchedSemaphore(2)
+            val source = server.personaSource(this, HUB_PATH, judgements = permits) { false }
+            val timed = server.personaSource(this, TIMED_PATH, graphFrameTimeout = 300.milliseconds, judgements = permits) { false }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source, timed)
+            val dialer = HandRolledDialer(wsClient())
+            val graph = phone.graph.statements.map { it.wire }
+
+            try {
+                val held = List(2) { permits.tryAcquire() }
+                val link = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                dialer.sendGraph(link, graph)
+                val askedForAPermit = withTimeoutOrNull(5_000) { permits.acquiring.receive() }
+                val emittedWhileWaiting = accepted.poll()
+                val openWhileWaiting = !link.closeReason.isCompleted
+                permits.release()
+                val principal = accepted.principal()
+                val heldAgain = permits.tryAcquire()
+                val late = dialer.upgrade(server, phone.proof(server, TIMED_PATH), server.passFor(phone.key.id), TIMED_PATH)
+                dialer.sendGraph(late, graph)
+                val lateAsked = withTimeoutOrNull(5_000) { permits.acquiring.receive() }
+                val closed = late.closeCode()
+                repeat(2) { permits.release() }
+                assertAll(
+                    { assertEquals(listOf(true, true, true), held + heldAgain, "rig: the test held both permits each time") },
+                    { assertEquals(Unit, askedForAPermit, "rig: the link asked for a permit") },
+                    { assertNull(emittedWhileWaiting, "a link waiting for a permit is not emitted") },
+                    { assertTrue(openWhileWaiting, "nor closed") },
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)), principal) },
+                    { assertEquals(Unit, lateAsked, "rig: the late link's frame came and it asked for a permit") },
+                    { assertEquals(HubCloseCode.GraphTimeout, closed, "the permit wait counts against graphFrameTimeout") },
+                    { assertEquals(2, permits.availablePermits, "no permit leaked or given back twice") },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /** `graphFrameTimeout` is positive and finite, or there is no accept: an infinite wait is the one it exists to rule out. */
+    @Test
+    fun graphFrameTimeoutMustBePositiveAndFinite() =
+        testApplication {
+            val server = Server.create()
+            val refused = listOf(Duration.ZERO, (-1).seconds, Duration.INFINITE).map { timeout ->
+                timeout to runCatchingIllegal { KtorDeviceProof.principal(server.gate, { false }, timeout, server.judgements) }
+            }
+            val control = runCatchingIllegal { KtorDeviceProof.principal(server.gate, { false }, 1.milliseconds, server.judgements) }
+            assertAll(
+                *refused.map { (timeout, failure) -> { assertNotNull(failure, "$timeout is refused"); Unit } }.toTypedArray(),
+                { assertNull(control, "control: a millisecond is a timeout") },
+            )
+        }
+
+    /** What [block] threw as an [IllegalArgumentException], or `null` when it returned. Nothing in it suspends. */
+    private inline fun runCatchingIllegal(block: () -> Unit): IllegalArgumentException? =
+        try {
+            block()
+            null
+        } catch (failure: IllegalArgumentException) {
+            failure
+        }
+
+    /** A [Semaphore] that says each time a link asks it for a permit, before it waits for one. */
+    private class WatchedSemaphore(permits: Int, private val inner: Semaphore = Semaphore(permits)) : Semaphore by inner {
+        val acquiring = Channel<Unit>(Channel.UNLIMITED)
+
+        override suspend fun acquire() {
+            acquiring.send(Unit)
+            inner.acquire()
+        }
+    }
+
     /** A persona: a device key in a fresh store, the graph that endorses it. */
     private class Phone(val key: PersonaDeviceKey, val graph: PersonaGraph) {
         suspend fun proof(server: Server, path: String = HUB_PATH): DeviceProof =
@@ -724,6 +809,9 @@ class KtorPersonaHubAcceptTest {
         val nonces: ProofNonces,
         val gate: DeviceProofGate,
     ) {
+        /** How many persona claims this server judges at once, shared by every source it mounts. */
+        val judgements: Semaphore = Semaphore(JUDGEMENTS)
+
         suspend fun passFor(device: DidKey): Grant =
             Grant.issue(store.deviceKey(), device, GrantScope.AnyRoomOfIssuer, issuedAt = NOW, notAfter = Grant.NO_EXPIRY)
 
@@ -736,12 +824,13 @@ class KtorPersonaHubAcceptTest {
             app: ApplicationTestBuilder,
             path: String,
             graphFrameTimeout: Duration = 30.seconds,
+            judgements: Semaphore = this.judgements,
             newcomer: suspend (GrantPresenter) -> Boolean,
         ): KtorConnectionSource = KtorConnectionSource(
             app.application,
             path,
             DEFAULT_PING_PERIOD,
-            KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, wall),
+            KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements, wall),
         )
 
         companion object {
@@ -826,6 +915,8 @@ class KtorPersonaHubAcceptTest {
         const val REFUSE_PATH = "/refuse"
         const val ADMIT_PATH = "/admit"
         const val OLD_PATH = "/old"
+        const val TIMED_PATH = "/timed"
+        const val JUDGEMENTS = 4
         const val CONTROL_PATH = "/control"
         val HUB_ID = PeerId("hub")
     }

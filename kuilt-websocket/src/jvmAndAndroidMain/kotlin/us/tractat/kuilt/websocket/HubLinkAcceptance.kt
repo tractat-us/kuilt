@@ -31,11 +31,17 @@ public sealed interface HubLinkAcceptance {
  * One frame from a link, read once by a hub's session-aware accept before the link is emitted: the
  * whole of the link a decision may see beyond its request, so a decision cannot read on into the
  * frames the mesh owns.
+ *
+ * **Read it only before the accept answers.** A second [read] throws, which stops a decision
+ * reading on, but nothing stops an accept that kept this reader and calls it for the first time
+ * after answering: that read races the mesh's own collector for the same frames, and whichever
+ * wins takes the frame from the other.
  */
 public fun interface HubFirstFrame {
     /**
-     * The link's first binary frame, waiting as long as it takes; `null` when the link closed first
-     * or its first frame was not binary. Read it at most once.
+     * The link's first binary frame, waiting as long as it takes; `null` when the link closed first,
+     * its first frame was not binary, or Ktor refused it as longer than the session's frame limit.
+     * Read it at most once.
      */
     public suspend fun read(): ByteArray?
 }

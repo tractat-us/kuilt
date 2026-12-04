@@ -19,10 +19,16 @@ public enum class HubCloseCode(
     /** The persona graph did not hold the proven key valid for the persona its proof named. */
     PersonaUnproven(4403, "persona not proven for this key"),
 
-    /** No persona graph frame arrived within the hub's wait. */
+    /**
+     * No persona graph frame arrived within the hub's wait, or one did and the hub, judging as many
+     * persona claims as it judges at once, did not take it up before the wait ran out.
+     */
     GraphTimeout(4408, "no persona graph frame in time"),
 
-    /** The persona graph frame, or the statements in it, came to more than the hub reads. */
+    /**
+     * The statements in the persona graph frame came to more than the hub reads. A frame longer than
+     * the graph frame's own bound is refused earlier, by the WebSocket's frame limit, with 1009.
+     */
     GraphTooLarge(4413, "persona graph frame too large"),
     ;
 

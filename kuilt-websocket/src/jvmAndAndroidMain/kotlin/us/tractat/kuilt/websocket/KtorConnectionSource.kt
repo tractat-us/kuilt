@@ -43,10 +43,15 @@ public class KtorConnectionSource private constructor(
     pingPeriod: Duration,
     private val decide: Decide,
 ) : ConnectionSource {
-    /** The one decision every constructor reduces to; private, so the public constructors stay distinct. */
-    private fun interface Decide {
-        suspend fun decide(call: ApplicationCall, firstFrame: HubFirstFrame): HubLinkAcceptance
-    }
+    /**
+     * The one decision every constructor reduces to; private, so the public constructors stay
+     * distinct. [firstFrameBound] is the session's frame limit while it decides, or `null` for a
+     * decision that reads no frame and so leaves the limit alone.
+     */
+    private class Decide(
+        val firstFrameBound: Long?,
+        val decide: suspend (call: ApplicationCall, firstFrame: HubFirstFrame) -> HubLinkAcceptance,
+    )
 
     /**
      * A source that attests each link with what [principalExtractor] reads off its upgrade request,
@@ -90,7 +95,7 @@ public class KtorConnectionSource private constructor(
         application,
         path,
         pingPeriod,
-        Decide { call, _ -> principalExtractor(call)?.let(HubLinkAcceptance::Attest) ?: HubLinkAcceptance.Unattested },
+        Decide(firstFrameBound = null) { call, _ -> principalExtractor(call)?.let(HubLinkAcceptance::Attest) ?: HubLinkAcceptance.Unattested },
     )
 
     /**
@@ -105,6 +110,14 @@ public class KtorConnectionSource private constructor(
      * read never reaches the mesh, and every frame it did not read does. An [accept] that does not
      * read leaves the link's first frame to the mesh, as `principalExtractor` does.
      *
+     * **The first frame is at most [PersonaGraphFrame.MAX_FRAME_BYTES].** From the start of the
+     * session's handler until [accept] answers, the session's own `maxFrameSize` is that bound, or
+     * the host's limit when that is lower, so Ktor refuses a longer frame from its header (closing
+     * the link with 1009) before buffering any of it. The host's limit is back before the link is
+     * emitted, so the mesh's frames are bounded by the host's `maxFrameSize` alone. A frame whose
+     * header Ktor read before the handler began, which a dialler can force by sending it behind its
+     * upgrade request, escapes the lowered limit, so a host still sets its own.
+     *
      * Bound [accept]'s wait for a frame itself: a link that sends nothing holds only its own upgrade.
      * What [accept] decides is enforced as it is for `principalExtractor`: only by a
      * [us.tractat.kuilt.core.fabric.LinkAdmission] on the consuming mesh.
@@ -117,7 +130,7 @@ public class KtorConnectionSource private constructor(
         path: String,
         pingPeriod: Duration,
         accept: suspend (ApplicationCall, HubFirstFrame) -> HubLinkAcceptance,
-    ) : this(application, path, pingPeriod, Decide { call, firstFrame -> accept(call, firstFrame) })
+    ) : this(application, path, pingPeriod, Decide(firstFrameBound = PersonaGraphFrame.MAX_FRAME_BYTES.toLong(), accept))
 
     private val connections = Channel<Connection>(capacity = Channel.UNLIMITED)
 
@@ -125,12 +138,21 @@ public class KtorConnectionSource private constructor(
         installWebSocketsWithPing(application, pingPeriod)
         application.routing {
             webSocket(path) {
+                // First, before anything suspends: Ktor checks a frame's length against this limit
+                // when it reads the frame's header, so it bounds only a header read after this line.
+                val hostLimit = maxFrameSize
+                decide.firstFrameBound?.let { maxFrameSize = minOf(hostLimit, it) }
                 val read = AtomicBoolean(false)
                 val firstFrame = HubFirstFrame {
                     check(read.compareAndSet(false, true)) { "a hub link's first frame is read once; the rest are the mesh's" }
                     (incoming.receiveCatching().getOrNull() as? Frame.Binary)?.readBytes()
                 }
-                when (val decided = decide.decide(call, firstFrame)) {
+                val decided = try {
+                    decide.decide(call, firstFrame)
+                } finally {
+                    maxFrameSize = hostLimit
+                }
+                when (decided) {
                     is HubLinkAcceptance.Close -> {
                         close(CloseReason(decided.code.code, decided.code.reason))
                         return@webSocket
