@@ -101,7 +101,9 @@ kotlin {
         // throws NoClassDefFoundError: org/slf4j/LoggerFactory and poisons every test that
         // merely constructs a replicator. Mirrors :kuilt-crdt (raft issue #222).
         jvmTest.dependencies {
-            runtimeOnly(libs.logback)
+            // Compile scope, not runtimeOnly: `RoomKeyMismatchRedactionTest` reads what the room
+            // actually logged through a Logback `ListAppender` (#4122).
+            implementation(libs.logback)
             // `DebugProbes`, which `runConcurrencyStress` installs to dump *coroutine* stacks on a
             // hang (#1784) — a thread dump shows only threads, and a suspended coroutine has none.
             implementation(libs.kotlinx.coroutines.debug)
