@@ -2,13 +2,15 @@ package us.tractat.kuilt.session
 
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.KeyScheme
+import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.session.admit.KeyAdmission
 
 /**
- * This device as a [SeamRoom] holds it: its key store, and the key already read from that store.
+ * This device as a [SeamRoom] holds it: where its passes are kept, and the key already read for it.
  *
  * The key is read once, by [of], before the room exists, and the room never reads the store for it
  * again (#3210). A room's admit path — the joiner's `Hello`, the host's intro `Welcome` — runs inside
@@ -21,37 +23,55 @@ import us.tractat.kuilt.session.admit.KeyAdmission
  * [scheme] is the store's [DeviceKeyStore.keyScheme], read once here with the key: everything the
  * room signs and checks uses it, so one room never mixes two schemes (#3211).
  *
- * [store] is kept for what a room reads from it later: grants.
+ * [passes] is where the room reads and keeps the passes hosts hand it: the device store for a room
+ * acting as the device or a stored persona, and nowhere for an ephemeral one ([RoomPasses]).
  *
  * [actAs] is who the room speaks as, read once from the factory's provider, and it picks [key]: the
- * device's own key for [ActAs.Device], the persona's key on this device for [ActAs.Persona]. The room
- * keeps both for its lifetime, so every resume and readmit signs as the same one.
+ * device's own key for [ActAs.Device], the persona's key on this device for [ActAs.Persona], and the
+ * ephemeral persona's in-memory key for [ActAs.Ephemeral]. The room keeps both for its lifetime, so
+ * every resume and readmit signs as the same one.
  *
  * [persona] is the persona the room asks to be admitted as, and [personaStatements] what it shows a
  * host to prove [key] is one of that persona's keys (personas Task 5.2).
  */
 internal class RoomDevice private constructor(
-    val store: DeviceKeyStore,
+    val passes: RoomPasses,
     val key: DeviceKey,
     val scheme: KeyScheme,
     val actAs: ActAs,
 ) {
     /** The persona this room asks to be admitted as, or `null` when it is admitted as the device. */
-    val persona: PersonaId? get() = (actAs as? ActAs.Persona)?.persona?.id
+    val persona: PersonaId? = when (actAs) {
+        ActAs.Device -> null
+        is ActAs.Persona -> actAs.persona.id
+        is ActAs.Ephemeral -> actAs.persona.id
+    }
 
     /**
-     * The persona statements this room shows a host beside its proof: for [ActAs.Persona], the
-     * minimal proof that [key] is valid for the persona, as the persona's store holds the graph now,
-     * then news within [KeyAdmission.PERSONA_PROOF_BUDGET_BYTES] in all ([proofFor], spec Decided 32).
-     * The host has seen nothing this room knows of, so the proof assumes it has seen no key.
+     * The persona's graph as this device knows it now: read from the persona's store at each call for
+     * [ActAs.Persona], so a revocation learned since shows, and the ephemeral persona's inception for
+     * [ActAs.Ephemeral], which never changes. `null` for [ActAs.Device], and for a persona its store no
+     * longer holds.
+     */
+    fun personaGraph(): PersonaGraph? = when (actAs) {
+        ActAs.Device -> null
+        is ActAs.Persona -> actAs.personas.graph(actAs.persona.id)
+        is ActAs.Ephemeral -> actAs.persona.graph
+    }
+
+    /**
+     * The persona statements this room shows a host beside its proof: the minimal proof that [key] is
+     * valid for the persona, as [personaGraph] holds it now, then news within
+     * [KeyAdmission.PERSONA_PROOF_BUDGET_BYTES] in all ([proofFor], spec Decided 32). The host has seen
+     * nothing this room knows of, so the proof assumes it has seen no key. For an ephemeral persona
+     * that is its inception alone.
      *
      * Empty for [ActAs.Device], and for a persona the store no longer holds: that room proves nothing,
      * and the host refuses it. Read at each call, never kept, so every answer shows what the device
      * knows then.
      */
     fun personaStatements(): List<ByteArray> {
-        val asPersona = actAs as? ActAs.Persona ?: return emptyList()
-        val graph = asPersona.personas.graph(asPersona.persona.id) ?: return emptyList()
+        val graph = personaGraph() ?: return emptyList()
         return graph.proofFor(key.id, hostHasSeen = emptySet(), budgetBytes = KeyAdmission.PERSONA_PROOF_BUDGET_BYTES)
             .statements.map { it.wire }
     }
@@ -59,13 +79,55 @@ internal class RoomDevice private constructor(
     internal companion object {
         /**
          * Reads the key [actAs] names and [store]'s scheme; a store that cannot produce the device's key
-         * throws here, to the caller. A persona's key was read when the persona was, so [ActAs.Persona]
-         * reads no key from [store].
+         * throws here, to the caller. A persona's key was read when the persona was, and an ephemeral
+         * persona's was made with it, so neither reads a key from [store].
+         *
+         * @throws IllegalArgumentException for an [ActAs.Ephemeral] minted in another key scheme than
+         *   [store]'s: the room would sign in one scheme and check in another.
          */
         suspend fun of(store: DeviceKeyStore, actAs: ActAs): RoomDevice = when (actAs) {
-            ActAs.Device -> RoomDevice(store, store.deviceKey(), store.keyScheme, actAs)
-            is ActAs.Persona -> RoomDevice(store, actAs.persona.key, store.keyScheme, actAs)
-            is ActAs.Ephemeral -> TODO("ephemeral personas: not yet")
+            ActAs.Device -> RoomDevice(RoomPasses.Kept(store), store.deviceKey(), store.keyScheme, actAs)
+            is ActAs.Persona -> RoomDevice(RoomPasses.Kept(store), actAs.persona.key, store.keyScheme, actAs)
+            is ActAs.Ephemeral -> {
+                require(actAs.persona.keyScheme::class == store.keyScheme::class) {
+                    "ActAs.Ephemeral: ${actAs.persona.id.value} was minted in ${actAs.persona.keyScheme}, " +
+                        "and this room's key store signs and checks in ${store.keyScheme}"
+                }
+                RoomDevice(RoomPasses.None, actAs.persona.key, store.keyScheme, actAs)
+            }
         }
+    }
+}
+
+/**
+ * Where a room reads the passes it presents and keeps the ones a host hands it.
+ *
+ * A room acting as the device or a stored persona keeps them in the device's store, beside every other
+ * room's ([Kept]). An ephemeral persona keeps none ([None]): it ends with the process, so a pass kept
+ * for it could never be presented again, and keeping it would write to a store the persona promised to
+ * leave alone.
+ */
+internal sealed interface RoomPasses {
+    /** The passes this device holds, to filter for the one host and subject a proof presents to. */
+    suspend fun held(): List<Grant>
+
+    /** Keeps [grant]; [fresh] as [DeviceKeyStore.keepFreshGrant] says. Returns whether it was kept. */
+    suspend fun keep(grant: Grant, fresh: Boolean): Boolean
+
+    /** The device's store. */
+    class Kept(private val store: DeviceKeyStore) : RoomPasses {
+        override suspend fun held(): List<Grant> = store.grants()
+
+        override suspend fun keep(grant: Grant, fresh: Boolean): Boolean {
+            if (fresh) store.keepFreshGrant(grant) else store.keepGrant(grant)
+            return true
+        }
+    }
+
+    /** Nowhere: nothing is held, and a pass handed over is dropped. */
+    data object None : RoomPasses {
+        override suspend fun held(): List<Grant> = emptyList()
+
+        override suspend fun keep(grant: Grant, fresh: Boolean): Boolean = false
     }
 }

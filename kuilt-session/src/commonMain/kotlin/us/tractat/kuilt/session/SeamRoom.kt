@@ -384,9 +384,10 @@ public class SeamRoomFactory(
      * Reads the id a room acting as [actAs] sends, refuses an id no proof could carry, and then reads
      * the key for [actAs], for a joining entry point to call before it builds anything.
      *
-     * The id follows [actAs] (personas Decided 16): [ActAs.Device] reads [deviceId] once, and
+     * The id follows [actAs] (personas Decided 16): [ActAs.Device] reads [deviceId] once,
      * [ActAs.Persona] sends the persona's [us.tractat.kuilt.identity.StoredPersona.localDeviceId] and
-     * never calls [deviceId], so two personas on one device send two ids. Empty is refused as well as
+     * never calls [deviceId], so two personas on one device send two ids, and [ActAs.Ephemeral] sends
+     * none and never calls [deviceId] either (personas Task 8.1). Empty is refused as well as
      * unsignable: the proof signs `""` exactly as it signs no id, and a host would record none.
      *
      * The id and the key are read together so that a wipe — [DeviceKeyStore.forget] and a new id —
@@ -404,7 +405,8 @@ public class SeamRoomFactory(
             }
             // 32 lowercase hex characters, made by the persona store: never empty, always signable.
             is ActAs.Persona -> actAs.persona.localDeviceId
-            is ActAs.Ephemeral -> TODO("ephemeral personas: not yet")
+            // An ephemeral persona names no device, so its Hello and proof carry none.
+            is ActAs.Ephemeral -> null
         }
         return JoiningDevice(id, rooms.device(actAs))
     }
@@ -553,10 +555,10 @@ public class SeamHostRoomFactory(
 
 /**
  * A joining device as one read: the [id] it sends (the app's for the device itself, a persona's own
- * for a persona) and its [device] key, taken together by [SeamRoomFactory.joiningDevice] so a room
- * never pairs one with the other's successor.
+ * for a persona, and none, `null`, for an ephemeral persona) and its [device] key, taken together by
+ * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
  */
-internal class JoiningDevice(val id: String, val device: RoomDevice)
+internal class JoiningDevice(val id: String?, val device: RoomDevice)
 
 /**
  * What [SeamRoomFactory] and [SeamHostRoomFactory] share: building a [SeamRoom] for each entry point.
@@ -4335,8 +4337,7 @@ internal class SeamRoom(
      * Throws what the cache's write throws.
      */
     private suspend fun cacheOwnPersona() {
-        val asPersona = device.actAs as? ActAs.Persona ?: return
-        val own = asPersona.personas.graph(asPersona.persona.id) ?: return
+        val own = device.personaGraph() ?: return
         val cache = hostPersonas()
         val cached = cache.graph(own.persona)
         val known = cached?.statements.orEmpty().mapTo(HashSet()) { it.hash }
@@ -4457,12 +4458,12 @@ internal class SeamRoom(
         is GrantAuthority.Persona -> hostPersona != null && issuer.persona == hostPersona
     }
 
-    /** The persona this room acts as, or `null` when it acts as the device itself. */
-    private fun actingPersona(): PersonaId? = (device.actAs as? ActAs.Persona)?.persona?.id
+    /** The persona this room acts as, stored or ephemeral, or `null` when it acts as the device itself. */
+    private fun actingPersona(): PersonaId? = device.persona
 
     private suspend fun passesFrom(hostKey: DidKey, hostPersona: PersonaId?, roomId: String, signer: DidKey): List<ByteArray> = try {
         val named = setOfNotNull(GrantSubject.Key(signer), actingPersona()?.let { GrantSubject.Persona(it) })
-        device.store.grants()
+        device.passes.held()
             .filter { it.issuedBy(hostKey, hostPersona) && it.subject in named && it.coversRoom(roomId) }
             .sortedByDescending { it.issuedAt }
             .map { it.wire }
@@ -4705,7 +4706,7 @@ internal class SeamRoom(
                 logger.info { "room.grant.dropped from=${pass.sender.value}: its issuer did not sign it" }
                 return
             }
-            if (pass.fresh) device.store.keepFreshGrant(grant) else device.store.keepGrant(grant)
+            if (!device.passes.keep(grant, pass.fresh)) logger.debug { "room.grant.not-kept from=${pass.sender.value}: an ephemeral persona keeps no pass" }
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.keep-failed from=${pass.sender.value}" }
