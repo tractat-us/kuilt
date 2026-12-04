@@ -310,7 +310,7 @@ pred recoveryEstablishes[rm: Recovery, en: Endorse, X: set Stmt, xp: Point] {
   no Own.path
   noFirstKeyPasskey
   rm in Inception.incRec
-  xp.mem = X and xp not in Ret
+  xp.mem = X and X.ctx in X and xp not in Ret
   // each written honestly, from all it has seen (option B)
   Stmt = X + en + { r: Revoke | r.proposer = rm and r.ctx = writable[rm, X] }
   en not in X and en.proposer = rm and en.rank = Trusted and en.ctx = writable[rm, Stmt - en]
@@ -388,7 +388,7 @@ pred honestEndorseThenReveal[e: Endorse, s: Stmt] {
   no Adv and no Retire
   e.proposer = Inception.first and e.ekey != Inception.first
   s.proposer in Inception.incRec and s.proposer.pk = e.ekey
-  s.ctx = writable[s.proposer, Stmt - s]
+  s.ctx = writable[s.proposer, { t: Stmt - s | s not in t.ctx }]
 }
 
 /* Both, concurrent: neither statement saw the other. */
