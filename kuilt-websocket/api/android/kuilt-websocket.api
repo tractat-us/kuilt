@@ -37,11 +37,9 @@ public final class us/tractat/kuilt/websocket/HubCloseCode$Companion {
 
 public final class us/tractat/kuilt/websocket/HubDialContext {
 	public synthetic fun <init> (Lus/tractat/kuilt/websocket/WebSocketDialContext;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getContext ()Lus/tractat/kuilt/websocket/WebSocketDialContext;
+	public final fun getDialContext ()Lus/tractat/kuilt/websocket/WebSocketDialContext;
 	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
 	public final fun getSendsPersonaGraph ()Z
-	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 

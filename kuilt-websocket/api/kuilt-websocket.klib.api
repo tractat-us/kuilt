@@ -56,15 +56,13 @@ final class us.tractat.kuilt.websocket/DeviceProofDialer { // us.tractat.kuilt.w
 final class us.tractat.kuilt.websocket/HubDialContext { // us.tractat.kuilt.websocket/HubDialContext|null[0]
     constructor <init>(us.tractat.kuilt.websocket/WebSocketDialContext, us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.websocket/HubDialContext.<init>|<init>(us.tractat.kuilt.websocket.WebSocketDialContext;us.tractat.kuilt.core.PeerId){}[0]
 
-    final val context // us.tractat.kuilt.websocket/HubDialContext.context|{}context[0]
-        final fun <get-context>(): us.tractat.kuilt.websocket/WebSocketDialContext // us.tractat.kuilt.websocket/HubDialContext.context.<get-context>|<get-context>(){}[0]
+    final val dialContext // us.tractat.kuilt.websocket/HubDialContext.dialContext|{}dialContext[0]
+        final fun <get-dialContext>(): us.tractat.kuilt.websocket/WebSocketDialContext // us.tractat.kuilt.websocket/HubDialContext.dialContext.<get-dialContext>|<get-dialContext>(){}[0]
     final val peerId // us.tractat.kuilt.websocket/HubDialContext.peerId|{}peerId[0]
         final fun <get-peerId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.websocket/HubDialContext.peerId.<get-peerId>|<get-peerId>(){}[0]
     final val sendsPersonaGraph // us.tractat.kuilt.websocket/HubDialContext.sendsPersonaGraph|{}sendsPersonaGraph[0]
         final fun <get-sendsPersonaGraph>(): kotlin/Boolean // us.tractat.kuilt.websocket/HubDialContext.sendsPersonaGraph.<get-sendsPersonaGraph>|<get-sendsPersonaGraph>(){}[0]
 
-    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/HubDialContext.equals|equals(kotlin.Any?){}[0]
-    final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/HubDialContext.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.websocket/HubDialContext.toString|toString(){}[0]
 }
 
