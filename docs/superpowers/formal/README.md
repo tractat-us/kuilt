@@ -4,17 +4,19 @@
 `docs/superpowers/specs/2026-12-01-personas-design.md`, § Persona graph (#3971 S1, #4002),
 #4066's reveal rules and option B's honest write included. The spec states those, and since #4105
 the engine implements them, with the model's `RevealUnchecked` and `RecoveryWritesAll` as the
-engine's mutants of the same names. #4066's guard (no device endorses a committed passkey's key)
-is not in the engine yet, so the theft scenario's assumption is only assumed there. The
-engine's model checker (`SixRulesModelCheckTest`) enumerates a passkey recovery method in its
-`PasskeyRecovery` scenario (#4124), where the owner or a thief may endorse the key behind it. There
-`RevealUnchecked` reds its `Disjoint` property and `RecoveryWritesAll` reds P5. The checker does
-not test the theft assumption either. It cannot build the graph that assumption rules out (the
-owner endorses K, the passkey's statement reveals K, the owner endorses T having seen it, and K
-revokes T), and its P3 and P10 do not see that graph when handed it: the engine leaves T trusted,
-P3 excuses it as a fresh owner sponsor, and P10 asks only that some key answers. That hole shows
-only in this model. The fixed-graph tests (`PersonaRevealRulesTest`, `PersonaRevealWritesTest`) pin this model's
-commands. It
+engine's mutants of the same names. #4066's guard (no honest writer endorses a committed passkey's
+key) is in the engine's writer since #4105, but it sees a passkey only through the rpId the
+endorsing device recorded, or once the passkey has signed. So the theft scenario's assumption holds
+in the engine only for an owner whose *endorsing* device recorded the passkey, and the model still
+assumes it. The engine's model checker (`SixRulesModelCheckTest`) enumerates a passkey recovery
+method in its `PasskeyRecovery` scenario (#4124), where the owner or a thief may endorse the key
+behind it. There `RevealUnchecked` reds its `Disjoint` property and `RecoveryWritesAll` reds P5.
+The checker does not test the theft assumption either. It cannot build the graph that assumption
+rules out (the owner endorses K, the passkey's statement reveals K, the owner endorses T having seen
+it, and K revokes T), and its P3 and P10 do not see that graph when handed it: the engine leaves T
+trusted, P3 excuses it as a fresh owner sponsor, and P10 asks only that some key answers. That hole
+shows only in this model and in `PersonaRevealRulesTest`'s pin of it. The fixed-graph tests
+(`PersonaRevealRulesTest`, `PersonaRevealWritesTest`) pin this model's commands. It
 searches the rules for counterexamples, so a rule change can be tried in minutes before the Kotlin
 model checker and the engine take it. Gradle never builds it, and it proves nothing beyond the
 scopes below. The engine and the Kotlin checker (`SixRulesModelCheckTest`) remain the gate.
@@ -118,7 +120,9 @@ means none exists within the scope.
   signs: that passkey's own reveal kills the endorsement, so the device answering the theft can stop
   being one (`P3P10_six_rec` and `_small` go SAT without it). The narrowest form is assumed: the
   owner may endorse such a key, which is checked, but that passkey then never signs. #4066's
-  guard, not yet in the engine, would make this hold by refusing the endorsement outright.
+  guard, in the engine's writer since #4105, makes this hold by refusing the endorsement outright on
+  a device that recorded the passkey's rpId. A graph from a writer that bypassed it leaves T trusted,
+  which `PersonaRevealRulesTest` pins on the engine.
 - **#4066 in either order:** endorse then reveal, reveal then endorse, the two concurrent, and the
   owner's honest endorse-then-reveal under option B.
 - **P4, P8:** standing and kills between nested contexts; a standing retirement is final, and with
