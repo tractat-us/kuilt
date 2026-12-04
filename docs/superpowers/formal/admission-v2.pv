@@ -1,7 +1,8 @@
 (*
   admission-v2.pv — the admission exchange and DeviceProof as the personas design changes them
   (#3990, part of #3987): Challenge v2 and admission proof v2 (plan task 5.1), a joiner admitted
-  as a persona (5.2), the host's persona proven in the Welcome (5.3), and DeviceProof v2 (7.1).
+  as a persona (5.2), the host's persona proven in the Welcome (5.3), DeviceProof v2 (7.1), and
+  what the signed Welcome covers beside it (5.5, spec § Crypto agility A9).
 
   Sources, read 2026-12-02:
     docs/superpowers/specs/2026-12-01-personas-design.md  § Rooms (New statement versions, What a
@@ -36,6 +37,11 @@
     default is at the decision. REVOCATION_AT_DECISION.
   - Whether the Welcome is signed. It is not in v1 and the spec adds no signature.
     WELCOME_SIGNED, default false; true is a proposed fix.
+  - What a signed Welcome covers beside the exchange (spec § A9, 5.5): the membership id and the
+    pass ride beside it, and HostWelcome version 2 signs the membership and the pass's digest.
+    WELCOME_SIGNS_MEMBERSHIP and WELCOME_SIGNS_GRANT, default true; they act only under
+    WELCOME_SIGNED. The return kind and previous peer id are signed the same way and add nothing a
+    third field would show, so they are left out.
   - The plan's hub URL carries "the persona id, the key, the pass and the nonce signature". Read
     literally, the signature might cover the nonce alone. DP_SIGN_PERSONA and the other DP_SIGN_*
     switches cover each field.
@@ -80,6 +86,8 @@ letfun SIGN_HOST_KEY          = true.
 letfun SIGN_HOST_NONCE        = true.
 letfun REVOCATION_AT_DECISION = true.   (* false: the host checks revocation at the Hello *)
 letfun WELCOME_SIGNED         = false.  (* proposed fix: the host signs the Welcome *)
+letfun WELCOME_SIGNS_MEMBERSHIP = true. (* § A9: the signed Welcome covers the membership id *)
+letfun WELCOME_SIGNS_GRANT    = true.   (* § A9: the signed Welcome covers the pass, by digest *)
 letfun JOINER_CHECKS_TARGET   = false.  (* proposed fix: refuse a challenge for another room *)
 letfun DP_SIGN_PERSONA        = true.   (* device proof v2 signs the persona id *)
 letfun DP_SIGN_SUBJECT        = true.
@@ -105,6 +113,8 @@ fun sign(bitstring, skey): bitstring.
 fun altpk(bitstring): pkey.
 reduc forall m: bitstring, k: skey; verify(sign(m, k), m, pk(k)) = true;
       forall m: bitstring, k: skey; verify(sign(m, k), m, altpk(sign(m, k))) = true.
+(* SHA-256 of a pass's wire: one-way and collision-free *)
+fun digest(bitstring): bitstring.
 
 const anyRoom: room.
 const noRoom: room.
@@ -121,8 +131,10 @@ table valid(persona, pkey).
 fun hello2(pkey, persona, nonce, room, bitstring): bitstring [data].
 fun challenge2(pkey, persona, room, peer, peer, nonce, nonce): bitstring [data].
 fun proof2(room, pkey, peer, peer, bitstring, nonce, persona, persona): bitstring [data].
-fun welcome2(nonce): bitstring [data].
-fun welcomeSigned(room, pkey, persona, pkey, persona, nonce, nonce): bitstring [data].
+(* the joiner nonce it answers, then the membership id and the pass, both unsigned beside it *)
+fun welcome2(nonce, bitstring, bitstring): bitstring [data].
+(* version 1's seven fields, then the membership id and the pass's digest (noText when unsigned) *)
+fun welcomeSigned(room, pkey, persona, pkey, persona, nonce, nonce, bitstring, bitstring): bitstring [data].
 fun dproof2(pkey, persona, bitstring, bitstring, nonce): bitstring [data].
 
 (* ---------------- events ---------------- *)
@@ -136,6 +148,10 @@ event HostAdmits(pkey, persona, room, pkey, persona, peer, peer, nonce).
 (* joiner key, joiner persona, target room, room, host key, host persona, host nonce *)
 event JoinerWelcomed(pkey, persona, room, room, pkey, persona, nonce).
 event JoinerInRoom(room, room).
+(* host key, host persona, joiner key, joiner persona, host nonce, membership id, pass *)
+event HostGives(pkey, persona, pkey, persona, nonce, bitstring, bitstring).
+(* joiner key, joiner persona, host key, host persona, host nonce, membership id, pass *)
+event JoinerKeeps(pkey, persona, pkey, persona, nonce, bitstring, bitstring).
 (* persona, key: admitted by a host whose handshake straddled the revocation *)
 event AdmittedAfterRevocation(persona, pkey).
 (* subject, persona, audience, resource, nonce *)
@@ -181,6 +197,14 @@ query jk: pkey, jP: persona, t: room, r: room, hk: pkey, hP: persona, hp: peer, 
 (* B5 the room the joiner asked for. FALSE in v1 and in v2 as specified. *)
 query t: room, r: room; event(JoinerInRoom(t, r)) ==> t = r.
 
+(* B6 what rides beside the Welcome (spec § A9): the membership id and the pass a Welcomed joiner
+   keeps are the ones its host gave that exchange. So a membership rewritten on the path, which
+   flips the joiner between resumed and readmitted, or a pass stripped or swapped for another the
+   same host gave, is refused. FALSE while the Welcome is unsigned, or signs only the exchange. *)
+query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: bitstring;
+  event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)) ==>
+    event(HostGives(hk, hP, jk, jP, nH, m, g)) || event(Compromised(hk)).
+
 (* BR revocation: once the revocation of (pR, kR) has reached a host, the thief holding kR is not
    admitted as pR, even on a handshake it began before. Reachability: "not event" is the verdict
    wanted. With the check at the Hello, it is reached. *)
@@ -202,6 +226,11 @@ query jk: pkey, jP: persona, t: room, r: room, hk: pkey, hP: persona, nH: nonce;
 query k: pkey, p: persona, a: bitstring, res: bitstring, n: nonce;
   event(ServerAccepts(k, p, a, res, n)).
 query p: persona, k: pkey; event(AdmittedAfterRevocation(p, k)).
+(* S5 B6's rig: a Welcomed joiner keeps a membership and a pass with its host's key NOT stolen.
+   Plain reachability cannot tell B6 from vacuity, since a stolen host key reaches JoinerKeeps even
+   when the honest path deadlocks. Wanted verdict false: some run keeps them with the key intact. *)
+query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: bitstring;
+  event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)) ==> event(Compromised(hk)).
 
 (* ---------------- processes ---------------- *)
 
@@ -224,11 +253,14 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =
     event JoinerProves(pk(skJ), jP, r, hk, hP, hs, jp, nH);
     out(c, (jp, pr, sign(pr, skJ), jP));
     in(c, (=hs, w: bitstring, wsig: bitstring));
-    if WELCOME_SIGNED = false || verify(wsig, welcomeSigned(r, pk(skJ), jP, hk, hP, nJ, nH), hk) = true then
-    let welcome2(=nJ) = w in
+    let welcome2(=nJ, m: bitstring, g: bitstring) = w in
+    let sm = (if WELCOME_SIGNS_MEMBERSHIP then m else noText) in
+    let sg = (if WELCOME_SIGNS_GRANT then digest(g) else noText) in
+    if WELCOME_SIGNED = false || verify(wsig, welcomeSigned(r, pk(skJ), jP, hk, hP, nJ, nH, sm, sg), hk) = true then
     (* 5.3: the host's graph part must show the challenge's key valid in the challenge's persona *)
     get valid(=hP, =hk) [precise] in
     event JoinerWelcomed(pk(skJ), jP, tgt, r, hk, hP, nH);
+    event JoinerKeeps(pk(skJ), jP, hk, hP, nH, m, g);
     if tgt <> anyRoom then event JoinerInRoom(tgt, r).
 
 let Host(skH: skey, hP: persona, hp: peer, r: room) =
@@ -252,7 +284,13 @@ let Host(skH: skey, hP: persona, hp: peer, r: room) =
     if jP = jPc then
     get valid(=jP, =jk) [precise] in
     event HostAdmits(pk(skH), hP, r, jk, jP, hp, jp, nH);
-    out(c, (hp, welcome2(nJ), sign(welcomeSigned(r, jk, jP, pk(skH), hP, nJ, nH), skH))).
+    (* a membership id minted for this admission, and the pass issued with it *)
+    new m: bitstring;
+    new g: bitstring;
+    event HostGives(pk(skH), hP, jk, jP, nH, m, g);
+    let sm = (if WELCOME_SIGNS_MEMBERSHIP then m else noText) in
+    let sg = (if WELCOME_SIGNS_GRANT then digest(g) else noText) in
+    out(c, (hp, welcome2(nJ, m, g), sign(welcomeSigned(r, jk, jP, pk(skH), hP, nJ, nH, sm, sg), skH))).
 
 let Device(skD: skey, p: persona) =
   ! in(c, (aud: bitstring, res: bitstring, n: nonce));

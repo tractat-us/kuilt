@@ -74,7 +74,9 @@ class PersonaPassesTest {
     /**
      * A room acting as a persona keeps the pass its host hands it, beside the device's own from the
      * same host: the store keeps one per issuer, scope and subject. Both joins go to one room of one
-     * host, so before 3.9 the second pass took the first's place, or was not kept at all.
+     * host, so before 3.9 the second pass took the first's place, or was not kept at all. Since
+     * personas Task 5.5 the persona room's pass names the persona itself, so any device of it can
+     * come back on it.
      */
     @Test
     fun personaRoomKeepsItsPassBesideTheDevicesOwn() = runTest {
@@ -92,9 +94,9 @@ class PersonaPassesTest {
             { assertEquals(setOf<GrantSubject>(GrantSubject.Key(device)), afterDevice, "rig: the host handed the device a pass, which it kept") },
             {
                 assertEquals(
-                    setOf<GrantSubject>(GrantSubject.Key(device), GrantSubject.Key(work.key.id)),
+                    setOf<GrantSubject>(GrantSubject.Key(device), GrantSubject.Persona(work.id)),
                     afterPersona,
-                    "the persona room keeps its own pass, and the device's stays",
+                    "the persona room keeps its pass to the persona, and the device's stays",
                 )
             },
         )

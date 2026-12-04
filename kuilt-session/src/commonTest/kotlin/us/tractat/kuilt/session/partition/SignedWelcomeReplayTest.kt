@@ -89,7 +89,10 @@ class SignedWelcomeReplayTest {
 
         /** The host's signed word that it admitted this joiner in [challenge]'s exchange. */
         suspend fun signed(challenge: Challenge): ByteArray =
-            HostWelcome.sign(hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce).wire
+            HostWelcome.signV2(
+                hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce,
+                membership = MEMBERSHIP, returnKind = null, previousPeerId = null, grant = null,
+            ).wire
 
         /** The direct Welcome answering [answers], carrying [hostWelcome], then the host's intro. */
         suspend fun welcome(answers: ByteArray, hostWelcome: ByteArray) {

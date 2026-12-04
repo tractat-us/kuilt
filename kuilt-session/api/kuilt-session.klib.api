@@ -166,6 +166,13 @@ abstract interface us.tractat.kuilt.session.admit/RejectCode { // us.tractat.kui
         final val retryable // us.tractat.kuilt.session.admit/RejectCode.Superseded.retryable|{}retryable[0]
             final fun <get-retryable>(): kotlin/Boolean // us.tractat.kuilt.session.admit/RejectCode.Superseded.retryable.<get-retryable>|<get-retryable>(){}[0]
     }
+
+    final object UnsupportedAlgorithm : us.tractat.kuilt.session.admit/RejectCode { // us.tractat.kuilt.session.admit/RejectCode.UnsupportedAlgorithm|null[0]
+        final val id // us.tractat.kuilt.session.admit/RejectCode.UnsupportedAlgorithm.id|{}id[0]
+            final fun <get-id>(): kotlin/String // us.tractat.kuilt.session.admit/RejectCode.UnsupportedAlgorithm.id.<get-id>|<get-id>(){}[0]
+        final val retryable // us.tractat.kuilt.session.admit/RejectCode.UnsupportedAlgorithm.retryable|{}retryable[0]
+            final fun <get-retryable>(): kotlin/Boolean // us.tractat.kuilt.session.admit/RejectCode.UnsupportedAlgorithm.retryable.<get-retryable>|<get-retryable>(){}[0]
+    }
 }
 
 abstract interface us.tractat.kuilt.session.election/ElectionLobby { // us.tractat.kuilt.session.election/ElectionLobby|null[0]

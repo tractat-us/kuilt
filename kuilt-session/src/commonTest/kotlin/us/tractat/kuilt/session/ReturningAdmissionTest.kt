@@ -463,20 +463,21 @@ class ReturningAdmissionTest {
     }
 
     /**
-     * Anyone sent a challenge may send a Proof, so the host checks at most four pass signatures from
-     * one, however many passes it carries. Six passes that the cheap fields cannot rule out — this
-     * host's, for this device and this room, not run out — with signatures nobody made cost four
-     * checks, and the device is vetted as a newcomer.
+     * Anyone sent a challenge may send a Proof, so the host checks at most eight pass signatures from
+     * one, however many passes it carries (eight since personas Task 5.5, where an honest device
+     * presents two per subject per device of a persona host). Ten passes that the cheap fields cannot
+     * rule out — this host's, for this device and this room, not run out — with signatures nobody
+     * made cost eight checks, and the device is vetted as a newcomer.
      */
     @Test
-    fun atMostFourPassSignaturesAreCheckedPerProof() = runTest {
+    fun atMostEightPassSignaturesAreCheckedPerProof() = runTest {
         val hostStore = FailsPassChecks(fakeKeyStore(HOST_DEVICE))
         // In the store's own scheme, the one the room checks with: a room refuses a cache in another.
         val counted = Counted(PersonaCache.inMemory(64, hostStore.keyScheme))
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         val hostSigner = fakeDeviceKey(HOST_DEVICE)
         val now = testScheduler.currentTime
-        val forged = (1..6).map {
+        val forged = (1..10).map {
             Grant.issue(hostSigner, bobKey.id, GrantScope.Room(KEY_SEAT_ROOM.value), issuedAt = now, notAfter = now + 1.hours.inWholeMilliseconds)
                 .withForgedSignature()
         }
@@ -487,7 +488,7 @@ class ReturningAdmissionTest {
         val signedByTheHost = forged.count { it.isSignedByIssuer(hostStore.keyScheme) }
 
         assertAll(
-            { assertEquals(6, forged.map { it.id.toList() }.toSet().size, "rig: six distinct passes") },
+            { assertEquals(10, forged.map { it.id.toList() }.toSet().size, "rig: ten distinct passes") },
             {
                 assertTrue(
                     forged.all { it.issuer == GrantAuthority.Key(host.hostKey) && it.subject == GrantSubject.Key(bobKey.id) && it.scope == GrantScope.Room(KEY_SEAT_ROOM.value) && it.notAfter > now },
@@ -495,7 +496,7 @@ class ReturningAdmissionTest {
                 )
             },
             { assertEquals(0, signedByTheHost, "rig: none is signed by the host") },
-            { assertEquals(4, checks, "the host checks four signatures, not six") },
+            { assertEquals(8, checks, "the host checks eight signatures, not ten") },
             { assertEquals(listOf(bobKey.id), counted.keys(), "none is good: an ordinary admission") },
         )
         host.room.leave()

@@ -45,10 +45,18 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * a grant from another issuer. A host can let in the device and each of its personas, so a pass to
      * one persona and a pass to another, or to the device's key, are all kept too (personas Task 3.9).
      *
-     * The issuer here is the name a pass is honoured under: the key, for [GrantAuthority.Key], and the
-     * persona, for [GrantAuthority.Persona], whichever of its devices signed. Any valid device of a
-     * persona honours its passes (spec Decided 22), so a newer pass signed by one renews the pass
-     * another signed. A key's pass and a persona's pass signed by that same key are two issuers.
+     * The issuer here is the whole [Grant.issuer]: the key, for [GrantAuthority.Key], and the persona
+     * with the device that signed for it, for [GrantAuthority.Persona]. So a persona host's passes sit
+     * one per signing device, side by side, rather than one renewing another (personas Task 5.5, ruled
+     * on #3949). A device of that persona the host has since revoked, or one that has not heard of its
+     * own revocation, can hand this device a later-dated pass; it then sits beside a valid sibling's
+     * pass instead of replacing it, and the room presents both, so the host still finds the good one.
+     * That holds even when this device never hears of the revocation. The slots are bounded by the
+     * persona's devices that ever hosted this one and whose pass has not run out, revoked ones
+     * included: the store cannot read the persona's graph, so it cannot tell a revoked signer from a
+     * valid one. A revoked device's pass that never expires ([Grant.NO_EXPIRY]) keeps its slot for good,
+     * and the room goes on presenting it; the host sets it aside unchecked. A key's pass and a
+     * persona's pass signed by that same key are two issuers.
      *
      * A grant that is not newer — older, or issued at the same instant — is ignored,
      * so a replayed or reordered copy can never displace the grant already held (Decided 21).
@@ -222,28 +230,19 @@ private fun Grant.hasRunOutAt(now: Long): Boolean {
  * personas' passes from one host, or a persona's and the device's, are different slots, so neither
  * displaces the other (personas Task 3.9).
  *
- * The issuer is the name the pass is honoured under, not the key that signed it: [GrantAuthority.Key]'s
- * signer, or [GrantAuthority.Persona]'s persona alone. Any valid device of a persona honours a pass
- * issued in its name (spec Decided 22), so a pass sibling B signs renews the one sibling A signed for the
- * same scope and subject; keyed on the signer, a device would keep one pass per sibling that ever hosted
- * it. A key's pass and a persona's pass signed by that same key are different issuers.
+ * The issuer is the whole [GrantAuthority]: a key, or a persona together with the device that signed
+ * for it. One slot per signing device, not one per persona (personas Task 5.5, ruled on #3949): a
+ * revoked or stale sibling's later-dated pass would otherwise replace a valid sibling's in a single
+ * slot, the host would refuse it, and the device would come back a stranger. Kept per signer, the two
+ * sit side by side and the room presents both, which works even when this device has not heard of the
+ * revocation. The cost is one slot per persona device that ever hosted this one and whose pass has not
+ * run out. Revoked signers count: the store cannot see the persona's graph, so a revoked device's slot
+ * goes only when its pass runs out, and one that never expires ([Grant.NO_EXPIRY]) stays for good. A
+ * key's pass and a persona's pass signed by that same key are different issuers.
  */
-private fun Grant.keptUnder(): Slot {
-    val issuedAs = when (val issuer = issuer) {
-        is GrantAuthority.Key -> IssuedAs.Key(issuer.signer)
-        is GrantAuthority.Persona -> IssuedAs.Persona(issuer.persona)
-    }
-    return Slot(issuedAs, scope, subject)
-}
+private fun Grant.keptUnder(): Slot = Slot(issuer, scope, subject)
 
-private data class Slot(val issuedAs: IssuedAs, val scope: GrantScope, val subject: GrantSubject)
-
-/** The name a pass is honoured under: a key, or a persona whichever of its devices signed. */
-private sealed interface IssuedAs {
-    data class Key(val key: DidKey) : IssuedAs
-
-    data class Persona(val persona: PersonaId) : IssuedAs
-}
+private data class Slot(val issuer: GrantAuthority, val scope: GrantScope, val subject: GrantSubject)
 
 /**
  * These grants without any naming [persona] or one of its [keys], as subject or as issuer

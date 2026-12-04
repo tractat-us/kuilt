@@ -126,6 +126,19 @@ public interface RejectCode {
     }
 
     /**
+     * The joiner asked to be admitted as a persona, its statements do not prove its key valid for it,
+     * and among them is one this host cannot read because a key or signature in it uses an algorithm
+     * this build does not know (v13, personas Task 5.5, spec § Crypto agility A1): a persona that holds
+     * a newer key than the host understands. Terminal: the same statements fail the same way until
+     * the host is upgraded. A peer older than v13 decodes it as [Unknown], carrying the terminal
+     * [retryable] the `Reject` states beside it.
+     */
+    public object UnsupportedAlgorithm : RejectCode {
+        override val id: String = "unsupported-algorithm"
+        override val retryable: Boolean = false
+    }
+
+    /**
      * A code this build does not know: a peer that predates typed codes (empty [id]), a newer
      * build's addition, or another module's own code, such as one an app's [AdmissionPolicy] refused
      * with.
@@ -171,6 +184,7 @@ public interface RejectCode {
             AdmissionPolicyFailed.id -> AdmissionPolicyFailed
             PersonaUnproven.id -> PersonaUnproven
             ProofTooLarge.id -> ProofTooLarge
+            UnsupportedAlgorithm.id -> UnsupportedAlgorithm
             else -> null
         }
     }

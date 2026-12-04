@@ -821,6 +821,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public abstract fun newPersonaHarness (Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun newReturnHarness (Lkotlinx/coroutines/test/TestScope;)Lus/tractat/kuilt/conformance/ReturnFixture;
 	public final fun partitionedAndRecoveredFireOnLivenessTransitions ()V
+	public final fun personaPassAdmitsASecondDeviceOfThatPersona ()V
 	public final fun processRebuiltInsideWindowRestores ()V
 	public final fun processRebuiltWithFreshIdRestores ()V
 	public final fun rejoinAfterLeaveWorks ()V

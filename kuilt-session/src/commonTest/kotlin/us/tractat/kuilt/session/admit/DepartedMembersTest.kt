@@ -28,6 +28,11 @@ class DepartedMembersTest {
     private suspend fun pass(subject: DidKey, issuedAt: Long, notAfter: Long): Grant =
         Grant.issue(fakeDeviceKey(0), subject, GrantScope.Room("room"), issuedAt, notAfter)
 
+    // A member admitted as its device is held by its key (personas Task 5.5).
+    private fun DepartedMembers.record(key: DidKey, previousId: PeerId, pass: Grant, now: Long) = record(GrantSubject.Key(key), previousId, pass, now)
+    private fun DepartedMembers.pass(key: DidKey, now: Long): Grant? = pass(GrantSubject.Key(key), now)
+    private fun DepartedMembers.take(key: DidKey, now: Long): PeerId? = take(GrantSubject.Key(key), now)
+
     /**
      * Two tabs leave in either order: the pass issued earlier runs out later. The record keeps the one
      * issued last whichever reaches it first, and names the id that left last.
@@ -130,34 +135,68 @@ class DepartedMembersTest {
     }
 
     /**
-     * #3943: a pass to a persona is kept as a pass to a key is, until it runs out, its persona is
-     * revoked, or the departed device's own key is: [us.tractat.kuilt.identity.GrantTrust] refuses
-     * that key's return on the persona's pass (failing closed, pending a ruling). Another key's
-     * cutoff leaves it.
+     * #3943, and personas Task 5.5: a member admitted as a persona is held by the persona, so its
+     * record is kept until the pass runs out or the persona is revoked. Revoking the key of the device
+     * that left does not drop it, since another device of the persona may come back on it; the key of
+     * whichever device returns is checked when it presents the pass. A key pass the member was issued
+     * at protocol 12 goes too when the persona is revoked, though its subject is a key.
      */
     @Test
-    fun aPersonaPassIsKeptUntilItsPersonaOrItsKeyIsRevoked() = runTest {
+    fun aPersonaHoldersRecordIsKeptUntilThePersonaIsRevoked() = runTest {
         val persona = Inception.create(fakeDeviceKey(5).asStatementSigner(), PersonaSealingKey(fakeDidKey(6).compressedPoint()), recoveryKeys = emptyList()).persona
+        val holder = GrantSubject.Persona(persona)
         val toPersona = Grant.issue(
             fakeDeviceKey(0), GrantAuthority.Key(fakeDidKey(0)), GrantSubject.Persona(persona), GrantScope.Room("room"), issuedAt = 0, notAfter = Grant.NO_EXPIRY,
         )
-        suspend fun keptAfter(revoke: suspend RevocationList.() -> Unit): Grant? {
+        val toKey = pass(key, issuedAt = 0, notAfter = Grant.NO_EXPIRY)
+        suspend fun keptAfter(kept: Grant, revoke: suspend RevocationList.() -> Unit): Grant? {
             val revocations = RevocationList.inMemory()
             val departed = DepartedMembers(revocations)
-            departed.record(key, PeerId("one"), toPersona, now = 100)
-            check(departed.pass(key, now = 200) == toPersona) { "rig: recorded like any good pass" }
+            departed.record(holder, PeerId("one"), kept, now = 100)
+            check(departed.pass(holder, now = 200) == kept) { "rig: recorded like any good pass" }
             revocations.revoke()
-            return departed.pass(key, now = 200)
+            return departed.pass(holder, now = 200)
         }
-        val untouched = keptAfter { }
-        val otherKey = keptAfter { revoke(fakeDidKey(2), notBefore = 1) }
-        val ownKey = keptAfter { revoke(key, notBefore = 1) }
-        val wholePersona = keptAfter { revoke(GrantSubject.Persona(persona), notBefore = 1) }
+        val untouched = keptAfter(toPersona) { }
+        val ownKey = keptAfter(toPersona) { revoke(key, notBefore = 1) }
+        val wholePersona = keptAfter(toPersona) { revoke(holder, notBefore = 1) }
+        val keyPassPersonaRevoked = keptAfter(toKey) { revoke(holder, notBefore = 1) }
+        val keyPassKeyRevoked = keptAfter(toKey) { revoke(key, notBefore = 1) }
         assertAll(
             { assertEquals(toPersona, untouched, "control: kept") },
-            { assertEquals(toPersona, otherKey, "another key's cutoff leaves it") },
-            { assertNull(ownKey, "dropped once the departed device's key is revoked") },
+            { assertEquals(toPersona, ownKey, "the departed device's own cutoff leaves it for the persona's other devices") },
             { assertNull(wholePersona, "dropped once its persona is revoked") },
+            { assertNull(keyPassPersonaRevoked, "a key pass held by the persona goes with the persona") },
+            { assertNull(keyPassKeyRevoked, "and with its own key") },
+        )
+    }
+
+    /**
+     * A persona holder's record keeps a pass naming the persona over a newer one naming a key: a v12
+     * device of the persona leaving after a v13 one leaves a pass only its own key can use, and every
+     * other device of the persona would lose the way back. Either order of departure keeps it. The
+     * control is a key holder, which keeps the newer pass as always.
+     */
+    @Test
+    fun aPersonaHoldersRecordPrefersAPassToThePersonaOverANewerKeyPass() = runTest {
+        val persona = Inception.create(fakeDeviceKey(5).asStatementSigner(), PersonaSealingKey(fakeDidKey(6).compressedPoint()), recoveryKeys = emptyList()).persona
+        val holder = GrantSubject.Persona(persona)
+        val toPersona = Grant.issue(
+            fakeDeviceKey(0), GrantAuthority.Key(fakeDidKey(0)), GrantSubject.Persona(persona), GrantScope.Room("room"), issuedAt = 10, notAfter = Grant.NO_EXPIRY,
+        )
+        val newerToKey = pass(key, issuedAt = 20, notAfter = Grant.NO_EXPIRY)
+        fun keptAfter(holderOf: GrantSubject, vararg departures: Grant): Grant? = DepartedMembers(RevocationList.inMemory()).run {
+            departures.forEachIndexed { i, departed -> record(holderOf, PeerId("tab-$i"), departed, now = 100) }
+            pass(holderOf, now = 100)
+        }
+        val personaFirst = keptAfter(holder, toPersona, newerToKey)
+        val keyFirst = keptAfter(holder, newerToKey, toPersona)
+        val olderKeyPass = pass(key, issuedAt = 5, notAfter = Grant.NO_EXPIRY)
+        val asKey = keptAfter(GrantSubject.Key(key), olderKeyPass, newerToKey)
+        assertAll(
+            { assertEquals(toPersona, personaFirst, "the persona's pass stays when a newer key pass follows it") },
+            { assertEquals(toPersona, keyFirst, "and displaces a newer key pass recorded first") },
+            { assertEquals(newerToKey, asKey, "control: a key holder keeps the newer of its passes") },
         )
     }
 

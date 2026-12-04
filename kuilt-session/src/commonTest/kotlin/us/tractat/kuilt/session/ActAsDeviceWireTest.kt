@@ -22,12 +22,15 @@ import kotlin.time.Instant
  *
  * Four frames have moved since, on purpose. The Hello's `protocolVersion` (after `…56657273696f6e`) was
  * `09` on `main` then, `0a` once the election priority took `ProtocolVersion` to 10 (#3951), `0b` once a
- * persona could join (personas Task 5.2), and is `0c` since a host proves its persona in the Welcome
- * (personas Task 5.3). Version 11 also challenges a current joiner with a version-2 challenge, and has
+ * persona could join (personas Task 5.2), `0c` once a host proved its persona in the Welcome
+ * (personas Task 5.3), and is `0d` since that Welcome's signature covers what travels beside it
+ * (personas Task 5.5). Version 11 also challenges a current joiner with a version-2 challenge, and has
  * it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
  * room. Version 12 signs the direct Welcome: it ends with `hostWelcome`, a `kuilt/welcome` statement
- * whose two personas are empty and whose signer list holds the host's one signature. It carries no
+ * whose two personas are empty and whose signer list holds the host's one signature. Version 13 signs
+ * that statement as its version 2, which adds the membership id, an empty return kind and previous
+ * peer id, and the SHA-256 of the pass beside it, all drawn from random bytes but the two empties. It carries no
  * persona statements, since this host acts as its device. The host's intro is unchanged, byte for byte
  * outside the random bytes. The joiner's frames of the version-10 build are kept as
  * `PersonaAdmissionTest`'s recording, which a current host still admits.
@@ -59,7 +62,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0c636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0d636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +
@@ -84,12 +87,14 @@ class ActAsDeviceWireTest {
                 "1977ec00210234708b10c111dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000a01726f6f6d2d7769" +
                 "7265000800000000000003e8000800000000005269a80010................................0000............" +
                 "................................................................................................" +
-                "....................6b686f737457656c636f6d6558ef000d6b75696c742f77656c636f6d65010009726f6f6d2d77" +
-                "697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec00210234708b10c111dc" +
-                "3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000000000010................................00" +
-                "10................................000102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a1" +
-                "2e1977ec010040.................................................................................." +
-                "..............................................ffff",
+                "....................6b686f737457656c636f6d65590137000d6b75696c742f77656c636f6d65020009726f6f6d2d" +
+                "77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec00210234708b10c111" +
+                "dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000000000010................................" +
+                "0010................................0020........................................................" +
+                "........000000000020................................................................000102f50d04" +
+                "496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec010040................................" +
+                "................................................................................................" +
+                "ffff",
             "host>peer-2 " +
                 "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d316b646973706c61794e616d6565416c" +
                 "6963656973657373696f6e496466706565722d31636b657978396469643a6b65793a7a446e6165677659536961353356" +

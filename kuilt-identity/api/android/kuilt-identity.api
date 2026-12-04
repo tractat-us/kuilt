@@ -589,23 +589,30 @@ public final class us/tractat/kuilt/identity/GrantVerdict$WrongSubject : us/trac
 public final class us/tractat/kuilt/identity/HostWelcome {
 	public static final field Companion Lus/tractat/kuilt/identity/HostWelcome$Companion;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrantDigest ()[B
 	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getHostNonce ()[B
 	public final fun getHostPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getJoinerKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getJoinerNonce ()[B
 	public final fun getJoinerPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getMembership ()Ljava/lang/String;
+	public final fun getPreviousPeerId ()Ljava/lang/String;
+	public final fun getReturnKind ()Ljava/lang/Byte;
 	public final fun getRoomId ()Ljava/lang/String;
 	public final fun getSignature ()Lus/tractat/kuilt/identity/StatementSignature;
+	public final fun getVersion ()I
 	public final fun getWire ()[B
 	public fun hashCode ()I
 	public final fun isSignedByHost (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signsGrant ([B)Z
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/identity/HostWelcome$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/HostWelcome;
 	public final fun sign-mz3NijM (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signV2-tTeG8bs (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLjava/lang/String;Ljava/lang/Byte;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface annotation class us/tractat/kuilt/identity/IdentityInternalApi : java/lang/annotation/Annotation {

@@ -71,6 +71,7 @@ import us.tractat.kuilt.session.RoomFrame
 import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
+import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -2364,6 +2365,58 @@ public abstract class RoomConformanceSuite {
             } finally {
                 again?.leave()
                 carrier?.leave()
+                first.leave()
+                host.leave()
+            }
+        }
+
+    /**
+     * A member admitted as a persona is passed back in as the persona, so **another** device of it
+     * comes back on that pass, unvetted (personas Task 5.5): the host remembers the departure under
+     * the persona, and checks the pass against whichever of its devices presents. The first device is
+     * admitted by the policy and leaves; the sibling, holding no pass of its own, is let in as the
+     * persona without the policy being asked. The control is a device of no persona joining after,
+     * which the policy, now refusing everyone, refuses.
+     */
+    @Test
+    public fun personaPassAdmitsASecondDeviceOfThatPersona(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = personaHarnessOrDeclaredGap("a persona's pass admits another device of it") ?: return@runTest
+            val vetting = VettingCount(h.newPersonaCache())
+            val firstOnly = HostAdmission(
+                // Counted by [vetting]; only the first newcomer is let in.
+                policy = AdmissionPolicy { request ->
+                    val decided = vetting.admission.policy.decide(request)
+                    if (vetting.keys().size == 1) decided else AdmissionDecision.Reject(RejectCode.Unspecified)
+                },
+                revocations = vetting.revocations,
+                personas = vetting.admission.personas,
+            )
+            val host = h.hostFactory.host(h.hostPattern, memberName = "Host", admission = firstOnly)
+            val first = h.personaFactory.join(h.joinTag, memberName = "Persona")
+            var sibling: Room? = null
+            var stranger: Room? = null
+            try {
+                val admitted = host.awaitRoster("the persona's first device is admitted") { roster -> roster.any { it.id == first.selfId } }
+                    .single { it.id == first.selfId }
+                first.leave()
+                host.awaitRoster("the first device has left") { roster -> roster.none { it.id == first.selfId } }
+                val second = h.siblingFactory.join(h.joinTag, memberName = "Sibling").also { sibling = it }
+                val back = host.awaitRoster("the sibling is admitted") { roster -> roster.any { it.id == second.selfId } }
+                    .single { it.id == second.selfId }
+                val vettedAfterSibling = vetting.keys()
+                val outsider = h.deviceFactory.join(h.joinTag, memberName = "Stranger").also { stranger = it }
+                val refused = outsider.awaitEvent("the stranger's AdmissionFailed") { it as? MembershipEvent.AdmissionFailed }
+                assertAll(
+                    { assertEquals(h.personaKey, admitted.key, "rig: the first device was admitted under the persona's key") },
+                    { assertEquals(listOf(h.personaKey), vettedAfterSibling, "the policy was asked about the first device only") },
+                    { assertEquals(h.siblingKey, back.key, "the sibling is seated under its own key") },
+                    { assertEquals(h.persona, back.persona, "as the persona") },
+                    { assertTrue(refused.reason is AdmissionFailure.Rejected, "control: a device of no persona is vetted and refused: $refused") },
+                )
+            } finally {
+                stranger?.leave()
+                sibling?.leave()
                 first.leave()
                 host.leave()
             }

@@ -130,6 +130,27 @@ class RejectCodeWireCompatTest {
         )
     }
 
+    /**
+     * A1's code (personas Task 5.5, v13) round-trips as itself, terminally, on this build. An older
+     * build has no branch for its id, so it reads what the wire says beside the id: the id and its
+     * terminal `retryable`. The older build's arm is [RejectCode.fromWire] with the id unknown, which
+     * is exactly what this build answers for any id it lacks, shown by the control with the id
+     * spelled differently: [RejectCode.Unknown], still terminal, so an older joiner stops too.
+     */
+    @Test
+    fun unsupportedAlgorithmDecodesAsUnknownOnAnOlderPeer() {
+        val code = RejectCode.UnsupportedAlgorithm
+        val decoded = AdmitMessage.decode(AdmitMessage.encode(AdmitMessage.Reject(code.id, code, answers = null))) as AdmitMessage.Reject
+        val olderPeer = RejectCode.fromWire("unsupported-algorithm-v0", decoded.retryable)
+        assertAll(
+            { assertEquals("unsupported-algorithm", code.id, "the wire id is fixed once shipped") },
+            { assertEquals<RejectCode>(code, decoded.code, "this build reads it as itself") },
+            { assertEquals(false, decoded.retryable, "the wire states it terminal beside the id") },
+            { assertEquals<RejectCode>(RejectCode.Unknown("unsupported-algorithm-v0", retryable = false), olderPeer, "an id a build lacks is Unknown") },
+            { assertFalse(olderPeer.retryable, "and stays terminal there") },
+        )
+    }
+
     private fun String.hexToBytes(): ByteArray =
         ByteArray(length / 2) { i -> substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 }

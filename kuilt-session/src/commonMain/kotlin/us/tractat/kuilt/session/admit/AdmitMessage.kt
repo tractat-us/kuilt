@@ -208,8 +208,13 @@ public sealed interface AdmitMessage {
      *   or later: the host's signature, with the key that signed its challenge, over the room, both
      *   keys, both personas and both nonces of the exchange. A joiner that answered a version-2
      *   challenge refuses a direct Welcome without a good one, so a frame forged on its link cannot
-     *   admit it. `null` everywhere else, and on a version-1 exchange (spec Decided 30). Opaque here,
-     *   like [grant]. Compared by content.
+     *   admit it. `null` everywhere else, and on a version-1 exchange (spec Decided 30). To a joiner
+     *   that declared 13 or later (personas Task 5.5, spec § A9) it is version 2, which also signs
+     *   [membership], [returnKind], [previousPeerId] and [grant] by its SHA-256 digest, and the joiner
+     *   refuses a direct Welcome whose [roomId], [key], [persona], [answers] or any of those four is
+     *   not the one signed. Of the rest, [assignedPeerId] only says which Welcome this is and
+     *   [displayName], [sessionId] and [deviceId] echo the joiner's own Hello; `WelcomeSignedFieldsTest`
+     *   holds every field to one list or the other. Opaque here, like [grant]. Compared by content.
      * [hostPersonaStatements] — the wire forms of the persona statements the host shows beside
      *   [hostWelcome] when it acts as a persona (v12, spec Decided 32): the minimal proof that the key
      *   which signed it is valid for the persona it names, then news within 16 KiB in all. The joiner
