@@ -217,8 +217,9 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
   every honest parameter: peer ids, rooms, targets, device ids, audiences, paths. A host runs any
   number of rooms under one key, and a joiner answers every challenge that echoes its nonce.
 - **A host goes on only for a Hello naming no room or its own room**, and signs its own room
-  (`admission-v2.pv`'s `Host`). The code matches since #4086: a host with no room key signs no
-  target, so a joiner that named one refuses its challenge.
+  (`admission-v2.pv`'s `Host`). Since #4086 a keyless host still challenges a Hello that names a
+  room, but signs no target, so the joiner's F4 check refuses it. With `JOINER_CHECKS_TARGET` on
+  this is equivalent to the model's host for B5. Older Hellos (v1 challenge) are out of the model.
 - **The assumptions narrow it**, and are stated, not hidden: signatures are unforgeable; layouts
   with distinct tags are never confused; nonces never repeat; `ProofNonces` spends a nonce once.
   Time, expiry, passes and the returning-device path are left out.
