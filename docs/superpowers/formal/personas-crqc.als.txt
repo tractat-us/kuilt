@@ -1,0 +1,55 @@
+// A quantum attacker against the six persona rules (#4089; personas spec § Crypto agility, A8).
+//
+// Not a model on its own and not run in CI: these commands extend personas.als. To run them,
+// copy personas.als, replace the line in `fact adversary`
+//     no Inception.(first + incRec) & Adv
+// with
+//     no Inception.incRec & Adv
+// so the P-256 first key may be the attacker's (an inception recovery method that has never
+// signed stays hidden behind its commitment, so it stays the owner's), append this file, and run
+// each command as formal/README.md shows. Changing that fact changes what every other command in
+// personas.als means, which is why this is a separate file and not part of the gated model.
+//
+// Verdicts on 2026-12-03, Alloy 6.2.0, glucose:
+//   check CRQC_neverKept      UNSAT   (no counterexample: the attacker never holds a valid key)
+//   run   CRQC_ownerHolds     SAT     (an instance where the owner's hybrid key survives attacker statements)
+//   run   CRQC_destroyed      SAT     (an attacker retirement from the inception's context destroys it)
+//   check CRQC_rec_neverKept  UNSAT
+//   run   CRQC_rec_retired    UNSAT   (with a recovery method in the inception, no retirement stands)
+
+// ---------------------------------------------------------------------------------------------
+// CRQC (#4089): a quantum attacker signs as the P-256 first key, and as every device but h.
+// The owner endorsed hybrid key h from the first key, then h revoked the first key keeping h.
+// Every other statement is the attacker's, with any context.
+// ---------------------------------------------------------------------------------------------
+pred crqc[h: Device, e1: Endorse, r1: Revoke] {
+  Inception.first in Adv
+  no Inception.incRec
+  h not in Adv
+  Device - h in Adv
+  e1.proposer = Inception.first and e1.ekey = h and e1.rank = Trusted and e1.ctx = Inception
+  r1.proposer = h and r1.rkey = Inception.first and r1.keep = h and r1.ctx = Inception + e1
+  all s: Stmt - Inception - e1 - r1 | s.proposer in Adv
+}
+check CRQC_neverKept { sixRules => all h: Device, e1: Endorse, r1: Revoke | crqc[h, e1, r1] => no Top.valid & Adv }
+  for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Recovery
+run CRQC_ownerHolds { sixRules and some h: Device, e1: Endorse, r1: Revoke | crqc[h, e1, r1] and h in Top.valid and some Stmt - Inception - e1 - r1 }
+  for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Recovery
+run CRQC_destroyed { sixRules and some h: Device, e1: Endorse, r1: Revoke | crqc[h, e1, r1] and h not in Top.valid }
+  for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 0 Recovery
+
+/* The same, with one recovery method in the inception that has never signed, so its key is still
+   hidden behind its commitment and the attacker does not hold it. */
+pred crqcRec[h: Device, e1: Endorse, r1: Revoke] {
+  Inception.first in Adv
+  some Inception.incRec
+  h not in Adv
+  Device - h in Adv
+  e1.proposer = Inception.first and e1.ekey = h and e1.rank = Trusted and e1.ctx = Inception
+  r1.proposer = h and r1.rkey = Inception.first and r1.keep = h and r1.ctx = Inception + e1
+  all s: Stmt - Inception - e1 - r1 | s.proposer in Adv
+}
+check CRQC_rec_neverKept { sixRules => all h: Device, e1: Endorse, r1: Revoke | crqcRec[h, e1, r1] => no Top.valid & Adv }
+  for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 1 Recovery
+run CRQC_rec_retired { sixRules and some h: Device, e1: Endorse, r1: Revoke | crqcRec[h, e1, r1] and Top in Ret }
+  for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext, 1 Recovery

@@ -224,9 +224,10 @@ Each task's **Depends on** line is authoritative. *Freeze* marks a format-freezi
 | 1.1 freeze | 0.2, 1.0, 9.0 | | 5.1 freeze | 0.2, 1.1 |
 | 1.2 freeze | 1.1 | | 6.1 | 3.2 |
 | 1.3 freeze | 1.1 | | 5.2 PV | 5.0, 5.1, 6.1, #4047 |
+| 1.4 freeze (#4104) | 1.2, 1.3 | | | |
 | 2.1 | 1.2 | | 5.3 PV | 5.2 |
 | 2.2 | 2.1 | | 5.4 | 5.3, 2.5, 4.3 |
-| 2.3 | 2.1, 3.1 | | 5.5 PV | 5.4 |
+| 2.3 | 2.1, 3.1 | | 5.5 PV | 5.4, 1.4 |
 | 2.4 | 2.3 | | 6.2 | 6.1, 3.2, 5.2 |
 | 2.5 | 2.1 | | 6.4 PV (10, first in the chain) | 6.1 |
 | 3.1 | 1.1 | | 6.3 (sizing step) | 6.2, 6.4, 7.2 if PV |
@@ -595,6 +596,43 @@ A receipt generator emits witness receipts in every relative order to revocation
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement it, and make `verifiedSigners` dispatch on kind.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi` and `G`. Commit: `identity: the WebAuthn statement signature (#3907)`.
+
+---
+
+### Task 1.4: A statement key's first byte names its algorithm (#4104)
+
+**Ruled (Iain, 2026-12-03, #4102):** spec Decided 34, § Crypto agility A1 and A2, as written there. It lands **before the persona wire freezes**, with no `ProtocolVersion` change. No byte of today's encoding changes.
+
+**Do:**
+- Every key in a persona layout is a *reference* or an *introduction*. A reference is fixed at 33 bytes: the dot's key, context entries, the revoked key and `keep`, and each signer-list signer. An introduction is its own `u16`-framed field: the inception's first key, the endorsed key, a recovery-signed statement's signer, and every sealing key.
+- The first byte of either is an algorithm tag from the registry shared with `:kuilt-seal`:
+  - `0x02`/`0x03`: P-256, compressed.
+  - `0x04`: P-256, uncompressed. A `SealPublicKey`, never a signing key.
+  - `0x01`: reserved as a digest reference.
+  - `0x00`, `0x06`, `0x07`: malformed.
+  - Anything else: unassigned.
+- `PersonaStatement.decode` keeps its public signature. Behind it, an internal decode result carries a typed reason, `Malformed` or `UnsupportedAlgorithm`. An unknown key tag, an unknown signature-kind byte, or a `0x01` reference is `UnsupportedAlgorithm`.
+- A2: `PersonaSealingKey`'s field is an introduction under the same rule, and it refuses another lead byte with the typed reason.
+- KDoc the rule on `PersonaStatementCodec`.
+
+**Not here:** `RejectCode.UnsupportedAlgorithm` is a wire change, so it goes in 5.5.
+
+**Files:**
+- Modify: `StatementCodec.kt`, `PersonaStatementCodec.kt`, `PersonaStatement.kt`, `PersonaStatementKinds.kt`, `PersonaSealingKey.kt`.
+- Test: `PersonaStatementsTest.kt` (or a new `StatementKeyTagTest.kt` beside it).
+
+**Depends on:** 1.2, 1.3.
+
+- [ ] **Step 1: Write the failing tests.** These are golden vectors in `commonTest`, and they stay cheap, since identity's `jvmTest` is near its CI budget (#4097):
+  - `eachUnassignedLeadByteInEachKeyFieldIsUnsupportedAlgorithm`.
+  - `unknownSignatureKindIsUnsupportedAlgorithm`.
+  - `digestReferenceIsUnsupportedAlgorithm` (`0x01`).
+  - `neverATagLeadByteIsMalformed` (`0x00`, `0x06`, `0x07`).
+  - `sealingKeyWithAnotherLeadByteIsUnsupportedAlgorithm`.
+  - `todaysGoldenVectorsAreByteIdentical`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement the internal decode result and thread the reason through each reader.
+- [ ] **Step 4:** Run on JVM, `macosArm64` and `wasmJs`. Expected: PASS. Run `G`. Commit: `identity: a statement key's first byte names its algorithm (#4104)`.
 
 ---
 
@@ -1250,11 +1288,23 @@ Revocation is checked when the host decides, never at the `Hello` (F5, #3990; sp
 
 **Design wall (resolved).** The proposal to post, from the third review: a held seat in `DepartedMembers` (`DepartedMembers.kt:54`) is keyed by the **persona** when the departed member had one, so any valid device of the persona takes it back. `GrantTrust` (`SeamRoom.kt:1158`) is keyed by the host's persona, and `RevocationList` by the member's.
 
+**Also in 5.5 (Iain, 2026-12-03, #4102; spec Decided 34):**
+- **A1's reject code.** `RejectCode.UnsupportedAlgorithm` is what a host answers when it refuses a joiner's persona statement for `UnsupportedAlgorithm` (the reason from Task 1.4). An older peer decodes it as `RejectCode.Unknown`.
+- **A9, `HostWelcome` version 2** (#4094). It signs version 1's seven fields, then four more, as § Crypto agility A9 gives the layout:
+  - `membership`;
+  - the return kind;
+  - the previous peer id;
+  - a grant digest: SHA-256 of the grant's wire, or empty when no grant rides.
+
+  The host signs version 2 for a joiner that declared 13 or later and version 1 for one that declared 12. The joiner refuses a version-2 `Welcome` whose outer fields differ from the signed ones.
+
 **Files:**
 - Modify: `SeamRoom.kt`, `admit/DepartedMembers.kt`, `admit/GrantIssuer.kt`, `admit/GrantChecks.kt`, `RoomDevice.kt`.
+- Modify (A1, A9): `admit/RejectCode.kt`, `admit/AdmitMessage.kt` (the `Welcome` KDoc), `admit/ProtocolVersion.kt` (the version-13 note), `admit/KeyAdmission.kt`, `kuilt-identity/…/HostWelcome.kt`, `docs/superpowers/formal/admission-v2.pv` (`welcomeSigned` gains the membership and the grant digest, plus a query that a rewritten membership is refused; one short run).
 - Test: `PersonaHostTablesTest.kt`, `RoomConformanceSuite.kt`.
+- Test (A1, A9): `RejectCodeWireCompatTest.kt`, `HostWelcomeTest.kt`, `AdmitMessageTest.kt`, and a new `WelcomeSignedFieldsTest.kt`.
 
-**Depends on:** 5.4.
+**Depends on:** 5.4, 1.4.
 
 - [ ] **Step 1:** Post the proposal. Stop.
 - [ ] **Step 2 (after the ruling): Write the failing tests.**
@@ -1263,6 +1313,9 @@ Revocation is checked when the host decides, never at the `Hello` (F5, #3990; sp
   - `deviceHostKeepsPerDevicePasses`.
   - `heldSeatReturnsToAnotherDeviceOfThePersona`, as ruled.
   - Room conformance: `personaPassAdmitsASecondDeviceOfThatPersona`.
+  - A1: `statementWithAnUnsupportedAlgorithmIsRejectedWithItsCode`, and `unsupportedAlgorithmDecodesAsUnknownOnAnOlderPeer` in `RejectCodeWireCompatTest`.
+  - A9: `welcomeV2SignsMembershipReturnKindPreviousPeerIdAndGrantDigest`, `rewrittenMembershipIsRefused`, `swappedOrStrippedGrantIsRefused`, and `v12JoinerStillGetsVersion1`.
+  - A9's enforcer: `WelcomeSignedFieldsTest` reads `AdmitMessage.Welcome.serializer().descriptor`'s element names. It asserts they equal the fields `HostWelcome` signs plus a listed set left unsigned on purpose, each with its reason. Signed under other names: `roomId`, `key`, `persona`, `answers`. Each of the rest (`assignedPeerId`, `displayName`, `sessionId`, `deviceId`, `hostWelcome`, `hostPersonaStatements`) gets a written reason, or gets signed.
 - [ ] **Step 3:** Run. Expected: FAIL.
 - [ ] **Step 4:** Implement it. Bump `ProtocolVersion` by 1 if any frame changed, and the PR says which.
 - [ ] **Step 5:** Run `G` + `:examples:test :kuilt-cluster:jvmTest` (PASS). Run `updateKotlinAbi` and add the cookbook entry. Commit: `session: a persona hosts and honours its own passes (#3907)`.
