@@ -873,11 +873,13 @@ every device, years before the threat it answers.
 
 WebAuthn passkeys are P-256, and kuilt cannot change that (Decided 9, 31). A recovery commitment
 is `SHA-256` of the key, its rpId and the salt, so a recovery key that has never signed is hidden
-behind a hash preimage, which a quantum computer does not open. **Recorded residual:** after a
-recovery method's first signature reveals it, a quantum attacker can sign as it. Recovery methods
-outrank devices, and nothing revokes one (rule 2), so that attacker can *keep* a persona whose
-P-256 or passkey recovery method was ever used. Removing a commitment is an amendment, which phase
-4 designs. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
+behind a hash preimage, where a quantum computer's best known attack (Grover's) still costs about
+2^128 work. **Recorded residual:** after a recovery method's first signature reveals it, a quantum
+attacker can sign as it. Recovery methods outrank devices, and nothing revokes one (rule 2), so P5
+read from the attacker's side applies: that attacker can *keep* a persona whose P-256 or passkey
+recovery method was ever used. (Not model-checked: `personas.als` gives the attacker no inception
+recovery method, by its adversary fact.) Removing a commitment is an amendment, which phase 4
+designs. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
 hybrid key from it, but only for personas that commit to that hybrid key.
 
 ### A8. The formal models
@@ -965,7 +967,8 @@ it, and the digest binds it just as firmly.
 | A2: sealing-key field under A1's rule | none | inside 1.4 | — |
 | A9: `HostWelcome` version 2 | new version beside version 1 | 5.5 (#3949) | ~150–250 lines with tests |
 | A3, A4, A5, A7: nothing | — | — | — |
-| A8: the Alloy run, and the ProVerif edit for A9 | — | beside 1.4 and 5.5 | one short run each |
+| A8: the Alloy run | — | done here (`formal/personas-crqc.als.txt`) | — |
+| A9's ProVerif edit (`welcomeSigned` gains membership and grant digest) | — | 5.5 | one short run |
 
 ## Phases 2–5: shape only
 
@@ -1060,6 +1063,26 @@ These constrain phase 1; each gets its own design pass before building.
 - **Accept the destroy-not-keep risk for every device** (Iain). Ranks make a stolen phone harmless,
   and witnesses make a late forgery detectable.
 
+*Proposed with § Crypto agility (#4089), awaiting Iain; each line stands only once he rules:*
+
+- **A multicodec prefix on every key in a layout.** Two bytes per key mention and every golden
+  vector changed, for what the lead byte already gives (A1).
+- **Post-quantum keys inline everywhere.** A hybrid endorsement of 12,694 bytes against 6,835 with
+  digest references (A1).
+- **A hybrid key named by its P-256 half.** A forged second introduction could downgrade it (A1).
+- **A hybrid as two signer entries by two keys.** One proposer, one dot chain and one stored
+  signature per key (A1).
+- **An amendment that rotates a persona's sealing key.** Sealing keys belong to device keys and
+  rotate with their generation (A2).
+- **A framed signature on `Challenge` and `AdmissionProof` version 2 now.** It costs a bump today
+  to save one later (A3).
+- **Widening `DidKey` before post-quantum keys exist.** A public API change across every
+  `compressedPoint()` caller, for a better error in a mixed fleet (A3).
+- **Budgets counted in statements, or per algorithm.** 674 hybrid statements would be 4.6 MB
+  through a memory bound (A4).
+- **ML-DSA alone, in software, for device keys.** It gives up non-extractability years early (A6).
+- **Leaving the `Welcome`'s `membership` unsigned.** The joiner persists it and acts on it (A9).
+
 ## Testing
 
 - **The model checker first** (§ Persona graph): every graph within a bound of keys and statements,
@@ -1093,6 +1116,11 @@ These constrain phase 1; each gets its own design pass before building.
 8. Ephemeral personas, and retirement with its tombstone push and recovery-method answer.
 9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
+
+*Proposed (§ Crypto agility, awaiting Iain):* a new **1.4**, before the freeze and with no
+`ProtocolVersion` change, for A1 and A2: the lead-byte key rule, `0x01` reserved, and the typed
+`UnsupportedAlgorithm` decode reason. **5.5** also carries `RejectCode.UnsupportedAlgorithm` and
+`HostWelcome` version 2 (A9).
 
 ## Equivocation by accident
 
