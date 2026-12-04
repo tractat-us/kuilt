@@ -88,20 +88,22 @@ public class PersonaCache private constructor(
     /** Held across a change and its write, so changes reach the store in the order they were made. */
     private val changes = Mutex()
 
+    /** How many times [warnAtCap] has warned. Guarded by [lock]. */
+    private var capAlerts = 0
+
     init {
         requireLimits(bound, revocationCap)
         val entries = LinkedHashMap(initialEntries.associateBy { it.persona })
         val issued = initialIssued.toSet()
         val pinned = revocationPinned(entries, issued)
-        val atCap = pinned >= revocationCap
-        state = State(entries, issued, evicted = 0, capAlerts = if (atCap) 1 else 0)
-        if (atCap) warnAtCap(pinned)
+        state = State(entries, issued, evicted = 0)
+        if (pinned >= revocationCap) warnAtCap(pinned)
     }
 
     internal val evictions: Int get() = lock.withLock { state.evicted }
 
-    /** How many times the entries kept for their revocations reached [revocationCap], for the tests. */
-    internal val revocationCapAlerts: Int get() = lock.withLock { state.capAlerts }
+    /** How many times the cache warned that the entries kept for their revocations reached [revocationCap], for the tests. */
+    internal val revocationCapAlerts: Int get() = lock.withLock { capAlerts }
 
     /** The cached personas, least recently admitted first. */
     internal fun personas(): List<PersonaId> = lock.withLock { state.entries.keys.toList() }
@@ -157,7 +159,7 @@ public class PersonaCache private constructor(
         if (presenterAdmitted) entries.remove(persona)
         entries[persona] = kept
         val evictedNow = evictOverBound(entries, now.issued)
-        if (changed || evictedNow > 0 || presenterAdmitted) commitAlerting(now, State(entries, now.issued, now.evicted + evictedNow, now.capAlerts))
+        if (changed || evictedNow > 0 || presenterAdmitted) commitAlerting(now, State(entries, now.issued, now.evicted + evictedNow))
         PersonaMerge(kept, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
@@ -188,7 +190,7 @@ public class PersonaCache private constructor(
         changes.withLock {
             val now = lock.withLock { state }
             // A pass can only take an entry out of the revocation count, never bring one to the cap.
-            if (persona !in now.issued) commit(State(now.entries, now.issued + persona, now.evicted, now.capAlerts))
+            if (persona !in now.issued) commit(State(now.entries, now.issued + persona, now.evicted))
         }
     }
 
@@ -240,18 +242,20 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * [commit]s [next], then warns if the entries kept for their revocations reached [revocationCap]
-     * from below [before]'s count: once per crossing, and only once the change is the cache's.
+     * [commit]s [next], and warns if the entries kept for their revocations reached [revocationCap]
+     * from below [before]'s count: once per crossing, and only once the change is the cache's. The
+     * warning is part of the commit, so a caller cancelled while the change is being written still
+     * warns once the write lands, rather than using the crossing up in silence.
      */
     private suspend fun commitAlerting(before: State, next: State) {
         val was = revocationPinned(before.entries, before.issued)
         val held = revocationPinned(next.entries, next.issued)
         val crossed = was < revocationCap && held >= revocationCap
-        commit(if (crossed) State(next.entries, next.issued, next.evicted, next.capAlerts + 1) else next)
-        if (crossed) warnAtCap(held)
+        commit(next) { if (crossed) warnAtCap(held) }
     }
 
     private fun warnAtCap(held: Int) {
+        lock.withLock { capAlerts++ }
         logger.warn {
             "persona-cache.revocation-cap reached held=$held cap=$revocationCap: entries kept only for a standing revocation " +
                 "are never evicted, so this cache is growing past its bound of $bound; nothing is refused or evicted for it"
@@ -259,18 +263,25 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * Makes [next] the cache: on a store, writes it first and only then lets readers see it, so a
-     * write that throws leaves the cache as it was and a retry makes the whole change again.
+     * Makes [next] the cache, then runs [committed]: on a store, writes it first and only then lets
+     * readers see it, so a write that throws leaves the cache as it was, runs nothing, and a retry
+     * makes the whole change again.
      */
-    private suspend fun commit(next: State) {
+    private suspend fun commit(next: State, committed: () -> Unit = {}) {
         when (keeping) {
-            Keeping.InMemory -> lock.withLock { state = next }
+            Keeping.InMemory -> {
+                lock.withLock { state = next }
+                committed()
+            }
             // Shielded, so cancelling a change cannot release `changes` while its write is still in
             // flight, which would let the next change's newer snapshot be overwritten by this one,
             // and so a write that returned is always seen: memory never lags what the store holds.
+            // [committed] runs inside the shield too: `withContext` returns to a cancelled caller by
+            // throwing, so anything after it would be skipped for a change that did land.
             is Keeping.InStore -> withContext(NonCancellable) {
                 keeping.store.write(keeping.key, snapshot(next))
                 lock.withLock { state = next }
+                committed()
             }
         }
     }
@@ -292,8 +303,6 @@ public class PersonaCache private constructor(
         val issued: Set<PersonaId>,
         /** How many entries the bound has evicted, for the tests that prove it fired. */
         val evicted: Int,
-        /** How many times the revocation cap was reached from below, for the tests that prove it fired. */
-        val capAlerts: Int,
     )
 
     /** Where a cache is kept beyond its own memory. */
