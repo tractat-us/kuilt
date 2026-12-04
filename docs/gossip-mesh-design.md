@@ -37,7 +37,9 @@ showed that's backwards:
 - **Quilter's delta garbage-collection depends entirely on acks.** A delta is held
   in `pendingDeltas` until acked, and the only thing that prunes it is
   `onAck → recomputeUniversalAck → gcPendingDeltas`, whose watermark is
-  `min(ackedThrough)` over the **full membership** (`seam.peers`). There is **no**
+  `min(ackedThrough)` over the **full membership** (`seam.peers`). (Since #4108,
+  `apply` and an eviction also drop the whole buffer when there is no delta target
+  at all, since nobody is left to ack it.) There is **no**
   anti-entropy digest fallback for the delta-state zoo — `gossipDelivered` is
   RGA-only. So "drop acks" is an unbounded memory leak, not graceful eventual
   consistency. (#1955 has since put a root digest on the anti-entropy *tick*, but
