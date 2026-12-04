@@ -318,10 +318,12 @@ class PersonaAdmissionTest {
         val stray = proofOf(personas, other)
         val host = rawHost(joiners = setOf(bob, CAROL))
 
+        // The stray alone first, while the host's persona cache holds nothing of the persona: once the
+        // honest proof is admitted, the cache proves the key whatever is shown beside it.
+        host.knockAsPersona(CAROL, mine.key, claimed = mine.id, statements = stray, nonce = 1)
         // The stray comes first: read without the persona filter, its inception would build the graph,
         // and the honest proof beside it would be judged against another persona.
-        host.knockAsPersona(bob, mine.key, claimed = mine.id, statements = stray + proofOf(personas, mine), nonce = 1)
-        host.knockAsPersona(CAROL, mine.key, claimed = mine.id, statements = stray, nonce = 2)
+        host.knockAsPersona(bob, mine.key, claimed = mine.id, statements = stray + proofOf(personas, mine), nonce = 2)
         assertAll(
             { assertEquals(mine.id, host.member(bob)?.persona, "the honest proof with a stray beside it is admitted, as its own persona") },
             { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(CAROL).map { it.code }, "the stray alone proves nothing") },

@@ -1519,7 +1519,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap("a return after its pass ran out is vetted") ?: return@runTest
             // Long enough for a return inside it after the host lets the seat go, short against a test.
             val term = h.hostHeartbeat.timeout + h.hostHeartbeat.reconnectWindow + 4.seconds
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val device = h.newDevice()
             val app = AppCalls()
@@ -1667,7 +1667,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1704,7 +1704,7 @@ public abstract class RoomConformanceSuite {
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             // Long enough that every later departure fits inside the lost pass, with room to spare.
             val term = 60.seconds
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1752,7 +1752,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1789,7 +1789,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null
@@ -1825,7 +1825,7 @@ public abstract class RoomConformanceSuite {
             val h = returnHarnessOrDeclaredGap(obligation) ?: return@runTest
             val rig = h.renewalLoss.rigOrDeclaredGap(obligation) ?: return@runTest
             val term = lostRenewalTerm(h)
-            val vetting = VettingCount(readmitFor = term)
+            val vetting = VettingCount(h.newPersonaCache(), readmitFor = term)
             val host = h.hostFactory.host(h.hostPattern, admission = vetting.admission)
             val app = AppCalls()
             var live: Room? = null

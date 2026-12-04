@@ -12,8 +12,8 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
@@ -37,7 +37,7 @@ internal suspend fun TestScope.deviceRoundTripFrames(
         Pattern("wire"),
         memberName = "Alice",
         roomId = RoomId("room-wire"),
-        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
     )
     val joiner = joining.join(InMemoryTag("wire"), memberName = "Bob")
     host.roster.first { it.size == 1 }
