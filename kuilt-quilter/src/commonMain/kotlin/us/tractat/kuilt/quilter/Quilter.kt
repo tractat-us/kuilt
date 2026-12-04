@@ -3,6 +3,7 @@
 package us.tractat.kuilt.quilter
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -418,11 +419,14 @@ public class Quilter<S : Quilted<S>>(
     public fun publish(): Unit = lock.section {}
 
     /**
-     * The state as this replicator holds it now, read under its lock, including writes
-     * [writeWithoutPublishing] has not published yet. [state] can lag it; this cannot.
+     * The state as this replicator holds it now, including writes [writeWithoutPublishing] has not
+     * published yet. [state] can lag it; this cannot. Read without taking this replicator's lock, so
+     * a caller holding a lock of its own never waits here behind another thread's long section (a
+     * full-state encode, or the decode and merge of a frame): it reads the last state any section
+     * wrote, which is the join of everything merged so far, its own writes included.
      */
     @QuilterInternalApi
-    public val current: S get() = lock.deferred { truth.state }
+    public val current: S get() = truth.latestState
 
     /**
      * The state as last published. A write publishes before it returns, so a caller reads its own
@@ -2155,11 +2159,17 @@ private class FullStateSlot(val job: Job, var plainOwed: Boolean) {
 private class Truth<S>(initial: S) {
     private var changed = false
 
+    /** [state] as last written, for a read that does not take the lock ([Quilter.current]). */
+    private val latest = atomic(initial)
+
+    val latestState: S get() = latest.value
+
     /** Compared by identity: every write replaces the state with what `piece` returned, and an equal copy publishes nothing wrong. */
     var state: S = initial
         set(value) {
             if (value !== field) {
                 field = value
+                latest.value = value
                 changed = true
             }
         }

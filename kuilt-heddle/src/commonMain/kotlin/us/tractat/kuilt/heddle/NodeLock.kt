@@ -1,6 +1,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 
 /**
  * A [HeddleNode]'s lock, which publishes the node's ledger writes once it is let go (#4128).
@@ -42,6 +43,9 @@ internal class NodeLock(private val publish: () -> Unit) {
         check(holds > 0) { "a ledger write outside the node's lock" }
         dirty = true
     }
+
+    /** Whether this thread is inside a hold. Under the lock, so another thread's hold is waited out: a test's witness. */
+    fun isHeldByThisThread(): Boolean = lock.withLock { holds > 0 }
 
     fun enter() {
         lock.lock()

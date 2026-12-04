@@ -4,12 +4,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -36,17 +32,15 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * The one ledger write [HeddleNode]'s `writing` guard cannot see (#3559): a merge from another peer,
- * which peer A's replicator applies under its own lock, on its own collector, outside any write of
- * A's. The design answer is that nothing reserves on that stack anyway: A's ledger wake yields before
- * it takes A's node lock, and a woken waiter yields again before it tries. This pins it on
- * `Dispatchers.Main.immediate`'s shape, the supported dispatcher that resumes inline.
+ * A merge from another peer, which peer A's replicator applies on its own collector, outside any
+ * write of A's (#3559): it publishes only once it has let go of A's replicator lock (#4128), so A's
+ * ledger wake and the waiter it wakes run with none of A's locks held. This pins it on
+ * `Dispatchers.Main.immediate`'s shape, a dispatcher that resumes inline.
  *
- * Not on `UnconfinedTestDispatcher`, where it does not hold: a `yield` there stays on the merge's
- * stack, so the ledger wake and the waiter both run with A's replicator lock held. That dispatcher
- * is unsupported, and the second arm pins that the waiter says so (#3820): its try asks A's
- * replicator whether this thread is inside one of its writes, and throws instead of reserving.
- * Before that check it reserved there, with the lock held.
+ * An arm on `UnconfinedTestDispatcher` pinned, until #4128, that the waiter there threw rather than
+ * reserve under A's replicator lock (#3820). Its rig needed the wake to run under that lock, which a
+ * merge no longer reaches, so it is retired; `HeddleNodeLedgerCollectorOnAMergeTest` and
+ * `:kuilt-quilter`'s `QuilterPublishesUnlockedTest` pin that a merge resumes nothing under a lock.
  *
  * The merge is the restart case: A has forgotten delegating 50 to g1, B still carries it, and A is
  * cut off until its waiter has queued, so the merge is the only thing that can raise A's holdings.
@@ -74,27 +68,6 @@ class HeddleNodeAwaitReserveMergeWakeTest {
         } finally {
             scope.cancel()
             main.executor.shutdownNow()
-        }
-    }
-
-    @Test
-    fun aMergeOnUnconfinedTestDispatcherMakesItsWaiterThrowInsteadOfReservingUnderTheReplicatorsLock() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
-        try {
-            val rig = MergeRig(scope, realTimeConfig(seed = 1), realTimeConfig(seed = 2))
-            rig.queueWaiter()
-            assertEquals(1, rig.a.waitersForTest, "the rig: the waiter queued")
-            rig.gateA.connected.value = true
-            // Anti-entropy carries the merge, on virtual time: step it until the waiter has answered.
-            var steps = 0
-            while (rig.outcome.isEmpty() && steps < MAX_STEPS) {
-                testScheduler.advanceTimeBy(50.milliseconds)
-                testScheduler.runCurrent()
-                steps++
-            }
-            rig.assertRefusedOnTheReplicatorsStack()
-        } finally {
-            scope.cancel()
         }
     }
 
@@ -135,39 +108,10 @@ class HeddleNodeAwaitReserveMergeWakeTest {
 
         private fun look(what: String) = Seen(what, nodeLock.isHeldByCurrentThread, quilterLock.isHeldByCurrentThread)
 
-        /** What the waiter threw, if it refused rather than answered. */
-        @Volatile
-        var refusal: IllegalStateException? = null
-
         fun queueWaiter() {
             scope.launch {
-                val what = try {
-                    "resumed ${a.awaitReserve(g1, 10L)::class.simpleName}"
-                } catch (refused: IllegalStateException) {
-                    currentCoroutineContext().ensureActive()
-                    refusal = refused
-                    "threw"
-                }
-                outcome += look(what)
+                outcome += look("resumed ${a.awaitReserve(g1, 10L)::class.simpleName}")
             }
-        }
-
-        fun assertRefusedOnTheReplicatorsStack() {
-            val seen = outcome.toList()
-            val wakes = wakes.toList()
-            assertAll(
-                { assertEquals(50L, a.ledger.value.holdings(g1, a.self), "the rig: the merge brought A's 50 back") },
-                { assertTrue(wakes.isNotEmpty(), "the rig: the ledger wake ran") },
-                { assertTrue(wakes.all { it.quilterLock }, "the rig: the wake ran on the merge's stack, under A's replicator lock: $wakes") },
-                { assertEquals(listOf("threw"), seen.map { it.what }, "the waiter refused, and did not reserve: $seen") },
-                { assertTrue(seen.all { it.quilterLock }, "it refused on the merge's stack: $seen") },
-                {
-                    val message = refusal?.message.orEmpty()
-                    assertTrue("UnconfinedTestDispatcher" in message && "merge" in message, "the refusal names the merge and the dispatcher: $message")
-                },
-                { assertEquals(0L, a.earmarked(g1), "nothing was earmarked") },
-                { assertEquals(0, a.waitersForTest, "and the waiter left its queue") },
-            )
         }
 
         fun assertServedOffTheReplicatorsStack() {
@@ -222,8 +166,5 @@ class HeddleNodeAwaitReserveMergeWakeTest {
 
     private companion object {
         val AWAIT_LIMIT = 10.seconds
-
-        /** Anti-entropy steps of 50 ms the Unconfined arm allows the merge: 10 s of virtual time. */
-        const val MAX_STEPS = 200
     }
 }

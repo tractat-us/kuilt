@@ -32,25 +32,29 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * A waiter's try never holds the node's lock while it waits for the replicator's (#3820 review), and
- * neither does a fresh call, which asks the same question before `arrive` (#4080).
+ * A waiter's try never waits for the replicator's lock while it holds the node's (#3820 review), and
+ * neither does a fresh call (#4080). Since #4128 neither takes the replicator's lock at all: the try
+ * reads the ledger as the replicator holds it ([us.tractat.kuilt.quilter.Quilter.current]) without it.
  *
- * The try asks whether its own thread is inside the replicator's lock, and asking takes that lock.
- * Another thread can hold it for a long time: a full-state encode, or the decode and merge of every
- * incoming frame. Asked under the node's lock, the try held the node's lock through that wait, and
- * every node call (`schedule`, `reserve`, `complete`, `earmarked`, demand receives) queued behind it.
+ * Another thread can hold that lock for a long time: a full-state encode, or the decode and merge of
+ * every incoming frame. A try that waited for it under the node's lock held the node's lock through
+ * that wait, and every node call (`schedule`, `reserve`, `complete`, `earmarked`, demand receives)
+ * queued behind it. Before #4128 the try asked the replicator's lock whether its thread was inside a
+ * write, before taking the node's; that question is gone with the write-stack refusal it served, and
+ * the read under the node's lock is the one left to keep off the replicator's.
  *
  * The rig holds the replicator's lock on the test thread, then either wakes a queued waiter by
  * cancelling the reservation it waits behind, which releases an earmark and touches neither the
- * ledger nor the replicator, or starts a fresh call at a free leaf. The waiter's thread then blocks
- * on the replicator's lock, which the rig observes on the lock itself (`hasQueuedThread`), and a
- * third thread's [HeddleNode.earmarked] must still finish.
+ * ledger nor the replicator, or starts a fresh call at a free leaf. The call must reserve while the
+ * rig still holds the lock, its thread never queued on it, and a third thread's
+ * [HeddleNode.earmarked] must finish meanwhile.
  *
  * Real threads, but no race to win: the waiter is on its own single-thread executor, the test
  * thread holds the lock until every observation is made, and each wait is for a state the rig
  * forces. No `Dispatchers.*` is involved. The one bound on real time is the third thread's read,
- * which nothing holds up once the take is off the node's lock; with the take on it, the read
- * blocks until the test thread lets go, so the bound decides the verdict however loaded the box is.
+ * which nothing holds up unless the take sits on the node's lock waiting for the replicator's; then
+ * the read blocks until the test thread lets go, so the bound decides the verdict however loaded the
+ * box is.
  */
 class HeddleNodeAwaitReserveTakeLockOrderTest {
 
@@ -59,13 +63,13 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
     private val e1 = AttachmentId("e1")
 
     @Test
-    fun aWaitersTryWaitsForTheReplicatorsLockWithoutHoldingTheNodesLock() = waitsForTheReplicatorsLock(fresh = false)
+    fun aWaitersTryReservesWithoutTheReplicatorsLock() = reservesWithoutTheReplicatorsLock(fresh = false)
 
     @Test
-    fun aFreshCallWaitsForTheReplicatorsLockWithoutHoldingTheNodesLock() = waitsForTheReplicatorsLock(fresh = true)
+    fun aFreshCallReservesWithoutTheReplicatorsLock() = reservesWithoutTheReplicatorsLock(fresh = true)
 
     /** [fresh]: the call starts while the rig holds the lock; otherwise a queued waiter is woken then. */
-    private fun waitsForTheReplicatorsLock(fresh: Boolean) {
+    private fun reservesWithoutTheReplicatorsLock(fresh: Boolean) {
         val nodeExecutor = Executors.newFixedThreadPool(2) { r -> Thread(r, "take-lock-node").apply { isDaemon = true } }
         val waiterExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-waiter").apply { isDaemon = true } }
         val readerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-reader").apply { isDaemon = true } }
@@ -87,7 +91,6 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
                 config(),
                 epoch = 1L,
             )
-            val nodeLock = node.field("lock").field("lock") as ReentrantLock
             val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
             val waiterScope = CoroutineScope(waiterJob + waiterExecutor.asCoroutineDispatcher())
@@ -108,14 +111,13 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
             quilterLock.lock()
             val waiter: Deferred<AwaitReserveOutcome>
             val blockedOnTheReplicatorsLock: Boolean
-            val nodeLockHeldMeanwhile: Boolean
+            val answeredWhileTheRigHeldIt: Boolean
             val readMeanwhile: Long?
             try {
                 waiter = sendTheCall()
-                // Or answered without ever asking, as a fresh call did before #4080: the arm below then reds at once.
-                awaitUntil("the waiter's try blocked on the replicator's lock") { quilterLock.hasQueuedThread(waiterThread) || waiter.isCompleted }
+                awaitUntil("the call answered, or blocked on the replicator's lock") { quilterLock.hasQueuedThread(waiterThread) || waiter.isCompleted }
                 blockedOnTheReplicatorsLock = quilterLock.hasQueuedThread(waiterThread)
-                nodeLockHeldMeanwhile = nodeLock.isLocked
+                answeredWhileTheRigHeldIt = waiter.isCompleted && quilterLock.isHeldByCurrentThread
                 val read = readerExecutor.submit(Callable { node.earmarked(g1) })
                 readMeanwhile = try {
                     read.get(READ_BOUND_SECONDS, TimeUnit.SECONDS)
@@ -128,10 +130,10 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
             val outcome = runBlocking { withTimeout(TEST_WEDGE_BACKSTOP) { waiter.await() } }
 
             assertAll(
-                { assertTrue(blockedOnTheReplicatorsLock, "the rig: the waiter's thread was queued on the replicator's lock") },
-                { assertFalse(nodeLockHeldMeanwhile, "nobody held the node's lock while the take waited for the replicator's") },
-                { assertEquals(0L, readMeanwhile, "earmarked finished on a third thread while the take waited (null: it blocked)") },
-                { assertTrue(outcome is ReserveOutcome.Reserved, "the waiter reserved once the lock was let go: $outcome") },
+                { assertFalse(blockedOnTheReplicatorsLock, "the take never queued on the replicator's lock") },
+                { assertTrue(answeredWhileTheRigHeldIt, "the call was answered while the rig held the replicator's lock") },
+                { assertEquals(1L, readMeanwhile, "earmarked finished on a third thread meanwhile, and saw the reservation (null: it blocked)") },
+                { assertTrue(outcome is ReserveOutcome.Reserved, "the call reserved: $outcome") },
             )
         } finally {
             runBlocking {
