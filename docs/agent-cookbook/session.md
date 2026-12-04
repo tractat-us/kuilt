@@ -1281,21 +1281,23 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 }
 ```
 
-**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, rpId, credentialId)` notes on this device which recovery method serves which persona, with a passkey's rpId, which the writer reads to refuse an endorsement of the passkey's key; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, rpId, credentialId)` notes on this device which recovery method serves which persona, with a passkey's rpId, which `PersonaStore.endorse` reads to refuse an endorsement of the passkey's key; no statement carries it. The rpId must be the one the persona commits, byte for byte, or it throws `PasskeyNotCommittedException`, and a passkey recorded without one (as a store from before the rpId was kept reads back) shows `missingRpId`. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
 ```kotlin
-internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, passkey: DidKey) {
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val board = personas.mint(secureRandom)
-    val home = personas.mint(secureRandom)
+    val recovery = listOf(RecoveryKeySource { recoveryKey })
+    val board = personas.mint(secureRandom, recovery)
+    val home = personas.mint(secureRandom, recovery)
 
-    // Note which recovery method serves which persona, on this device only.
-    personas.recordRecovery(board.id, passkey, rpId = "example.com", credentialId = byteArrayOf(1, 2, 3))
-    personas.recordRecovery(home.id, passkey, rpId = "example.com")
+    // Note which recovery method serves which persona, on this device only. A written-down key is
+    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
+    personas.recordRecovery(board.id, recoveryKey, rpId = null)
+    personas.recordRecovery(home.id, recoveryKey, rpId = null)
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
-    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
 
     // Forget one persona: its keys, passes, graph and device id go, and no one is told.
     personas.forget(board.id)
