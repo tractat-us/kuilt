@@ -257,7 +257,9 @@ the CRDT merge subsumes duplicate writes deterministically, regardless of claim 
 
 > **Status: SPECULATIVE / EXPERIMENTAL.** Extends v2 with a 4th strategy and adds the
 > previously-missing churn dimension — the metric that actually decides whether consistent
-> hashing is viable on mobile/browser peers. See `WarpSpikeDChurnSim.kt` / `WarpSpikeDChurnTest.kt`.
+> hashing is viable on mobile/browser peers. The spike's sources, `WarpSpikeDChurnSim.kt` and
+> `WarpSpikeDChurnTest.kt`, were deleted in #4132 to save build time; the tables below are their
+> last output, and git history holds the code.
 >
 > **v4 note:** The v3 model compressed the gossip-convergence window to zero within a round,
 > so D-GOSSIP always showed 0% dups. v4 fixes this: (1) task assignment runs *before* gossip
