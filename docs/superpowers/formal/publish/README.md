@@ -1,0 +1,191 @@
+# A model of the publish protocol (TLA+)
+
+When a replicator's state changes, its collectors have to hear about it. Today the write tells
+them while it still holds its locks, and a collector that calls back into the node can deadlock
+against another thread's write (#4128, the probe's arm 5). The fix moves publication after the
+locks are let go. That opens a different race: two threads can publish in either order. This
+model checks the candidate ways of publishing against both hazards.
+
+`Publish.tla` is a PlusCal algorithm with its TLA+ translation, checked by TLC. It is not a gate:
+Gradle never builds it and CI never runs it. It searches every interleaving within the scopes
+below, and proves nothing beyond them. The tests in #4128's design review (§ 7) stay the gate,
+because only they run the shipped code.
+
+## Running it
+
+Nothing is installed. Download the pinned TLA+ tools into scratch and run the script:
+
+```bash
+gh release download v1.7.4 -R tlaplus/tlaplus -p tla2tools.jar -D "$SCRATCH"
+shasum -a 256 "$SCRATCH/tla2tools.jar"
+# 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+# (v1.7.4 publishes no checksum; this one was recorded at download)
+
+export TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/tlc JAVA_HOME=<a JDK 11 or later>
+docs/superpowers/formal/publish/run-tlc.sh join      # one variant, every property at once
+docs/superpowers/formal/publish/run-tlc.sh --matrix  # every variant × every property alone
+```
+
+`run-tlc.sh` copies the spec and configs into `OUT` and writes each TLC log there. One variant
+takes about two seconds; the matrix runs 70 checks in about three minutes on two workers.
+
+After editing the PlusCal, translate it again before checking:
+`java -cp tla2tools.jar pcal.trans -nocfg Publish.tla`. It rewrites the part between
+`BEGIN TRANSLATION` and `END TRANSLATION` and leaves a `Publish.old` beside it; don't commit that.
+
+## What it models
+
+- **Three threads.** Each makes one top-level call, chosen freely: a node write (`schedule`,
+  takes node then replicator), a merge from a peer (replicator only), a control-plane apply
+  (control, node, replicator), or `reserve` (node only, no write).
+- **Three reentrant locks** in one order, control → node → replicator, taken one per step, so
+  every interleaving of acquisitions is explored. The replicator lock guards the write core.
+- **The write core** is `cur`, the replicator's private state. A write inflates it and captures a
+  snapshot under the replicator lock: the effect the section returns. A node write publishes that
+  snapshot after its node lock is let go. A `publish()` that re-reads `cur` instead would publish a
+  later snapshot of the same chain; that reading is argued, not checked.
+- **Collectors run inline.** Any publish may resume a collector on the publishing thread, as
+  `Dispatchers.Unconfined` or `Main.immediate` does. A collector may do nothing, call `reserve`,
+  or call `schedule`, whose own publish may resume a collector one level down. Collector depth is
+  two.
+- **The lattice** is sets of write ids under union. Each write adds a fresh id, so `cur` only ever
+  holds `1..n` and a state of the replicator is a prefix.
+
+These abstractions widen the behaviours the checker sees, never narrow them: a publish may resume
+a collector whether or not the value changed, and every thread chooses every operation freely.
+
+### Variants
+
+`Variant` picks how the snapshot is published. Each has a config, `Publish-<variant>.cfg`.
+
+| Variant | Publication |
+|---|---|
+| `underLock` | Today: the write sets the flow inside its section, holding every lock it took |
+| `plainSet` | After the outermost release, `pub := snapshot` |
+| `versionGuard` | After release, `update { if (it.version >= v.version) it else v }` |
+| `join` | After release, `update { it ⊔ v }` over the whole state: ruling 1's choice |
+| `joinDelta` | After release, `update { it ⊔ δ }`, where δ is only what this write added |
+| `joinDeltaGuarded` | As `joinDelta` when the view already holds the state δ was made from, else the whole state |
+| `drainFlag` | After release; the first publisher takes a flag and publishes `cur` until no one marked it dirty. A publisher that finds the flag taken marks it dirty and returns |
+
+The last three are not in the brief. The two delta forms test the cheaper join that ruling 1 asks
+the measurement to consider. `drainFlag` is the design review's rejected alternative (§ 4). It
+also gives `OwnWriteOnReturn` a positive control that fails nothing else.
+
+### Properties
+
+| Property | Kind | Says |
+|---|---|---|
+| Deadlock | TLC's own check | some thread can always move until every thread is done |
+| `NoLockAtCollector` | invariant | no collector step runs with a lock held by its thread |
+| `NeverFalls` | action property | the published value never goes down: `⊆` in the lattice, and `≤` by version |
+| `OwnWriteOnReturn` | invariant | a write's id is published by the time it returns, nested writes included |
+| `AtRest` | invariant | with no call in flight on any thread, the published view equals `cur` |
+| `PubIsAState` | invariant | the published view is a state the replicator was in |
+| `PubWithinCur` | invariant | sanity: nothing is published that was never written |
+
+Three witnesses guard against a vacuous pass. Each is the negation of a state the properties
+must be checked through, so TLC must report each one violated, meaning that state was reached: a
+write made by a depth-2 collector returning, two threads between release and publish at once, and
+every write spent with every thread done.
+
+## Results (2026-12-04, TLC 2.19 from tla2tools v1.7.4)
+
+Scope: three threads, one call each, at most three writes, collector depth two, thread symmetry.
+Each cell is one TLC run checking that property alone. `FAIL@n` means a counterexample of `n`
+states (for a witness, the state was reached, which is the expected result).
+
+| Variant | Deadlock | NoLockAtCollector | NeverFalls | OwnWriteOnReturn | AtRest | PubIsAState | PubWithinCur | Witnesses |
+|---|---|---|---|---|---|---|---|---|
+| `underLock` | **FAIL@12** | **FAIL@8** | pass | pass | pass | pass | pass | all reached |
+| `plainSet` | pass | pass | **FAIL@17** | **FAIL@19** | **FAIL@23** | pass | pass | all reached |
+| `versionGuard` | pass | pass | pass | pass | pass | pass | pass | all reached |
+| `join` | pass | pass | pass | pass | pass | pass | pass | all reached |
+| `joinDelta` | pass | pass | pass | pass | pass | **FAIL@15** | pass | all reached |
+| `joinDeltaGuarded` | pass | pass | pass | pass | pass | pass | pass | all reached |
+| `drainFlag` | pass | pass | pass | **FAIL@18** | pass | pass | pass | depth-2 write not reached |
+
+The whole state space of each variant, from its `PubWithinCur` run, which passes everywhere and so
+explores every state (deadlock checking off):
+
+| Variant | Distinct states | Generated | Depth |
+|---|---|---|---|
+| `underLock` | 15,707 | 43,999 | 47 |
+| `plainSet` | 172,174 | 567,469 | 45 |
+| `versionGuard`, `join`, `joinDelta`, `joinDeltaGuarded` | 92,071 | 298,147 | 45 |
+| `drainFlag` | 128,356 | 392,436 | 52 |
+
+At a larger scope, two calls per thread and four writes, `versionGuard`, `join` and
+`joinDeltaGuarded` each pass every property and deadlock check: 4,715,587 distinct states,
+15,962,303 generated, depth 66, 71–97 s each on two workers.
+
+### What each result shows
+
+- **`underLock` deadlocks as the probe's arm 5 does.** In the 12-state trace, t1's `schedule`
+  holds node and waits for replicator. t2's merge holds replicator, publishes under it, and
+  resumes a collector inline. The collector calls `reserve` and waits for node. It also fails
+  `NoLockAtCollector` in 8 states, and that failure is the cause: the deadlock is one thing a
+  collector can do once it runs under a lock. Its publication never falls, because it publishes in
+  lock order.
+- **`plainSet` regresses.** In the 17-state trace, t1's merge releases with snapshot `{1}`. t2
+  merges and publishes `{1, 2}`, then t1 sets `{1}`. The same race loses t2's write before it
+  returns, and leaves the view behind `cur` at rest. All three failures are the one race, and
+  none involves a lock.
+- **`versionGuard` and `join` pass everything, with identical state counts.** Every candidate is a
+  snapshot of one `cur` taken under one lock, so the candidates form a chain, and on a chain a
+  join is the maximum, which is what the version guard computes. This model cannot tell the two
+  apart. It shows the join is correct here, not that it is better.
+- **`joinDelta` publishes a state that never existed.** In 15 states: t1's write makes `{1}` and
+  releases; t2's makes `{1, 2}`, releases and publishes its delta `{2}` first. The view is `{2}`,
+  which the replicator never held. It never falls, own writes show and it settles at rest, so
+  only `PubIsAState` sees it. Whether a reader minds depends on the type. A ledger view holding a
+  charge without the grant before it is one a reader could misjudge.
+- **`joinDeltaGuarded` passes.** When the view already holds the delta's base, `view ⊔ δ` equals
+  `view ⊔ (base ⊔ δ)`, which is the whole-state join. So the fast path is exact, provided the
+  check that the view holds the base is cheaper than the merge it saves.
+- **`drainFlag` loses the loser's write.** In 18 states: t1 takes the flag, and t2 finds it taken,
+  marks dirty and returns before t1 has published t2's write. Nothing else fails. A write nested in
+  the drainer's own collector returns unpublished the same way, so the depth-2 write witness is
+  never reached: that write's depth-1 parent never resumes a collector.
+
+### Counterexamples as tests
+
+Each counterexample above maps to a test in the design review's § 7: `underLock`'s deadlock is
+test 1 (the forced-deadlock arms), its collector under a lock is test 2, and `plainSet`'s
+regression is test 4's control. The two not yet there:
+
+- **`joinDelta`**: a hook between release and publish parks t1 while t2 publishes its delta. The
+  view must equal a state the replicator held. Only needed if the delta form is chosen.
+- **`drainFlag`**: none, since nobody proposes it. It is the control for test 5, a write's own
+  value visible on return.
+
+## What it leaves out
+
+- **`StateFlow` itself.** The model's flow is one variable set atomically. It does not model
+  conflation, equality-skipping, or the collector being busy when a new value arrives. Its
+  collectors run inline at the publish and never queue in Unconfined's nested event loop. A
+  queued collector is the case the review's "a write nested in a collector" test covers.
+- **Real dispatchers and suspension.** Nothing suspends. A collector dispatched elsewhere is only
+  the "not resumed" branch.
+- **The multi-field write core.** `cur` is one field, changed in one step. The real section moves
+  state, `nextSeq` and the delta buffer together and decides sends and retry jobs. The model takes
+  that atomicity as given.
+- **Sends under the lock.** The review's other hazard, a consumer's `sendTo` run inline under the
+  replicator lock, is not modelled.
+- **The reservation core.** `reserve` takes the node lock and reads nothing. The rule that a
+  section reads `current`, never the flow (the overspend in the review's § 3), is not modelled.
+- **The view's several flows.** One published value stands for the `View` the review proposes;
+  the four projections and their consistency are not modelled.
+- **A non-chain lattice.** Every candidate is a snapshot of one replicator, so the lattice is
+  exercised only as a chain. Laws a real `piece` must obey are taken as given.
+- **The control plane's completions.** A `deferred.complete` that resumes a `submit` caller
+  inline is a second kind of effect; only publication is modelled.
+- **Liveness.** Only safety. `AtRest` checks that nothing is left unpublished once calls finish,
+  not that publication happens promptly.
+
+## Cost
+
+Under an hour, including the first TLA+ in this repo, to write the spec, run it and write this
+up. TLC is fast at this scope, so the matrix costs minutes, not hours. The ruling's expected results held for the brief's four variants. The model added
+one finding, the delta form's non-states. A change to the publish design needs a new branch in
+`Pub` and a config: around ten lines.
