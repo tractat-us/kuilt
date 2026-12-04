@@ -212,18 +212,21 @@ class PersonaRevealRulesTest {
     }
 
     /**
-     * The theft hole the guard closes (#4105, the Fable review on #4136), which the checker's P3 and
-     * P10 do not see: the owner endorses K, K's passkey signs and reveals K, the owner endorses T
-     * having seen the reveal, and T is stolen. K, answering, revokes T. The reveal killed K's
-     * endorsement, so K is no device and its revocation does not count: **T stays trusted.**
+     * The theft hole the guard keeps an honest app out of (#4105, the Fable review on #4136), which
+     * the checker's P3 and P10 do not see: the owner endorses K, K's passkey signs and reveals K, the
+     * owner endorses T having seen the reveal, and T is stolen. K, answering, revokes T. The reveal
+     * killed K's endorsement, so K is no device and its revocation does not count: **T stays trusted.**
      *
-     * This is the engine's verdict and stays so. Option B accepts it for an honest app, whose writer
-     * refuses O→K, the endorsement that opens the hole (`PersonaRevealWritesTest`). A graph from a
-     * peer that bypassed the guard still leaves T trusted. The control: a P-256 method reveals
-     * nothing, so K stays a device and its revocation removes T.
+     * **An accepted limitation, pinned so it cannot change unnoticed.** Option B accepts this verdict
+     * for a graph that bypassed the guard: an honest writer refuses O→K, the endorsement that opens
+     * the hole (`PersonaStoreEndorseTest`, `PersonaRevealWritesTest`), but a peer that skipped the
+     * guard, or a device that recorded the passkey only after endorsing K, can still build it. A
+     * change to the rules that closes the hole flips the third assertion. That change must also
+     * update the spec's *The guard* paragraph, which states the limitation, and this KDoc. The
+     * control: a P-256 method reveals nothing, so K stays a device and its revocation removes T.
      */
     @Test
-    fun theTheftHoleLeavesTTrustedWhenTheGraphBypassesTheGuard() {
+    fun theTheftHoleStaysOpenForAGraphThatBypassedTheGuard() {
         fun graph(reveals: Int?): Triple<List<Rs>, Rs, Rs> = RuleGraph().run {
             val inc = inception()
             val ok = endorse(by = O, key = K, ctx = listOf(inc))
@@ -240,7 +243,7 @@ class PersonaRevealRulesTest {
         assertAll(
             { assertTrue(ok.hash in six.killed, "the rig: K's reveal kills O's endorsement of K") },
             { assertFalse(K in six.keys, "the rig: K is no device") },
-            { assertEquals(Rank.Trusted, six.keys[T], "the hole: T stays trusted") },
+            { assertEquals(Rank.Trusted, six.keys[T], "the accepted hole: T stays trusted (closing it is a spec change, see KDoc)") },
             { assertFalse(answer.hash in six.counted, "K's revocation of T does not count") },
             { assertTrue(K in p.keys && T !in p.keys && panswer.hash in p.counted, "control, a P-256 method: K answers and T is gone") },
         )
