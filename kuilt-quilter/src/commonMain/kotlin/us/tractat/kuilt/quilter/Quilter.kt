@@ -269,7 +269,11 @@ public fun interface MonotonicMillis {
  * it is non-suspending and required by [AutoCloseable], and it is inherited from [ScopedCloseable],
  * which is why this warning lives here rather than on [close] itself.
  *
- * @param replica this peer's [ReplicaId].
+ * @param replica this peer's [ReplicaId], which names its stream of deltas.
+ *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
+ *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
+ *   takes the new deltas for duplicates and drops them, so they reach it only through
+ *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param seam the [Seam] to ride. Collect [Seam.incoming] exactly once — this class
  *   takes sole ownership of the incoming stream.
  * @param initial the starting state (typically the CRDT's zero/empty value).
@@ -2096,6 +2100,10 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param valueSerializer the [KSerializer] for [S]. The message serializer is derived automatically.
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
  * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
+ *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
+ *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
+ *   takes the new deltas for duplicates and drops them, so they reach it only through
+ *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param config replication behaviour tuning.
  * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
  *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test
