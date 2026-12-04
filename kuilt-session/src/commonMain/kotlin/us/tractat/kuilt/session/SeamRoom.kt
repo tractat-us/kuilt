@@ -2685,6 +2685,10 @@ internal class SeamRoom(
      *   (ProVerif finding F5): the cache is read here, under the lock that decides, and a judgement
      *   made against an older entry decides nothing. Compared by identity, since the cache replaces an
      *   entry whole on every change, so an equal entry merged again only costs a second judgement.
+     *   This holds on every pass, the one after a [SeatOutcome.Released] included: a joiner whose
+     *   policy `Admit` released a seat, and whose key a revocation then reached before the pass that
+     *   seats it, is refused, and the released seat stays released. That seat was given up on what the
+     *   host knew when it decided, and refusing the revoked key matters more than keeping it.
      * - for [PersonaStanding.Refused], its refusal while the challenge is still current, and
      *   [SeatOutcome.Stale] otherwise. A refused joiner is seated nowhere, a held seat included, so
      *   even a restore that would go on for a challenge no longer current does not.
