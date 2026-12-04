@@ -765,6 +765,9 @@ private const val RELAY_FORWARD_CAPACITY = 64
 /** The reason a host refuses a persona its statements and cache do not hold the joiner's key valid for. */
 private const val PERSONA_UNPROVEN = "persona-unproven: the statements shown do not hold the key valid for its persona"
 
+/** The reason a host refuses a v13 joiner whose version-2 Welcome it could not sign (spec § A9). */
+private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its Welcome"
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -2437,12 +2440,12 @@ internal class SeamRoom(
                             reconnectController?.onPeerRecovered(joinerPeerId, seating.decidedAtMs)
                         }
                     }
-                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, signing) }
+                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, signing, freshSeat = false) }
                     rememberAdmitted(joinerPeerId, standing)
                     return
                 }
                 is SeatOutcome.Admitted -> {
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, signing)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, signing, freshSeat = true)
                     rememberAdmitted(joinerPeerId, standing)
                     return
                 }
@@ -2453,7 +2456,7 @@ internal class SeamRoom(
                     if (!asked.spent(seating.previous)) {
                         reconnectController?.onPeerRecovered(seating.previous, seating.decidedAtMs)
                     }
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored, signing)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored, signing, freshSeat = true)
                     // Decided 19: told directly, since the other members' fan-out excludes its subject.
                     // Last, and best-effort: its link is the one that went quiet, and a send into it
                     // must not hold the new member's Welcomes back.
@@ -3536,10 +3539,12 @@ internal class SeamRoom(
      * decided ([WelcomeSigning.Signed]); version 2, for a v13 joiner, is signed here
      * ([WelcomeSigning.AfterSeating]), since it signs the membership, the return kind, the previous peer
      * id and the pass this burst sends (spec § A9), and none of them exists until the seat is decided
-     * and the pass issued. A version 2 that fails to sign here is logged, and the direct Welcome is not
-     * sent: the joiner, unanswered, says Hello again and comes back to the seat it holds.
+     * and the pass issued. A version 2 that fails to sign here sends none of the burst: the joiner is
+     * refused with a retryable [RejectCode.HostFailed], as a v12 joiner is when its version 1 fails
+     * before seating, and a [freshSeat] — an admission or a takeover, which [admitMember] announced in
+     * the section that seated it — is released again ([refuseUnsignedWelcome]).
      */
-    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning) {
+    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning, freshSeat: Boolean) {
         val member = burst.member
         val welcome = rosterWelcome(member, burst.returning)
         val attemptedAt = clock().toEpochMilliseconds()
@@ -3551,6 +3556,7 @@ internal class SeamRoom(
             is WelcomeSigning.Signed -> signing.wire
             is WelcomeSigning.AfterSeating -> signWelcomeV2(member.id, signing, seated)
         }
+        if (signing is WelcomeSigning.AfterSeating && hostWelcome == null) return refuseUnsignedWelcome(burst, answers, freshSeat)
         val signed = signing == WelcomeSigning.Unsigned || hostWelcome != null
         val direct = AdmitMessage.encode(
             seated.copy(
@@ -3603,6 +3609,37 @@ internal class SeamRoom(
             PassIssue.Failed -> startGrantRenewals(member.id, member.key, burst.membership, anchorMs = attemptedAt, retryFirst = true)
             PassIssue.Withheld -> Unit
         }
+    }
+
+    /**
+     * A v13 joiner's version-2 `Welcome` could not be signed once its seat was decided
+     * ([sendAdmissionBurst]): refuse it with a retryable [RejectCode.HostFailed] answering its Hello,
+     * which is how a v12 joiner's failed version 1 is refused before seating. A joiner says its first
+     * Hello once, so an unanswered one would end its join for good.
+     *
+     * A [freshSeat] was announced to the other members in the section that seated it, so it is released
+     * again, as a `Goodbye` would release it: they hear the `Farewell` before the joiner hears the
+     * refusal, and a later Hello finds no seat to restore. The pass this admission issued stays the
+     * departure's ([detachMember], Decided 34), so a retry comes back on it, unvetted, as the device the
+     * policy already admitted. Only while the seat is still this admission's: a newer one under the id
+     * is not this exchange's to release. A restored seat was the joiner's before this exchange, and
+     * stays held for its next Hello.
+     */
+    private suspend fun refuseUnsignedWelcome(burst: AdmissionBurst, answers: ByteArray, freshSeat: Boolean) {
+        val id = burst.member.id
+        if (freshSeat) {
+            lock.withLock {
+                if (memberships[id] !== burst.membership) {
+                    null
+                } else {
+                    propagateFarewell(id)
+                    detachMember(id, LeaveReason.Error(UNSIGNED_WELCOME))
+                }
+            }?.close()
+        }
+        val reject = AdmitMessage.Reject(UNSIGNED_WELCOME, RejectCode.HostFailed, answers)
+        runCatchingCancellable { seam.sendTo(id, AdmitMessage.encode(reject)) }
+            .onFailure { logger.debug { "room.welcome.refusal-unsent peer=${id.value}: $it" } }
     }
 
     /**
