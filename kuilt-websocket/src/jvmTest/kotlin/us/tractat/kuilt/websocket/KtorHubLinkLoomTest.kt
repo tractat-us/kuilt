@@ -237,8 +237,9 @@ class KtorHubLinkLoomTest {
         }
 
     /**
-     * A hub with no judgement permit to give in time closes the link with `GraphTimeout`, and the loom
-     * throws that as a [HubLinkRefusedException]. The hub's one permit is held by the test.
+     * A hub with no judgement permit to give in time closes the link `Busy`, and the loom throws that
+     * as a [HubLinkRefusedException] the caller can back off on. The hub's one permit is held by the
+     * test.
      */
     @Test
     fun aHubWithNoPermitToGiveIsATypedRefusal() =
@@ -253,7 +254,7 @@ class KtorHubLinkLoomTest {
                 val refused = withTimeout(TIMEOUT) { refusal { loom.weave(rig.rendezvous(HUB_URL)) } }
                 assertAll(
                     { assertEquals(0, permits.availablePermits, "rig: the hub's only permit is held") },
-                    { assertEquals(HubCloseCode.GraphTimeout, assertIs<HubLinkRefusedException>(refused).code) },
+                    { assertEquals(HubCloseCode.Busy, assertIs<HubLinkRefusedException>(refused).code) },
                 )
             } finally {
                 hub.close()

@@ -19,10 +19,7 @@ public enum class HubCloseCode(
     /** The persona graph did not hold the proven key valid for the persona its proof named. */
     PersonaUnproven(4403, "persona not proven for this key"),
 
-    /**
-     * No persona graph frame arrived within the hub's wait, or one did and the hub, judging as many
-     * persona claims as it judges at once, did not take it up before the wait ran out.
-     */
+    /** No persona graph frame arrived within the hub's wait. */
     GraphTimeout(4408, "no persona graph frame in time"),
 
     /**
@@ -30,6 +27,14 @@ public enum class HubCloseCode(
      * the graph frame's own bound is refused earlier, by the WebSocket's frame limit, with 1009.
      */
     GraphTooLarge(4413, "persona graph frame too large"),
+
+    /**
+     * The hub is too busy to decide the link: its graph frame came, but the hub, judging as many
+     * persona claims as it judges at once, did not take it up before its wait ran out; or the hub
+     * holds as many spent proof nonces as it can and refused to spend this proof's. Nothing about the
+     * device was judged, so the same dial may pass later. Back off before dialling again.
+     */
+    Busy(4503, "hub busy, back off"),
     ;
 
     public companion object {

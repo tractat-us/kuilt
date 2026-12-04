@@ -711,8 +711,8 @@ class KtorPersonaHubAcceptTest {
      * A bound of two judgements, both held here as two already running: the next persona link's
      * graph waits for a permit, neither emitted nor closed meanwhile, and is attested once one is
      * given back. The wait counts against `graphFrameTimeout`: the same wait on a source whose
-     * timeout runs out first closes the link `GraphTimeout` though its frame came, and gives back
-     * no permit it never took.
+     * timeout runs out first closes the link `Busy` though its frame came, since the hub judged
+     * nothing of the device, and gives back no permit it never took.
      */
     @Test
     fun aPersonaLinkWaitsForAJudgementPermitWithinItsTimeout() =
@@ -749,8 +749,46 @@ class KtorPersonaHubAcceptTest {
                     { assertTrue(openWhileWaiting, "nor closed") },
                     { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)), principal) },
                     { assertEquals(Unit, lateAsked, "rig: the late link's frame came and it asked for a permit") },
-                    { assertEquals(HubCloseCode.GraphTimeout, closed, "the permit wait counts against graphFrameTimeout") },
+                    { assertEquals(HubCloseCode.Busy, closed, "the permit wait counts against graphFrameTimeout, and says to back off") },
                     { assertEquals(2, permits.availablePermits, "no permit leaked or given back twice") },
+                )
+            } finally {
+                accepted.close()
+            }
+        }
+
+    /**
+     * A hub holding as many spent nonces as it can refuses to spend another (`Overloaded`). A persona
+     * proof refused that way is closed `Busy`, not `PersonaUnproven`: nothing about the device was
+     * judged, and the dialer should back off rather than give up on the persona. The control arm is a
+     * device proof refused the same way on the same hub, which stays unattested, as part one left it.
+     */
+    @Test
+    fun anOverloadedHubClosesAPersonaProofBusy() =
+        testApplication {
+            val server = Server.create(nonceCapacity = 1)
+            val phone = Phone.create()
+            val device = server.deviceHoldingAPass()
+            val source = server.personaSource(this, HUB_PATH) { false }
+            val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), source)
+            val dialer = HandRolledDialer(wsClient())
+            val graph = phone.graph.statements.map { it.wire }
+
+            try {
+                val first = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                dialer.sendGraph(first, graph)
+                val spentTheOnlySlot = accepted.principal()
+                val second = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                val closed = second.closeCode()
+                val deviceProof = DeviceProof.sign(device.deviceKey(), AUDIENCE, HUB_PATH, server.nonce())
+                dialer.upgrade(server, deviceProof, server.passFor(device.deviceKey().id))
+                val deviceLink = accepted.next()
+                val verdict = server.gate.verify(phone.proof(server).wire, null, HUB_PATH, NOW)
+                assertAll(
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)), spentTheOnlySlot, "rig: the first proof spent the only slot") },
+                    { assertEquals(DeviceProofVerdict.Overloaded, verdict, "rig: the hub now refuses every proof as overloaded") },
+                    { assertEquals(HubCloseCode.Busy, closed, "an overloaded persona proof says to back off") },
+                    { assertNull((deviceLink as? PrincipalAttested)?.principal, "control: an overloaded device proof stays unattested") },
                 )
             } finally {
                 accepted.close()
@@ -838,7 +876,7 @@ class KtorPersonaHubAcceptTest {
         )
 
         companion object {
-            suspend fun create(): Server {
+            suspend fun create(nonceCapacity: Int = ProofNonces.DEFAULT_CAPACITY): Server {
                 val time = TestTimeSource()
                 val start = time.markNow()
                 val wall = object : Clock {
@@ -846,7 +884,7 @@ class KtorPersonaHubAcceptTest {
                 }
                 val store = InMemoryDeviceKeyStore()
                 val personas = PersonaCache.inMemory(bound = 8)
-                val nonces = ProofNonces.create(timeSource = time, clock = wall)
+                val nonces = ProofNonces.create(capacity = nonceCapacity, timeSource = time, clock = wall)
                 val gate = DeviceProofGate(store, RevocationList.inMemory(), personas, setOf(AUDIENCE), nonces, ROOM)
                 return Server(store, personas, time, wall, nonces, gate)
             }
