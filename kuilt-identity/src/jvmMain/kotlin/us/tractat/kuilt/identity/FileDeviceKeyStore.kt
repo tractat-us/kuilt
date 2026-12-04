@@ -21,6 +21,7 @@ import java.nio.file.attribute.PosixFilePermission.OWNER_READ
 import java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceKeyStore")
 
@@ -113,8 +114,10 @@ public class FileDeviceKeyStore internal constructor(
     beforePersonaKeyRename: () -> Unit = {},
     /** Called after a persona key file is renamed into place, before the directory is forced: a test's failing force. */
     beforePersonaKeyDirectoryForce: () -> Unit = {},
+    /** What a kept grant's [Grant.notAfter] is judged by ([DeviceKeyStore.keepGrant]): the system clock, or a test's. */
+    private val clock: Clock = Clock.System,
 ) : DeviceKeyStore {
-    /** A store over [directory]. */
+    /** A store over [directory], reading the system clock. */
     public constructor(directory: Path) : this(directory, {})
 
     private val directory: Path = directory.toAbsolutePath()
@@ -179,7 +182,7 @@ public class FileDeviceKeyStore internal constructor(
 
     private suspend fun keep(grant: Grant, fresh: Boolean): Unit = exclusively {
         val current = readGrants()
-        val next = current.keeping(grant, fresh)
+        val next = current.keeping(grant, clock.now().toEpochMilliseconds(), fresh)
         if (next !== current) grantStore.write(GRANTS, next.encode())
     }
 
