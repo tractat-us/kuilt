@@ -235,6 +235,45 @@ class PersonaHostTablesTest {
     }
 
     /**
+     * A v12 member admitted as a persona is passed back in on a pass naming its key, the only kind a
+     * v12 build keeps, and a v12 build comes back on it as its key alone, claiming no persona. The host
+     * revokes members by their persona (the ruling of 2026-12-01), so a revocation of the persona must
+     * void that key pass too. The control is the same pass presented before the revocation, let in
+     * unvetted.
+     */
+    @Test
+    fun aV12PersonaMembersKeyPassIsVoidOnceItsPersonaIsRevoked() = runTest {
+        val g = guestPersona()
+        val revocations = RevocationList.inMemory()
+        val asked = mutableListOf<String>()
+        val policy = AdmissionPolicy { request ->
+            asked += request.displayName
+            if (asked.size == 1) AdmissionDecision.Admit(GrantTerms(1.hours)) else AdmissionDecision.Reject(RejectCode.Unspecified)
+        }
+        val before = PeerId("erin-before")
+        val after = PeerId("erin-after")
+        val host = rawHost(joiners = setOf(erin, before, after), admission = HostAdmission(policy, revocations, fakePersonaCache()))
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1, version = 12)
+        val pass = host.passesTo(erin).last()
+        val first = host.member(erin)
+        host.say(erin, AdmitMessage.Goodbye)
+        host.admit(before, g.laptop, nonce = 2, name = "before", grants = listOf(pass))
+        val backBefore = host.member(before)
+        host.say(before, AdmitMessage.Goodbye)
+        testScheduler.advanceTimeBy(1_000)
+        revocations.revoke(GrantSubject.Persona(g.id), notBefore = testScheduler.currentTime + 1)
+        host.admit(after, g.laptop, nonce = 3, name = "after", grants = listOf(pass))
+        assertAll(
+            { assertEquals(GrantSubject.Key(g.laptop.id), pass.subject, "rig: a v12 persona member's pass names its key") },
+            { assertEquals(g.id, first?.persona, "rig: the laptop was admitted as the persona first") },
+            { assertNotNull(backBefore, "control: before the revocation the key pass lets it back in") },
+            { assertEquals(listOf("erin", "after"), asked, "after it, the laptop on the same pass is vetted") },
+            { assertNull(host.member(after), "and refused") },
+        )
+        host.room.leave()
+    }
+
+    /**
      * A1: a persona proof among whose statements is one this host cannot read for its algorithm is
      * refused with [RejectCode.UnsupportedAlgorithm], terminally, rather than as an unproven persona.
      * Here the endorsement of the laptop is signed by a kind this build does not know. The controls:
