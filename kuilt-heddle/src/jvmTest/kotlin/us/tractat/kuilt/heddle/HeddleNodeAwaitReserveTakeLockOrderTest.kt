@@ -1,6 +1,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -31,17 +32,19 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * A waiter's try never holds the node's lock while it waits for the replicator's (#3820 review).
+ * A waiter's try never holds the node's lock while it waits for the replicator's (#3820 review), and
+ * neither does a fresh call, which asks the same question before `arrive` (#4080).
  *
  * The try asks whether its own thread is inside the replicator's lock, and asking takes that lock.
  * Another thread can hold it for a long time: a full-state encode, or the decode and merge of every
  * incoming frame. Asked under the node's lock, the try held the node's lock through that wait, and
  * every node call (`schedule`, `reserve`, `complete`, `earmarked`, demand receives) queued behind it.
  *
- * The rig holds the replicator's lock on the test thread, then wakes the waiter by cancelling the
- * reservation it waits behind, which releases an earmark and touches neither the ledger nor the
- * replicator. The waiter's thread then blocks on the replicator's lock, which the rig observes on
- * the lock itself (`hasQueuedThread`), and a third thread's [HeddleNode.earmarked] must still finish.
+ * The rig holds the replicator's lock on the test thread, then either wakes a queued waiter by
+ * cancelling the reservation it waits behind, which releases an earmark and touches neither the
+ * ledger nor the replicator, or starts a fresh call at a free leaf. The waiter's thread then blocks
+ * on the replicator's lock, which the rig observes on the lock itself (`hasQueuedThread`), and a
+ * third thread's [HeddleNode.earmarked] must still finish.
  *
  * Real threads, but no race to win: the waiter is on its own single-thread executor, the test
  * thread holds the lock until every observation is made, and each wait is for a state the rig
@@ -56,7 +59,13 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
     private val e1 = AttachmentId("e1")
 
     @Test
-    fun aWaitersTryWaitsForTheReplicatorsLockWithoutHoldingTheNodesLock() {
+    fun aWaitersTryWaitsForTheReplicatorsLockWithoutHoldingTheNodesLock() = waitsForTheReplicatorsLock(fresh = false)
+
+    @Test
+    fun aFreshCallWaitsForTheReplicatorsLockWithoutHoldingTheNodesLock() = waitsForTheReplicatorsLock(fresh = true)
+
+    /** [fresh]: the call starts while the rig holds the lock; otherwise a queued waiter is woken then. */
+    private fun waitsForTheReplicatorsLock(fresh: Boolean) {
         val nodeExecutor = Executors.newFixedThreadPool(2) { r -> Thread(r, "take-lock-node").apply { isDaemon = true } }
         val waiterExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-waiter").apply { isDaemon = true } }
         val readerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-reader").apply { isDaemon = true } }
@@ -81,17 +90,30 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
             val nodeLock = node.field("lock") as ReentrantLock
             val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
-            val hold = (node.reserve(g1, 1L) as ReserveOutcome.Reserved).id
-            val waiter = CoroutineScope(waiterJob + waiterExecutor.asCoroutineDispatcher()).async { node.awaitReserve(g1, 1L) }
-            awaitUntil("the waiter queued") { node.waitersForTest == 1 }
+            val waiterScope = CoroutineScope(waiterJob + waiterExecutor.asCoroutineDispatcher())
+            // Run once the rig holds the replicator's lock: send the call there, and hand back its answer.
+            val sendTheCall: () -> Deferred<AwaitReserveOutcome> = if (fresh) {
+                { waiterScope.async { node.awaitReserve(g1, 1L) } }
+            } else {
+                val hold = (node.reserve(g1, 1L) as ReserveOutcome.Reserved).id
+                val queued = waiterScope.async { node.awaitReserve(g1, 1L) }
+                awaitUntil("the waiter queued") { node.waitersForTest == 1 }
+                val wake: () -> Deferred<AwaitReserveOutcome> = {
+                    node.cancel(hold)
+                    queued
+                }
+                wake
+            }
 
             quilterLock.lock()
+            val waiter: Deferred<AwaitReserveOutcome>
             val blockedOnTheReplicatorsLock: Boolean
             val nodeLockHeldMeanwhile: Boolean
             val readMeanwhile: Long?
             try {
-                node.cancel(hold)
-                awaitUntil("the waiter's try blocked on the replicator's lock") { quilterLock.hasQueuedThread(waiterThread) }
+                waiter = sendTheCall()
+                // Or answered without ever asking, as a fresh call did before #4080: the arm below then reds at once.
+                awaitUntil("the waiter's try blocked on the replicator's lock") { quilterLock.hasQueuedThread(waiterThread) || waiter.isCompleted }
                 blockedOnTheReplicatorsLock = quilterLock.hasQueuedThread(waiterThread)
                 nodeLockHeldMeanwhile = nodeLock.isLocked
                 val read = readerExecutor.submit(Callable { node.earmarked(g1) })
