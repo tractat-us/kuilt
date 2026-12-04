@@ -310,14 +310,15 @@ version byte, `u16`-length-prefixed fields.
   hash, so two recovery keys signing one body make two statements. Co-signers sign the layout without advancing their
   own counters.
 - **The first key is never a recovery method.** An inception does not commit its own first key as
-  a recovery method, so the device and recovery roles are disjoint: an inception whose recovery
+  a recovery method, so the first key never holds both roles: an inception whose recovery
   commitments include `Commitment(first key, P-256, "", salt)` is refused when it is made and does
   not decode ([ruling on #4019](https://github.com/tractat-us/kuilt/pull/4019#issuecomment-7366624529), option a).
   A passkey commitment hides its key, so the inception cannot see one made to its first key; the
   reveal is refused instead. A recovery-form statement whose stored signature is the first key's
   opens no commitment: it is judged as signed by an uncommitted key and has no authority, and the
   writer refuses to sign it (Iain, 2026-12-03, #4025). Such a commitment can then never be opened,
-  so it still counts as a recovery method, and no device retires the persona.
+  so it still counts as a recovery method, and no device retires the persona. For every other key
+  the roles are disjoint by the reveal rules in § *Persona graph* (#4066).
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
   later version can give new personas a per-persona setting, such as witnesses and their grace
   window, without a new statement tag. A persona cannot change its inception, so nothing is added
@@ -402,6 +403,18 @@ recursion on contexts, which are strict prefixes, so it ends.
 6. **Retirement.** A standing retirement leaves no key valid, and voids every pass the persona
    issued or holds.
 
+**Reveals: a device key is never a recovery key (Iain, 2026-12-03, #4066).** A passkey's key can
+also be named as a device. A statement a passkey signs **reveals** that key, and the roles are kept
+apart by three refusals and a kill, read like the rules above from each statement's own context. A
+reveal of the first key never stands (#4025). A reveal does not stand when a standing endorsement
+of its key is in its context, and an endorsement does not stand when a standing reveal of its key
+is in its context. A standing reveal kills every endorsement of its key, in every set that holds
+it, so an endorsement and a reveal that never saw each other resolve one way, whatever order they
+arrive in: the reveal wins. A P-256 recovery method reveals nothing, since its key is the method
+itself, which nothing endorses (rule 2). Once its key has revealed, a device refuses to sign as a
+device: what it signed would stand only in a context that leaves the reveal out, so the writer
+fails loudly instead.
+
 **Beside the rules.**
 
 - **How an honest device writes.** The honest write is a check on the **union** of what the device
@@ -412,10 +425,22 @@ recursion on contexts, which are strict prefixes, so it ends.
   everything below it, and keeps it only when the device still has authority in the union of what
   it has kept so far and that statement. It signs from what it kept. A context therefore has one
   entry per kept statement that nothing else kept lies above: usually one per replica, but both
-  sides of a fork, or two statements by one recovery method, when the device kept both. A recovery method writes the same way. A device a thief revoked therefore still
-  revokes the thief, which keeps the race mutual. A device's contexts need not grow monotonically.
+  sides of a fork, or two statements by one recovery method, when the device kept both. A device
+  a thief revoked therefore still revokes the thief, which keeps the race mutual. A device's contexts need not grow monotonically.
   Checking each statement on its own is not enough: two statements can each leave the device
   trusted and together leave it with no live chain (#3971's item 2).
+- **How a recovery method writes (option B, Iain, 2026-12-03, #4066).** A recovery method writes
+  the same way, with authority until a retirement, except that a passkey leaves out every
+  statement that gives its own key a device role: every standing endorsement of that key, and
+  everything that saw one, as a revoked device's write leaves out its revoker. Otherwise a thief
+  holding a trusted device could endorse the passkey's key before its first reveal, every reveal
+  after that would be refused, and recovery would be dead. A passkey nothing has revealed yet
+  writes as the recovery method it signs as, never as the device its key may also be. A P-256
+  method has no key behind it and writes all it holds. **The accepted cost:** when the owner
+  endorses a key as a device and then signs with that key's passkey, the reveal wins and the key
+  is never a device again. If that device was answering a theft, its revocation of the thief stops
+  counting, so P3 and P10 hold only for an owner that never endorses a key it committed as a
+  passkey.
 - **A device that cuts its own chain (#4010 ruling D).** Ruling A stands as written. A device that
   revokes a key on its own chain, the first key included, and keeps nothing cuts that chain. If a
   recovery method then re-endorses that ancestor, the device is valid again in the whole set, but
@@ -444,8 +469,8 @@ P3, P4, P5 and P10 are stated as #3971's evidence restated them for the six rule
 - **P4, standing is permanent:** a statement that stands in `X` stands in every superset of `X`,
   and an endorsement killed in `X` is killed in every superset.
 - **P5, recovery:** with a recovery method in the inception, recovery can always establish a live
-  owner key. In any `X` where the persona is not retired, that method, signing from its own
-  authority context, can revoke every valid adversary key and endorse a fresh key, and the fresh
+  owner key. In any `X` where the persona is not retired, that method, signing each statement from
+  its honest write (*How a recovery method writes*), can revoke every valid adversary key and endorse a fresh key, and the fresh
   key is then trusted and no adversary key is valid. (The key recovery endorsed earlier need not
   survive: a thief device it was revoking can revoke that key concurrently, and the thief device
   was trusted where it signed.)
@@ -505,7 +530,8 @@ model-checker gate (#3971 S2):
     authority stands in the full graph.
   - *Q4's widening:* any authorised owner key's revocation of an amendment's signer voids the
     amendment, not only one in its context.
-  - *Q6.1 (N5):* a recovery method signs from its authority context. The six rules' honest write
+  - *Q6.1 (N5):* a recovery method signs from its honest write, which for a passkey leaves out
+    its own key's device role (*How a recovery method writes*). The six rules' honest write
     already covers this for inception recovery methods.
   - *Q6.2:* "its signers" means the required signers, so an extra co-signature cannot strip a
     recovery method.
