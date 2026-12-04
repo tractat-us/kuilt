@@ -14,6 +14,7 @@ run fourKeyExists SAT
 check P8_six UNSAT
 check FourKey_six UNSAT
 run theftAnswerStands SAT
+run theftWithAP256MethodSigning SAT
 run recoveryAgainstAThief SAT
 run recoveryPastAThiefsEndorsement SAT
 run recoveryByAP256Method SAT
