@@ -248,7 +248,8 @@ public data class ClusterEndpoints(
  * @param deviceId This client's device id, the app's own. **Required**, beside [deviceKeyStore]: every
  *   join the reconnect loop makes sends it, and each server records it as the member's
  *   `MemberIdentity.deviceId`. Read once per join, so a reconnect after the id changed sends the new
- *   one; see [us.tractat.kuilt.session.SeamRoomFactory].
+ *   one; see [us.tractat.kuilt.session.SeamRoomFactory]. A client acting as a persona sends the
+ *   persona's own `localDeviceId` instead and never calls this.
  * @param identity How this client obtains its Raft §8 dedup id. [ClientIdentity.Auto] (default)
  *   mints a per-incarnation id; pass [ClientIdentity.Durable] with a stable [ClientId] and its
  *   persisted floor for cross-crash exactly-once. **The floor is what makes a restart survivable:**

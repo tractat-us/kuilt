@@ -63,7 +63,9 @@ public sealed interface AdmitMessage {
      * [displayName] — human-readable display name.
      * [sessionId] — joiner-minted session identifier (UUID-style).
      * [deviceId] — the app's own id for this device, optional. The joiner's device key signs it into
-     *   its [Proof] (v4, #3211), and the host records it as the member's `MemberIdentity.deviceId`. It
+     *   its [Proof] (v4, #3211), and the host records it as the member's `MemberIdentity.deviceId`. A
+     *   joiner acting as a persona sends that persona's id on its device instead, so one device sends a
+     *   different id under each persona. It
      *   does not recognise a returning member: the device key does, through the host's key → seat
      *   table (#3159).
      * [targetRoom] — the host [us.tractat.kuilt.core.Pattern.roomKey] this joiner

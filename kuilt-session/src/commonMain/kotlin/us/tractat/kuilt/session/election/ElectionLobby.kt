@@ -200,7 +200,8 @@ public interface ElectionLobby {
      * a collapse. An app that wants a limit sets its own: cancel this call, then [leave].
      *
      * The joiner sends this device's id, which the lobby reads once from its
-     * [us.tractat.kuilt.session.SeamRoomFactory]'s device-id provider when this is called, and the host
+     * [us.tractat.kuilt.session.SeamRoomFactory]'s device-id provider when this is called (a lobby
+     * acting as a persona sends the persona's own id and reads no provider), and the host
      * records it as the member's [us.tractat.kuilt.session.MemberIdentity.deviceId], exactly as
      * [us.tractat.kuilt.session.SeamRoomFactory.join] sends it (#3868). Who the room speaks as, its
      * [us.tractat.kuilt.session.ActAs], was fixed when the lobby was made, and this call does not read

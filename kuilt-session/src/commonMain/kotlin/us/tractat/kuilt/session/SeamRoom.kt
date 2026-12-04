@@ -197,6 +197,11 @@ public typealias JoinerReconnectControllerFactory =
  * `Hello` and signs it into its proof, and the host records it as the member's
  * [MemberIdentity.deviceId].
  *
+ * A room acting as a persona sends that persona's own id instead,
+ * [us.tractat.kuilt.identity.StoredPersona.localDeviceId], and never calls [deviceId]: one id under
+ * two personas would link them at every host (personas Decided 16). So an app whose rooms all act as
+ * personas still passes a provider, which only an [ActAs.Device] room reads.
+ *
  * A host signs its room id into every challenge, and a joiner signs its device id into every proof,
  * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or device id no
  * statement could carry — one holding an unpaired surrogate, or whose UTF-8 is longer than 65 535
@@ -269,7 +274,9 @@ public class SeamRoomFactory(
 
     /**
      * Join an existing room as a [SessionRole.Joiner], sending the id [deviceId] gives now, with the
-     * key [deviceKeyStore] holds now.
+     * key [deviceKeyStore] holds now. A room acting as a persona sends the persona's
+     * [us.tractat.kuilt.identity.StoredPersona.localDeviceId] with the persona's key, and never calls
+     * [deviceId].
      *
      * @throws IllegalArgumentException when that id is empty or cannot be signed into a proof (see
      *   [SeamRoomFactory]), before the loom is touched.
@@ -304,8 +311,8 @@ public class SeamRoomFactory(
      * A host's room id does **not** make a host restart resumable — see [Room.roomId]: a restarted
      * host holds no seats.
      *
-     * A joiner sends the id [deviceId] gives now, as [join] does. A host sends no `Hello`, so a host
-     * adopt does not call [deviceId].
+     * A joiner sends the id [join] sends: the one [deviceId] gives now, or a persona's own. A host
+     * sends no `Hello`, so a host adopt does not call [deviceId].
      *
      * @throws IllegalArgumentException when a host's room id, or a joiner's device id, cannot be signed
      *   into the key-proving exchange: it holds an unpaired surrogate, or its UTF-8 is longer than
@@ -351,7 +358,7 @@ public class SeamRoomFactory(
      * The seam's lifetime belongs to the lobby until a [Room] adopts it (or [ElectionLobby.leave]).
      *
      * A peer does not know its role until the election settles, which is why the lobby lives on the
-     * factory that can join: a member's [ElectionLobby.awaitRoom] sends the id [deviceId] gives.
+     * factory that can join: a member's [ElectionLobby.awaitRoom] sends the id [join] sends.
      *
      * **Weave timeout:** this delegates to the [Loom]'s own `weave`. On a real radio fabric (e.g.
      * `NwLoom`) `weave` blocks until the first peer resolves and may time out if no peer appears —
@@ -374,21 +381,30 @@ public class SeamRoomFactory(
     }
 
     /**
-     * Reads [deviceId] once, refuses an id no proof could carry, and then reads this device's key, for a
-     * joining entry point to call before it builds anything. Empty is refused as well as unsignable:
-     * the proof signs `""` exactly as it signs no id, and a host would record none.
+     * Reads the id a room acting as [actAs] sends, refuses an id no proof could carry, and then reads
+     * the key for [actAs], for a joining entry point to call before it builds anything.
+     *
+     * The id follows [actAs] (personas Decided 16): [ActAs.Device] reads [deviceId] once, and
+     * [ActAs.Persona] sends the persona's [us.tractat.kuilt.identity.StoredPersona.localDeviceId] and
+     * never calls [deviceId], so two personas on one device send two ids. Empty is refused as well as
+     * unsignable: the proof signs `""` exactly as it signs no id, and a host would record none.
      *
      * The id and the key are read together so that a wipe — [DeviceKeyStore.forget] and a new id —
      * landing while a lobby member waits cannot pair the old id with the new key: the room it adopts
      * holds the pair read here.
      */
     internal suspend fun joiningDevice(actAs: ActAs): JoiningDevice {
-        val id = deviceId()
-        require(id.isNotEmpty()) {
-            "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
-                "a factory that joins must name its device"
+        val id = when (actAs) {
+            ActAs.Device -> deviceId().also { id ->
+                require(id.isNotEmpty()) {
+                    "deviceId: the provider returned an empty id, which a proof signs the same as no id at all; " +
+                        "a factory that joins must name its device"
+                }
+                KeyAdmission.requireSignable(deviceId = id)
+            }
+            // 32 lowercase hex characters, made by the persona store: never empty, always signable.
+            is ActAs.Persona -> actAs.persona.localDeviceId
         }
-        KeyAdmission.requireSignable(deviceId = id)
         return JoiningDevice(id, rooms.device(actAs))
     }
 
@@ -535,8 +551,9 @@ public class SeamHostRoomFactory(
 }
 
 /**
- * A joining device as one read: the app's [id] for it and its [device] key, taken together by
- * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
+ * A joining device as one read: the [id] it sends (the app's for the device itself, a persona's own
+ * for a persona) and its [device] key, taken together by [SeamRoomFactory.joiningDevice] so a room
+ * never pairs one with the other's successor.
  */
 internal class JoiningDevice(val id: String, val device: RoomDevice)
 
@@ -1024,10 +1041,11 @@ internal class SeamRoom(
      */
     private val memberName: String? = null,
     /**
-     * **Joiner only, and required for a joiner.** The app's id for this device, which this peer
-     * sends in its [AdmitMessage.Hello] and the host records as the member's
-     * [MemberIdentity.deviceId]. Null for a host, which sends no `Hello`. [SeamRoomFactory] reads it
-     * from its required provider for every joining entry point, and [SeamHostRoomFactory] cannot
+     * **Joiner only, and required for a joiner.** The id this peer sends in its
+     * [AdmitMessage.Hello], which the host records as the member's [MemberIdentity.deviceId]: the
+     * app's id for the device, or a persona's own id for a room acting as a persona. Null for a host,
+     * which sends no `Hello`. [SeamRoomFactory] picks it in [SeamRoomFactory.joiningDevice] for every
+     * joining entry point, and [SeamHostRoomFactory] cannot
      * join, so a caller outside this module cannot build a joiner without one (#3868). Defaulted
      * only so the tests here that build a room directly still compile.
      */
