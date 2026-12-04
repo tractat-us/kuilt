@@ -11,29 +11,40 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
+import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaKeyHandle
 import us.tractat.kuilt.identity.PersonaSealingKey
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.FakeKeyScheme
+import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmissionRequest
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.hours
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -245,5 +256,64 @@ class EphemeralRoomTest {
         )
         joined.leave()
         hosted.leave()
+    }
+
+    /** A guest of a [rawHost], on fake device [GUEST_DEVICE]. */
+    private val guest = PeerId("guest")
+
+    /**
+     * Admits [guest] to a [rawHost] acting as [hostAs] on [store], whose persona cache is opened over
+     * [durable], has it leave, and brings it back on the pass it was given. Returns the host, the pass,
+     * and the keys the policy was asked about.
+     */
+    private suspend fun TestScope.admitAndReturn(store: DeviceKeyStore, hostAs: ActAs, durable: DurableStore): Triple<RawHost, Grant, List<DidKey>> {
+        val asked = mutableListOf<DidKey>()
+        val policy = AdmissionPolicy { request -> asked += request.key; AdmissionDecision.Admit(GrantTerms(1.hours)) }
+        val cache = PersonaCache.open(durable, bound = 64, FakeKeyScheme(Random(0)))
+        val host = rawHost(joiners = setOf(guest), store = store, actAs = hostAs, admission = HostAdmission(policy, RevocationList.inMemory(), cache))
+        val device = fakeDeviceKey(GUEST_DEVICE)
+        host.admit(guest, device, nonce = 1)
+        val pass = host.passesTo(guest).single()
+        host.say(guest, AdmitMessage.Goodbye)
+        host.admit(guest, device, nonce = 2, grants = listOf(pass))
+        return Triple(host, pass, asked)
+    }
+
+    /**
+     * An ephemeral host keeps nothing of its own persona in its persona cache: no inception merged and
+     * no pin, which on a cache opened over a [DurableStore] would be a write to disk that outlives the
+     * persona. It issues and checks its passes as its one key, which needs no graph cached. The control
+     * arm is the same room hosted as a stored persona, which pins its own graph: the counter sees that
+     * write.
+     */
+    @Test
+    fun anEphemeralHostKeepsNothingOfItsPersonaInItsCache() = runTest {
+        val store = fakeKeyStore(HOST_DEVICE)
+        val persona = ephemeralOn(store, seed = 7)
+        val durable = CountingDurableStore()
+        val (host, pass, asked) = admitAndReturn(store, ActAs.Ephemeral(persona), durable)
+
+        val control = device(90)
+        val stored = control.personas.mint(Random(8))
+        val controlDurable = CountingDurableStore()
+        val (controlHost, _, _) = admitAndReturn(control.keys, ActAs.Persona(stored, control.personas), controlDurable)
+
+        val reopened = PersonaCache.open(durable, bound = 64, FakeKeyScheme(Random(0)))
+
+        assertAll(
+            { assertEquals(listOf(fakeDeviceKey(GUEST_DEVICE).id), asked, "rig: the guest was vetted once, then came back") },
+            { assertEquals(ReturnKind.Returning, host.sentTo(guest).welcomesFor(guest).last { it.membership != null }.returnKind, "rig: it came back on its pass") },
+            { assertEquals(emptyList(), durable.writes, "the ephemeral host wrote nothing to its persona cache") },
+            { assertNull(reopened.graph(persona.id), "and the cache holds no graph of it") },
+            { assertEquals(GrantAuthority.Key(persona.key.id), pass.issuer, "its pass is issued as its one key") },
+            { assertTrue(controlDurable.writes.isNotEmpty(), "control: a stored-persona host pins its own graph, so the counter sees a write") },
+        )
+        host.room.leave()
+        controlHost.room.leave()
+    }
+
+    private companion object {
+        /** The fake device a [rawHost]'s guest proves. */
+        const val GUEST_DEVICE = 91
     }
 }
