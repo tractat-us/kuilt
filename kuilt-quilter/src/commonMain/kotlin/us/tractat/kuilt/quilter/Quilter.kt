@@ -409,8 +409,14 @@ public class Quilter<S : Quilted<S>>(
     private val _universalAckFlow = MutableStateFlow(0L)
 
     /**
-     * The causal-stability watermark: the highest sequence number that every currently
-     * known peer has acknowledged. Advances monotonically — it never decreases.
+     * The causal-stability watermark: the highest sequence number that every current delta
+     * target has acknowledged. The delta targets are what the `deltaTargets` selector picks
+     * out of the known peers; with the default selector that is every known peer. Advances
+     * monotonically — it never decreases.
+     *
+     * With no delta target, nobody can acknowledge a write, so the flow does not move. The
+     * buffered deltas are collected without it: a peer that arrives later gets a
+     * [QuiltMessage.FullState] on first contact instead.
      *
      * A newly-joined peer receives a [QuiltMessage.FullState] that already reflects
      * any compacted history, so it does not need to acknowledge old deltas before the
@@ -762,9 +768,11 @@ public class Quilter<S : Quilted<S>>(
         val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
         pendingDeltas[seq] = patch.delta
-        collectIfUntargeted(deltaTargets(knownPeers))
         recomputeDeliveredLocal()
         broadcastDelta(seq, patch.delta, parent = writeSends)
+        // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
+        // it must not leave a write applied but never sent.
+        collectIfUntargeted(deltaTargets(knownPeers))
     }
 
     /**
