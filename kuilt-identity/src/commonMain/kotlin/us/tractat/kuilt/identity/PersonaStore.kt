@@ -288,7 +288,7 @@ public class PersonaStore private constructor(
 
     /** Refuses a mint's write when a forget marked or lifted its mark since [epoch]. Under [writes]. */
     private fun checkNoForgetSince(epoch: Long) {
-        check(forgets.value == epoch) { "a forget ran while this mint was under way and may have erased its key; mint again" }
+        // CONTROL (#4096, never merge): the #4069 forget epoch removed. Was: check(forgets.value == epoch)
     }
 
     /** [read], with a failure to read the key of a mint that threw named by its [handle]. */
