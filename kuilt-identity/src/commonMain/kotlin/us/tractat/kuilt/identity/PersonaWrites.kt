@@ -81,10 +81,10 @@ public suspend fun incept(
  * [by] endorses [key], whose sealing key is [sealingKey], at [rank]: [key] speaks for the persona
  * once the endorsement is merged.
  *
- * Signed through [PersonaDeviceKey.signNext] from [by]'s [authority context][PersonaGraph.authorityContext].
- * [Refused][PersonaWrite.Refused], with nothing signed, when the persona is retired, [by] has no
- * authority there (an ordinary device, a stranger, a device that cut its own chain), [by] is the key
- * behind a passkey of the persona's that a statement here has revealed (#4066: its device role is
+ * Signed through [PersonaDeviceKey.signNext] from [by]'s [authority context][PersonaGraph.authorityContext],
+ * with [by] always read as a device. [Refused][PersonaWrite.Refused], with nothing signed, when the
+ * persona is retired, [by] has no authority there (an ordinary device, a stranger, a device that cut
+ * its own chain), [by] is the key behind a passkey of the persona's whose reveal counts here (#4066: its device role is
  * over, and what it signed would stand only in its own stale context), [key] is one of the persona's
  * recovery methods, or this graph does not hold [by]'s last statement (merge
  * [PersonaDeviceKey.lastSigned] first).
@@ -215,19 +215,20 @@ public suspend fun PersonaGraph.retireAsRecovery(by: StatementSigner): PersonaWr
 private const val RETIRED = "the persona is retired; nothing is written to it again"
 
 /**
- * Why [by] may not sign a device statement here, or `null` when it may: it needs authority in its
- * own context ([PersonaGraph.hasAuthority]), and the persona must not be retired. Both, since a
- * device that never saw a retirement keeps authority in its own context. And [by] must not be the
- * key behind a passkey that has revealed here (#4066): a device statement from it would stand only in
- * a context that leaves the reveal out, so the writer refuses loudly rather than sign one.
+ * Why [by] may not sign a device statement here, or `null` when it may: it needs authority as a
+ * device in its own context ([PersonaGraph.deviceHasAuthority]), and the persona must not be
+ * retired. Both, since a device that never saw a retirement keeps authority in its own context.
+ * [by] is judged as a device, never read as the recovery method a passkey over its key signs as: a
+ * refused reveal leaves it a device (#4105). And [by] must not be the key behind a passkey whose
+ * reveal counts here (#4066): a device statement from it would stand only in a context that leaves
+ * the reveal out, so the writer refuses loudly rather than sign one.
  */
 private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? = when {
     isRetired -> PersonaWrite.Refused(RETIRED)
-    // Before authority: once revealed, [by] is read as the recovery method, which has authority.
     revealedAsRecovery(by) -> PersonaWrite.Refused(
         "${by.value} has revealed as one of the persona's recovery methods, so it never signs as a device again",
     )
-    !hasAuthority(by) -> PersonaWrite.Refused("${by.value} has no authority to sign for this persona: it is not a trusted key in its own context")
+    !deviceHasAuthority(by) -> PersonaWrite.Refused("${by.value} has no authority to sign for this persona: it is not a trusted key in its own context")
     else -> null
 }
 
@@ -239,12 +240,12 @@ private fun PersonaGraph.refusedKeep(context: List<ContextEntry>, keep: Set<DidK
 
 /**
  * [by]'s next device-signed causal fields: the dot after its last statement here, that statement as
- * `prev`, and its authority context, which names its own previous statement and no other of its own.
+ * `prev`, and its [device context][PersonaGraph.deviceContext], which names its own previous statement and no other of its own.
  */
 private fun PersonaGraph.nextCausal(by: DidKey): CausalFields.Device {
     val last = lastOf(by)
     val lastSeq = (last?.causal as? CausalFields.Device)?.dot?.seq ?: 0L
-    val others = authorityContext(by).filter { it.replica != by.replica || it.seq == 0L }
+    val others = deviceContext(by).filter { it.replica != by.replica || it.seq == 0L }
     val own = listOfNotNull(last?.let { ContextEntry(by.replica, lastSeq, it.hash) })
     return CausalFields.Device(Dot(by.replica, lastSeq + 1), last?.hash, others + own)
 }

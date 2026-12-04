@@ -112,10 +112,13 @@ public class PersonaGraph private constructor(
      * the persona commits to is found by its key: as a P-256 key, or as the passkey a statement of
      * its has already revealed. A passkey's context leaves out every statement that saw a standing
      * endorsement of the key behind it (option B on #4066), since its reveal would not stand there.
+     * A passkey nothing has revealed yet is read here as the device its key may be: sign its
+     * statements through [endorseAsRecovery], [revokeAsRecovery] and [retireAsRecovery], which write
+     * it as the recovery method.
      */
     public fun authorityContext(key: DidKey): List<ContextEntry> = when (val writer = translation.keyFor(key)) {
         is GraphKey.Recovery -> recoveryContext(key)
-        is GraphKey.Device, is GraphKey.Uncommitted, is GraphKey.Unrevealed -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
+        is GraphKey.Device, is GraphKey.Uncommitted -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
     }
 
     /**
@@ -130,6 +133,18 @@ public class PersonaGraph private constructor(
         val (method, reveals) = translation.recoveryWriter(signer)
         return entriesOf(PersonaEngine(translation.rules, mutant = null).recoveryContext(method, reveals))
     }
+
+    /**
+     * Whether [key], as a device, has authority in its device context ([deviceContext]). The device
+     * writer asks this, never [hasAuthority], which reads a key that has signed as a passkey as the
+     * recovery method, even when that reveal was refused and [key] is still a device (#4105).
+     */
+    internal fun deviceHasAuthority(key: DidKey): Boolean =
+        PersonaEngine(translation.rules, mutant = null).writesWithAuthority(GraphKey.Device(key), ownPath = null)
+
+    /** The honest write of [key] as a device: [authorityContext], never read as a recovery method. */
+    internal fun deviceContext(key: DidKey): List<ContextEntry> =
+        entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(GraphKey.Device(key), ownPath = null))
 
     /**
      * Whether a statement that counts here reveals [key] as the device key behind one of the
@@ -417,9 +432,7 @@ private fun DeviceRank.toRank(): Rank = when (this) {
  * not any statement has revealed the key behind it, so it counts as a recovery method from the start
  * (a device cannot retire a persona that commits one). An [Uncommitted] key signed in the recovery
  * form under a key the inception never committed: it has no authority, and is a key only so that
- * a context can name what it signed. An [Unrevealed] key is a writer only, never a proposer: a
- * passkey about to sign before any statement has revealed it, so its commitment is not known yet
- * (#4066's option B writes it as a recovery method, never as the device its key may also be).
+ * a context can name what it signed.
  */
 internal sealed class GraphKey : Comparable<GraphKey> {
     data class Device(val didKey: DidKey) : GraphKey()
@@ -428,13 +441,10 @@ internal sealed class GraphKey : Comparable<GraphKey> {
 
     data class Uncommitted(val key: CommittedKey) : GraphKey()
 
-    data class Unrevealed(val key: DidKey) : GraphKey()
-
     private val order: Int get() = when (this) {
         is Device -> 0
         is Recovery -> 1
         is Uncommitted -> 2
-        is Unrevealed -> 3
     }
 
     override fun compareTo(other: GraphKey): Int = when {
@@ -442,7 +452,6 @@ internal sealed class GraphKey : Comparable<GraphKey> {
         this is Recovery && other is Recovery -> commitment.compareTo(other.commitment)
         this is Uncommitted && other is Uncommitted ->
             compareValuesBy(key, other.key, { it.key.value }, { it.kind.ordinal }, { it.rpId })
-        this is Unrevealed && other is Unrevealed -> key.value.compareTo(other.key.value)
         else -> order.compareTo(other.order)
     }
 }
@@ -536,14 +545,13 @@ internal class GraphTranslation(
     /**
      * The recovery method [signer] writes as, and the device key behind it (null for a P-256
      * method): a P-256 method the inception commits; else a passkey, as the commitment a statement
-     * of its has revealed, or, before its first reveal, as [GraphKey.Unrevealed], since the
+     * of its has revealed, or, before its first reveal, as no key at all (null), since the
      * commitment it opens is known only once it signs. Either way it writes as a recovery
      * method, never as the device [signer] may also be.
      */
-    fun recoveryWriter(signer: DidKey): Pair<GraphKey, GraphKey?> {
+    fun recoveryWriter(signer: DidKey): Pair<GraphKey?, GraphKey?> {
         committedAs(CommittedKey(signer, SignatureKind.P256, rpId = ""))?.let { return it to null }
-        val revealed = revealedCommitment(signer) ?: GraphKey.Unrevealed(signer)
-        return revealed to GraphKey.Device(signer)
+        return revealedCommitment(signer) to GraphKey.Device(signer)
     }
 
     /** Whether a standing statement among [counted] reveals [key] as the device key behind a passkey (#4066). */
@@ -557,7 +565,7 @@ internal class GraphTranslation(
      * once signed under [hash], its layout's. Its context must name only [ready] statements.
      */
     fun deviceRevoke(hash: StatementHash, causal: CausalFields.Device, key: DidKey, keep: Collection<DidKey>): RuleStatement<GraphKey, StatementHash> =
-        RuleStatement.Revoke(hash, deviceCausal(causal),GraphKey.Device(PersonaStatementCodec.proposerOf(causal)), emptySet(), named(key), keep.map(::named).toSet())
+        RuleStatement.Revoke(hash, deviceCausal(causal), GraphKey.Device(PersonaStatementCodec.proposerOf(causal)), emptySet(), named(key), keep.map(::named).toSet())
 
     private fun rule(s: PersonaScopedStatement): RuleStatement<GraphKey, StatementHash> = when (s) {
         is Inception -> RuleStatement.Inception(

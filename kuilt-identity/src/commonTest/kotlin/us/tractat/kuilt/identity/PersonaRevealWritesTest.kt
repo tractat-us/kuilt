@@ -122,6 +122,11 @@ class PersonaRevealWritesTest {
      * refuses to sign as a device, loudly, instead of signing statements that would stand only in a
      * context that leaves the reveal out. Before the reveal it signs; after a P-256 method signs it
      * still does, since that reveals nothing.
+     *
+     * And a refused reveal leaves K a device (the review of #4118): K's passkey signs over O's
+     * endorsement of K, so the reveal does not stand, and K still signs as a device, from a context
+     * that holds its own endorsement, so what it signs counts. The writer judges K as a device, never
+     * as the recovery method a statement by its passkey names.
      */
     @Test
     fun aRevealedKeyRefusesToSignAsADevice() = runTest {
@@ -146,7 +151,30 @@ class PersonaRevealWritesTest {
                 { assertTrue(refusedAsRevealed.all { it == passkey }, "passkey=$passkey: refused as revealed $refusedAsRevealed, writes $writes") },
             )
         }
-        assertAll(*(arm(passkey = true) + arm(passkey = false)).toTypedArray())
+
+        suspend fun refusedRevealArm(passkey: Boolean): List<() -> Unit> {
+            val r = rig(passkey)
+            val d = keys.newPersonaKey()
+            val n = keys.newPersonaKey()
+            val endorsedK = r.graph.endorsed(r.o, r.k)
+            val ok = endorsedK.lastOf(r.o.id)?.hash ?: fail("no endorsement of K")
+            // Signed over O's endorsement of K: not the honest write, so a passkey's reveal is refused.
+            val layout = Endorsement.layout(endorsedK.persona, CausalFields.Recovery(r.method.key, endorsedK.authorityContext(r.o.id)), n.id, n.sealingKey, DeviceRank.Trusted)
+            val overIt = PersonaStatement.decode(PersonaStatementCodec.wire(layout, listOf(r.method.sign(layout)))) ?: fail("no recovery statement")
+            val after = endorsedK.with(overIt)
+            val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted)
+            val signed = (write as? PersonaWrite.Written)?.statement
+            val merged = signed?.let { after.with(it) }
+            return listOf(
+                { assertTrue(overIt.causal.context.any { it.hash == ok }, "the rig, passkey=$passkey: the statement saw O's endorsement of K") },
+                { assertTrue((overIt.hash in after.counted) != passkey, "the rig, passkey=$passkey: only a passkey's statement is refused") },
+                { assertTrue(after.isValid(r.k.id), "passkey=$passkey: K is still a device") },
+                { assertIs<PersonaWrite.Written<*>>(write, "passkey=$passkey: K signs as a device") },
+                { assertTrue(signed?.causal?.context.orEmpty().any { it.hash == ok }, "passkey=$passkey: from a context holding its own endorsement") },
+                { assertTrue(signed != null && merged != null && signed.hash in merged.counted && merged.isValid(d.id), "passkey=$passkey: and what it signs counts") },
+            )
+        }
+        assertAll(*(arm(passkey = true) + arm(passkey = false) + refusedRevealArm(passkey = true) + refusedRevealArm(passkey = false)).toTypedArray())
     }
 
     /**

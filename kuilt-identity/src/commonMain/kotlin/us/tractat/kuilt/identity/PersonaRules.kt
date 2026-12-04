@@ -254,12 +254,12 @@ internal object PersonaRules {
      * that gives [reveals], the device key behind it, a device role. That is every standing
      * endorsement of [reveals], and everything that saw one, as a revoked device's write leaves out
      * its revoker: otherwise the reveal its statement makes would not stand. [reveals] is null for a
-     * P-256 method, which writes all it holds. [method] need not be a key the rules know yet: a
-     * passkey nothing has revealed is known by its commitment only once it signs.
+     * P-256 method, which writes all it holds. [method] is null for a passkey nothing has revealed,
+     * which is known by its commitment only once it signs, and so has signed nothing here.
      */
     fun <K : Comparable<K>, H : Comparable<H>> recoveryContext(
         statements: Collection<RuleStatement<K, H>>,
-        method: K,
+        method: K?,
         reveals: K?,
     ): List<Entry<K, H>> = PersonaEngine(statements, null).recoveryContext(method, reveals)
 
@@ -412,7 +412,7 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
 
     fun authorityContext(key: K, ownPath: Set<H>?): List<Entry<K, H>> = entriesOf(kept(Writer.Keyed(key, ownPath)))
 
-    fun recoveryContext(method: K, reveals: K?): List<Entry<K, H>> = entriesOf(kept(Writer.Recovery(method, reveals)))
+    fun recoveryContext(method: K?, reveals: K?): List<Entry<K, H>> = entriesOf(kept(Writer.Recovery(method, reveals)))
 
     private fun entriesOf(kept: Set<H>): List<Entry<K, H>> {
         val closed = ready.filter { it in kept && kept.containsAll(down(it)) }
@@ -426,7 +426,7 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
             .map { Entry(it.proposer, seqOf(it), it.hash) }
     }
 
-    private fun madeBy(key: K, ownPath: Set<H>?, h: H, s: RuleStatement<K, H>): Boolean =
+    private fun madeBy(key: K?, ownPath: Set<H>?, h: H, s: RuleStatement<K, H>): Boolean =
         s is RuleStatement.Endorse && s.key == key && (ownPath == null || mutant == SixMutant.OwnPathFromEveryEndorsement || h in ownPath)
 
     /**
@@ -676,7 +676,8 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
 
 /** Who writes, for the honest write. */
 private sealed interface Writer<K, H> {
-    val key: K
+    /** The key the writer signs as, or null for a passkey nothing has revealed: it has signed nothing here. */
+    val key: K?
 
     /**
      * [key] writes with the authority the rules give it: a device by its rank, or a recovery method
@@ -686,7 +687,8 @@ private sealed interface Writer<K, H> {
 
     /**
      * A recovery method signing as [key], with authority until the persona retires, and [reveals]
-     * the device key behind it, null for a P-256 method ([PersonaRules.recoveryContext]).
+     * the device key behind it, null for a P-256 method ([PersonaRules.recoveryContext]). [key] is
+     * null for a passkey nothing has revealed: the commitment it opens is known only once it signs.
      */
-    data class Recovery<K, H>(override val key: K, val reveals: K?) : Writer<K, H>
+    data class Recovery<K, H>(override val key: K?, val reveals: K?) : Writer<K, H>
 }
