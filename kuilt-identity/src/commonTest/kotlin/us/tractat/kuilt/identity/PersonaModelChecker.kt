@@ -259,7 +259,7 @@ internal class CheckReport(
 internal fun describe(s: RuleStatement<Int, Int>): String {
     val causal = when (val c = s.causal) {
         is RuleCausal.Device -> "@${s.proposer}:${c.seq} prev=${c.prev?.let { "#$it" } ?: "-"} ctx=${ctxString(c.context)}"
-        is RuleCausal.Recovery -> "@recovery ctx=${ctxString(c.context)}"
+        is RuleCausal.Recovery -> "@recovery ctx=${ctxString(c.context)}" + (c.reveals?.let { " reveals=$it" } ?: "")
     }
     val signers = "signers=${listOf(s.proposer) + s.coSigners.sorted()}"
     return "#${s.hash} " + when (s) {
