@@ -83,8 +83,10 @@ public suspend fun incept(
  *
  * Signed through [PersonaDeviceKey.signNext] from [by]'s [authority context][PersonaGraph.authorityContext].
  * [Refused][PersonaWrite.Refused], with nothing signed, when the persona is retired, [by] has no
- * authority there (an ordinary device, a stranger, a device that cut its own chain), [key] is one of
- * the persona's recovery methods, or this graph does not hold [by]'s last statement (merge
+ * authority there (an ordinary device, a stranger, a device that cut its own chain), [by] is the key
+ * behind a passkey of the persona's that a statement here has revealed (#4066: its device role is
+ * over, and what it signed would stand only in its own stale context), [key] is one of the persona's
+ * recovery methods, or this graph does not hold [by]'s last statement (merge
  * [PersonaDeviceKey.lastSigned] first).
  *
  * @throws IllegalStateException as [PersonaDeviceKey.signNext] does.
@@ -171,7 +173,7 @@ public suspend fun PersonaGraph.endorseAsRecovery(
 ): PersonaWrite<Endorsement> {
     if (isRetired) return PersonaWrite.Refused(RETIRED)
     if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
-    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    val causal = CausalFields.Recovery(by.key, recoveryContext(by.key))
     return signAsRecovery(by, Endorsement.layout(persona, causal, key, sealingKey, rank)) { it as? Endorsement }
 }
 
@@ -191,7 +193,7 @@ public suspend fun PersonaGraph.revokeAsRecovery(
 ): PersonaWrite<Revocation> {
     if (isRetired) return PersonaWrite.Refused(RETIRED)
     if (namesARecoveryMethod(key)) return PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing revokes")
-    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    val causal = CausalFields.Recovery(by.key, recoveryContext(by.key))
     refusedKeep(causal.context, keep)?.let { return it }
     return signAsRecovery(by, Revocation.layout(persona, causal, key, keep)) { it as? Revocation }
 }
@@ -206,7 +208,7 @@ public suspend fun PersonaGraph.revokeAsRecovery(
  */
 public suspend fun PersonaGraph.retireAsRecovery(by: StatementSigner): PersonaWrite<Retirement> {
     if (isRetired) return PersonaWrite.Refused(RETIRED)
-    val causal = CausalFields.Recovery(by.key, authorityContext(by.key))
+    val causal = CausalFields.Recovery(by.key, recoveryContext(by.key))
     return signAsRecovery(by, Retirement.layout(persona, causal)) { it as? Retirement }
 }
 
@@ -215,10 +217,16 @@ private const val RETIRED = "the persona is retired; nothing is written to it ag
 /**
  * Why [by] may not sign a device statement here, or `null` when it may: it needs authority in its
  * own context ([PersonaGraph.hasAuthority]), and the persona must not be retired. Both, since a
- * device that never saw a retirement keeps authority in its own context.
+ * device that never saw a retirement keeps authority in its own context. And [by] must not be the
+ * key behind a passkey that has revealed here (#4066): a device statement from it would stand only in
+ * a context that leaves the reveal out, so the writer refuses loudly rather than sign one.
  */
 private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? = when {
     isRetired -> PersonaWrite.Refused(RETIRED)
+    // Before authority: once revealed, [by] is read as the recovery method, which has authority.
+    revealedAsRecovery(by) -> PersonaWrite.Refused(
+        "${by.value} has revealed as one of the persona's recovery methods, so it never signs as a device again",
+    )
     !hasAuthority(by) -> PersonaWrite.Refused("${by.value} has no authority to sign for this persona: it is not a trusted key in its own context")
     else -> null
 }
