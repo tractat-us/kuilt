@@ -54,8 +54,15 @@ import kotlinx.serialization.encoding.Encoder
  *
  * **Serialization.** Use [JsonCrdt.serializer] to obtain a [KSerializer]. The
  * [replica] id is *not* included in the wire format — it is a local identity.
- * After deserializing, call [withReplica] to restore the local replica id before
- * performing mutations.
+ * After deserializing, call [withReplica] to set the replica id before performing
+ * mutations.
+ *
+ * **Restoring an id the document was written under is safe only if the decoded document
+ * is complete for it.** It must hold every dot that id has ever minted, and no other
+ * holder may be minting under it. A document persisted after every mutation and restored
+ * before the next meets both. Restoring from an older snapshot reissues the dots of the
+ * writes after it, and peers diverge silently. [ReplicaId] states the rule; when unsure,
+ * give the decoded document a fresh id.
  *
  * **Caution — mutate after [withReplica].** The deserialized document defaults to
  * [ReplicaId]`("")`, which collides with [RgaId.HEAD]'s sentinel replica and may
@@ -199,7 +206,11 @@ public class JsonCrdt internal constructor(
 
     /**
      * Returns a copy of this document configured to issue mutations on behalf of
-     * [replica]. Call this after deserialization to restore the local replica id.
+     * [replica]. Call this after deserialization to set the local replica id.
+     *
+     * A fresh [replica] is always safe. Reusing one this document's writes were made under
+     * is safe only if this document holds every dot it has ever minted and no other holder
+     * is minting under it; see [ReplicaId].
      */
     public fun withReplica(replica: ReplicaId): JsonCrdt =
         JsonCrdt(root, replica)
@@ -214,8 +225,8 @@ public class JsonCrdt internal constructor(
     public companion object {
         /**
          * Returns the empty document for [replica]. The replica id is required
-         * to mint fresh [Dot]s on mutation. Each physical peer should supply its
-         * own stable [ReplicaId].
+         * to mint fresh [Dot]s on mutation. Each holder supplies its own [ReplicaId];
+         * [ReplicaId] states when one may be reused.
          */
         public fun empty(replica: ReplicaId): JsonCrdt =
             JsonCrdt(ORMap.empty<String, JsonNode>(), replica)
@@ -226,7 +237,9 @@ public class JsonCrdt internal constructor(
          *
          * **Always call [withReplica] before mutating a deserialized document.**
          * Minting dots under [ReplicaId]`("")` shares the sentinel namespace used by
-         * [RgaId.HEAD] and corrupts [Dot] uniqueness across peers.
+         * [RgaId.HEAD] and corrupts [Dot] uniqueness across peers. Restoring an id the
+         * document was written under is safe only when the decoded state is complete for
+         * it, as [ReplicaId] states.
          */
         public fun serializer(): KSerializer<JsonCrdt> = JsonCrdtSerializer
     }
