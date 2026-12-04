@@ -96,6 +96,45 @@ class PersonaStoreForgetTest {
         )
     }
 
+    /**
+     * A passkey's rpId is kept with its method (#4105), across a reopen, and recording the method
+     * again replaces it: what the writer's guard reads to refuse an endorsement of the passkey's key.
+     */
+    @Test
+    fun aPasskeysRpIdIsKeptAndReplaced() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val passkey = method()
+        val p256 = method()
+        store.recordRecovery(a.id, passkey, rpId = "a.example", credentialId = byteArrayOf(1))
+        store.recordRecovery(a.id, p256, rpId = null)
+        val reopened = open()
+        store.recordRecovery(a.id, passkey, rpId = "b.example", credentialId = byteArrayOf(1))
+        val replaced = open()
+        assertAll(
+            { assertEquals("a.example", reopened.recoveryMethods(a.id).single { it.method == passkey }.rpId, "the rpId survives a reopen") },
+            { assertNull(reopened.recoveryMethods(a.id).single { it.method == p256 }.rpId, "a method with none keeps none") },
+            { assertEquals("b.example", replaced.recoveryMethods(a.id).single { it.method == passkey }.rpId, "recording again replaces it") },
+        )
+    }
+
+    /** An rpId is what a passkey commitment covers ([CommittedKey]): 1 to 255 bytes of UTF-8. */
+    @Test
+    fun recordRecoveryRefusesABadRpId() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val m = method()
+        assertFailsWith<IllegalArgumentException>("an empty rpId") { store.recordRecovery(a.id, m, rpId = "") }
+        assertFailsWith<IllegalArgumentException>("an rpId past 255 bytes") { store.recordRecovery(a.id, m, rpId = "a".repeat(256)) }
+        assertFailsWith<IllegalArgumentException>("an rpId that is not UTF-8") { store.recordRecovery(a.id, m, rpId = "a\ud800b") }
+        val refusedLeavesNothing = store.recoveryMethods(a.id)
+        store.recordRecovery(a.id, m, rpId = "a".repeat(255))
+        assertAll(
+            { assertEquals(emptyList(), refusedLeavesNothing, "a refused record keeps nothing") },
+            { assertEquals("a".repeat(255), open().recoveryMethods(a.id).single().rpId, "control: 255 bytes is kept") },
+        )
+    }
+
     @Test
     fun indexIsLocalAndNeverInAStatement() = runTest {
         val store = open()

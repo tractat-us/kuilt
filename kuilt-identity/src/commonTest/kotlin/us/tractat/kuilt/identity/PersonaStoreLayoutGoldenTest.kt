@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
@@ -17,10 +19,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fixed bytes of version 2 of [PersonaStoreLayout], which every later version must read. Each store is
- * written out field by field, never derived from the encoder; the statements inside are opaque wire
- * forms a [FakeKeyScheme] signed once. Each vector is decoded, re-encoded to the same bytes, and has a
- * negative control: the same bytes under the next version byte decode to `null`.
+ * Fixed bytes of versions 2 and 3 of [PersonaStoreLayout], which every later version must read. Each
+ * store is written out field by field, never derived from the encoder; the statements inside are
+ * opaque wire forms a [FakeKeyScheme] signed once. Each vector is decoded and re-encoded: a version 3
+ * vector to the same bytes, a version 2 one to the version 3 bytes of the same store, since the
+ * encoder writes only the current version. Each has a negative control: the same bytes under the
+ * next version byte decode to `null`.
  */
 class PersonaStoreLayoutGoldenTest {
     @Test
@@ -39,8 +43,9 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(emptyList(), record.recovery) },
             { assertEquals(emptyList(), decoded.tombstones) },
             { assertFalse(decoded.wiping || decoded.clearing) },
-            { assertContentEquals(HELD.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(HELD)), "control") },
+            { assertContentEquals(HELD_V3.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 3") },
+            { assertContentEquals(HELD_V3.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V3.hexToByteArray())).records, emptyList())) },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(HELD_V3)), "control") },
             { assertEquals(A_ID, reopened.graph(record.persona)?.persona?.value, "a store opens over them, its statements checking out") },
         )
     }
@@ -57,26 +62,81 @@ class PersonaStoreLayoutGoldenTest {
             { assertTrue(record.forgetting) },
             { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
             { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
+            { assertEquals(listOf(null, null), record.recovery.map { it.rpId }, "version 2 keeps no rpId") },
             { assertEquals(listOf(B_ID), decoded.tombstones.map { it.persona.value }) },
             { assertEquals(2, decoded.tombstones.single().statements.size) },
-            { assertContentEquals(FORGETTING.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(FORGETTING)), "control") },
+            { assertContentEquals(forgetting(V3, rpId = null).hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 3") },
+        )
+    }
+
+    /** Version 3's recovery index keeps a passkey's rpId (#4105): the second method is a passkey under "a.example". */
+    @Test
+    fun aRecoveryPasskeysRpIdReadsBack() {
+        val bytes = forgetting(V3, rpId = "a.example")
+        val decoded = assertNotNull(PersonaStoreLayout.decode(bytes.hexToByteArray()))
+        val record = decoded.records.single()
+        assertAll(
+            { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
+            { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
+            { assertEquals(listOf(null, "a.example"), record.recovery.map { it.rpId }) },
+            { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
+        )
+    }
+
+    /**
+     * A damaged rpId is no store at all, never a passkey read as a P-256 method: an empty one, one
+     * past 255 bytes, one that is not UTF-8, a flag other than 0 or 1, or one cut short. Each is the
+     * good vector with one field changed, and a store refuses to open over it.
+     */
+    @Test
+    fun aDamagedRpIdDoesNotDecode() = runTest {
+        val field = "01" + u16(9) + ascii("a.example")
+        val good = forgetting(V3, rpId = "a.example")
+        val prefix = good.substringBefore(field)
+        val suffix = good.substringAfter(field)
+        val damaged = mapOf(
+            "empty" to prefix + "01" + u16(0) + suffix,
+            "past 255 bytes" to prefix + "01" + u16(256) + "61".repeat(256) + suffix,
+            "not UTF-8" to prefix + "01" + u16(2) + "c328" + suffix,
+            "flag 2" to prefix + "02" + u16(9) + ascii("a.example") + suffix,
+            "cut short" to prefix + "01" + u16(9) + ascii("a.exam"),
+        )
+        val opened = damaged.mapValues { (_, hex) ->
+            val durable = InMemoryDurableStore().also { it.write(PersonaStore.DEFAULT_STORE_KEY, hex.hexToByteArray()) }
+            try {
+                PersonaStore.open(durable, InMemoryDeviceKeyStore(), FakeKeyScheme(Random(0)))
+                null
+            } catch (refused: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
+                refused
+            }
+        }
+        assertAll(
+            { assertNotNull(PersonaStoreLayout.decode(good.hexToByteArray()), "control: the good vector decodes") },
+            { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys, "each damaged vector is not a store") },
+            { assertTrue(opened.values.all { it != null }, "and opening over it throws: $opened") },
         )
     }
 
     @Test
     fun theTwoMarksReadBack() {
-        val wiping = assertNotNull(PersonaStoreLayout.decode(WIPING.hexToByteArray()))
-        val clearing = assertNotNull(PersonaStoreLayout.decode(CLEARING.hexToByteArray()))
+        fun marks(version: String): List<() -> Unit> {
+            val wiping = assertNotNull(PersonaStoreLayout.decode(wiping(version).hexToByteArray()))
+            val clearing = assertNotNull(PersonaStoreLayout.decode(clearing(version).hexToByteArray()))
+            return listOf(
+                { assertTrue(wiping.wiping && !wiping.clearing && wiping.records.isEmpty() && wiping.tombstones.isEmpty()) },
+                { assertTrue(clearing.clearing && !clearing.wiping) },
+                { assertEquals(listOf(A_ID), clearing.records.map { it.persona.value }) },
+                { assertTrue(clearing.records.single().forgetting) },
+                { assertContentEquals(clearing(V3).hexToByteArray(), PersonaStoreLayout.encode(clearing.records, clearing.tombstones, clearing = true)) },
+            )
+        }
         assertAll(
-            { assertTrue(wiping.wiping && !wiping.clearing && wiping.records.isEmpty() && wiping.tombstones.isEmpty()) },
-            { assertContentEquals(WIPING.hexToByteArray(), PersonaStoreLayout.wiping()) },
-            { assertTrue(clearing.clearing && !clearing.wiping) },
-            { assertEquals(listOf(A_ID), clearing.records.map { it.persona.value }) },
-            { assertTrue(clearing.records.single().forgetting) },
-            { assertContentEquals(CLEARING.hexToByteArray(), PersonaStoreLayout.encode(clearing.records, clearing.tombstones, clearing = true)) },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(WIPING)), "control") },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(CLEARING)), "control") },
+            *(marks(V2) + marks(V3)).toTypedArray(),
+            { assertContentEquals(wiping(V3).hexToByteArray(), PersonaStoreLayout.wiping()) },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(wiping(V3))), "control") },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(clearing(V3))), "control") },
         )
     }
 
@@ -114,15 +174,18 @@ class PersonaStoreLayoutGoldenTest {
 
         const val MAGIC = "4b5053"
         const val V2 = "02"
+        const val V3 = "03"
 
         fun u32(value: Int): String = value.toUInt().toString(16).padStart(8, '0')
+
+        fun u16(value: Int): String = value.toUInt().toString(16).padStart(4, '0')
 
         fun ascii(value: String): String = value.encodeToByteArray().toHexString()
 
         fun statement(wire: String): String = u32(wire.length / 2) + wire
 
-        /** One held record of persona A, first generation, nothing else. */
-        val HELD: String = MAGIC + V2 + "00" + u32(1) +
+        /** One held record of persona A, first generation, nothing else, in version [version]. */
+        fun held(version: String): String = MAGIC + version + "00" + u32(1) +
             ascii(DEVICE_ID) + ascii(HANDLE_1) + u32(1) +
             u32(0) +
             u32(1) + statement(A_INCEPTION) +
@@ -131,21 +194,37 @@ class PersonaStoreLayoutGoldenTest {
             u32(0) +
             u32(0)
 
-        /** Persona A being forgotten in its second generation, with two recovery methods, and B's tombstone. */
-        val FORGETTING: String = MAGIC + V2 + "00" + u32(1) +
-            ascii(DEVICE_ID) + ascii(HANDLE_2) + u32(2) +
-            u32(1) + ascii(HANDLE_1) +
-            u32(1) + statement(A_INCEPTION) +
-            u32(0) +
-            "01" +
-            u32(2) + M1_POINT + "00" + M2_POINT + "01" + u32(3) + "c0ffee" +
-            u32(1) + u32(2) + statement(B_INCEPTION) + statement(B_RETIREMENT)
+        val HELD: String = held(V2)
+        val HELD_V3: String = held(V3)
 
-        /** A forgetAll under way: no records, no tombstones. */
-        val WIPING: String = MAGIC + V2 + "01" + u32(0) + u32(0)
+        /**
+         * Persona A being forgotten in its second generation, with two recovery methods, and B's
+         * tombstone. Version 3 follows each method's credential id with its rpId: `0x00` for none
+         * (the first method), or `0x01`, a 2-byte length and the UTF-8 bytes ([rpId] for the second).
+         */
+        fun forgetting(version: String, rpId: String?): String {
+            fun rp(value: String?): String = when {
+                version == V2 -> ""
+                value == null -> "00"
+                else -> "01" + u16(value.encodeToByteArray().size) + ascii(value)
+            }
+            return MAGIC + version + "00" + u32(1) +
+                ascii(DEVICE_ID) + ascii(HANDLE_2) + u32(2) +
+                u32(1) + ascii(HANDLE_1) +
+                u32(1) + statement(A_INCEPTION) +
+                u32(0) +
+                "01" +
+                u32(2) + M1_POINT + "00" + rp(null) + M2_POINT + "01" + u32(3) + "c0ffee" + rp(rpId) +
+                u32(1) + u32(2) + statement(B_INCEPTION) + statement(B_RETIREMENT)
+        }
 
-        /** A forgetPersonas under way, with persona A marked. */
-        val CLEARING: String = MAGIC + V2 + "02" + u32(1) +
+        val FORGETTING: String = forgetting(V2, rpId = null)
+
+        /** A forgetAll under way, in version [version]: no records, no tombstones. */
+        fun wiping(version: String): String = MAGIC + version + "01" + u32(0) + u32(0)
+
+        /** A forgetPersonas under way, with persona A marked, in version [version]. */
+        fun clearing(version: String): String = MAGIC + version + "02" + u32(1) +
             ascii(DEVICE_ID) + ascii(HANDLE_1) + u32(1) +
             u32(0) +
             u32(1) + statement(A_INCEPTION) +
@@ -154,6 +233,6 @@ class PersonaStoreLayoutGoldenTest {
             u32(0) +
             u32(0)
 
-        fun nextVersion(hex: String): ByteArray = hex.hexToByteArray().also { it[3] = 3 }
+        fun nextVersion(hex: String): ByteArray = hex.hexToByteArray().also { it[3] = (it[3] + 1).toByte() }
     }
 }
