@@ -114,7 +114,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * @param directory where the grants, the failing-since time and the lock file live.
  * @param backend the Keystore itself; a seam only so the store can be tested off a device.
  * @param sdkInt the Android version, which decides how much a Keystore failure can say ([judge]).
- * @param now the time in epoch milliseconds, read when a failure of unknown cause starts or continues.
+ * @param now the time in epoch milliseconds, read when a failure of unknown cause starts or continues,
+ *   and when a grant is kept, to judge which held grants have run out ([DeviceKeyStore.keepGrant]).
  * @param selfTestVerifier the self-test's verify, which runs in the software provider, not the
  *   Keystore: the provider's own, or a test's that fails where the provider will not.
  * @param beforePersonaHeadRename called before each persona head file is renamed into place: the
@@ -200,7 +201,7 @@ internal class AndroidKeystoreDeviceKeyStore(
 
     private suspend fun keep(grant: Grant, fresh: Boolean): Unit = exclusively {
         val current = readGrants()
-        val next = current.keeping(grant, fresh)
+        val next = current.keeping(grant, now(), fresh)
         if (next !== current) store.write(GRANTS, next.encode())
     }
 

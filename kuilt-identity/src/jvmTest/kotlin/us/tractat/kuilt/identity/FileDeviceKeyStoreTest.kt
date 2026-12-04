@@ -24,6 +24,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * What the desktop file store promises beyond the shared contract: how well it keeps the key, what an
@@ -302,7 +304,8 @@ class FileDeviceKeyStoreTest {
     @Test
     fun aPassThisBuildCannotReadSurvivesKeepingAnother() = runTest {
         val directory = createTempDirectory("kuilt-device-key")
-        val store = FileDeviceKeyStore(directory)
+        // Read while both passes are good, so keeping one drops neither for having run out.
+        val store = FileDeviceKeyStore(directory, {}, clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(1_500) })
         val me = store.deviceKey().id
         val host = DeviceKey.generate()
         val held = Grant.issue(host, me, GrantScope.Room("A"), issuedAt = 1_000, notAfter = 2_000)
