@@ -1638,6 +1638,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun partitionedAndRecoveredFireOnLivenessTransitions() // us.tractat.kuilt.conformance/RoomConformanceSuite.partitionedAndRecoveredFireOnLivenessTransitions|partitionedAndRecoveredFireOnLivenessTransitions(){}[0]
 
     // Targets: [apple]
+    final fun personaPassAdmitsASecondDeviceOfThatPersona() // us.tractat.kuilt.conformance/RoomConformanceSuite.personaPassAdmitsASecondDeviceOfThatPersona|personaPassAdmitsASecondDeviceOfThatPersona(){}[0]
+
+    // Targets: [apple]
     final fun processRebuiltInsideWindowRestores() // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltInsideWindowRestores|processRebuiltInsideWindowRestores(){}[0]
 
     // Targets: [apple]
@@ -1816,6 +1819,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun partitionedAndRecoveredFireOnLivenessTransitions(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.partitionedAndRecoveredFireOnLivenessTransitions|partitionedAndRecoveredFireOnLivenessTransitions(){}[0]
+
+    // Targets: [wasmJs]
+    final fun personaPassAdmitsASecondDeviceOfThatPersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.personaPassAdmitsASecondDeviceOfThatPersona|personaPassAdmitsASecondDeviceOfThatPersona(){}[0]
 
     // Targets: [wasmJs]
     final fun processRebuiltInsideWindowRestores(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltInsideWindowRestores|processRebuiltInsideWindowRestores(){}[0]

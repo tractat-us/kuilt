@@ -1032,6 +1032,12 @@ public final class us/tractat/kuilt/session/admit/RejectCode$Unknown : us/tracta
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/session/admit/RejectCode$UnsupportedAlgorithm : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$UnsupportedAlgorithm;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
 public final class us/tractat/kuilt/session/admit/ReturnKind : java/lang/Enum {
 	public static final field Companion Lus/tractat/kuilt/session/admit/ReturnKind$Companion;
 	public static final field Restored Lus/tractat/kuilt/session/admit/ReturnKind;
