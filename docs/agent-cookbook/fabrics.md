@@ -353,8 +353,8 @@ persona as well as the key. You are about to read the first WebSocket frame in y
 parse statements out of it by hand, or put a bare persona id on the link.
 
 **Primitive:** `KtorConnectionSource`'s session-aware constructor with the session-aware
-`KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout)` (`:kuilt-websocket`, JVM and
-Android). A device whose proof names a persona sends the persona's statements as its first frame,
+`KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements)` (`:kuilt-websocket`, JVM
+and Android). A device whose proof names a persona sends the persona's statements as its first frame,
 an empty list when the hub holds the persona already. The accept reads that one frame, has the gate
 judge the claim, and answers a `HubLinkAcceptance`: `Attest`, `Unattested`, or `Close` with a
 `HubCloseCode`.
@@ -365,12 +365,13 @@ fun personaSource(
     app: ApplicationTestBuilder,
     path: String,
     graphFrameTimeout: Duration = 30.seconds,
+    judgements: Semaphore = this.judgements,
     newcomer: suspend (GrantPresenter) -> Boolean,
 ): KtorConnectionSource = KtorConnectionSource(
     app.application,
     path,
     DEFAULT_PING_PERIOD,
-    KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, wall),
+    KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements, wall),
 )
 ```
 
@@ -380,7 +381,18 @@ reads either back as a `GrantPresenter`, and `null` for any string it did not wr
 asked about a `GrantPresenter`, so an app sees which persona a pass-less device proved. The
 request-only `principal(gate, newcomer)` cannot read the frame, so it leaves a persona claim
 unattested rather than attesting the bare key. The wait for the frame is required: a link that
-sends nothing is closed with `GraphTimeout`.
+sends nothing is closed with `GraphTimeout`. A refused proof that names a persona is closed with
+`PersonaUnproven`, so the dialer is not left to the mesh's drop.
+
+`judgements` is one `Semaphore` for the whole hub: how many persona claims it judges at once. A
+stranger's graph can cost about a thousand signature checks, so the permits are what keep a flood
+of them from taking every core. A link's wait for a permit counts against `graphFrameTimeout`.
+
+The source lowers the session's frame limit to the graph frame's bound while it decides a link, so
+Ktor refuses a longer frame before buffering it, and restores the host's limit before the mesh reads
+the link. Everything the mesh reads is bounded by the host's limit alone, and Ktor's default is
+none: set your own `maxFrameSize` when you install `WebSockets`, at the largest frame your mesh
+sends.
 
 ## A hub id only its own key can claim
 
