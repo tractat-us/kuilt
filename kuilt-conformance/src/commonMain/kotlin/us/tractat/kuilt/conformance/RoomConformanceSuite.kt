@@ -3397,7 +3397,6 @@ public abstract class RoomConformanceSuite {
      */
     private fun RoomHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
 
-    /** [openAdmission] for the persona rows: its cache checks signatures in the scheme the harness's keys sign in. */
     /**
      * Wait, within [awaitBudget], until [personas] no longer holds [key] valid for [persona]: whether it
      * came to, so a row asserts its rig fired rather than leaning on the order a host happens to merge in.
@@ -3410,6 +3409,7 @@ public abstract class RoomConformanceSuite {
         } != null || heard()
     }
 
+    /** [openAdmission] for the persona rows: its cache checks signatures in the scheme the harness's keys sign in. */
     private fun PersonaHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
 
     // ── Declared gaps ─────────────────────────────────────────────────────────

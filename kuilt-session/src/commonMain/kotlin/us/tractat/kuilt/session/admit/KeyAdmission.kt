@@ -68,6 +68,21 @@ internal object KeyAdmission {
     }
 
     /**
+     * Refuses a host whose [HostAdmission.personas] checks signatures in another scheme than its
+     * device's [scheme], for an entry point to call before it opens a seam. Such a cache refuses every
+     * statement a joiner signs, so it would cache nothing and refuse no revoked device, silently; and a
+     * refusal after the seam is open would leave the seam behind.
+     *
+     * @throws IllegalArgumentException when the two schemes differ.
+     */
+    fun requirePersonaScheme(admission: HostAdmission?, scheme: KeyScheme) {
+        require(admission?.personas?.checksSignaturesLike(scheme) != false) {
+            "HostAdmission.personas checks signatures in another key scheme than this room's device ($scheme): " +
+                "build it with that scheme, as PersonaCache.inMemory(bound, scheme) or PersonaCache.open(store, bound, scheme)"
+        }
+    }
+
+    /**
      * Which challenge a joiner's Hello gets: [V1] for a joiner older than protocol 11, which reads no
      * other, and [V2] for every other, echoing the [target] its Hello named (`null` when it named
      * none) inside the signed bytes (ProVerif finding F4).
@@ -383,7 +398,8 @@ internal object KeyAdmission {
      * key whose own statements leave it out, and a retired [known] (a tombstone) refuses every key.
      *
      * Nothing is kept here: the merged graph is judged and dropped, and [known] is not changed. What the
-     * host keeps, it merges into its cache only once it has decided ([HostAdmission.personas]).
+     * host keeps, it merges into its cache afterwards: a proven claim's revocations and retirements
+     * before the host decides, and the rest once it has admitted the joiner ([HostAdmission.personas]).
      *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all.
      */
