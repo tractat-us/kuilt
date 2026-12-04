@@ -43,13 +43,16 @@ sig Device extends Key {}
 sig Recovery extends Key { pk: lone Device }
 
 /*
- * The owner's misuse of a passkey, which #4025 makes cost the owner: committing a passkey to the
- * first key, whose reveal never stands. The theft, recovery and K3 scenarios below assume the owner
- * does not; the thief may do anything. Option B (#4066) makes a second assumption unnecessary, that
- * the owner endorses no committed passkey's key: the passkey's honest write leaves that endorsement
- * out, and its reveal then kills it.
+ * The owner's misuse of a passkey, which #4025 and #4066 make cost the owner; the thief may do
+ * anything. Theft, recovery and K3 assume the owner commits no passkey to its first key, whose
+ * reveal never stands (#4025). Theft alone also assumes the owner endorses no committed passkey's
+ * key as a device: under option B the passkey's own reveal kills that endorsement, so a device
+ * the owner answers with, or one it endorsed, can stop being a device (P3P10_six_rec and _small
+ * find this without it). Recovery and K3 need no such assumption: option B's honest write leaves
+ * the endorsement out, and the reveal kills it.
  */
 pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
+pred ownerEndorsesNoPasskey { no { e: Endorse | e.proposer not in Adv }.ekey & Inception.incRec.pk }
 
 /* The keys a thief holds. Every key outside it is the owner's. */
 sig Adv in Key {}
@@ -279,6 +282,7 @@ fact adversary {
  */
 pred theft[t: Device, ans: Revoke] {
   noFirstKeyPasskey
+  ownerEndorsesNoPasskey
   t in Adv
   some e: Endorse | e.proposer not in Adv and e.ekey = t and e.rank = Trusted
   all e: Endorse | e.proposer not in Adv => {
