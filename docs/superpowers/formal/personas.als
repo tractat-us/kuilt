@@ -3,8 +3,12 @@
  * graph), as a small Alloy model (#3971 S1, #4002). It searches the rules for counterexamples; it
  * is not built by Gradle and proves nothing beyond the scopes its commands state. See README.md.
  *
- * With no Flag set the model is the six rules as adopted. Each Flag weakens one of them, so the
- * holes they close can be reproduced (the positive control).
+ * With no Flag set the model is the six rules as adopted, plus #4066's reveal rules and option B's
+ * honest write (ruled 2026-12-03). Those lead the spec until #4105 brings it in line: its
+ * § Persona graph sentences "the device and recovery roles are disjoint" (the first-key bullet),
+ * "A recovery method writes the same way" (How an honest device writes), and "signed from its
+ * authority context" (P5, and Q6.1) are now ahead of this model. Each Flag weakens one rule, so
+ * the holes they close can be reproduced (the positive control).
  *
  * v1 only: an inception with recovery methods and no witnesses, then endorse, revoke and retire,
  * each with one signer. Amendments, abandons, witnesses and receipts are phase 4 (§ Phase 4).
@@ -33,9 +37,9 @@ one sig Trusted, Ordinary extends Rank {}
 
 abstract sig Key {}
 /* A key is a device or a recovery method. A recovery method is a root from the inception on. When
- * it is a passkey, the device key behind it is its `pk`, which its statements reveal; a P-256
- * recovery method has none here, since a layout naming its key names the recovery method and rule 2
- * refuses that. The roles are disjoint by the rules, not by construction: a reveal of the first key
+ * it is a passkey, the device key behind it is its `pk`, which its statements reveal. A P-256
+ * recovery method has none: its key is the recovery method itself, which never signs as a device.
+ * Both kinds may be committed (recoveryByAP256Method). The roles are disjoint by the rules, not by construction: a reveal of the first key
  * opens nothing (#4025), a reveal by a key holding a device role does not stand, a device
  * endorsement of a revealed key does not stand, and a standing reveal kills every endorsement of
  * its key (#4066). `RevealUnchecked` drops the last three, and option B's honest write below. */
@@ -48,12 +52,18 @@ sig Recovery extends Key { pk: lone Device }
  *  - recovery and K3: the owner commits no passkey to its first key, whose reveal never stands
  *    (#4025), so that passkey cannot recover. Option B makes the second assumption unneeded here:
  *    the honest write leaves a device endorsement of the passkey's key out, and the reveal kills it.
- *  - theft: the owner endorses no committed passkey's key as a device. Under option B the
- *    passkey's own reveal kills that endorsement, so the device the owner answers with, or one it
- *    endorsed, can stop being a device (P3P10_six_rec and _small go SAT without it).
+ *  - theft: no committed passkey whose key the owner endorsed as a device ever signs. Under
+ *    option B that passkey's reveal kills the endorsement, so the device the owner answers with, or
+ *    one it endorsed, can stop being a device (P3P10_six_rec and _small go SAT without it). The
+ *    endorsement itself is allowed, and checked; only the later reveal is assumed away. #4105's
+ *    guard makes the assumption hold in the engine by refusing that endorsement outright.
  */
 pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
-pred ownerEndorsesNoPasskey { no { e: Endorse | e.proposer not in Adv }.ekey & Inception.incRec.pk }
+fun ownerEndorsed: set Device { { e: Endorse | e.proposer not in Adv }.ekey }
+pred ownerEndorsesNoPasskey { no ownerEndorsed & Inception.incRec.pk }
+pred noOwnerEndorsedPasskeySigns {
+  no s: Stmt | s.proposer in Inception.incRec and s.proposer.pk in ownerEndorsed
+}
 
 /* The keys a thief holds. Every key outside it is the owner's. */
 sig Adv in Key {}
@@ -273,7 +283,8 @@ one sig Seen { s: set Stmt }
 fact adversary {
   Recovery - Inception.incRec in Adv
   no Inception.(first + incRec) & Adv
-  all r: Recovery | r in Adv iff r.pk in Adv
+  // a passkey and the device key behind it are one secret; a P-256 method has no key behind it
+  all r: Recovery | some r.pk => (r in Adv iff r.pk in Adv)
 }
 
 /*
@@ -282,7 +293,7 @@ fact adversary {
  * owner device, written honestly. Every other statement is the thief's.
  */
 pred theft[t: Device, ans: Revoke] {
-  ownerEndorsesNoPasskey
+  noOwnerEndorsedPasskeySigns
   t in Adv
   some e: Endorse | e.proposer not in Adv and e.ekey = t and e.rank = Trusted
   all e: Endorse | e.proposer not in Adv => {
@@ -306,9 +317,9 @@ pred P3P10 { all t: Device, a: Revoke | theft[t, a] => no Top.valid & Adv }
 
 /*
  * X is any graph the persona is not retired in. Recovery method rm, which the thief does not hold,
- * revokes every adversary key valid in X, each revocation signed from all of X (its authority
- * context: a recovery method keeps authority until a retirement), then endorses a key nobody has
- * named. Owner and thief statements in X are unconstrained.
+ * revokes every adversary key valid in X, each revocation signed from writable[rm, X] (all of X
+ * that option B lets it keep; a recovery method keeps authority until a retirement), then endorses
+ * a key nobody has named. Owner and thief statements in X are unconstrained.
  */
 pred recoveryEstablishes[rm: Recovery, en: Endorse, X: set Stmt, xp: Point] {
   no Own.path
@@ -480,10 +491,27 @@ run theftAnswerStands { sixRules and
 run recoveryAgainstAThief { sixRules and some (Adv & Device) and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and some xp.valid & Adv }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
-// Option B in play: the thief has endorsed the key behind the passkey, and recovery still holds (P5_six).
+// Option B in play: before the passkey's first reveal the thief endorsed the key behind it, and a
+// thief key is valid for recovery to answer; recovery still holds (P5_six).
 run recoveryPastAThiefsEndorsement { sixRules and
   some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and
+    some xp.valid & Adv and no (X & Standing).proposer & rm and
     some e: X & Standing & Endorse | e.proposer in Adv and e.ekey = rm.pk }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+// Scope pins: the scenarios keep room for a P-256 recovery method and for a thief with two devices.
+run recoveryByAP256Method { sixRules and
+  some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and no rm.pk }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+run recoveryAgainstTwoThiefDevices { sixRules and
+  some rm: Recovery, en: Endorse, X: set Stmt, xp: Point | recoveryEstablishes[rm, en, X, xp] and #(Adv & Device) > 1 }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+run k3SecondThiefDevice { sixRules and
+  some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and #(Adv & Device) > 1 }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+// K3 with option B in play: the thief endorsed the key behind the passkey before its first reveal.
+run k3PastAThiefsEndorsement { sixRules and
+  some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and
+    some e: Standing & Endorse | e.proposer in Adv and e.ekey = rm.pk and no (e.ctx & Standing).proposer & rm }
   for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 run k3ThiefNamesN { sixRules and
   some t: Device, rm: Recovery, rev: Revoke, en: Endorse | recoveryK[t, rm, rev, en] and
@@ -532,7 +560,9 @@ run endorseThenReveal_bothRoles_unchecked { Cfg.on = RevealUnchecked and
 check Disjoint_revealUnchecked { Cfg.on = RevealUnchecked => Disjoint } for 5 but 6 Stmt, 22 Point, 9 Pair, 0 Ext
 // Option A, the ruling as first worded: a thief's endorsement of the key behind the owner's
 // passkey refuses every later reveal, so recovery is dead.
-check P5_recoveryWritesAll { Cfg.on = RecoveryWritesAll => P5 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
+// The owner endorses no passkey's key, so the hole is the thief's endorsement, not the owner's.
+check P5_recoveryWritesAll { (Cfg.on = RecoveryWritesAll and ownerEndorsesNoPasskey) => P5 }
+  for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 check K3_recoveryWritesAll { Cfg.on = RecoveryWritesAll => K3 } for 5 but 7 Stmt, 24 Point, 12 Pair, 0 Ext
 check item2_union_neverFalls { sixRules => all a: Revoke | item2[a] => a in Standing }
   for 5 but 7 Stmt, 24 Point, 9 Pair, 6 Ext
