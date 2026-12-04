@@ -16,6 +16,8 @@ import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaScopedStatement
 import us.tractat.kuilt.identity.PersonaStatement
+import us.tractat.kuilt.identity.StatementDecoding
+import us.tractat.kuilt.identity.StatementRefusal
 import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.requireSignableText
 import us.tractat.kuilt.session.partition.RoomId
@@ -321,6 +323,14 @@ internal object KeyAdmission {
          */
         class Unproven(val claim: PersonaClaim?) : PersonaJudgement
 
+        /**
+         * They do not, and at least one statement presented was refused for a key or signature in an
+         * algorithm this build cannot read: refuse [RejectCode.UnsupportedAlgorithm] (spec § Crypto
+         * agility A1), so a persona holding a newer key than this host understands hears why. [claim]
+         * is what was read, as for [Unproven].
+         */
+        class UnsupportedAlgorithm(val claim: PersonaClaim) : PersonaJudgement
+
         /** They come to more than [MAX_PERSONA_PROOF_BYTES]: refuse [RejectCode.ProofTooLarge], unread. */
         data object TooLarge : PersonaJudgement
     }
@@ -367,6 +377,11 @@ internal object KeyAdmission {
      * 3. Otherwise the statements about [claimed] alone are read into a [PersonaClaim], so every
      *    statement trusted links back by hash to [claimed], and judged by [judgeClaim] against what
      *    [known] answers for [claimed].
+     * 4. A claim [judgeClaim] finds [PersonaJudgement.Unproven] is
+     *    [PersonaJudgement.UnsupportedAlgorithm] instead when any presented wire was refused for an
+     *    algorithm this build cannot read (spec § Crypto agility A1). Only then: a statement this
+     *    build cannot read beside a proof that holds anyway costs nothing, since it may be news this
+     *    host need not understand.
      *
      * Never [PersonaJudgement.AsDevice]: there is always a persona to judge here.
      *
@@ -380,13 +395,16 @@ internal object KeyAdmission {
         known: (PersonaId) -> PersonaGraph?,
     ): PersonaJudgement {
         if (presented.sumOf { it.size.toLong() } > MAX_PERSONA_PROOF_BYTES) return PersonaJudgement.TooLarge
-        val decoded = presented.mapNotNull(PersonaStatement::decode)
+        val readings = presented.map(PersonaStatement::decodeOrRefusal)
+        val decoded = readings.mapNotNull { (it as? StatementDecoding.Decoded)?.statement }
         // A copy a graph stores, and so every copy `proofFor` sends, carries one signature. A copy
         // carrying more is no honest joiner's, and each extra proposer signature on it is one more the
         // merge may check, up to 65 535 a copy: refused whole, before any is checked.
         if (decoded.any { it.signatures.size != 1 }) return PersonaJudgement.Unproven(claim = null)
         val own = decoded.filter { (it as? PersonaScopedStatement)?.persona == claimed }
-        return judgeClaim(PersonaClaim(claimed, key, own), known(claimed), scheme)
+        val judged = judgeClaim(PersonaClaim(claimed, key, own), known(claimed), scheme)
+        val unreadable = readings.any { (it as? StatementDecoding.Refused)?.reason == StatementRefusal.UnsupportedAlgorithm }
+        return if (judged is PersonaJudgement.Unproven && judged.claim != null && unreadable) PersonaJudgement.UnsupportedAlgorithm(judged.claim) else judged
     }
 
     /**
@@ -460,6 +478,13 @@ internal object KeyAdmission {
         val wire = welcome.hostWelcome ?: return WelcomeVerdict.Refused("it is unsigned, after a version-2 challenge")
         val signed = HostWelcome.decode(wire) ?: return WelcomeVerdict.Refused("its signed welcome does not decode")
         val fault = when {
+            // This joiner declared 13 or later, so its host signs version 2 (spec § A9). A version-1
+            // welcome means the Hello was rewritten downward on the path, or the host is broken.
+            signed.version != 2 -> "it is signed as version ${signed.version}, not the version 2 this joiner asked for"
+            signed.membership != welcome.membership -> "its membership is not the one it signs"
+            signed.returnKind != signedByte(welcome.returnKind) -> "its return kind is not the one it signs"
+            signed.previousPeerId != welcome.previousPeerId -> "its previous peer id is not the one it signs"
+            !signed.signsGrant(welcome.grant) -> "its pass is not the one it signs"
             signed.hostKey != challenge.hostKey -> "it names another host key than the challenge"
             signed.roomId != challenge.roomId -> "it names another room than the challenge"
             signed.hostPersona != challenge.hostPersona -> "it names another host persona than the challenge"
@@ -477,8 +502,21 @@ internal object KeyAdmission {
         return when (judgeStatements(hostPersona, challenge.hostKey, welcome.hostPersonaStatements, scheme, known = { null })) {
             is PersonaJudgement.Proven -> WelcomeVerdict.Accepted(hostPersona)
             PersonaJudgement.TooLarge -> WelcomeVerdict.Refused("its host statements come to more than $MAX_PERSONA_PROOF_BYTES bytes")
+            is PersonaJudgement.UnsupportedAlgorithm ->
+                WelcomeVerdict.Refused("its host statements use an algorithm this build cannot read, and do not hold the challenge key valid without it")
             is PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
                 WelcomeVerdict.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
         }
+    }
+
+    /**
+     * The byte a version-2 [HostWelcome] signs for this return kind (spec § A9): none for an ordinary
+     * admission, `1` for [ReturnKind.Restored] and `2` for [ReturnKind.Returning]. Fixed once
+     * shipped: a joiner compares it with the one its host signed.
+     */
+    fun signedByte(kind: ReturnKind?): Byte? = when (kind) {
+        null -> null
+        ReturnKind.Restored -> 1
+        ReturnKind.Returning -> 2
     }
 }

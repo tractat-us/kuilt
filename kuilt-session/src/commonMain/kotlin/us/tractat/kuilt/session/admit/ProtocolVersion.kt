@@ -179,6 +179,33 @@ package us.tractat.kuilt.session.admit
  * cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
  * refuses the joiner with [RejectCode.HostFailed] before it seats it.
  *
+ * ## Version 13 — a persona hosts, and the signed Welcome covers what rides beside it (personas Task 5.5)
+ *
+ * Three changes ride this bump.
+ *
+ * - **The signed `Welcome` covers its outer fields** (spec § Crypto agility A9, #4094). To a joiner
+ *   that declared 13 or later, the host signs [AdmitMessage.Welcome.hostWelcome] as version 2: the
+ *   seven fields of version 1, then the membership, the return kind, the previous peer id, and the
+ *   SHA-256 digest of the pass the `Welcome` carries, or none. The joiner refuses a version-2
+ *   challenge's direct `Welcome` that is not signed as version 2, or whose outer fields differ from
+ *   the signed ones, so nobody on the path can flip a joiner between resumed and readmitted, nor
+ *   strip or swap its pass. A v12 joiner still gets version 1, which is all it reads. Because the
+ *   membership and the pass are made only once the seat is decided, a version-2 `Welcome` is signed
+ *   then, after seating, rather than before it as version 1 is.
+ * - **A new reject code**, [RejectCode.UnsupportedAlgorithm] (spec § A1): a host refusing a persona
+ *   joiner whose proof fails and holds a statement with a key or signature in an algorithm this build
+ *   cannot read says so. An older peer reads it as [RejectCode.Unknown], terminal.
+ * - **A persona hosts.** A host acting as a persona issues passes in the persona's name, signed by
+ *   the device hosting now ([us.tractat.kuilt.identity.GrantAuthority.Persona]), and to a member
+ *   admitted as a persona it issues a pass naming the persona
+ *   ([us.tractat.kuilt.identity.GrantSubject.Persona]), so any valid device of either comes back on
+ *   it. A joiner that declared 12 cannot keep a pass naming its persona, nor one in a persona's name,
+ *   so a host issues it the pass to its key, as itself, that it always has.
+ *
+ * As with version 12, a v13 joiner never meets a v12 host, which refuses a Hello declaring 13 with
+ * [RejectCode.ProtocolMismatch], and a rewrite of a v13 Hello down to 12 draws a version-1 signed
+ * `Welcome`, which the v13 joiner refuses.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -190,13 +217,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 12
+    public const val CURRENT: Int = 13
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 12
+    public const val MAX_SUPPORTED: Int = 13
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
@@ -225,4 +252,14 @@ public object ProtocolVersion {
 
     /** Whether a joiner that declared [version] is sent a signed direct `Welcome`. */
     internal fun signsWelcome(version: Int?): Boolean = version != null && version >= SIGNED_WELCOME
+
+    /**
+     * The first version whose joiner the host sends a version-2 signed `Welcome`, which signs its
+     * outer fields too, and whose joiner keeps a pass naming its persona or issued in a persona's
+     * name (see Version 13 above). A v12 joiner gets version 1 and passes to its key, as itself.
+     */
+    internal const val PERSONA_HOSTS: Int = 13
+
+    /** Whether a joiner that declared [version] is sent a version-2 signed `Welcome` and persona passes. */
+    internal fun personaHosts(version: Int?): Boolean = version != null && version >= PERSONA_HOSTS
 }

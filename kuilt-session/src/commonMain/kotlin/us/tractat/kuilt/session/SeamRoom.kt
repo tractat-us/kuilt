@@ -58,6 +58,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
+import us.tractat.kuilt.identity.GrantHost
 import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
@@ -914,14 +915,32 @@ private class DetachedMember(private val inbox: MemberInbox?) {
  *   membership, a takeover inherits it, and a return on a pass starts from the pass presented, so a
  *   seating whose own pass failed still closes its retries in on the pass the device holds. Null when
  *   the device is known to hold none.
+ * - [passForm] is who its passes are issued as and to (personas Task 5.5), fixed when it is admitted:
+ *   a takeover inherits it, as it inherits the seat.
  */
-private class Membership(val id: String, val admittedAtMs: Long, val terms: GrantTerms) {
+private class Membership(val id: String, val admittedAtMs: Long, val terms: GrantTerms, val passForm: PassForm) {
     /** Guarded by the room's lock. */
     var lastPass: Grant? = null
 
     /** Guarded by the room's lock. */
     var lastSentNotAfter: Long? = null
 }
+
+/**
+ * Who one membership's passes are issued as, and to (personas Task 5.5).
+ *
+ * - [authority] is the host's own key, or, for a host acting as a persona, that persona signed by the
+ *   device hosting now ([GrantAuthority.Persona]): any valid device of the persona then honours it.
+ * - [subject] is the member's key, or, for a member admitted as a persona, that persona
+ *   ([GrantSubject.Persona]): any valid device of it then comes back on it.
+ * - [persona] is the persona the member was admitted as, `null` for its device. Every pass it is
+ *   issued pins it in the host's persona cache, whichever subject the pass names, so a revocation the
+ *   host heard for it is never evicted while a pass may come back (#4101, I3).
+ *
+ * A joiner that declared protocol 12 or older keeps neither persona form, so it is issued the key
+ * pass, as the host itself, that it always was ([ProtocolVersion.personaHosts]).
+ */
+private class PassForm(val authority: GrantAuthority, val subject: GrantSubject, val persona: PersonaId?)
 
 /**
  * One admitted peer's liveness [detector] and the [job] that owns its coroutines, held as one entry
@@ -1216,12 +1235,24 @@ internal class SeamRoom(
     private val departedMembers: DepartedMembers? = admission?.let { DepartedMembers(it.revocations) }
 
     /**
-     * **Host only.** How this host checks a pass a returning joiner presents: against its own device
-     * key, the one it issues passes with, and its [HostAdmission.revocations] (Decided 17). Built here
-     * from the room's own key rather than taken from a caller, so the key that issues and the key that
-     * checks cannot differ. Null on a joiner.
+     * **Host only.** How this host checks a pass issued as itself: against its own device key, the one
+     * it issues key passes with, its [HostAdmission.revocations] (Decided 17), and its
+     * [HostAdmission.personas], which is how a pass naming a guest's persona is matched to the device
+     * presenting it (personas Task 5.5). Built here from the room's own key rather than taken from a
+     * caller, so the key that issues and the key that checks cannot differ. Null on a joiner.
      */
-    private val grantTrust: GrantTrust? = admission?.let { GrantTrust(device.key.id, it.revocations, device.scheme) }
+    private val keyTrust: GrantTrust? = admission?.let { GrantTrust(GrantHost.Key(device.key.id), it.revocations, it.personas, device.scheme) }
+
+    /**
+     * **Host only, acting as a persona.** How this host checks a pass issued in its persona's name, by
+     * whichever of the persona's devices hosted then: trusted while that device is valid for the
+     * persona in [HostAdmission.personas] at the check (spec Decided 22, personas Task 5.5). The
+     * cache holds this host's own persona because [refreshOwnPersona] merges it before every check.
+     * Null on a joiner, and on a host acting as its device, which trusts no persona's pass.
+     */
+    private val personaTrust: GrantTrust? = admission?.let { a ->
+        device.persona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
+    }
 
     init {
         // The entry points refuse this before they open a seam; this is the backstop for a room built
@@ -2630,8 +2661,8 @@ internal class SeamRoom(
         // next drop, and the controller would take it as the end of that newer window (#3675).
         val decidedAtMs = clock().toEpochMilliseconds()
         val current = currentOnHelloLink(joinerPeerId, generation, helloPrincipal)
-        val decision = decideUnderRevocation(joinerPeerId, keyed.key, pass, decidedAtMs)
         val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
+        val decision = decideUnderRevocation(joinerPeerId, keyed.key, persona, pass, decidedAtMs)
         // A persona no longer proven acts on no window answer, so a spent one is settled here first.
         val outcome = settleSpentWindow(joinerPeerId, current, decision, asked, refusing = standing is PersonaStanding.Refused)
             ?: toldSuperseded(joinerPeerId, keyed, generation, asked)
@@ -2778,10 +2809,14 @@ internal class SeamRoom(
      * the lock that decides, so a device revoked, or a pass run out, while its exchange was asking about
      * a seat is not let in unvetted. Revocation is by the pass's own date (Decided 27): a pass issued
      * after the cutoff is good, so a revoked device that was admitted again comes back on its new pass.
+     *
+     * The cutoff is the later of [key]'s and, for a joiner proven as [persona], that persona's
+     * (personas Task 5.5): the host revokes a member by its persona when it had one, so a revocation of
+     * the persona stops every device of it coming back on an older pass or seat.
      */
-    private fun decideUnderRevocation(claimedId: PeerId, key: DidKey, pass: ReturnPass?, nowMs: Long, without: PeerId? = null): SeatDecision {
+    private fun decideUnderRevocation(claimedId: PeerId, key: DidKey, persona: PersonaId?, pass: ReturnPass?, nowMs: Long, without: PeerId? = null): SeatDecision {
         val held = if (without == null) heldSeats() else heldSeats() - without
-        val cutoff = checkNotNull(admission) { "only a host decides seats" }.revocations.notBefore(key)
+        val cutoff = memberCutoff(key, persona)
         val holdsValidGrant = pass != null && pass.grant.stillGood(cutoff, nowMs)
         if (cutoff == null) return decideSeat(claimedId, key, held, holdsValidGrant)
         val revoked = held.filter { (id, seat) -> seat.key == key && membershipOf(id).admittedAtMs < cutoff }.keys
@@ -2823,7 +2858,7 @@ internal class SeamRoom(
         decidedAtMs: Long,
     ): SeatOutcome {
         if (!current) return SeatOutcome.Stale
-        val afterRelease = decideUnderRevocation(joinerPeerId, keyed.key, pass, decidedAtMs, without = released)
+        val afterRelease = decideUnderRevocation(joinerPeerId, keyed.key, persona, pass, decidedAtMs, without = released)
         if (afterRelease is SeatDecision.Newcomer && vetted !is AdmissionDecision.Admit) {
             return settleNewcomer(joinerPeerId, keyed, persona, generation, current, afterRelease, helloPrincipal, vetted, decidedAtMs)
         }
@@ -3198,7 +3233,7 @@ internal class SeamRoom(
         // Before the joiner is added, which forgets its own id should it have been superseded once.
         supersededIds.record(previous, held.key, successor = joinerPeerId)
         logger.info { "room.seat.superseded peer=${previous.value} by=${joinerPeerId.value}" }
-        val admitted = admitMember(joinerPeerId, held.identity, held.key, held.persona, inherited.admittedAtMs, inherited.terms, helloPrincipal)
+        val admitted = admitMember(joinerPeerId, held.identity, held.key, held.persona, inherited.admittedAtMs, inherited.terms, inherited.passForm, helloPrincipal)
         // The device holds the pass it had under its old id (#3711), and the host the last it signed (#3745).
         admitted.burst.membership.lastSentNotAfter = inherited.lastSentNotAfter
         admitted.burst.membership.lastPass = inherited.lastPass
@@ -3294,7 +3329,40 @@ internal class SeamRoom(
     ): SeatOutcome.Admitted {
         val hello = keyed.hello
         val identity = MemberIdentity(displayName = hello.displayName, sessionId = hello.sessionId, deviceId = hello.deviceId)
-        return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, principal, returning)
+        val passForm = passFormFor(keyed.key, persona, hello.protocolVersion)
+        return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, passForm, principal, returning)
+    }
+
+    /**
+     * Who the passes of a member with [key], admitted as [persona] (`null` for its device), whose Hello
+     * declared [joinerVersion], are issued as and to ([PassForm], personas Task 5.5). Persona forms
+     * only for a joiner at [ProtocolVersion.PERSONA_HOSTS] or later, which keeps them: as this host's
+     * persona when it acts as one, and to the member's persona when it was admitted as one.
+     */
+    private fun passFormFor(key: DidKey, persona: PersonaId?, joinerVersion: Int?): PassForm {
+        val keepsPersonaPasses = ProtocolVersion.personaHosts(joinerVersion)
+        val hostPersona = device.persona?.takeIf { keepsPersonaPasses }
+        val authority = hostPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
+        val subject = persona?.takeIf { keepsPersonaPasses }?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
+        return PassForm(authority, subject, persona)
+    }
+
+    /**
+     * The departed-member record and the held-seat key of a member with [key], admitted as [persona]:
+     * its persona when it had one, so any valid device of the persona takes the seat back, and its key
+     * otherwise (the wall ruled on #3949, personas Task 5.5).
+     */
+    private fun holderOf(key: DidKey, persona: PersonaId?): GrantSubject = persona?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
+
+    /**
+     * **Host only.** The revocation cutoff that applies to a member with [key], admitted as [persona]:
+     * the later of the key's and the persona's, `null` when neither was revoked. The host revokes a
+     * member by its persona when it had one, and by its key otherwise (personas Task 5.5); a device
+     * the host revoked on its own stays revoked whichever persona it comes back as.
+     */
+    private fun memberCutoff(key: DidKey, persona: PersonaId?): Long? {
+        val revocations = checkNotNull(admission) { "only a host reads its revocations" }.revocations
+        return listOfNotNull(revocations.notBefore(key), persona?.let { revocations.notBefore(GrantSubject.Persona(it)) }).maxOrNull()
     }
 
     /**
@@ -3307,7 +3375,7 @@ internal class SeamRoom(
      * every admission.
      */
     private fun admitReturning(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, pass: ReturnPass, helloPrincipal: Principal?, admittedAtMs: Long): SeatOutcome.Admitted {
-        val previousId = checkNotNull(departedMembers) { "only a host admits a return" }.take(keyed.key, admittedAtMs)
+        val previousId = checkNotNull(departedMembers) { "only a host admits a return" }.take(holderOf(keyed.key, persona), admittedAtMs)
         logger.info { "room.admit.returning peer=${joinerPeerId.value} previous=${previousId?.value} recorded=${pass.grant != pass.presented}" }
         return admitNewMember(joinerPeerId, keyed, persona, GrantIssuer.termsOf(pass.grant), admittedAtMs, helloPrincipal, ReturningMark(previousId))
             .also {
@@ -3369,6 +3437,7 @@ internal class SeamRoom(
         persona: PersonaId?,
         admittedAtMs: Long,
         terms: GrantTerms,
+        passForm: PassForm,
         principal: Principal?,
         returning: ReturningMark? = null,
     ): SeatOutcome.Admitted {
@@ -3385,7 +3454,7 @@ internal class SeamRoom(
         supersededIds.forget(joinerPeerId)
         // Minted in the SAME critical section that admits the member, keeping the invariant on
         // [memberships]. `closed`: addToRoster admitted nobody, so there is no member to name.
-        val membership = Membership(newMembershipId(), admittedAtMs, terms)
+        val membership = Membership(newMembershipId(), admittedAtMs, terms, passForm)
         if (!closed) memberships[joinerPeerId] = membership
         // No-op once closed: [fanOutToOtherMembers] checks [closed] too, and addToRoster admitted nobody.
         fanOutToOtherMembers(joinerPeerId, rosterWelcome(member, returning))
@@ -3446,29 +3515,39 @@ internal class SeamRoom(
      * this Welcome without one, and the renewals start all the same.
      *
      * To a joiner that reads one (protocol 12, personas Task 5.3), the direct Welcome also carries
-     * [hostWelcome], this host's signature over the exchange ([signWelcome], ProVerif finding F3),
-     * signed before the seat was decided, and, from a host acting as a
-     * persona, carries the persona statements that prove this host's key valid for it now. They go
-     * here, after the joiner's proof verified, never on the challenge, so a `Hello` gets no graph
-     * back. Every member Welcome and the intro carry neither; the intro names the host's persona,
-     * which is how every member's roster comes to show it.
+     * [AdmitMessage.Welcome.hostWelcome], this host's signature over the exchange (ProVerif finding
+     * F3), and, from a host acting as a persona, the persona statements that prove this host's key
+     * valid for it now. They go here, after the joiner's proof verified, never on the challenge, so a
+     * `Hello` gets no graph back. Every member Welcome and the intro carry neither; the intro names
+     * the host's persona, which is how every member's roster comes to show it.
+     *
+     * How it is signed is [signing]'s: version 1, for a v12 joiner, was signed before the seat was
+     * decided ([WelcomeSigning.Signed]); version 2, for a v13 joiner, is signed here
+     * ([WelcomeSigning.AfterSeating]), since it signs the membership, the return kind, the previous peer
+     * id and the pass this burst sends (spec § A9), and none of them exists until the seat is decided
+     * and the pass issued. A version 2 that fails to sign here is logged, and the direct Welcome is not
+     * sent: the joiner, unanswered, says Hello again and comes back to the seat it holds.
      */
-    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, hostWelcome: ByteArray?) {
+    private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning) {
         val member = burst.member
         val welcome = rosterWelcome(member, burst.returning)
         val attemptedAt = clock().toEpochMilliseconds()
         val issued = issueGrant(member.id, member.key, burst.membership)
+        val grant = (issued as? PassIssue.Issued)?.grant?.wire
+        val seated = welcome.copy(returnKind = returnKind ?: welcome.returnKind, answers = answers, membership = burst.membership.id, grant = grant)
+        val hostWelcome = when (signing) {
+            WelcomeSigning.Unsigned -> null
+            is WelcomeSigning.Signed -> signing.wire
+            is WelcomeSigning.AfterSeating -> signWelcomeV2(member.id, signing, seated)
+        }
+        val signed = signing == WelcomeSigning.Unsigned || hostWelcome != null
         val direct = AdmitMessage.encode(
-            welcome.copy(
-                returnKind = returnKind ?: welcome.returnKind,
-                answers = answers,
-                membership = burst.membership.id,
-                grant = (issued as? PassIssue.Issued)?.grant?.wire,
+            seated.copy(
                 hostWelcome = hostWelcome,
                 hostPersonaStatements = if (hostWelcome != null) device.personaStatements() else emptyList(),
             ),
         )
-        val directSent = runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
+        val directSent = signed && runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
 
         for (existing in burst.existing) {
             // Names the Hello the burst answers, as the intro does, so a joiner can drop it when it
@@ -3516,17 +3595,62 @@ internal class SeamRoom(
     }
 
     /**
-     * **Host only; outside [lock].** The [HostWelcome] this host signs for the joiner at [peerId] whose
-     * proof answered [keyed]'s Hello, as its wire form: this room, this host's key and persona, the
-     * joiner's key and the [joinerPersona] it was judged valid for (`null` for a device), its Hello's
-     * nonce and the [hostNonce] of the challenge it answered. `null` when signing fails here, logged,
-     * which the caller refuses retryably before seating anyone.
+     * How the direct `Welcome` of one exchange is signed (personas Tasks 5.3 and 5.5): what
+     * [handleProof] decided from the joiner's declared version, carried to [sendAdmissionBurst].
+     */
+    private sealed interface WelcomeSigning {
+        /** A joiner older than 12, which reads no signed `Welcome`. */
+        data object Unsigned : WelcomeSigning
+
+        /** A v12 joiner: version 1, signed before the seat was decided ([signWelcome]). */
+        class Signed(val wire: ByteArray) : WelcomeSigning
+
+        /**
+         * A v13 joiner: version 2, signed once the seat is decided ([signWelcomeV2]), over [keyed]'s
+         * exchange, the [joinerPersona] it was judged valid for, and the [hostNonce] it answered.
+         */
+        class AfterSeating(val keyed: KeyedHello, val joinerPersona: PersonaId?, val hostNonce: ByteArray) : WelcomeSigning
+    }
+
+    /**
+     * **Host only; outside [lock].** The version-1 [HostWelcome] this host signs for the joiner at
+     * [peerId] whose proof answered [keyed]'s Hello, as its wire form: this room, this host's key and
+     * persona, the joiner's key and the [joinerPersona] it was judged valid for (`null` for a device),
+     * its Hello's nonce and the [hostNonce] of the challenge it answered. `null` when signing fails
+     * here, logged, which the caller refuses retryably before seating anyone.
      */
     private suspend fun signWelcome(peerId: PeerId, keyed: KeyedHello, joinerPersona: PersonaId?, hostNonce: ByteArray): ByteArray? = try {
         HostWelcome.sign(device.key, signedRoomId(), keyed.key, device.persona, joinerPersona, keyed.joinerNonce, hostNonce).wire
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "room.welcome.sign-failed peer=${peerId.value}" }
+        null
+    }
+
+    /**
+     * **Host only; outside [lock].** The version-2 [HostWelcome] for [signing]'s exchange (spec § A9):
+     * [signWelcome]'s fields, then what the direct [welcome] carries beside it — its membership, its
+     * return kind ([KeyAdmission.signedByte]), the previous peer id it names, and the pass on it, by
+     * digest. Signed from [welcome] itself, so the signed fields and the sent ones cannot differ.
+     * `null` when signing fails, logged.
+     */
+    private suspend fun signWelcomeV2(peerId: PeerId, signing: WelcomeSigning.AfterSeating, welcome: AdmitMessage.Welcome): ByteArray? = try {
+        HostWelcome.signV2(
+            host = device.key,
+            roomId = signedRoomId(),
+            joinerKey = signing.keyed.key,
+            hostPersona = device.persona,
+            joinerPersona = signing.joinerPersona,
+            joinerNonce = signing.keyed.joinerNonce,
+            hostNonce = signing.hostNonce,
+            membership = welcome.membership,
+            returnKind = KeyAdmission.signedByte(welcome.returnKind),
+            previousPeerId = welcome.previousPeerId,
+            grant = welcome.grant,
+        ).wire
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure) { "room.welcome.sign-failed-after-seating peer=${peerId.value}: the direct Welcome is not sent" }
         null
     }
 
@@ -3546,19 +3670,33 @@ internal class SeamRoom(
     }
 
     /**
-     * **Host only; outside [lock].** The pass [subject]'s membership is to be issued now (#3221). A
-     * failure to sign is logged here and answered [PassIssue.Failed], so the Welcome goes without a
-     * pass rather than unsent.
+     * **Host only; outside [lock].** The pass the membership of the device with [key] is to be issued
+     * now (#3221), in its [PassForm]: as this host's key or persona, to the key or the member's persona
+     * (personas Task 5.5). A failure to sign is logged here and answered [PassIssue.Failed], so the
+     * Welcome goes without a pass rather than unsent.
+     *
+     * Withheld when the member was revoked after it was admitted, by its key or its persona
+     * ([memberCutoff]).
+     *
+     * **A pass to a member admitted as a persona pins that persona first**
+     * ([PersonaCache.recordPassIssuedTo]), whichever subject it names, so the host's cache never
+     * evicts it, nor any revocation it heard for it, while the pass may come back (#4101, I3). That
+     * includes the key pass a v12 joiner is issued: without the pin, a laptop admitted as the persona
+     * and later revoked could, once the revocation was evicted, come back on that pass with stale
+     * statements proving it valid against an empty entry. A pin that cannot be written is
+     * [PassIssue.Failed], and no pass is signed without it.
      */
-    private suspend fun issueGrant(peerId: PeerId, subject: DidKey, membership: Membership): PassIssue {
+    private suspend fun issueGrant(peerId: PeerId, key: DidKey, membership: Membership): PassIssue {
         val terms = membership.terms
-        val cutoff = checkNotNull(admission) { "only a host issues passes" }.revocations.notBefore(subject)
+        val form = membership.passForm
+        val cutoff = memberCutoff(key, form.persona)
         if (!GrantIssuer.mayIssue(membership.admittedAtMs, cutoff)) {
             logger.info { "room.grant.withheld peer=${peerId.value}: its device was revoked after it was admitted" }
             return PassIssue.Withheld
         }
         val grant = try {
-            GrantIssuer.issue(device.key, subject, terms, signedRoomId(), clock().toEpochMilliseconds())
+            form.persona?.let { hostPersonas().recordPassIssuedTo(it) }
+            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.issue-failed peer=${peerId.value}" }
