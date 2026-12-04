@@ -41,8 +41,11 @@ import kotlin.time.Instant
  * merge publishes after it lets go, so the collector holds no lock, the other thread's `schedule`
  * runs to its end, and the call returns.
  *
- * Each arm asserts its rig fired: the collector ran on the stack of the replicator's `dispatch`,
- * which is what makes it the merge's collector, and the other thread's `schedule` was either queued
+ * Each arm asserts its rig fired: the collector was resumed inline, with the replicator's code on its
+ * stack rather than as a fresh task off the dispatcher's queue. That is not always the merge's own
+ * frame: on an immediate dispatcher a resume nested in another is queued on the thread's event loop
+ * and runs when the outer one returns to it, which before #4128 was inside a send the anti-entropy
+ * tick launched under the replicator's lock. The other thread's `schedule` was either queued
  * on the replicator's lock holding the node's (the deadlock's interleaving) or already done. Arms 1
  * and 2 of the probe, a collector resumed inside the node's own `schedule`, still run under the
  * node's lock and need the node's half of #4128.
@@ -71,13 +74,17 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
 
     /** What the collector saw and did, written on the node's thread and read once [returned] counts down. */
     private class Witness {
-        @Volatile var onTheMergesStack = false
+        @Volatile var ran = false
+
+        @Volatile var inlineFromReplicator = false
 
         @Volatile var heldAtTheCall = "unseen"
 
         @Volatile var otherThread = "not started"
 
         @Volatile var answer = "none"
+
+        @Volatile var frames = ""
         val returned = CountDownLatch(1)
     }
 
@@ -93,10 +100,11 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
             main.onMain {
                 scope.launch {
                     a.ledger.collect { ledger ->
-                        if (witness.onTheMergesStack || ledger.holdings(g1, a.self) < 10L) return@collect
-                        witness.onTheMergesStack = Thread.currentThread().stackTrace.any {
-                            it.className.startsWith("us.tractat.kuilt.quilter.Quilter") && it.methodName == "dispatch"
-                        }
+                        if (witness.ran || ledger.holdings(g1, a.self) < 10L) return@collect
+                        witness.ran = true
+                        val frames = Thread.currentThread().stackTrace
+                        witness.inlineFromReplicator = frames.any { it.className.startsWith("us.tractat.kuilt.quilter.") }
+                        witness.frames = frames.filter { it.className.startsWith("us.tractat.kuilt.quilter") }.joinToString { "${it.className}.${it.methodName}" }
                         witness.heldAtTheCall = "node=${nodeLock.isHeldByCurrentThread} replicator=${quilterLock.isHeldByCurrentThread}"
                         // Demand on g2, so the other thread's schedule writes the ledger and needs the replicator's lock.
                         a.advertise(e2, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
@@ -111,7 +119,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
             main.onMain { rig.gateA.connected.value = true }
             val returned = witness.returned.await(10, TimeUnit.SECONDS)
             assertAll(
-                { assertTrue(witness.onTheMergesStack, "the collector ran on a merge's stack (the rig fired)") },
+                { assertTrue(witness.inlineFromReplicator, "the collector was resumed inline from the replicator's code (the rig fired): ${witness.frames}") },
                 {
                     assertTrue(
                         witness.otherThread in setOf("queued on the replicator's lock holding the node's", "done"),
