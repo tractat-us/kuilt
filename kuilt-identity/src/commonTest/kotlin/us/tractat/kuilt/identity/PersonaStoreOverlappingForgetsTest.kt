@@ -33,7 +33,11 @@ import kotlin.test.fail
  *
  * A [PersonaStore.forget] of one persona against a [PersonaStore.mint] is not here: a forget of
  * persona A erases only the keys bound to A and the unbound keys whose last statement is about A,
- * and a mint's key has signed nothing but the inception of a new persona.
+ * and a new mint's key has signed nothing but the inception of a new persona. The one key of a mint
+ * that A's forget can erase is an unfinished mint's key the app has since adopted as A's. A mint
+ * that finishes such a key binds nothing new: it finds the key bound already, writes nothing, and
+ * answers A under its current key, or `null` (mint anew) while A is being forgotten or once it is
+ * gone.
  */
 class PersonaStoreOverlappingForgetsTest {
     private val scheme = FakeKeyScheme(Random(4117))
@@ -149,6 +153,52 @@ class PersonaStoreOverlappingForgetsTest {
         assertRefusedAndNothingBound(store, writer, ADOPT)
     }
 
+    // ── A forget that erases nothing refuses nothing ─────────────────────────
+
+    /**
+     * A forget of a persona this device does not hold, run whole while a mint holds its key, leaves the
+     * mint alone: refusing it would cost a retry, and a mint with recovery methods asks for each passkey
+     * again.
+     */
+    @Test
+    fun aForgetOfAPersonaNotHeldDoesNotRefuseAMintUnderWay() = runTest {
+        val store = open()
+        val stranger = otherDevice().persona.id
+        var forgot = false
+        keys.afterSign = {
+            store.forget(stranger)
+            forgot = true
+        }
+
+        val minted = store.mint(Random(2))
+
+        assertAll(
+            { assertTrue(forgot, "rig: the forget ran while the mint held its key") },
+            { assertEquals(listOf(minted.id), store.personas().map { it.id }, "the mint is kept") },
+        )
+    }
+
+    /**
+     * A forgetPersonas that runs whole after a mint read the epoch and before it made its key finds no
+     * key to erase, so it cannot have erased the mint's, and the mint is kept.
+     */
+    @Test
+    fun aForgetPersonasThatErasedNothingDoesNotRefuseAMintUnderWay() = runTest {
+        val store = open()
+        var forgot = false
+        keys.beforeNewKey = {
+            store.forgetPersonas()
+            forgot = true
+        }
+
+        val minted = store.mint(Random(2))
+
+        assertAll(
+            { assertTrue(forgot, "rig: the forgetPersonas ran before the mint made its key") },
+            { assertEquals(listOf(minted.id), store.personas().map { it.id }, "the mint is kept") },
+        )
+    }
+
     // ── Fixtures ─────────────────────────────────────────────────────────────
 
     private suspend fun assertRefusedAndNothingBound(store: PersonaStore, writer: Paused<*>, call: String) {
@@ -227,7 +277,7 @@ class PersonaStoreOverlappingForgetsTest {
     }
 
     /** Another device, with its own stores, holding a persona it can endorse this device's keys into. */
-    private inner class OtherDevice(private val store: PersonaStore, private val persona: StoredPersona) {
+    private inner class OtherDevice(private val store: PersonaStore, val persona: StoredPersona) {
         /** [persona]'s graph with [key] endorsed by this other device. */
         suspend fun endorse(key: PersonaDeviceKey): PersonaGraph {
             val graph = assertNotNull(store.graph(persona.id))
@@ -242,12 +292,14 @@ class PersonaStoreOverlappingForgetsTest {
     }
 
     /**
-     * A key store with one-shot hooks, each cleared before it runs: before its next listing, before its
-     * next whole erase, after that erase, after it erases one handle, and on a key it handed out, after
-     * that key's next signature or its next read of its last statement.
+     * A key store with one-shot hooks, each cleared before it runs: before its next listing, before it
+     * makes its next key, before its next whole erase, after that erase, after it erases one handle,
+     * and on a key it handed out, after that key's next signature or its next read of its last
+     * statement.
      */
     private class Gated(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
         var beforeHandles: (suspend () -> Unit)? = null
+        var beforeNewKey: (suspend () -> Unit)? = null
         var beforeForget: (suspend () -> Unit)? = null
         var afterForget: (suspend () -> Unit)? = null
         var afterForgetKey: Pair<PersonaKeyHandle, suspend () -> Unit>? = null
@@ -282,7 +334,13 @@ class PersonaStoreOverlappingForgetsTest {
             }
         }
 
-        override suspend fun newPersonaKey(): PersonaDeviceKey = hooked(inner.newPersonaKey())
+        override suspend fun newPersonaKey(): PersonaDeviceKey {
+            beforeNewKey?.let { hook ->
+                beforeNewKey = null
+                hook()
+            }
+            return hooked(inner.newPersonaKey())
+        }
 
         override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = inner.personaKey(handle)?.let(::hooked)
 
