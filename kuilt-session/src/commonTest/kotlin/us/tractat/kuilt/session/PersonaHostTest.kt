@@ -720,23 +720,24 @@ class PersonaHostTest {
         fail("rig: no signer count of one found in the wire")
     }
 
-    /**
-     * The version-2 [HostWelcome] a v13 joiner reads (spec § A9), over a `Welcome` carrying
-     * [membership] — [HandHost.welcome]'s, by default — and no return kind, previous peer id or pass.
-     */
-    private suspend fun signedV2(
-        host: DeviceKey,
-        roomId: String,
-        joinerKey: DidKey,
-        hostPersona: PersonaId?,
-        joinerPersona: PersonaId?,
-        joinerNonce: ByteArray,
-        hostNonce: ByteArray,
-        membership: String? = HAND_MEMBERSHIP,
-    ): HostWelcome = HostWelcome.signV2(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, membership, null, null, null)
-
     private companion object {
         const val HAND_MEMBERSHIP = "m-1"
+
+        /**
+         * The version-2 [HostWelcome] a v13 joiner reads (spec § A9), over a `Welcome` carrying
+         * [membership] — [HandHost.welcome]'s, by default — and no return kind, previous peer id or pass.
+         */
+        suspend fun signedV2(
+            host: DeviceKey,
+            roomId: String,
+            joinerKey: DidKey,
+            hostPersona: PersonaId?,
+            joinerPersona: PersonaId?,
+            joinerNonce: ByteArray,
+            hostNonce: ByteArray,
+            membership: String? = HAND_MEMBERSHIP,
+        ): HostWelcome = HostWelcome.signV2(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, membership, null, null, null)
+
         val CAROL = PeerId("carol")
         val DAVE = PeerId("dave")
     }
