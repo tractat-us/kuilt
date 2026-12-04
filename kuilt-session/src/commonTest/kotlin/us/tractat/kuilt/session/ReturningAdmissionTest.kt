@@ -998,7 +998,7 @@ class ReturningAdmissionTest {
     @Test
     fun newHostAfterLobbyReElectionTreatsGrantAsUntrusted() = runTest {
         val board = Switchboard(setOf(KEY_SEAT_HOST, bob))
-        val bobStore = fakeKeyStore(1)
+        val bobStore = fakeKeyStore(1, virtualTimeClock())
         val oldHost = boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host)
         val firstBob = boardRoom(board, bob, bobStore, SessionRole.Joiner)
         testScheduler.runCurrent()
