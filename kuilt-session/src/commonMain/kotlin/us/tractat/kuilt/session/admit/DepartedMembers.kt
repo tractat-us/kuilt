@@ -1,16 +1,20 @@
 package us.tractat.kuilt.session.admit
 
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.RevocationList
 
 /**
- * **Host only.** For each device key whose membership left, the peer id it held and the last pass the
+ * **Host only.** For each holder whose membership left, the peer id it held and the last pass the
  * host signed it, kept while that pass is good: not run out, and not voided by the host's
  * [RevocationList] (#3222, #3745, #3762; spec *Membership and the wire*, Decided 34).
+ *
+ * The holder is a [GrantSubject]: the persona a member was admitted as, when it had one, and its
+ * device key otherwise (personas Task 5.5, the wall ruled on #3949). So any valid device of a
+ * persona takes a departed member's record back, and the device that left need not be the one that
+ * returns.
  *
  * Two uses. The id is what lets a device that comes back on a pass be announced as the same device
  * returning ([us.tractat.kuilt.session.ReturningMark.previousId]). The pass is what lets a device back
@@ -23,7 +27,7 @@ import us.tractat.kuilt.identity.RevocationList
  *   records whose [Grant.notAfter] is at or before `now`, and those whose pass [revocations] now
  *   voids — a revocation made after the record was written included. A record outlives no pass that
  *   could use it.
- * - **One record per key.** It names the id the latest departure held, so a device with several tabs
+ * - **One record per holder.** It names the id the latest departure held, so a device with several tabs
  *   that all left is announced under the id that left last. Of their passes it keeps the good one the
  *   host issued last (by [Grant.issuedAt], then the later-ending on a tie), the pass the device's own
  *   store would keep. A revocation voids a device's passes issued before one cutoff, so it can void
@@ -52,31 +56,31 @@ internal class DepartedMembers(
     private class Record(val previousId: PeerId, val pass: Grant)
 
     // Insertion order is the eviction order.
-    private val records = LinkedHashMap<DidKey, Record>()
+    private val records = LinkedHashMap<GrantSubject, Record>()
 
     /**
-     * The membership [key] held under [previousId] has left at [now]; [pass] is the last the host
-     * signed it. Of [pass] and the one an earlier departure of [key] left, the record keeps the good
-     * one issued last, preferring one not post-dated at [now], and is dropped if neither is good.
+     * The membership [holder] held under [previousId] has left at [now]; [pass] is the last the host
+     * signed it. Of [pass] and the one an earlier departure of [holder] left, the record keeps the
+     * good one issued last, preferring one not post-dated at [now], and is dropped if neither is good.
      */
-    fun record(key: DidKey, previousId: PeerId, pass: Grant, now: Long) {
+    fun record(holder: GrantSubject, previousId: PeerId, pass: Grant, now: Long) {
         prune(now)
-        val earlier = records.remove(key)?.pass
-        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(key, now) }.maxWithOrNull(preferredAt(now)) ?: return
-        records[key] = Record(previousId, kept)
+        val earlier = records.remove(holder)?.pass
+        val kept = listOfNotNull(earlier, pass).filter { it.isGoodAt(holder, now) }.maxWithOrNull(preferredAt(now)) ?: return
+        records[holder] = Record(previousId, kept)
         while (records.size > capacity) records.remove(records.keys.first())
     }
 
-    /** The last pass the host signed [key] while a membership of it was here, as kept at [now]; null when none is. */
-    fun pass(key: DidKey, now: Long): Grant? {
+    /** The last pass the host signed [holder] while a membership of it was here, as kept at [now]; null when none is. */
+    fun pass(holder: GrantSubject, now: Long): Grant? {
         prune(now)
-        return records[key]?.pass
+        return records[holder]?.pass
     }
 
-    /** The id [key] last held, forgetting the record; null when none is remembered at [now]. */
-    fun take(key: DidKey, now: Long): PeerId? {
+    /** The id [holder] last held, forgetting the record; null when none is remembered at [now]. */
+    fun take(holder: GrantSubject, now: Long): PeerId? {
         prune(now)
-        return records.remove(key)?.previousId
+        return records.remove(holder)?.previousId
     }
 
     /** How many departures are remembered at [now]. */
@@ -90,18 +94,17 @@ internal class DepartedMembers(
     }
 
     private fun prune(now: Long) {
-        records.entries.removeAll { (key, record) -> !record.pass.isGoodAt(key, now) }
+        records.entries.removeAll { (holder, record) -> !record.pass.isGoodAt(holder, now) }
     }
 
     /**
-     * Not run out at [now], and not issued before a cutoff [GrantTrust] would refuse it on when [key]
-     * presents it: its subject's, a key's or a persona's, and for a pass to a persona also [key]'s
-     * own. Whether the pass names the returning device is the check's question when it is used
-     * ([GrantTrust.verify]), not the record's.
+     * Not run out at [now], and not issued before its subject's cutoff, a key's or a persona's, nor
+     * before [holder]'s: a key pass a persona member was issued at protocol 12 is voided by revoking
+     * the persona too. The key of a device that returns is checked when it presents the pass
+     * ([GrantTrust.verify]), not here: the device that left need not be the one that returns.
      */
-    private fun Grant.isGoodAt(key: DidKey, now: Long): Boolean {
-        val keyCutoff = if (subject is GrantSubject.Persona) revocations.notBefore(key) else null
-        val cutoffs = listOfNotNull(revocations.notBefore(subject), keyCutoff)
+    private fun Grant.isGoodAt(holder: GrantSubject, now: Long): Boolean {
+        val cutoffs = listOfNotNull(revocations.notBefore(subject), revocations.notBefore(holder))
         return stillGood(cutoffs.maxOrNull(), now)
     }
 

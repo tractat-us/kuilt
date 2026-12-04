@@ -763,6 +763,9 @@ private const val RELAY_FORWARD_CAPACITY = 64
 /** The reason a host refuses a persona its statements and cache do not hold the joiner's key valid for. */
 private const val PERSONA_UNPROVEN = "persona-unproven: the statements shown do not hold the key valid for its persona"
 
+/** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
+private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
+
 /**
  * [Seam]-backed [Room] implementation.
  *
@@ -1602,6 +1605,12 @@ internal class SeamRoom(
     private fun provenHostKey(sender: PeerId): DidKey? = answeredChallenges[sender]?.challenge?.hostKey
 
     /**
+     * **Joiner only; under [lock].** The persona [sender]'s signed challenge named, if this joiner
+     * answered one from a host acting as a persona: the issuer a persona pass from it must name.
+     */
+    private fun provenHostPersona(sender: PeerId): PersonaId? = answeredChallenges[sender]?.challenge?.hostPersona
+
+    /**
      * **Joiner only.** The persona each sender proved it acts as, in the signed direct `Welcome` that
      * admitted this joiner, when it acts as one ([KeyAdmission.checkWelcome]). The host's own roster
      * entry carries this, never the persona its intro names, which is unsigned. Guarded by [lock].
@@ -2317,11 +2326,11 @@ internal class SeamRoom(
         deadline: Instant,
         pass: ReturnPass?,
         helloPrincipal: Principal?,
-        hostWelcome: ByteArray?,
+        signing: WelcomeSigning,
     ) {
         val exchange = SeatExchange()
         try {
-            seatProvenJoiner(joinerPeerId, keyed, standing, generation, deadline, pass, helloPrincipal, hostWelcome, exchange)
+            seatProvenJoiner(joinerPeerId, keyed, standing, generation, deadline, pass, helloPrincipal, signing, exchange)
         } finally {
             // Every pass that does not ask releases the claim already; this covers a throw, a
             // cancellation, and the controller's own failure.
@@ -2346,7 +2355,7 @@ internal class SeamRoom(
         deadline: Instant,
         pass: ReturnPass?,
         helloPrincipal: Principal?,
-        hostWelcome: ByteArray?,
+        signing: WelcomeSigning,
         exchange: SeatExchange,
     ) {
         var asked: AskedWindow? = null
@@ -2426,12 +2435,12 @@ internal class SeamRoom(
                             reconnectController?.onPeerRecovered(joinerPeerId, seating.decidedAtMs)
                         }
                     }
-                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, hostWelcome) }
+                    seating.burst?.let { sendAdmissionBurst(it, keyed.joinerNonce, ReturnKind.Restored, signing) }
                     rememberAdmitted(joinerPeerId, standing)
                     return
                 }
                 is SeatOutcome.Admitted -> {
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, hostWelcome)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, returnKind = null, signing)
                     rememberAdmitted(joinerPeerId, standing)
                     return
                 }
@@ -2442,7 +2451,7 @@ internal class SeamRoom(
                     if (!asked.spent(seating.previous)) {
                         reconnectController?.onPeerRecovered(seating.previous, seating.decidedAtMs)
                     }
-                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored, hostWelcome)
+                    sendAdmissionBurst(seating.burst, keyed.joinerNonce, ReturnKind.Restored, signing)
                     // Decided 19: told directly, since the other members' fan-out excludes its subject.
                     // Last, and best-effort: its link is the one that went quiet, and a send into it
                     // must not hold the new member's Welcomes back.
@@ -3696,6 +3705,7 @@ internal class SeamRoom(
         }
         val grant = try {
             form.persona?.let { hostPersonas().recordPassIssuedTo(it) }
+            if (form.authority is GrantAuthority.Persona) cacheOwnPersona()
             GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
@@ -3955,6 +3965,14 @@ internal class SeamRoom(
                 judged.claim?.let { rememberPersona(sender, it, admitted = false) }
                 return
             }
+            is KeyAdmission.PersonaJudgement.UnsupportedAlgorithm -> {
+                // Spec § Crypto agility A1: a statement this build cannot read is said so, not dressed
+                // as an unproven persona. What it could read is news all the same.
+                logger.info { "room.proof.unsupported-algorithm peer=${sender.value} persona=${judged.claim.persona.value}" }
+                refuseOnHelloLink(sender, pending, UNSUPPORTED_ALGORITHM, RejectCode.UnsupportedAlgorithm)
+                rememberPersona(sender, judged.claim, admitted = false)
+                return
+            }
             null -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check the persona", RejectCode.HostFailed)
         }
         // Judged, and not yet decided: the news it carries goes in now, so a revocation it brings
@@ -3962,21 +3980,26 @@ internal class SeamRoom(
         // rest of what it showed goes in whole only once it is admitted ([seatProvenJoiner]).
         if (standing is PersonaStanding.Proven) rememberPersona(sender, standing.claim, admitted = false)
         val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
-        val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key)) {
+        val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key, persona)) {
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
             PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
-        // A v12 joiner reads a signed Welcome, over this exchange (personas Task 5.3); an older one reads
-        // none. Signed here, before anything is seated, so a host that cannot sign refuses retryably,
-        // as it does a challenge it cannot sign, rather than seat a joiner that must refuse its Welcome.
-        val hostWelcome = if (ProtocolVersion.signsWelcome(pending.keyed.hello.protocolVersion)) {
-            signWelcome(sender, pending.keyed, persona, pending.hostNonce)
-                ?: return refuseOnHelloLink(sender, pending, "host-failed: the host could not sign its Welcome", RejectCode.HostFailed)
-        } else {
-            null
+        // A v12 joiner reads a version-1 signed Welcome, over this exchange (personas Task 5.3), signed
+        // here, before anything is seated, so a host that cannot sign refuses retryably, as it does a
+        // challenge it cannot sign, rather than seat a joiner that must refuse its Welcome. A v13 joiner
+        // reads version 2, which signs what only seating decides, so it is signed then (Task 5.5). An
+        // older joiner reads none.
+        val version = pending.keyed.hello.protocolVersion
+        val signing = when {
+            ProtocolVersion.personaHosts(version) -> WelcomeSigning.AfterSeating(pending.keyed, persona, pending.hostNonce)
+            ProtocolVersion.signsWelcome(version) -> WelcomeSigning.Signed(
+                signWelcome(sender, pending.keyed, persona, pending.hostNonce)
+                    ?: return refuseOnHelloLink(sender, pending, "host-failed: the host could not sign its Welcome", RejectCode.HostFailed),
+            )
+            else -> WelcomeSigning.Unsigned
         }
-        seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, hostWelcome)
+        seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, signing)
     }
 
     /**
@@ -4087,12 +4110,16 @@ internal class SeamRoom(
     }
 
     /**
-     * **Host only.** The pass [subject]'s joiner may come back on without vetting (#3222, #3745): the
-     * best good one of those it presented ([presentedPass]), or the last pass this host signed
-     * [subject] while a membership of it was here, which its departed record keeps ([departedMembers],
-     * Decided 34). That one is checked by [grantTrust] exactly as a presented one is, revocation and
-     * expiry included, and only for [subject], the key the Proof just proved: the record is no use to
-     * anyone without that key, and it never lengthens a pass, since the host signed it already. When
+     * **Host only.** The pass the joiner that proved [key], as [persona] (`null` for its device), may
+     * come back on without vetting (#3222, #3745): the best good one of those it presented
+     * ([presentedPass]), or the last pass this host signed its holder while a membership of it was
+     * here, which its departed record keeps ([departedMembers], Decided 34). The holder is the persona
+     * when the joiner proved one, so a pass the host signed another device of the persona is found too
+     * (personas Task 5.5). That one is checked by [trustFor] exactly as a presented one is, revocation
+     * and expiry included, and only for the presenter the Proof just proved: the record is no use to
+     * anyone without that key, or one the persona holds valid, and it never lengthens a pass, since
+     * the host signed it already. Before any check, a host acting as a persona puts its own graph in
+     * its cache ([cacheOwnPersona]); a failure there is [PassCheck.CheckFailed]. When
      * both are good, the more generous wins ([GrantIssuer.mostGenerous]), and on a tie the one that
      * runs out later. A check that throws is the host's failure ([PassCheck.CheckFailed]), as for a
      * presented pass.
@@ -4101,18 +4128,19 @@ internal class SeamRoom(
      * an immutable value, so another exchange taking the record meanwhile changes nothing it decides.
      * The seat decision reads its revocation and end again under the lock that decides.
      */
-    private suspend fun returnPass(sender: PeerId, grants: List<ByteArray>, subject: DidKey): PassCheck {
-        val presented = when (val checked = presentedPass(sender, grants, subject)) {
+    private suspend fun returnPass(sender: PeerId, grants: List<ByteArray>, key: DidKey, persona: PersonaId?): PassCheck {
+        if (!ownPersonaCachedOrLogged(sender)) return PassCheck.CheckFailed
+        val presenter = persona?.let { GrantPresenter.PersonaKey(key, it) } ?: GrantPresenter.Key(key)
+        val presented = when (val checked = presentedPass(sender, grants, presenter)) {
             is PassCheck.Good -> checked.pass.grant
             PassCheck.None -> null
             PassCheck.CheckFailed -> return PassCheck.CheckFailed
         }
-        val trust = checkNotNull(grantTrust) { "only a host checks a pass" }
         val now = clock().toEpochMilliseconds()
         // The same pass the joiner presented is checked already, and costs no second signature check.
         val departed = checkNotNull(departedMembers) { "only a host checks a pass" }
-        val recorded = lock.withLock { departed.pass(subject, now) }?.takeIf { it != presented }?.let { kept ->
-            when (val verdict = verifyOrNull(sender, trust, kept, subject, now) ?: return PassCheck.CheckFailed) {
+        val recorded = lock.withLock { departed.pass(holderOf(key, persona), now) }?.takeIf { it != presented }?.let { kept ->
+            when (val verdict = verifyOrNull(sender, kept, presenter, now) ?: return PassCheck.CheckFailed) {
                 GrantVerdict.Valid -> kept
                 else -> {
                     logger.info { "room.pass.recorded-ignored peer=${sender.value} verdict=$verdict" }
@@ -4130,10 +4158,13 @@ internal class SeamRoom(
         return PassCheck.Good(ReturnPass(grant, presented))
     }
 
-    /** [GrantTrust.verify], or null when the check could not run on this platform, logged. */
-    private suspend fun verifyOrNull(sender: PeerId, trust: GrantTrust, grant: Grant, subject: DidKey, now: Long): GrantVerdict? =
+    /**
+     * [GrantTrust.verify] by the trust for [grant]'s issuer ([trustFor]), or null when the check could
+     * not run on this platform, logged.
+     */
+    private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long): GrantVerdict? =
         try {
-            trust.verify(grant, GrantPresenter.Key(subject), signedRoomId(), now)
+            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -4141,9 +4172,10 @@ internal class SeamRoom(
         }
 
     /**
-     * **Host only.** The pass [subject]'s joiner presented in its Proof that lets it back in without
-     * vetting (#3222). Good means what [grantTrust] says at the moment the Proof is checked: issued and
-     * signed by this host, for [subject] — the key the Proof just proved — for this room, not revoked,
+     * **Host only.** The pass [presenter] showed in its Proof that lets it back in without vetting
+     * (#3222). Good means what [trustFor] says at the moment the Proof is checked: issued by this host
+     * as its key, or in its persona's name by a device valid for it now (personas Task 5.5), for the
+     * key the Proof just proved or the persona it was proven valid for, for this room, not revoked,
      * not dated ahead, not run out. Of several good ones, the one on the most generous terms
      * ([GrantIssuer.mostGenerous]), since its terms are the ones carried forward.
      *
@@ -4160,12 +4192,11 @@ internal class SeamRoom(
      * retryable `HostFailed`, as it does a proof it cannot check, rather than send a device inside its
      * pass to the policy. Every other defect is a verdict, and the pass is ignored.
      */
-    private suspend fun presentedPass(sender: PeerId, grants: List<ByteArray>, subject: DidKey): PassCheck {
+    private suspend fun presentedPass(sender: PeerId, grants: List<ByteArray>, presenter: GrantPresenter): PassCheck {
         if (grants.isEmpty()) return PassCheck.None
-        val trust = checkNotNull(grantTrust) { "only a host checks a presented pass" }
         val now = clock().toEpochMilliseconds()
         val roomId = signedRoomId()
-        val candidates = grants.mapNotNull(Grant::decode).filter { it.mayApply(device.key.id, subject, roomId, now) }
+        val candidates = grants.mapNotNull(Grant::decode).filter { it.mayApply(presenter, roomId, now) }
         if (candidates.size < grants.size) {
             logger.info { "room.pass.set-aside peer=${sender.value} presented=${grants.size} candidates=${candidates.size}" }
         }
@@ -4174,7 +4205,7 @@ internal class SeamRoom(
         }
         var chosen: Grant? = null
         for (grant in candidates.take(MAX_PRESENTED_PASSES)) {
-            val verdict = verifyOrNull(sender, trust, grant, subject, now) ?: return PassCheck.CheckFailed
+            val verdict = verifyOrNull(sender, grant, presenter, now) ?: return PassCheck.CheckFailed
             if (verdict == GrantVerdict.Valid) {
                 chosen = chosen?.let { GrantIssuer.mostGenerous(it, grant) } ?: grant
             } else {
@@ -4186,12 +4217,56 @@ internal class SeamRoom(
 
     /**
      * Whether this pass could be good here at all, read from its fields alone, with no signature
-     * checked: [hostKey] issued it, to [subject], for [roomId] or every room of [hostKey]'s, and it has
-     * not run out at [now]. [GrantTrust.verify] checks all of it again; this only spares a signature
-     * check on a pass that cannot apply.
+     * checked: this host issued it, as its key or, hosting as a persona, in that persona's name by any
+     * signer; to [presenter]'s key, or to the persona it presents as; for [roomId] or every room of the
+     * issuer's; and it has not run out at [now]. [GrantTrust.verify] checks all of it again; this only
+     * spares a signature check on a pass that cannot apply.
      */
-    private fun Grant.mayApply(hostKey: DidKey, subject: DidKey, roomId: String, now: Long): Boolean =
-        issuer == GrantAuthority.Key(hostKey) && this.subject == GrantSubject.Key(subject) && coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
+    private fun Grant.mayApply(presenter: GrantPresenter, roomId: String, now: Long): Boolean =
+        trustFor(issuer) != null &&
+            (subject == GrantSubject.Key(presenter.key) || (presenter is GrantPresenter.PersonaKey && subject == GrantSubject.Persona(presenter.persona))) &&
+            coversRoom(roomId) && (notAfter == Grant.NO_EXPIRY || now < notAfter)
+
+    /**
+     * **Host only.** The trust that checks a pass issued by [issuer] (personas Task 5.5): [keyTrust]
+     * for this host's own key, [personaTrust] for its persona when it hosts as one, by any signer, and
+     * `null` for any other issuer, which no trust here honours.
+     */
+    private fun trustFor(issuer: GrantAuthority): GrantTrust? = when (issuer) {
+        GrantAuthority.Key(device.key.id) -> checkNotNull(keyTrust) { "only a host checks a pass" }
+        is GrantAuthority.Persona -> personaTrust?.takeIf { issuer.persona == device.persona }
+        else -> null
+    }
+
+    /**
+     * **Host only, acting as a persona.** Put this host's own persona graph into [HostAdmission.personas]
+     * and pin it there (personas Task 5.5), so [personaTrust] can tell which of the persona's devices
+     * speak for it now, and the cache never evicts it. The graph is the one this device's
+     * [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of it, so a
+     * revocation this device has heard of reaches the check at once and a check costs no write when
+     * nothing is new. A host acting as its device does nothing.
+     *
+     * Throws what the cache's write throws.
+     */
+    private suspend fun cacheOwnPersona() {
+        val asPersona = device.actAs as? ActAs.Persona ?: return
+        val own = asPersona.personas.graph(asPersona.persona.id) ?: return
+        val cache = hostPersonas()
+        val cached = cache.graph(own.persona)
+        val known = cached?.statements.orEmpty().mapTo(HashSet()) { it.hash }
+        if (cached == null || own.statements.any { it.hash !in known }) cache.merge(own.persona, own.statements, presenterAdmitted = true)
+        cache.recordPassIssuedTo(own.persona)
+    }
+
+    /** [cacheOwnPersona], false when it threw, logged. */
+    private suspend fun ownPersonaCachedOrLogged(sender: PeerId): Boolean = try {
+        cacheOwnPersona()
+        true
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure) { "room.persona.own-cache-failed peer=${sender.value}" }
+        false
+    }
 
     /** Whether this pass's scope covers [roomId]: a pass for that room, or for every room of its issuer. */
     private fun Grant.coversRoom(roomId: String): Boolean = when (val scope = scope) {
@@ -4255,7 +4330,7 @@ internal class SeamRoom(
             logger.info { "room.challenge.ignored from=${sender.value}: $unanswerable" }
             return
         }
-        val passes = passesFrom(answer.hostKey, answer.proof.roomId, signer = device.key.id)
+        val passes = passesFrom(answer.hostKey, answer.challenge.hostPersona, answer.proof.roomId, signer = device.key.id)
         // Only a version-2 proof names a persona; a device answering a version-1 host shows none.
         val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
         runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
@@ -4264,11 +4339,16 @@ internal class SeamRoom(
 
     /**
      * **Joiner only.** The passes this device holds that could let it into [roomId], the room the
-     * challenge from [issuer] named (#3222): what its Proof presents. Only [issuer]'s, since a pass is
-     * good with no host but the one that issued it (Decided 11), and only those for [roomId] or for
-     * every room of [issuer]'s. The store keeps one per issuer, scope and subject (Decided 21, personas
-     * Task 3.9), so that is two per subject presented, however many rooms this device has played with
-     * the host. Whether any is good here and now — revoked, run out — is the host's to decide.
+     * challenge from [hostKey] named (#3222): what its Proof presents. Only the host's, since a pass is
+     * good with no host but the one that issued it (Decided 11): issued as [hostKey] itself, or, when
+     * its signed challenge named [hostPersona], in that persona's name by any of its devices (personas
+     * Task 5.5). Only those for [roomId] or for every room of the issuer's. The store keeps one per
+     * signing device, scope and subject (Decided 21, the ruling of 2026-12-03 on #3949), so that is two
+     * per subject for each device that hosted this one, however many rooms it played with them: a
+     * revoked or stale sibling's pass is presented beside a good sibling's, never in its place.
+     * Newest first, so the host's cap on signature checks ([MAX_PRESENTED_PASSES]) reaches the
+     * likeliest good ones. Whether any is good here and now — revoked, run out — is the host's to
+     * decide.
      *
      * **Only those naming who this room acts as.** The store holds the device's passes and each of
      * its personas' side by side, and presenting two of them together would tell the host they are
@@ -4282,12 +4362,24 @@ internal class SeamRoom(
      * A store that cannot be read presents nothing: the device is then vetted as a newcomer, not left
      * unanswered, and the failure is logged.
      */
+    /**
+     * Whether this pass was issued by the host [hostKey] proved itself as: as that key, or in the name
+     * of [hostPersona], the persona its signed challenge named, by any signer.
+     */
+    private fun Grant.issuedBy(hostKey: DidKey, hostPersona: PersonaId?): Boolean = when (val issuer = issuer) {
+        is GrantAuthority.Key -> issuer.key == hostKey
+        is GrantAuthority.Persona -> hostPersona != null && issuer.persona == hostPersona
+    }
+
     /** The persona this room acts as, or `null` when it acts as the device itself. */
     private fun actingPersona(): PersonaId? = (device.actAs as? ActAs.Persona)?.persona?.id
 
-    private suspend fun passesFrom(issuer: DidKey, roomId: String, signer: DidKey): List<ByteArray> = try {
+    private suspend fun passesFrom(hostKey: DidKey, hostPersona: PersonaId?, roomId: String, signer: DidKey): List<ByteArray> = try {
         val named = setOfNotNull(GrantSubject.Key(signer), actingPersona()?.let { GrantSubject.Persona(it) })
-        device.store.grants().filter { it.issuer == GrantAuthority.Key(issuer) && it.subject in named && it.coversRoom(roomId) }.map { it.wire }
+        device.store.grants()
+            .filter { it.issuedBy(hostKey, hostPersona) && it.subject in named && it.coversRoom(roomId) }
+            .sortedByDescending { it.issuedAt }
+            .map { it.wire }
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "room.pass.read-failed" }
@@ -4456,7 +4548,7 @@ internal class SeamRoom(
                 // The Welcome answering the latest Hello carries this member's pass (#3221), issued
                 // by the sender whose challenge this joiner verified: acceptWelcome checked both. It
                 // names that Hello, so the pass on it is fresh, never a replay.
-                pass = welcome.grant?.let { wire -> provenHostKey(sender)?.let { IssuedPass(sender, wire, it, fresh = true) } }
+                pass = welcome.grant?.let { wire -> provenHostKey(sender)?.let { IssuedPass(sender, wire, it, provenHostPersona(sender), fresh = true) } }
                 closeReconnect(sender, restored)
             }
         }
@@ -4468,11 +4560,12 @@ internal class SeamRoom(
     }
 
     /**
-     * A pass a host sent this joiner: [wire] from [sender], whose proven key is [hostKey]. [fresh]: it
-     * came on the `Welcome` answering this joiner's latest Hello, so it cannot be a replay
+     * A pass a host sent this joiner: [wire] from [sender], whose proven key is [hostKey] and the
+     * persona its signed challenge named, [hostPersona] (`null` for a host acting as its device).
+     * [fresh]: it came on the `Welcome` answering this joiner's latest Hello, so it cannot be a replay
      * ([DeviceKeyStore.keepFreshGrant]); a renewal names no Hello and is not.
      */
-    private class IssuedPass(val sender: PeerId, val wire: ByteArray, val hostKey: DidKey, val fresh: Boolean)
+    private class IssuedPass(val sender: PeerId, val wire: ByteArray, val hostKey: DidKey, val hostPersona: PersonaId?, val fresh: Boolean)
 
     /**
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
@@ -4480,18 +4573,21 @@ internal class SeamRoom(
      * proved ([answeredChallenges]).
      */
     private fun handleGrantRenewal(sender: PeerId, renewal: AdmitMessage.GrantRenewal) {
-        val hostKey = lock.withLock { provenHostKey(sender)?.takeIf { sender == hostPeerId } }
-        if (hostKey == null) {
+        val pass = lock.withLock {
+            provenHostKey(sender)?.takeIf { sender == hostPeerId }?.let { IssuedPass(sender, renewal.grant, it, provenHostPersona(sender), fresh = false) }
+        }
+        if (pass == null) {
             logger.info { "room.grant.dropped from=${sender.value}: not this room's host" }
             return
         }
-        scope.launch { keepPass(IssuedPass(sender, renewal.grant, hostKey, fresh = false)) }
+        scope.launch { keepPass(pass) }
     }
 
     /**
      * **Joiner only.** Keep [pass] in this device's store if it is one: it decodes, names the host that
-     * sent it as issuer and this device as subject, and carries the issuer's signature, checked in
-     * this room's scheme. Anything else is dropped and logged (#3221). The store keeps the newest per
+     * sent it as issuer — its key, or the persona its challenge proved, signed by that same key — and
+     * this device as subject — its key, or the persona this room acts as — and carries the issuer's
+     * signature, checked in this room's scheme. Anything else is dropped and logged (#3221). The store keeps the newest per
      * issuer and scope ([DeviceKeyStore.keepGrant]), so an older or replayed renewal changes nothing.
      * The pass on the `Welcome` is kept freshly ([DeviceKeyStore.keepFreshGrant]): it also replaces a
      * held pass its host would refuse as dated in the future (Decided 24, Amendment G).
@@ -4499,17 +4595,19 @@ internal class SeamRoom(
      * A throw from the check or the store is logged here: on Kotlin/Native an escape from this
      * launched coroutine aborts the process.
      *
-     * A room acting as a persona ([ActAs.Persona]) keeps the pass naming the persona's key beside the
-     * device's own: the store keeps one per issuer, scope and subject, so neither displaces the other
-     * (personas Task 3.9), and each room presents only the passes naming who it acts as ([passesFrom]).
-     * A host issues a pass to the key it proved today; one naming the persona itself is Task 5.5's.
+     * A room acting as a persona ([ActAs.Persona]) keeps the passes naming the persona, or the
+     * persona's key, beside the device's own: the store keeps one per signing device, scope and
+     * subject, so none displaces another (personas Tasks 3.9 and 5.5), and each room presents only the
+     * passes naming who it acts as ([passesFrom]).
      */
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)
+        val asHost = setOfNotNull(GrantAuthority.Key(pass.hostKey), pass.hostPersona?.let { GrantAuthority.Persona(it, pass.hostKey) })
+        val toMe = setOfNotNull(GrantSubject.Key(device.key.id), actingPersona()?.let { GrantSubject.Persona(it) })
         val fault = when {
             grant == null -> "it does not decode"
-            grant.issuer != GrantAuthority.Key(pass.hostKey) -> "another key issued it"
-            grant.subject != GrantSubject.Key(device.key.id) -> "it names another device"
+            grant.issuer !in asHost -> "another key issued it"
+            grant.subject !in toMe -> "it names another device"
             else -> null
         }
         if (grant == null || fault != null) {
@@ -6746,7 +6844,7 @@ internal class SeamRoom(
         val membership = memberships.remove(peerId)
         val lastPass = membership?.lastPass
         if (lastPass != null && reason !is LeaveReason.Superseded) {
-            checkNotNull(departedMembers) { "only a host signs a pass" }.record(leaving.key, peerId, lastPass, clock().toEpochMilliseconds())
+            checkNotNull(departedMembers) { "only a host signs a pass" }.record(holderOf(leaving.key, leaving.persona), peerId, lastPass, clock().toEpochMilliseconds())
         }
         // A joiner's count of who the host named is cleared only by a new Hello, and a room that never
         // reconnects never says one, so it is pruned here too (#3615). It changes no rebuild: on a

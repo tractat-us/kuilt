@@ -3,7 +3,9 @@ package us.tractat.kuilt.session.admit
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
+import us.tractat.kuilt.identity.GrantSubject
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -75,7 +77,16 @@ internal object GrantIssuer {
      * hosts, as [GrantTerms.reach] says.
      */
     suspend fun issue(issuer: DeviceKey, subject: DidKey, terms: GrantTerms, roomId: String, issuedAt: Long): Grant =
-        Grant.issue(issuer, subject, scopeOf(terms.reach, roomId), issuedAt, terms.notAfter(issuedAt))
+        issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(subject), terms, roomId, issuedAt)
+
+    /**
+     * A pass signed by [issuer] in the name of [authority], for [subject], on [terms] (personas Task
+     * 5.5): as the host's key or its persona, to a device's key or a persona. A persona authority
+     * names [issuer] as its signer, and the pass then holds for every room the persona hosts when
+     * [GrantTerms.reach] says every room, not only the rooms this device hosts.
+     */
+    suspend fun issue(issuer: DeviceKey, authority: GrantAuthority, subject: GrantSubject, terms: GrantTerms, roomId: String, issuedAt: Long): Grant =
+        Grant.issue(issuer, authority, subject, scopeOf(terms.reach, roomId), issuedAt, terms.notAfter(issuedAt))
 
     /** The scope a pass on [reach] is issued for, in the room [roomId]. */
     fun scopeOf(reach: GrantReach, roomId: String): GrantScope = when (reach) {
