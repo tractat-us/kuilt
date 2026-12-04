@@ -382,17 +382,71 @@ asked about a `GrantPresenter`, so an app sees which persona a pass-less device 
 request-only `principal(gate, newcomer)` cannot read the frame, so it leaves a persona claim
 unattested rather than attesting the bare key. The wait for the frame is required: a link that
 sends nothing is closed with `GraphTimeout`. A refused proof that names a persona is closed with
-`PersonaUnproven`, so the dialer is not left to the mesh's drop.
+`PersonaUnproven`, so the dialer is not left to the mesh's drop, unless the hub refused it for being
+full of spent nonces (`Overloaded`): that one is closed `Busy`, since nothing about the device was
+judged.
 
 `judgements` is one `Semaphore` for the whole hub: how many persona claims it judges at once. A
 stranger's graph can cost about a thousand signature checks, so the permits are what keep a flood
-of them from taking every core. A link's wait for a permit counts against `graphFrameTimeout`.
+of them from taking every core. A link's wait for a permit counts against `graphFrameTimeout`, and a
+link whose frame came but whose permit did not is closed `Busy`, so its dialer backs off.
 
 The source lowers the session's frame limit to the graph frame's bound while it decides a link, so
 Ktor refuses a longer frame before buffering it, and restores the host's limit before the mesh reads
 the link. Everything the mesh reads is bounded by the host's limit alone, and Ktor's default is
 none: set your own `maxFrameSize` when you install `WebSockets`, at the largest frame your mesh
 sends.
+
+## Dialling a hub as a persona
+
+**Intent:** the device side of the section above. The app lets a person act as one of several
+personas, and each should reach the hub as itself. You are about to send the persona's statements as
+a first frame by hand, build a new loom per persona, present whichever pass the store holds, or read
+"the handshake ran out of frames" as the hub's answer.
+
+**Primitive:** `KtorHubLinkLoom` (`:kuilt-websocket`, every target) with
+`DeviceProofDialer.hubDialContext(url, actAs, label)` as its `weft`. Each dial reads `actAs` afresh:
+`ActAs.Device` proves the device's own key, as `dialContext` does, while `ActAs.Persona` proves the
+persona's key on this device with a proof naming the persona, and the link sends the persona's
+statements first, an empty list included. The link's peer id is `KeyedPeerId(key, label)`, so each
+persona is its own peer on the hub.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/HubDialSamples.kt#samplePersonaHubDial -->
+```kotlin
+internal suspend fun samplePersonaHubDial() {
+    // A device with a persona of its own; the app chooses, per dial, who to dial as.
+    val store = InMemoryDeviceKeyStore()
+    val personas = PersonaStore.open(InMemoryDurableStore(), store, KeyScheme.P256)
+    val work = ActAs.Persona(personas.mint(Random(1)), personas)
+    var actAs: ActAs = work
+    val host = DeviceKey.generate()
+    val dialer = DeviceProofDialer(store, issuer = host.id, roomId = "board-1") { "a fresh nonce".encodeToByteArray() }
+
+    // Wire it in as a KtorHubLinkLoom's weft: each weave reads actAs, so switching persona needs no new loom.
+    //   KtorHubLinkLoom(httpClient, dispatcher, weft = { dialer.hubDialContext(url, actAs, label = "tab-1") })
+    val dial = dialer.hubDialContext("wss://boards.example/board", actAs, label = "tab-1")
+
+    // The proof is the persona's key on this device, naming the persona; the id is under that key.
+    val proof = checkNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(dial.context.queryParams.getValue("kuilt-proof"))))
+    check(proof.subject == work.persona.key.id && proof.persona == work.persona.id)
+    check(dial.peerId == KeyedPeerId(work.persona.key.id, "tab-1").peerId)
+    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the MeshHello
+
+    // Dialling as the device itself is the same call: its own key, no persona, no first frame.
+    actAs = ActAs.Device
+    check(!dialer.hubDialContext("wss://boards.example/board", actAs, label = "tab-1").sendsPersonaGraph)
+}
+```
+
+The pass a persona dial presents is the named issuer's newest pass to that persona or to its key on
+this device, for this room: never the device's own pass, another persona's, or one a persona issued.
+A hub that closes the link with a `HubCloseCode` makes `weave` throw `HubLinkRefusedException`, whose
+`code` says what to do: `Busy` judged nothing, so back off and dial again; `PersonaUnproven`,
+`GraphMalformed` and `GraphTooLarge` will fail the same way again. A 1009 close on a dial that sent a
+graph is `GraphTooLarge`. A hub that cannot read the graph frame, one on the request-only accept or a
+build before personas, drops the link with nothing a dialer can tell from a later drop: the dial is
+never attested, as the persona or as the bare key, but `weave` may return a seam that is already torn.
+`KtorMeshClientLoom` stays the loom for one fixed peer id, and reads a hub's close code the same way.
 
 ## A hub id only its own key can claim
 
