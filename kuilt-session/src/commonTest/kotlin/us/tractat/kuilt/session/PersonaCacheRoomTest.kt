@@ -5,12 +5,15 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceRank
+import us.tractat.kuilt.identity.Endorsement
+import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaId
@@ -27,12 +30,14 @@ import us.tractat.kuilt.identity.retire
 import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -184,6 +189,95 @@ class PersonaCacheRoomTest {
         host.room.leave()
     }
 
+    /**
+     * F5 while a carrier waits on the policy: the phone brings the revocation and the policy holds its
+     * decision. Meanwhile the laptop comes back on the pass it was given as Erin, which no policy
+     * vets. The revocation went into the cache when the phone's proof was judged, before it was
+     * decided, so the laptop is refused. The phone, decided afterwards, is admitted.
+     */
+    @Test
+    fun revocationFromACarrierStillBeingDecidedRefusesTheReturningKey() = runTest {
+        val f = phoneAndLaptop()
+        val personas = cache()
+        val decide = CompletableDeferred<Unit>()
+        val asked = mutableListOf<String>()
+        val policy = AdmissionPolicy { request ->
+            asked += request.displayName
+            if (request.displayName == "bob") decide.await()
+            AdmissionDecision.Admit(GrantTerms(1.hours))
+        }
+        val host = rawHost(joiners = setOf(bob, dave, erin), admission = HostAdmission(policy, RevocationList.inMemory(), personas))
+        val laptopShows = f.proof(f.laptop)
+
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
+        val pass = host.passesTo(erin).last()
+        host.say(erin, AdmitMessage.Goodbye)
+        f.revokeLaptop()
+        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
+        val phoneUndecided = host.member(bob) == null && !decide.isCompleted
+        host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 3, grants = listOf(pass))
+        val laptopRefusal = host.rejectsTo(dave).map { it.code }
+        val laptopSeated = host.member(dave)
+        decide.complete(Unit)
+        testScheduler.runCurrent()
+        assertAll(
+            { assertEquals(listOf("erin", "bob"), asked, "rig: the policy was asked about Erin and the phone, never the laptop on its pass") },
+            { assertTrue(phoneUndecided, "rig: the phone was still being decided when the laptop proved") },
+            { assertEquals(false, personas.graph(f.phone.id)?.isValid(f.laptop.id), "rig: the revocation is in the cache") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), laptopRefusal, "the laptop on its pass is refused") },
+            { assertNull(laptopSeated, "and seated nowhere") },
+            { assertEquals(f.phone.id, host.member(bob)?.persona, "control: the phone is admitted once decided") },
+        )
+        host.room.leave()
+    }
+
+    /**
+     * The laptop's seat is partitioned and it comes back for it: the window controller spends its
+     * window on this restore, and while it answers, a merge for the persona replaces the cache entry,
+     * so the laptop is judged again before it is seated. Meanwhile it says Hello again, a second
+     * exchange for the same seat. That one must wait for the first, which holds the spent window's
+     * answer: asked itself, the controller would say the window is closed and the seat would be
+     * released. The seat is restored once, and never released or readmitted.
+     */
+    @Test
+    fun aSpentWindowSurvivesARejudge() = runTest {
+        val f = phoneAndLaptop()
+        val personas = cache()
+        val host = rawHost(joiners = setOf(carol, erin), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
+        val laptopShows = f.proof(f.laptop)
+        host.admit(carol, fakeDeviceKey(9), nonce = 1)
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 2)
+        host.partition(erin, alive = setOf(carol))
+        val desk = f.endorseDesk()
+        var merged = 0
+        host.hold.beforeAnswer = {
+            if (merged++ == 0) personas.merge(f.phone.id, listOf(desk), presenterAdmitted = true)
+        }
+        val rejudged = CompletableDeferred<Unit>()
+        var parked = 0
+        assertNotNull(host.room as? SeamRoom).seatSettledForTest = { outcome ->
+            if (outcome == "Rejudge" && parked++ == 0) rejudged.await()
+        }
+        val mark = host.events.mark()
+        val toCarol = host.sentTo(carol).size
+
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 3)
+        val verdictsAtPark = host.hold.verdicts.toList()
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 4)
+        rejudged.complete(Unit)
+        testScheduler.runCurrent()
+        val seen = host.events.since(mark)
+        assertAll(
+            { assertEquals(1, parked, "rig: the first exchange was judged again, and parked there") },
+            { assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), verdictsAtPark, "rig: its window was spent before it was judged again") },
+            { assertEquals(Liveness.Connected, host.member(erin)?.liveness, "the seat is restored") },
+            { assertEquals(f.phone.id, host.member(erin)?.persona, "as the persona") },
+            { assertEquals(emptyList(), seen.filter { it is MembershipEvent.Left || it is MembershipEvent.Joined }, "never released, nor readmitted: $seen") },
+            { assertEquals(emptyList(), host.sentTo(carol).drop(toCarol).farewellsFor(erin), "and the bystander hears no farewell") },
+        )
+        host.room.leave()
+    }
+
     // ── A retirement ──────────────────────────────────────────────────────────
 
     /**
@@ -256,10 +350,64 @@ class PersonaCacheRoomTest {
         host.room.leave()
     }
 
+    /**
+     * A joiner the host refuses gives the cache news about personas it already holds, and nothing
+     * else: a persona the cache has never held is not started for it, so it takes no one's place.
+     * Carol proves the persona and the policy refuses her; Dave claims it under a stranger's key and
+     * is refused for it. The cache's bound is one, held by another persona, which stays.
+     */
+    @Test
+    fun aRefusedJoinerCachesNoPersonaTheHostDidNotHold() = runTest {
+        val f = phoneAndLaptop()
+        val other = phoneAndLaptop(device = 51, seed = 2)
+        val personas = cache(bound = 1)
+        val notCarol = AdmissionPolicy { if (it.displayName == "carol") AdmissionDecision.Reject(RejectCode.Unspecified) else AdmissionDecision.Admit(GrantTerms(1.hours)) }
+        val host = rawHost(joiners = setOf(bob, carol, dave), admission = HostAdmission(notCarol, RevocationList.inMemory(), personas))
+        host.knock(bob, other.phone.key, other.phone.id, other.proof(other.phone.key), nonce = 1)
+        val heldBefore = personas.graph(other.phone.id)
+
+        host.knock(carol, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
+        host.knock(dave, fakeDeviceKey(79), f.phone.id, f.proof(f.phone.key), nonce = 3)
+        assertAll(
+            { assertNotNull(heldBefore, "rig: the other persona fills the cache's one place") },
+            { assertEquals(listOf<RejectCode>(RejectCode.Unspecified), host.rejectsTo(carol).map { it.code }, "rig: the policy refused Carol") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "rig: Dave was refused for the persona") },
+            { assertNull(personas.graph(f.phone.id), "the persona the refused joiners showed is not cached") },
+            { assertTrue(heldBefore === personas.graph(other.phone.id), "and the persona the cache held keeps its place") },
+        )
+        host.room.leave()
+    }
+
+    /**
+     * Two statements the phone signed at one place in its chain are a fork: evidence the host keeps
+     * and reports, and never a reason to refuse (Decided 28). The phone shows both, and is admitted
+     * as the persona; the cache holds both, with the fork.
+     */
+    @Test
+    fun aForkAmongTheStatementsShownIsKeptAndDoesNotRefuse() = runTest {
+        val f = phoneAndLaptop()
+        val twin = phoneAndLaptop()
+        val personas = cache()
+        val host = rawHost(joiners = setOf(bob), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
+        val desk = f.endorseDesk(desk = 61)
+        val elsewhere = twin.endorseDesk(desk = 62)
+
+        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key) + desk.wire + elsewhere.wire, nonce = 1)
+        val cached = personas.graph(f.phone.id)
+        assertAll(
+            { assertEquals(f.phone.id, twin.phone.id, "rig: the twin is the same persona, on the same key") },
+            { assertTrue(desk.hash != elsewhere.hash, "rig: the two statements differ") },
+            { assertEquals(f.phone.id, host.member(bob)?.persona, "the phone is admitted as the persona") },
+            { assertEquals(1, cached?.forks?.size, "the cache holds the fork") },
+            { assertTrue(cached?.statements.orEmpty().map { it.hash }.containsAll(listOf(desk.hash, elsewhere.hash)), "and both statements") },
+        )
+        host.room.leave()
+    }
+
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
     /** A cache that checks signatures in the fake scheme every key here signs in. */
-    private fun cache(): PersonaCache = PersonaCache.inMemory(64, fakeKeyStore(HOST_DEVICE).keyScheme)
+    private fun cache(bound: Int = 64): PersonaCache = fakePersonaCache(bound)
 
     /** A persona minted on a phone, which endorsed a laptop key into it. The phone's store holds both statements. */
     private class PhoneAndLaptop(val personas: PersonaStore, val phone: StoredPersona, val laptop: PersonaDeviceKey) {
@@ -272,6 +420,14 @@ class PersonaCacheRoomTest {
         /** The phone revokes the laptop. */
         suspend fun revokeLaptop(): Revocation {
             val written = assertIs<PersonaWrite.Written<Revocation>>(graph.revoke(phone.key, laptop.id))
+            personas.merge(phone.id, listOf(written.statement))
+            return written.statement
+        }
+
+        /** The phone endorses another device, numbered [desk], into the persona. */
+        suspend fun endorseDesk(desk: Int = 43): Endorsement {
+            val key = fakeKeyStore(desk).newPersonaKey()
+            val written = assertIs<PersonaWrite.Written<Endorsement>>(graph.endorse(phone.key, key.id, key.sealingKey, DeviceRank.Trusted))
             personas.merge(phone.id, listOf(written.statement))
             return written.statement
         }
@@ -305,15 +461,15 @@ class PersonaCacheRoomTest {
     }
 
     /** [from] answers [challenge] with a version-2 proof signed by [device] claiming [claimed], showing [statements]. */
-    private suspend fun RawHost.prove(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, challenge: Challenge) {
+    private suspend fun RawHost.prove(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, challenge: Challenge, grants: List<Grant> = emptyList()) {
         assertEquals(2, challenge.version, "rig: a current Hello is challenged with version 2")
         val proof = AdmissionProof.signV2(
             device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce,
         )
-        say(from, AdmitMessage.Proof(proof.wire, personaStatements = statements))
+        say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, statements))
     }
 
     /** One whole exchange: [helloAndChallenge], then [prove]. */
-    private suspend fun RawHost.knock(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, nonce: Byte) =
-        prove(from, device, claimed, statements, helloAndChallenge(from, device, nonce))
+    private suspend fun RawHost.knock(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, nonce: Byte, grants: List<Grant> = emptyList()) =
+        prove(from, device, claimed, statements, helloAndChallenge(from, device, nonce), grants)
 }
