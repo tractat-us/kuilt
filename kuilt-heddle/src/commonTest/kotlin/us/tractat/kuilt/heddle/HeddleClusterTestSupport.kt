@@ -207,7 +207,8 @@ internal class StaticCluster(val peers: List<StaticPeer>, private val scheduler:
 
 /**
  * [peers] static nodes under [root], peer `i` minted `mint[i]` at the root and every peer
- * bootstrapped with [topology]. [wrap] wraps each peer's seam before the gate, to put a fabric
+ * bootstrapped with [topology]. [permits] is each capped group's split, peer `i` holding
+ * `permits[group][i]`. [wrap] wraps each peer's seam before the gate, to put a fabric
  * fault (duplication, loss) under it. The nodes run on [nodeScope]; cancel it to tear them down
  * before the test ends, as a test that boots many clusters must.
  */
@@ -219,6 +220,7 @@ internal suspend fun TestScope.staticCluster(
     wrap: (Seam) -> Seam = { it },
     quantum: Long = 10L,
     nodeScope: CoroutineScope = backgroundScope,
+    permits: Map<GroupId, Map<Int, Long>> = emptyMap(),
 ): StaticCluster {
     val loom = InMemoryLoom()
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
@@ -226,6 +228,9 @@ internal suspend fun TestScope.staticCluster(
         if (i == 0) loom.host(Pattern("heddle-e2e")) else loom.join(InMemoryTag("peer-$i"))
     }
     val mintById: Map<ReplicaId, Long> = seams.mapIndexed { i, s -> ReplicaId(s.selfId.value) to (mint[i] ?: 0L) }.toMap()
+    val permitsById: Map<GroupId, Map<ReplicaId, Long>> = permits.mapValues { (_, split) ->
+        split.mapKeys { (i, _) -> ReplicaId(seams[i].selfId.value) }
+    }
     val nodes = seams.mapIndexed { i, seam ->
         val gate = GatedSeam(wrap(seam))
         val self = ReplicaId(seam.selfId.value)
@@ -239,6 +244,7 @@ internal suspend fun TestScope.staticCluster(
             replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = heddleTestConfig(seed = 1_000 + i, quantum = quantum),
             epoch = 0L,
+            permits = permitsById,
         )
         StaticPeer(self, node, gate)
     }

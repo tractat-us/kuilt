@@ -38,6 +38,7 @@ import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import kotlin.jvm.JvmInline
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Instant
 
@@ -115,6 +116,12 @@ public class HeddleNode internal constructor(
      * `[0, 2^31)` (a boot counter is effectively unbounded here).
      */
     epoch: Long,
+    /**
+     * Each capped group's permits, split per peer at bootstrap and fixed for the node's life: the
+     * ceiling across peers of design §11.2 (#3813). Empty, the node keeps no ceiling. Checked by
+     * [heddleStatic] before it gets here.
+     */
+    permits: Map<GroupId, Map<ReplicaId, Long>> = emptyMap(),
 ) : FairShareExecution {
     init {
         // First, so nothing has been launched on the scope when it throws. A replicated ledger never
@@ -129,6 +136,7 @@ public class HeddleNode internal constructor(
     private val ledgerSeam: Seam = mux.channel(LEDGER_CHANNEL)
     private val demandSeam: Seam = mux.channel(DEMAND_CHANNEL)
     private val livenessSeam: Seam = mux.channel(LIVENESS_CHANNEL)
+    private val permitSeam: Seam = mux.channel(PERMIT_CHANNEL)
 
     private val ledgerReplicator = LedgerReplicator(
         Quilter(
@@ -152,6 +160,33 @@ public class HeddleNode internal constructor(
      * observe convergence.
      */
     public val ledger: StateFlow<EntitlementLedger> get() = ledgerReplicator.state
+
+    /** The serializer of the permit channel, which refuses a split that disagrees with [permits]. */
+    private val permitSerializer = StaticPermitsSerializer(permits)
+
+    /**
+     * The permits of every ceiling across peers, replicated on a channel of their own (design §11.2,
+     * #3813). On a static node the grants never change after the bootstrap, and with no lending yet
+     * nothing else writes a row, so this only ever merges equal values; it exists now so that lends
+     * have a channel to ride. Its anti-entropy draws from a generator seeded by this peer's id rather
+     * than from [HeddleConfig.random], which stays the ledger replicator's alone.
+     */
+    private val permitQuilter: Quilter<CeilingPermits> = Quilter(
+        seam = permitSeam,
+        initial = CeilingPermits.bootstrap(permits),
+        valueSerializer = permitSerializer,
+        scope = scope,
+        replica = self,
+        config = config.quilter,
+        clock = replicationClock,
+        random = Random(self.value.hashCode()),
+    )
+
+    /** How many permit frames this node refused because their split disagreed with its own: a test's witness. */
+    internal val permitFramesRefusedForTest: Int get() = permitSerializer.refused
+
+    /** The permits as they have converged on this peer: a test's view. */
+    internal val permitsForTest: StateFlow<CeilingPermits> get() = permitQuilter.state
 
     // ── demand board: an EphemeralMap broadcast best-effort, aged out by local time ──
     private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
@@ -246,6 +281,9 @@ public class HeddleNode internal constructor(
      * always the caller whose turn it is. Under [lock].
      */
     private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
+
+    /** How many callers have arrived in [awaitReserve]: each takes the next number. Under [lock]. */
+    private var arrivals = 0L
 
     /** The node's scope's job, or `null` for a scope that has none and so can never be cancelled. */
     private val scopeJob: Job? = scope.coroutineContext[Job]
@@ -632,9 +670,11 @@ public class HeddleNode internal constructor(
     override fun reserve(leaf: GroupId, maximumCost: Long): ReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         return lock.withLock {
-            if (leaf in waiters) return@withLock ReserveOutcome.NoHoldings
-            when (val attempt = attempt(leaf, maximumCost)) {
+            val head = waiters[leaf]?.firstOrNull()
+            if (head != null) return@withLock head.heldAt?.let(::atCeiling) ?: ReserveOutcome.NoHoldings
+            when (val attempt = attempt(leaf, maximumCost, waiter = null)) {
                 is Attempt.Taken -> ReserveOutcome.Reserved(attempt.id)
+                is Attempt.AtCeiling -> atCeiling(attempt.group)
                 Attempt.Short, is Attempt.Refused -> ReserveOutcome.NoHoldings
             }
         }
@@ -642,12 +682,14 @@ public class HeddleNode internal constructor(
 
     /**
      * Take an earmark of [maximumCost] at [leaf] on the current ledger, or say why not: the group
-     * cannot be reserved against at all, or it can and its available holdings fall short. The one
-     * place a reservation is made: [reserve] calls it when nobody waits at [leaf], and an
-     * [awaitReserve] caller calls it on its own coroutine when it is the head of [leaf]'s queue.
-     * Always under [lock].
+     * cannot be reserved against at all, a ceiling across peers on its path holds it back, or its
+     * available holdings fall short, checked in that order. The one place a reservation is made:
+     * [reserve] calls it when nobody waits at [leaf], with no [waiter], and an [awaitReserve] caller
+     * calls it on its own coroutine when it is the head of [leaf]'s queue. Always under [lock], so
+     * the use it counts for each ceiling ([ceilingHolding]) is the reservation table's as it stands
+     * when the reservation is made.
      */
-    private fun attempt(leaf: GroupId, maximumCost: Long): Attempt {
+    private fun attempt(leaf: GroupId, maximumCost: Long, waiter: Waiter?): Attempt {
         val s = ledger.value
         // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
         // hand down (`schedule`), and work reserved there would bypass the split. This is the
@@ -660,10 +702,12 @@ public class HeddleNode internal constructor(
         val captured = s.lineageOf(leaf) ?: return Attempt.Refused(AwaitReserveOutcome.Reason.NoLiveLineage)
         // no inbound edge to charge: the root, or a group this peer has not heard of
         if (captured.isEmpty()) return Attempt.Refused(AwaitReserveOutcome.Reason.NoInboundEdge)
+        val groups = groupsOnPath(s, leaf, captured)
+        ceilingHolding(groups, waiter)?.let { return Attempt.AtCeiling(it) }
         val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
         if (available < maximumCost) return Attempt.Short
         val id = ReservationId("$self#${reservationSeq++}")
-        reservations[id] = Reservation(leaf, maximumCost, captured)
+        reservations[id] = Reservation(leaf, maximumCost, captured, groups.toSet())
         earmarks[leaf] = (earmarks[leaf] ?: 0L) + maximumCost
         return Attempt.Taken(id)
     }
@@ -671,9 +715,49 @@ public class HeddleNode internal constructor(
     /** What [attempt] found. */
     private sealed interface Attempt {
         class Taken(val id: ReservationId) : Attempt
+        class AtCeiling(val group: GroupId) : Attempt
         object Short : Attempt
         class Refused(val reason: AwaitReserveOutcome.Reason) : Attempt
     }
+
+    /** Every group a reservation at [leaf] along [captured] lies beneath, root first, [leaf] last. */
+    private fun groupsOnPath(s: EntitlementLedger, leaf: GroupId, captured: List<AttachmentId>): List<GroupId> =
+        captured.map { edge -> checkNotNull(s.record(edge)) { "lineage edge $edge of $leaf has no record" }.parent } + leaf
+
+    /**
+     * The capped group nearest the root among [groups] that holds a reservation back, or `null` when
+     * none does (design §11.2). A ceiling holds it back when this peer has no free permit there: its
+     * open reservations beneath the group, counted from the reservation table, already use every
+     * permit it holds. It holds it back too while another waiter that arrived before [waiter] waits
+     * on that group, so a freed permit goes to the oldest waiter beneath it; with no [waiter], a
+     * plain [reserve], every such waiter is ahead. Under [lock].
+     */
+    private fun ceilingHolding(groups: List<GroupId>, waiter: Waiter?): GroupId? {
+        val pools = permitQuilter.state.value.pools
+        if (pools.isEmpty()) return null
+        return groups.firstOrNull { group ->
+            val pool = pools[group] ?: return@firstOrNull false
+            val inUse = reservations.values.count { group in it.groups }.toLong()
+            val queuedAhead = heads().any { head ->
+                head !== waiter && head.heldAt == group && (waiter == null || head.arrival < waiter.arrival)
+            }
+            queuedAhead || !pool.hasFree(self, inUse)
+        }
+    }
+
+    /**
+     * [ReserveOutcome.AtCeiling] at [group] as this peer sees it now. The allowance is read only once
+     * it is known to be positive, so it is never printed below zero, and then it is at most this
+     * peer's reservations in use, so it fits a `Long`. Under [lock].
+     */
+    private fun atCeiling(group: GroupId): ReserveOutcome.AtCeiling {
+        val pool = permitQuilter.state.value.pools[group] ?: PermitPool.EMPTY
+        val held = if (pool.hasFree(self, inUse = 0L)) pool.allowance(self) else 0L
+        return ReserveOutcome.AtCeiling(group, limit = pool.inForce.coerceAtLeast(0L), held = held)
+    }
+
+    /** The head of every leaf's queue: the only waiters that try, and so the only ones a ceiling holds. Under [lock]. */
+    private fun heads(): List<Waiter> = waiters.values.mapNotNull { it.firstOrNull() }
 
     /**
      * Wait for holdings at [leaf], earmark [maximumCost] there, run [block] with the reservation's
@@ -868,7 +952,9 @@ public class HeddleNode internal constructor(
             // Every way out leaves the queue here, so the head's turn passes to the next waiter
             // whether this call reserved, timed out, threw or was cancelled.
             timer?.cancel()
-            if (lock.withLock { leave(waiter) }) reservableMayHaveChanged(waiter.leaf)
+            val left = lock.withLock { leave(waiter) }
+            if (left.wasHead) reservableMayHaveChanged(waiter.leaf)
+            left.heldAt?.let { wakeHeldAt(setOf(it)) }
         }
     }
 
@@ -896,15 +982,19 @@ public class HeddleNode internal constructor(
     private fun arrive(waiter: Waiter, gate: GateReading, expired: Boolean): Turn {
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
         if (gate is GateReading.Shut) return Turn.Over(gate.answer)
+        waiter.arrival = arrivals++
+        var heldAt: GroupId? = null
         if (gate == GateReading.Open && waiter.leaf !in waiters) {
-            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost, waiter)) {
                 is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
                 is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
+                is Attempt.AtCeiling -> heldAt = attempt.group
                 Attempt.Short -> Unit
             }
         }
         if (expired) return Turn.Over(TimedReserveOutcome.TimedOut)
         waiters.getOrPut(waiter.leaf) { ArrayDeque() }.addLast(waiter)
+        waiter.heldAt = heldAt
         return Turn.Wait
     }
 
@@ -924,13 +1014,20 @@ public class HeddleNode internal constructor(
      * thread already holds and the check refuses.
      */
     private fun takeTurn(waiter: Waiter, gate: () -> GateReading): Turn {
-        check(!ledgerReplicator.isWritingOnThisThread()) {
+        check(!ledgerReplicator.isWritingOnThisThread() && !permitQuilter.isLockHeldByThisThread()) {
             "awaitReserve resumed inside a write to this HeddleNode's ledger (one of its own, or a merge " +
                 "from a peer), on the writer's own stack: its dispatcher does not dispatch a yield. " +
                 "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
                 "dispatches, or an immediate one such as Dispatchers.Main.immediate"
         }
-        return lock.withLock { take(waiter, gate()) }
+        var released: GroupId? = null
+        val turn = lock.withLock {
+            val before = waiter.heldAt
+            take(waiter, gate()).also { if (before != null && before != waiter.heldAt) released = before }
+        }
+        // A waiter no longer held at a ceiling may have been the one ahead of the others held there.
+        released?.let { wakeHeldAt(setOf(it)) }
+        return turn
     }
 
     /**
@@ -942,22 +1039,41 @@ public class HeddleNode internal constructor(
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
         if (gate is GateReading.Shut) return Turn.Over(gate.answer)
         if (gate == GateReading.Open && waiters[waiter.leaf]?.firstOrNull() === waiter) {
-            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost, waiter)) {
                 is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
                 is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
-                Attempt.Short -> Unit
+                is Attempt.AtCeiling -> waiter.heldAt = attempt.group
+                Attempt.Short -> waiter.heldAt = null
             }
         }
         return if (waiter.expired) Turn.Over(TimedReserveOutcome.TimedOut) else Turn.Wait
     }
 
-    /** [waiter] leaves its queue, answering whether it was the head, so the turn has passed on. Under [lock]. */
-    private fun leave(waiter: Waiter): Boolean {
-        val queue = waiters[waiter.leaf] ?: return false
+    /**
+     * [waiter] leaves its queue, answering whether it was the head, so the turn has passed on, and the
+     * ceiling it was held at, whose other waiters may now be first in line. Under [lock].
+     */
+    private fun leave(waiter: Waiter): Left {
+        val heldAt = waiter.heldAt
+        waiter.heldAt = null
+        val queue = waiters[waiter.leaf] ?: return Left(wasHead = false, heldAt = null)
         val wasHead = queue.firstOrNull() === waiter
         queue.remove(waiter)
         if (queue.isEmpty()) waiters.remove(waiter.leaf)
-        return wasHead
+        return Left(wasHead, heldAt)
+    }
+
+    /** What [leave] found. */
+    private class Left(val wasHead: Boolean, val heldAt: GroupId?)
+
+    /**
+     * A permit may have freed at a capped group in [groups]: wake every head held at one of them, at
+     * whatever leaf beneath it, to try again. Each tries in its own turn, and [ceilingHolding] gives the
+     * permit to the one that arrived first; the rest wait again. With no lock held.
+     */
+    private fun wakeHeldAt(groups: Set<GroupId>) {
+        if (groups.isEmpty()) return
+        lock.withLock { heads().filter { it.heldAt in groups } }.forEach { it.wake() }
     }
 
     /**
@@ -1007,6 +1123,15 @@ public class HeddleNode internal constructor(
         /** Whether the waiter's timeout has passed. Under [lock]. */
         var expired = false
 
+        /** The node's count of arrivals when this waiter arrived: the order a freed permit is offered in. Under [lock]. */
+        var arrival = 0L
+
+        /**
+         * The capped group that held this waiter back at its last try, or `null` when nothing did: only a
+         * head tries, so only a head is ever held. Under [lock].
+         */
+        var heldAt: GroupId? = null
+
         /** Wake the waiter to look again. Never suspends; sent only with no lock held. */
         fun wake() {
             wakes.trySend(Unit)
@@ -1049,6 +1174,7 @@ public class HeddleNode internal constructor(
      */
     override fun complete(id: ReservationId, actualCost: Long) {
         var released: GroupId? = null
+        var freedPermits: Set<GroupId> = emptySet()
         try {
             lock.withLock {
                 val reservation = reservations[id] ?: return
@@ -1059,6 +1185,7 @@ public class HeddleNode internal constructor(
                 reservations.remove(id)
                 earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
                 released = reservation.leaf
+                freedPermits = reservation.groups
                 flushBufferedCharges()
             }
         } finally {
@@ -1066,6 +1193,9 @@ public class HeddleNode internal constructor(
             // lock is let go, so a waiter never runs inside this call; and raised even when a buffered
             // charge's retry throws after the release, or the waiter would sleep on a freed earmark.
             released?.let(::reservableMayHaveChanged)
+            // So is the permit it held at each capped group above it, which any leaf beneath that
+            // group may be waiting for, not only this one (design §11.2).
+            wakeHeldAt(freedPermits)
         }
     }
 
@@ -1391,6 +1521,8 @@ public class HeddleNode internal constructor(
         val leaf: GroupId,
         val maximumCost: Long,
         val capturedPath: List<AttachmentId>,
+        /** Every group the reservation lies beneath, [leaf] included: the ceilings whose permit it uses. */
+        val groups: Set<GroupId>,
     )
 
     /**
@@ -1409,6 +1541,9 @@ public class HeddleNode internal constructor(
 
         /** NamedMux channel carrying liveness heartbeats (design §8.1). */
         internal const val LIVENESS_CHANNEL: String = "heddle.liveness"
+
+        /** NamedMux channel carrying the permits of every ceiling across peers (design §11.2). */
+        internal const val PERMIT_CHANNEL: String = "heddle.permits"
     }
 
     /** Called in the ledger wake, after its `yield` and before it wakes anyone: a test reads the locks held there. */
@@ -1449,6 +1584,19 @@ public class HeddleNode internal constructor(
             yield()
             beforeLedgerWakeForTest?.invoke()
             lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
+        }
+        // A permit merged in from another peer can free one here for any waiter held at a ceiling. With
+        // no lending yet the rows never change after the bootstrap, so today this runs only on start.
+        permitQuilter.state.pumpIn(
+            scope,
+            onFailure = { half, failure ->
+                logger.error(failure) { "heddle: the awaitReserve permit wake failed ($half): $failure" }
+                PumpVerdict.CONTINUE
+            },
+            name = "heddle.awaitReserve.permits",
+        ) {
+            yield()
+            wakeHeldAt(lock.withLock { heads().mapNotNullTo(HashSet()) { it.heldAt } })
         }
         // A torn ledger seam closes the replicator, so nothing will move the ledger again (#3559).
         scope.launch(CoroutineName("heddle.awaitReserve.torn")) {

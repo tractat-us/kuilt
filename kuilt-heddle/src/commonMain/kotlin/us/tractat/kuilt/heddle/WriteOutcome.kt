@@ -3,12 +3,13 @@ package us.tractat.kuilt.heddle
 import us.tractat.kuilt.crdt.ReplicaId
 
 /**
- * What [FairShareExecution.reserve] did — a reservation, an honest "nothing to spend here", or a
- * refusal because this peer may not author entitlement at all yet.
+ * What [FairShareExecution.reserve] did — a reservation, an honest "nothing to spend here", a
+ * ceiling across peers holding it back, or a refusal because this peer may not author entitlement
+ * at all yet.
  *
- * The three are separate types because the old `ReservationId?` return let a node that had never
+ * They are separate types because the old `ReservationId?` return let a node that had never
  * enrolled answer `null`, which a caller cannot tell apart from an idle lane (issue #1892). Branch on
- * all three; a `when` over this type is exhaustive without an `else`.
+ * all four; a `when` over this type is exhaustive without an `else`.
  */
 public sealed interface ReserveOutcome {
 
@@ -28,6 +29,28 @@ public sealed interface ReserveOutcome {
      * waits for more than the leaf will ever hold.
      */
     public data object NoHoldings : ReserveOutcome
+
+    /**
+     * A ceiling across peers holds the reservation back: [group], a capped group on the leaf's path,
+     * has no permit free on this peer, so nothing was earmarked. "The ceiling is 8, this peer holds 2
+     * and both are busy" is `AtCeiling(group, limit = 8, held = 2)` (design §11.2, #3813).
+     *
+     * It is answered after every reason the leaf cannot be reserved against, and before
+     * [NoHoldings]: a capped leaf with no holdings and no free permit says the ceiling. [group] is
+     * the capped group nearest the root that holds the reservation back. It holds it back too while
+     * a caller in [HeddleNode.awaitReserve] beneath [group] waits on [group], so a freed permit goes
+     * to the oldest waiter beneath it and a reserve never jumps that queue.
+     *
+     * It clears when a reservation beneath [group] on this peer completes or is cancelled. A permit
+     * freed on another peer raises nothing here: permits do not move between peers yet.
+     * [HeddleNode.awaitReserve] waits on it, so [AwaitReserveOutcome] has no such arm.
+     *
+     * @property group the capped group that holds the reservation back.
+     * @property limit the ceiling in force at [group]: every permit granted there, held by whichever peer.
+     * @property held the permits this peer holds at [group], free or in use. Never negative: a peer
+     *   whose view is partial can compute fewer than none, and that reads as none.
+     */
+    public data class AtCeiling(public val group: GroupId, public val limit: Long, public val held: Long) : ReserveOutcome
 }
 
 /**
