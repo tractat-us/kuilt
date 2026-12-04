@@ -8,7 +8,7 @@ import kotlin.time.TimeSource
  * EVIDENCE ONLY, #4128 measurement branch. Never merge. Counts publications per trigger and
  * times candidate joins in situ, then prints one `PUBPROBE` line when its owner's scope ends.
  */
-@QuilterInternalApi
+
 public class PublishProbe(public val name: String) {
     private val lock = reentrantLock()
     private val counts = LinkedHashMap<String, Long>()
