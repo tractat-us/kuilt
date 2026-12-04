@@ -72,6 +72,9 @@ internal object Graphs {
  * origin is written out here as `https://` and the rpId, the one a browser on the passkey's own site
  * reports, rather than read from the verifier, so a change to the verifier's origin rule reds these
  * tests instead of moving the fixture with it.
+ *
+ * Built over [device], it is that device key's own secret: a passkey whose key a persona may also
+ * hold as a device, which #4066's rules keep apart.
  */
 internal class FakePasskey(private val device: DeviceKey, private val rpId: String) : StatementSigner {
     constructor(index: Int, rpId: String) : this(fakeDeviceKey(index), rpId)
