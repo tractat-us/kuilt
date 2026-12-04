@@ -251,6 +251,10 @@ private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? 
  */
 private fun PersonaGraph.refusedEndorsee(key: DidKey, recoveryIndex: Collection<RecordedRecovery>): PersonaWrite.Refused? = when {
     namesARecoveryMethod(key) -> PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
+    committedAsPasskey(key, recoveryIndex.mapNotNullTo(HashSet()) { it.rpId }) || revealedAsRecovery(key) -> PersonaWrite.Refused(
+        "${key.value} is the key behind one of the persona's recovery passkeys, which is never endorsed as a device: " +
+            "its passkey's first statement would end that device role for good (#4066)",
+    )
     else -> null
 }
 

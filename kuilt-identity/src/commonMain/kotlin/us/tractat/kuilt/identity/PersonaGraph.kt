@@ -180,6 +180,14 @@ public class PersonaGraph private constructor(
     internal fun namesARecoveryMethod(key: DidKey): Boolean = Commitment.of(key, inception.salt) in inception.recoveryCommitments
 
     /**
+     * Whether the persona commits [key] as a passkey under one of [rpIds]: what the writer's guard
+     * reads, with the rpIds this device recorded, since a passkey's commitment covers its rpId and the
+     * key alone does not open it (#4105).
+     */
+    internal fun committedAsPasskey(key: DidKey, rpIds: Set<String>): Boolean =
+        rpIds.any { rpId -> Commitment.of(CommittedKey(key, SignatureKind.WebAuthn, rpId), inception.salt) in inception.recoveryCommitments }
+
+    /**
      * The keys a statement signed from [context] may keep (rule 2): the first key and every key an
      * endorsement in [context]'s closure names.
      */

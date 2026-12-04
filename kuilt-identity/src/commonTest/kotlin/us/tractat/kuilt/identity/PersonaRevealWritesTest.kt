@@ -115,7 +115,7 @@ class PersonaRevealWritesTest {
             return listOf(
                 { assertTrue(signed.hash in after.counted, "the rig, passkey=$passkey: the method's statement stands") },
                 { assertTrue(after.revealedAsRecovery(r.k.id) == passkey, "the rig, passkey=$passkey: only a passkey reveals K") },
-                { assertTrue((write is PersonaWrite.Refused) == passkey, "passkey=$passkey: $write") },
+                { assertTrue((write as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey") == passkey, "passkey=$passkey: $write") },
             )
         }
         assertAll(*(arm(passkey = true) + arm(passkey = false)).toTypedArray())
