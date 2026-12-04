@@ -673,10 +673,11 @@ whether a later algorithm can fit beside them.
 **The principle: agility goes where bytes persist.** Persona statements persist: they are named by
 the hash of their layout, a `PersonaId` is the hash of an inception, and a graph lasts as long as
 the person does. The exchange formats do not persist: `Challenge`, `AdmissionProof`, `HostWelcome`
-and `DeviceProof` live for one handshake, and `ProtocolVersion` already negotiates their versions,
-which is how version 2 of each was added beside version 1. So a later algorithm reaches the
-exchange formats as a new version under a `ProtocolVersion` bump, as version 2 did. The statements
-get the rule now.
+and `DeviceProof` live for one handshake, and `ProtocolVersion` already negotiates their versions:
+that is how `Challenge`, `AdmissionProof` and `DeviceProof` got a version 2 beside version 1. A
+`Grant` is kept, but only until its `notAfter`, and a host renews it. So a later algorithm reaches
+these formats as a new version under a `ProtocolVersion` bump, as version 2 did. The statements get
+the rule now.
 
 No persona format has reached Maven Central yet: `v0.7.8` (2026-11-29) holds no `PersonaStatement`,
 and every persona PR merged after it. So "keep v1 readable" binds only the formats already
