@@ -1047,25 +1047,35 @@ These constrain phase 1; each gets its own design pass before building.
 - **Accept the destroy-not-keep risk for every device** (Iain). Ranks make a stolen phone harmless,
   and witnesses make a late forgery detectable.
 
-*Proposed with § Crypto agility (#4089), awaiting Iain; each line stands only once he rules:*
-
-- **A multicodec prefix on every key in a layout.** Two bytes per key mention and every golden
-  vector changed, for what the lead byte already gives (A1).
-- **Post-quantum keys inline everywhere.** A hybrid endorsement of 12,694 bytes against 6,835 with
-  digest references (A1).
-- **A hybrid key named by its P-256 half.** A forged second introduction could downgrade it (A1).
-- **A hybrid as two signer entries by two keys.** One proposer, one dot chain and one stored
-  signature per key (A1).
-- **An amendment that rotates a persona's sealing key.** Sealing keys belong to device keys and
-  rotate with their generation (A2).
-- **A framed signature on `Challenge` and `AdmissionProof` version 2 now.** It costs a bump today
-  to save one later (A3).
-- **Widening `DidKey` before post-quantum keys exist.** A public API change across every
-  `compressedPoint()` caller, for a better error in a mixed fleet (A3).
-- **Budgets counted in statements, or per algorithm.** 674 hybrid statements would be 4.6 MB
-  through a memory bound (A4).
-- **ML-DSA alone, in software, for device keys.** It gives up non-extractability years early (A6).
-- **Leaving the `Welcome`'s `membership` unsigned.** The joiner persists it and acts on it (A9).
+- **A multicodec prefix on every key in a layout** (Decided 34, A1). It adds 2 bytes to every key
+  mention, changes every golden vector and `PersonaId`, and needs a varint parse in each field. The
+  lead byte gives the same agility with no byte changed, and `:kuilt-seal` already chose it (#4090).
+- **Post-quantum keys inline, at their own length, everywhere** (Decided 34, A1). A hybrid key
+  would repeat in the dot, every context entry and the signer list: a hybrid endorsement of 12,694
+  bytes, against 6,835 with digest references.
+- **A hybrid key named by its P-256 half**, with the ML-DSA half bound in by its endorsement
+  (Decided 34, A1). A quantum attacker holding an old P-256 key could introduce the same 33-byte
+  name again without the ML-DSA half, from a context before the honest introduction, and the two
+  introductions would disagree on what that name needs. A digest reference commits to both halves.
+- **A hybrid as two signer entries by two keys** (Decided 34, A1). A statement has one proposer, one
+  dot and one hash chain per key (Decided 27), and ruling B stores one signature per committed key.
+- **An amendment that rotates a persona's sealing key** (Decided 34, A2). There is no persona-level
+  sealing key: sealing keys belong to device keys and rotate with their generation, and amendments
+  wait for phase 4 (#3971 S2).
+- **A framed signature on `Challenge` and `AdmissionProof` version 2 now** (Decided 34, A3). It
+  costs a `ProtocolVersion` bump today to save one later, while the version-2 readers stay until
+  10.1 anyway.
+- **Widening `DidKey` before post-quantum keys exist** (Decided 34, A3). A public API change across
+  every `compressedPoint()` caller, for a better error than silence in a mixed fleet.
+- **Budgets counted in statements, or per algorithm** (Decided 34, A4). A statement is 260 B to
+  6.8 KB by algorithm, so 674 hybrid statements would be 4.6 MB through a bound meant to protect a
+  host's memory. A budget per algorithm is the same bound in more code.
+- **ML-DSA alone, in software, for device keys** (Decided 34, A6). It gives up today's
+  non-extractability for every device, years before the threat it answers.
+- **Leaving the `Welcome`'s `membership` unsigned, with a note on why that is safe** (Decided 34,
+  A9). It is not safe: the joiner persists it and acts on it.
+- **Signing the grant's whole wire in `HostWelcome`** (Decided 34, A9). It repeats the grant, and
+  its digest binds it just as firmly.
 
 ## Testing
 
@@ -1101,10 +1111,10 @@ These constrain phase 1; each gets its own design pass before building.
 9. Docs: the guide's identity section, the cookbook's session family, and the
    `kuilt-primitives` skill route, in the same PRs as the primitives.
 
-*Proposed (§ Crypto agility, awaiting Iain):* a new **1.4**, before the freeze and with no
-`ProtocolVersion` change, for A1 and A2: the lead-byte key rule, `0x01` reserved, and the typed
-`UnsupportedAlgorithm` decode reason. **5.5** also carries `RejectCode.UnsupportedAlgorithm` and
-`HostWelcome` version 2 (A9).
+**1.4** (#4104, Decided 34), before the freeze and with no `ProtocolVersion` change: the
+lead-byte key rule (§ Crypto agility, A1 and A2), `0x01` reserved, and the typed
+`UnsupportedAlgorithm` decode reason. **5.5** (#3949) also carries `RejectCode.UnsupportedAlgorithm`
+and `HostWelcome` version 2 (A9).
 
 ## Equivocation by accident
 
