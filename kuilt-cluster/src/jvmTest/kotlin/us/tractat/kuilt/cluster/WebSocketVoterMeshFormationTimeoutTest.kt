@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.pingInterval
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -82,6 +83,9 @@ class WebSocketVoterMeshFormationTimeoutTest {
     private var httpClient: HttpClient? = null
     private var hostScope: CoroutineScope? = null
 
+    /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
+    private var accepted: AcceptedChannels? = null
+
     /**
      * Self-skip unless `-Pcluster.realsocket.tests=true` was forwarded to the test JVM (see the build
      * script). Shared with [WebSocketVoterMeshReconnectionTest] — one flag for the whole real-socket
@@ -106,7 +110,17 @@ class WebSocketVoterMeshFormationTimeoutTest {
         // throwaway `ServerSocket(0).use { it.localPort }` and re-binding the number is a TOCTOU:
         // the probe closes before Netty binds, so another process on a loaded box can take the port
         // in that window (`BindException: Address already in use` — #1590). Binding 0 has no window.
-        val srv = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+        val accepted = AcceptedChannels().also { this.accepted = it }
+        val srv = embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    port = 0
+                    host = "127.0.0.1"
+                }
+                channelPipelineConfig = { accepted.record(this) }
+            },
+        ) {
             KtorConnectionSource(this, "/higher", pingPeriod = pingPeriod)
         }.also { server = it }
         srv.start(wait = false)
@@ -185,8 +199,11 @@ class WebSocketVoterMeshFormationTimeoutTest {
         } finally {
             hostScope?.cancel()
             httpClient?.close()
+            val severed = accepted?.sever()
+            System.err.println("#4095-measure severed=$severed")
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
+            accepted?.requireAllClosed { "formation failed, so no seam handle was returned" }
         }
     }
 }

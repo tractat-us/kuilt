@@ -5,6 +5,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.pingInterval
 import io.ktor.server.application.Application
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -121,6 +122,9 @@ class WebSocketVoterMeshReconnectionTest {
     private var proxy: SeverableTcpProxy? = null
     private var voterMesh: VoterMesh? = null
     private var hostScope: CoroutineScope? = null
+
+    /** The connections [server] accepted, which [runMeshTest] severs before stopping it (#4095). */
+    private var accepted: AcceptedChannels? = null
 
     @Test
     fun aDroppedEdgeHealsAndRaftCommitsAcrossIt() = runMeshTest {
@@ -244,8 +248,11 @@ class WebSocketVoterMeshReconnectionTest {
             hostScope?.cancel()
             httpClient?.close()
             proxy?.close()
+            val severed = accepted?.sever()
+            System.err.println("#4095-measure severed=$severed")
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
+            accepted?.requireAllClosed { "seams=${voterMesh?.voterSeams?.mapValues { it.value.state.value }}" }
         }
     }
 
@@ -270,7 +277,17 @@ class WebSocketVoterMeshReconnectionTest {
         // (SeverableTcpProxy below keeps its ServerSocket open for its whole life, so it is not the
         // same pattern — the port it reports is a port it still holds.)
         lateinit var sources: Map<NodeId, KtorConnectionSource>
-        val srv = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+        val accepted = AcceptedChannels().also { this.accepted = it }
+        val srv = embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    port = 0
+                    host = "127.0.0.1"
+                }
+                channelPipelineConfig = { accepted.record(this) }
+            },
+        ) {
             sources = mountSources(this, specs)
         }.also { server = it }
         srv.start(wait = false)
