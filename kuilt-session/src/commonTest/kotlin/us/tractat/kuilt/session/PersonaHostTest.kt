@@ -365,7 +365,7 @@ class PersonaHostTest {
         val challenge = Challenge.signV2(TEST_DEVICE_B, null, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, nonce, hostNonce)
         suspend fun signedOver(joinerNonce: ByteArray) = signedV2(TEST_DEVICE_B, KEY_SEAT_ROOM.value, joiner, null, null, joinerNonce, hostNonce, membership = null).wire
         suspend fun verdict(answers: ByteArray, signed: ByteArray) =
-            KeyAdmission.checkWelcome(AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, answers = answers, hostWelcome = signed), challenge, joiner, null, scheme)
+            KeyAdmission.checkWelcome(AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, roomId = KEY_SEAT_ROOM.value, answers = answers, hostWelcome = signed), challenge, joiner, null, scheme)
         val swapped = verdict(answers = other, signed = signedOver(nonce))
         val elsewhere = verdict(answers = other, signed = signedOver(other))
         val honest = verdict(answers = nonce, signed = signedOver(nonce))
@@ -393,7 +393,7 @@ class PersonaHostTest {
         val sound = signedV2(stored.key, KEY_SEAT_ROOM.value, joiner, stored.id, null, joinerNonce, hostNonce, membership = null).wire
         val tampered = sound.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
         val oversized = listOf(ByteArray(KeyAdmission.MAX_PERSONA_PROOF_BYTES + 1))
-        fun welcome(signed: ByteArray) = AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, answers = joinerNonce, hostWelcome = signed, hostPersonaStatements = oversized)
+        fun welcome(signed: ByteArray) = AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, roomId = KEY_SEAT_ROOM.value, answers = joinerNonce, hostWelcome = signed, hostPersonaStatements = oversized)
         val forged = KeyAdmission.checkWelcome(welcome(tampered), challenge, joiner, null, store.keyScheme)
         val honest = KeyAdmission.checkWelcome(welcome(sound), challenge, joiner, null, store.keyScheme)
         assertAll(
