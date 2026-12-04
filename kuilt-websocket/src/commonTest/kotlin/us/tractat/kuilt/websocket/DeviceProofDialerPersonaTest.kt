@@ -213,12 +213,12 @@ class DeviceProofDialerPersonaTest {
         Grant.issue(host, GrantAuthority.Key(host.id), subject, GrantScope.Room(ROOM), issuedAt = issuedAt, notAfter = Grant.NO_EXPIRY)
 
     private fun proofIn(dial: HubDialContext): DeviceProof {
-        val wire = assertNotNull(dial.context.queryParams[DeviceProofDialer.PROOF_QUERY_PARAM], "the dial carries a proof")
+        val wire = assertNotNull(dial.dialContext.queryParams[DeviceProofDialer.PROOF_QUERY_PARAM], "the dial carries a proof")
         return assertNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(wire)), "the proof decodes")
     }
 
     private fun passIn(dial: HubDialContext): Grant {
-        val wire = assertNotNull(dial.context.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "the dial carries a pass")
+        val wire = assertNotNull(dial.dialContext.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "the dial carries a pass")
         return assertNotNull(Grant.decode(DeviceProofDialer.WIRE_BASE64.decode(wire)), "the pass decodes")
     }
 

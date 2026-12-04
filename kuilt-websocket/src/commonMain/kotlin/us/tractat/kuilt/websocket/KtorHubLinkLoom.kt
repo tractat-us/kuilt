@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.websocket.CloseReason
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,7 +35,7 @@ import kotlin.random.Random
  * ```
  *
  * Each [weave] opens one WebSocket to the [WebSocketAdvertisement] URL, decorated by the dial's
- * [HubDialContext.context], with `?peer=` set to its [HubDialContext.peerId]. A dial as a persona then
+ * [HubDialContext.dialContext], with `?peer=` set to its [HubDialContext.peerId]. A dial as a persona then
  * sends the persona's statements as the link's first frame, before the `MeshHello`, always; a dial
  * as the device sends its hello first, as [KtorMeshClientLoom] does. The two looms speak the same
  * wire to the same hub: a `MuxServerLoom`, or a hosted overlay over a `KtorConnectionSource`.
@@ -110,8 +111,8 @@ internal suspend fun HttpClient.dialHubLink(
     random: Random,
     policy: DeliveryPolicy,
 ): Seam {
-    val session = ownedWebSocketSession(dial.context.dialUrl(url, dial.peerId)) {
-        dial.context.headers.forEach { (key, value) -> header(key, value) }
+    val session = ownedWebSocketSession(dial.dialContext.dialUrl(url, dial.peerId)) {
+        dial.dialContext.headers.forEach { (key, value) -> header(key, value) }
     }
     val connection = WebSocketConnection(session)
     val firstFrame = dial.firstFrame
@@ -129,12 +130,25 @@ internal suspend fun HttpClient.dialHubLink(
             }
         }
         currentCoroutineContext().ensureActive()
-        // A hub's close frame settles the reason before the close above could, since Ktor answers it
-        // first. The wait is bounded: a link that failed some other way may never read a close.
-        val closed = withTimeoutOrNull(CLOSE_BOUND) { session.closeReason.await() }
-        throw hubRefusalOf(closed?.code, sentGraph = firstFrame != null)?.let(::HubLinkRefusedException) ?: failure
+        throw dialFailure(failure, session.closeReason.settledCode(), sentGraph = firstFrame != null)
     }
 }
+
+/**
+ * The code a link's [closeReason][io.ktor.websocket.DefaultWebSocketSession.closeReason] settled on,
+ * or `null` when it settled on none within [CLOSE_BOUND]. A hub's close frame settles the reason
+ * before the dial's own close could, since Ktor answers it first. The wait is bounded: a link that
+ * failed some other way may never read a close.
+ */
+internal suspend fun Deferred<CloseReason?>.settledCode(): Short? =
+    withTimeoutOrNull(CLOSE_BOUND) { await() }?.code
+
+/**
+ * What a hub dial that failed with [failure] throws: the hub's refusal when the link closed with
+ * [code] naming one ([hubRefusalOf]), and [failure] otherwise.
+ */
+internal fun dialFailure(failure: Throwable, code: Short?, sentGraph: Boolean): Throwable =
+    hubRefusalOf(code, sentGraph)?.let(::HubLinkRefusedException) ?: failure
 
 /**
  * The refusal a link's close code [code] names, or `null` when it names none: one of the hub's own

@@ -427,7 +427,7 @@ internal suspend fun samplePersonaHubDial() {
     val dial = dialer.hubDialContext("wss://boards.example/board", actAs, label = "tab-1")
 
     // The proof is the persona's key on this device, naming the persona; the id is under that key.
-    val proof = checkNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(dial.context.queryParams.getValue("kuilt-proof"))))
+    val proof = checkNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(dial.dialContext.queryParams.getValue("kuilt-proof"))))
     check(proof.subject == work.persona.key.id && proof.persona == work.persona.id)
     check(dial.peerId == KeyedPeerId(work.persona.key.id, "tab-1").peerId)
     check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the MeshHello
