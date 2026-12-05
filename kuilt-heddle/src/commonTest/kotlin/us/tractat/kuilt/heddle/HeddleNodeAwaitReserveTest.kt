@@ -668,6 +668,25 @@ class HeddleNodeAwaitReserveTest {
         )
     }
 
+    /**
+     * A collector of [HeddleNode.ledger] that a schedule of several grants resumes sees all of them at
+     * once, never the first of five (#4128): the node publishes once its own lock lets go, not per
+     * grant. A collector that acts on what it sees, a waiter's wake among them, so acts on the
+     * ledger the call left.
+     */
+    @Test
+    fun aLedgerCollectorSeesAllOfAScheduleGrantsAtOnce() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val seen = mutableListOf<Long>()
+        backgroundScope.launch { c.node.ledger.collect { seen += it.holdings(g1, c.node.self) } }
+        c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+        val outcome = c.node.schedule(root)
+        assertAll(
+            { assertEquals(ScheduleOutcome.Delegated(5), outcome, "the rig: one call made five grants of the quantum") },
+            { assertEquals(listOf(0L, 50L), seen, "the collector saw g1 before the call and with all five grants, nothing between") },
+        )
+    }
+
     private class Resumed(val outcome: AwaitReserveOutcome?, val heldAtTheAnswer: String?, val writeReturned: Boolean?) {
         fun assertAnsweredInsideTheWriteWithNoLockHeld(c: StaticCluster, earmarked: Long, answer: (AwaitReserveOutcome?) -> Unit) = assertAll(
             { assertEquals(false, writeReturned, "the rig: the waiter was answered inside the write's call") },

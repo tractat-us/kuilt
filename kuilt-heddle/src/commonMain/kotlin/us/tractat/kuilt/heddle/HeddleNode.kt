@@ -35,6 +35,7 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmInline
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -184,7 +185,19 @@ public class HeddleNode internal constructor(
     public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
-    private val lock = NodeLock(publish = { ledgerReplicator.publish() })
+    private val lock = NodeLock(
+        publish = {
+            beforeLedgerPublishForTest?.invoke()
+            ledgerReplicator.publish()
+        },
+    )
+
+    /**
+     * Runs on the thread that lets go of the node's outermost hold after a ledger write, before it
+     * publishes: the window in which [HeddleNode.ledger] lags what the node holds (#4128).
+     */
+    @Volatile
+    internal var beforeLedgerPublishForTest: (() -> Unit)? = null
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
