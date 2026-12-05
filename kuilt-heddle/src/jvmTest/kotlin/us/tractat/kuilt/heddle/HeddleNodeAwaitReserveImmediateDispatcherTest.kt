@@ -4,8 +4,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.InMemoryLoom
@@ -34,9 +32,10 @@ import kotlin.time.Instant
  * [HeddleNode.awaitReserve] on a dispatcher shaped like `Dispatchers.Main.immediate`, the default of
  * an Android `viewModelScope` (#3559). Such a dispatcher runs a resumed coroutine inline when it is
  * already on its own thread, so a node write made there resumes the ledger wake, and any waiter it
- * wakes, on the writer's own stack, inside the node lock and the replicator's lock. A waiter that
- * reserved there, and went on to [HeddleNode.schedule], re-entered the allocator in the middle of
- * the outer round, and the outer round's adopted wake memory then overwrote the inner one's.
+ * wakes, on the writer's own stack. Before #4128 that was inside the node lock and the replicator's
+ * lock: a waiter that reserved there, and went on to [HeddleNode.schedule], re-entered the allocator
+ * in the middle of the outer round, and the outer round's adopted wake memory then overwrote the
+ * inner one's. A write now publishes only once it has let go of both, so a resume holds neither.
  *
  * Each test drives the node from its own "main" thread, as a click handler would, and records the
  * locks held when the waiter resumes and whether the write had returned yet. Locks are read by
@@ -89,27 +88,27 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
 
     /**
      * A fresh call, not a woken waiter (#4080): a collector of the node's ledger, resumed inline by a
-     * `schedule` on the main thread, calls [HeddleNode.awaitReserve] there, inside the write, with g1
-     * just funded and nobody queued. It yields off the write's stack and reserves once the write has
-     * returned, rather than reserving inside it or refusing as it does on `UnconfinedTestDispatcher`.
+     * `schedule` on the main thread, calls [HeddleNode.awaitReserve] there, inside the write's call,
+     * with g1 just funded and nobody queued. The write publishes only once it has let go of the node's
+     * lock and the replicator's (#4128), so the call arrives, and reserves, with neither held. Before
+     * #4128 it arrived under both, and had to yield off the write's stack before it could reserve.
      */
     @Test
-    fun aFreshCallFromALedgerCollectorOnTheNodesOwnThreadReservesOnlyAfterTheWriteReturns() = immediateRig { rig ->
+    fun aFreshCallFromALedgerCollectorOnTheNodesOwnThreadReservesWithNoLockHeld() = immediateRig { rig ->
         rig.callFromALedgerCollector()
         rig.write {
             node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
             node.schedule(root)
         }
         rig.awaitResumed()
-        rig.assertCalledInsideTheWrite()
-        rig.assertResumedOutsideTheWrite(expected = "resumed Reserved")
+        rig.assertCalledInsideTheWriteWithNoLockHeld()
+        rig.assertResumedWithNoLockHeld(expected = "resumed Reserved")
     }
 
     /**
-     * The ledger wake itself, not the waiter it wakes: it yields before it takes the node's lock to
-     * find the waiters. Resumed inline inside a write instead, it would take the node's lock while
-     * the replicator's is held, the reverse of a `schedule`'s order; the waiter's own `yield` cannot
-     * prevent that, so this is the arm that pins the wake's.
+     * The ledger wake itself, not the waiter it wakes: it runs with no lock held, since the write
+     * publishes only once it has let go of both (#4128), and it yields before it takes the node's
+     * lock to find the waiters, so it runs after the write's call has returned.
      */
     @Test
     fun theLedgerWakeRunsOnlyAfterAWriteOnTheNodesOwnThreadReturns() = immediateRig { rig ->
@@ -180,7 +179,9 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             val node = main.onMain {
                 HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, MonotonicMillis { 0L }, config, epoch = 1L)
             }
+            val oracle = LedgerOracle(node)
             body(Rig(main, scope, node))
+            main.onMain { oracle.assertRanAndHeld() }
         } finally {
             scope.cancel()
             main.executor.shutdownNow()
@@ -191,7 +192,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
     private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean, val insideWrite: Boolean)
 
     private inner class Rig(val main: ImmediateDispatcher, val scope: CoroutineScope, val node: HeddleNode) {
-        private val nodeLock = node.field("lock") as ReentrantLock
+        private val nodeLock = node.field("lock").field("lock") as ReentrantLock
         private val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
         private val writing = AtomicBoolean(false)
         private val seen = CopyOnWriteArrayList<Seen>()
@@ -236,25 +237,29 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
                     node.ledger.collect { s ->
                         if (calls.isNotEmpty() || s.holdings(g1, node.self) < 10L) return@collect
                         calls += look("called")
-                        val what = try {
-                            "resumed ${node.awaitReserve(g1, 10L)::class.simpleName}"
-                        } catch (refused: IllegalStateException) {
-                            currentCoroutineContext().ensureActive()
-                            "threw: ${refused.message}"
-                        }
-                        seen += look(what)
+                        seen += look("resumed ${node.awaitReserve(g1, 10L)::class.simpleName}")
                         resumed.set(true)
                     }
                 }
             }
         }
 
-        /** The rig: the fresh call was made inside the write, under both of the node's locks. */
-        fun assertCalledInsideTheWrite() {
+        /** The fresh call was made inside the write's call (the rig), and with neither lock held. */
+        fun assertCalledInsideTheWriteWithNoLockHeld() {
             val calls = calls.toList()
             assertAll(
                 { assertEquals(1, calls.size, "the rig: one fresh call: $calls") },
-                { assertTrue(calls.all { it.insideWrite && it.nodeLock && it.quilterLock }, "the rig: it was made inside the write: $calls") },
+                { assertTrue(calls.all { it.insideWrite }, "the rig: it was made inside the write's call: $calls") },
+                { assertTrue(calls.none { it.nodeLock || it.quilterLock }, "it was made with no lock held: $calls") },
+            )
+        }
+
+        /** The waiter was answered once, as [expected], with no lock held, wherever it ran. */
+        fun assertResumedWithNoLockHeld(expected: String) {
+            val seen = seen.toList()
+            assertAll(
+                { assertEquals(listOf(expected), seen.map { it.what }, "the rig: answered once") },
+                { assertTrue(seen.none { it.nodeLock || it.quilterLock }, "nothing answered under a lock: $seen") },
             )
         }
 

@@ -1,8 +1,6 @@
 package us.tractat.kuilt.heddle
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,6 +35,7 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmInline
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -77,9 +76,10 @@ public value class ReservationId internal constructor(public val value: String)
  *
  * The node is correct under a genuinely multi-threaded dispatcher. Its local mutable
  * state — the reservation table, per-leaf earmarks, the self demand slot, and the demand
- * clock — is guarded by one [reentrantLock][kotlinx.atomicfu.locks.reentrantLock] (no
- * suspend call is made while it is held; the [Quilter] mutators it calls under the lock
- * are synchronous). The replicated ledger and the demand tracker each carry their own
+ * clock — is guarded by one reentrant lock of the node's own (no suspend call is made while it
+ * is held; the [Quilter] mutators it calls under the lock are synchronous). A ledger write
+ * under it is published only once its outermost hold lets go, so no collector of [ledger]
+ * runs under it (#4128). The replicated ledger and the demand tracker each carry their own
  * synchronization. There is **no** `limitedParallelism(1)` confinement.
  *
  * Construct via [heddleStatic] (design §9); the constructor is internal.
@@ -178,11 +178,27 @@ public class HeddleNode internal constructor(
 
     private val _unreachable = MutableStateFlow<Set<ReplicaId>>(emptySet())
 
-    /** Peers currently flagged unresponsive or lost by the liveness detectors. */
+    /**
+     * Peers currently flagged unresponsive or lost by the liveness detectors. Updated under the node's
+     * lock, so a collector an update resumes inline runs holding it, until #4165.
+     */
     public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
-    private val lock = reentrantLock()
+    private val lock = NodeLock(
+        publish = {
+            beforeLedgerPublishForTest?.invoke()
+            ledgerReplicator.publish()
+        },
+    )
+
+    /**
+     * Runs on the thread that lets go of the node's outermost hold after a ledger write, before it
+     * publishes: the window in which [HeddleNode.ledger] lags what the node holds (#4128).
+     */
+    @Volatile
+    internal var beforeLedgerPublishForTest: (() -> Unit)? = null
+
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
@@ -203,7 +219,7 @@ public class HeddleNode internal constructor(
 
     /** The allocator's view of [ledgerReplicator]: it reads the converged ledger and writes through it. */
     private val ledgerCell = object : LedgerCell {
-        override val current: EntitlementLedger get() = ledgerReplicator.state.value
+        override val current: EntitlementLedger get() = ledgerReplicator.current
         override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
             ledgerReplicator.mutateOrSkip(transform)
     }
@@ -424,6 +440,10 @@ public class HeddleNode internal constructor(
      * this only replicates a patch the log already ordered and admitted, so a rejected act never
      * reaches the Quilter. Applied under the node lock, keeping lock ordering uniform with
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
+     *
+     * The control plane calls this holding its control lock, so the write publishes, and resumes the
+     * ledger's collectors, inside that lock: the one place a ledger write publishes under a lock,
+     * until #4165.
      */
     internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
         lock.withLock {
@@ -459,7 +479,7 @@ public class HeddleNode internal constructor(
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
         flushBufferedCharges()
-        ledger.value.baseFinalsOn(edge, self)
+        ledgerReplicator.current.baseFinalsOn(edge, self)
     }
 
     /**
@@ -546,7 +566,7 @@ public class HeddleNode internal constructor(
             overBudgetParents.remove(parent)
         } else if (overBudgetParents.add(parent)) {
             weightBudgetWarningsForTest++
-            val s = ledger.value
+            val s = ledgerReplicator.current
             val edges = s.activeChildren(parent).joinToString { c -> "${c.attachment.value} (${s.record(c.attachment)?.weight})" }
             logger.warn {
                 "heddle: no pick at ${parent.value} can be computed, its active children's weights put a " +
@@ -581,11 +601,11 @@ public class HeddleNode internal constructor(
      */
     @Deprecated("A Rational read sticks at the ceiling once nothing rebases (design §7.1); read parentVirtualTimeWide(parent), a VirtualTime, instead.", ReplaceWith("parentVirtualTimeWide(parent)"))
     public fun parentVirtualTime(parent: GroupId): Rational? =
-        lock.withLock { @Suppress("DEPRECATION") allocator.virtualTime(ledger.value, parent, demand = ::liveDemand) }
+        lock.withLock { @Suppress("DEPRECATION") allocator.virtualTime(ledgerReplicator.current, parent, demand = ::liveDemand) }
 
     /** [parentVirtualTime] as a [VirtualTime], exact and never held (design §7.1). */
     public fun parentVirtualTimeWide(parent: GroupId): VirtualTime? =
-        lock.withLock { allocator.virtualTimeWide(ledger.value, parent, demand = ::liveDemand) }
+        lock.withLock { allocator.virtualTimeWide(ledgerReplicator.current, parent, demand = ::liveDemand) }
 
     /**
      * The current §8.2 bound metrics at [parent], from the merged ledger, the roster (live
@@ -648,7 +668,7 @@ public class HeddleNode internal constructor(
      * Always under [lock].
      */
     private fun attempt(leaf: GroupId, maximumCost: Long): Attempt {
-        val s = ledger.value
+        val s = ledgerReplicator.current
         // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
         // hand down (`schedule`), and work reserved there would bypass the split. This is the
         // predicate `spend` gates on, and it is false exactly when `activeChildren` (the
@@ -694,9 +714,8 @@ public class HeddleNode internal constructor(
      * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
-     *   charge that settles the id, on a node whose seam has torn.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservation
      */
     public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
@@ -711,9 +730,8 @@ public class HeddleNode internal constructor(
      * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
-     *   charge that settles the id, on a node whose seam has torn.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
      */
     public suspend fun <T> withReservation(
@@ -753,8 +771,6 @@ public class HeddleNode internal constructor(
      * (see the timed form). [withReservation] owns it instead, and is the safe default.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =
@@ -809,29 +825,24 @@ public class HeddleNode internal constructor(
      * so use it unless the id must outlive a block; otherwise keep the id from inside the boundary,
      * as `sampleAwaitReserveWithin` does.
      *
-     * **No reservation is made on a writer's stack.** The wakes are sent once the write that caused
-     * them has let go of the node's lock and the replicator's, and a woken waiter yields before it
-     * reserves, so on a dispatcher that dispatches, or an immediate one such as
-     * `Dispatchers.Main.immediate`, it never runs inside another call. `Dispatchers.Unconfined` and
-     * `UnconfinedTestDispatcher` are not supported: a `yield` there stays on the writer's stack. A
-     * fresh call made inside one of this node's writes, or inside a merge from another peer that the
-     * replicator is applying on this thread, as from a collector of [ledger] that the write resumed
-     * inline, yields first too: on an immediate dispatcher it then proceeds once the write is over.
-     * A call still inside the write after its `yield`, fresh or woken, throws
-     * [IllegalStateException] instead of reserving. On an immediate dispatcher the merge is off-stack by design, since the
-     * ledger wake and the waiter each yield first; `HeddleNodeAwaitReserveMergeWakeTest` pins that,
-     * and that on `UnconfinedTestDispatcher` the merge's waiter throws. One inline resume is not
-     * detected: one after a write has let go of the node's lock, where nothing is held. The timer
-     * runs on the node's scope, so [timeout] is measured by that scope's dispatcher, and it is
-     * cancelled when the call ends.
+     * **No reservation is made under a writer's lock.** A write to the ledger, this node's own or a
+     * merge from another peer, is published only once it has let go of the node's lock and the
+     * replicator's (#4128), so a collector of [ledger] that it resumes, and every wake that collector
+     * sends, runs with no lock of this node's held, on any dispatcher. Except in a governed node,
+     * whose control plane writes the ledger holding its control lock and so publishes inside that
+     * lock until #4165: there a collector, and on an unconfined dispatcher a waiter it wakes, runs
+     * holding the control lock, though never the node's or the replicator's. A woken waiter also yields
+     * before it reserves, so on a dispatcher that dispatches, or an immediate one such as
+     * `Dispatchers.Main.immediate`, it never runs inside another call either. On
+     * `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can: a waiter, or a fresh call from a
+     * collector of [ledger], is answered inside the call whose write woke it, after that write has let
+     * go of every lock. The timer runs on the node's scope, so [timeout] is measured by that scope's
+     * dispatcher, and it is cancelled when the call ends.
      *
      * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
      * concurrency ceiling across peers is not something this node keeps.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when it is called, or resumed, inside one of this node's writes
-     *   or a merge into its ledger, and its dispatcher keeps it there through a `yield`, as
-     *   `Dispatchers.Unconfined` does. An immediate dispatcher does not: the call proceeds.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
      */
@@ -855,14 +866,6 @@ public class HeddleNode internal constructor(
     ): GovernedTimedReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         val waiter = Waiter(leaf, maximumCost)
-        // A fresh call can arrive on a write's stack too, from a collector of [ledger] the write
-        // resumed inline (#4080). Off it first, as a woken waiter gets off with its `yield`: on an
-        // immediate dispatcher the `yield` dispatches, and on one that never does the call refuses.
-        // Asked before the node lock, for the reasons [takeTurn] gives; once when not writing.
-        if (ledgerReplicator.isWritingOnThisThread()) {
-            yield()
-            refuseOnAWritersStack("awaitReserve was called")
-        }
         when (val arrival = lock.withLock { arrive(waiter, gate(), expired = !timeout.isPositive()) }) {
             is Turn.Over -> return arrival.outcome
             Turn.Wait -> Unit
@@ -875,7 +878,7 @@ public class HeddleNode internal constructor(
                 // this inline on an immediate dispatcher; `yield` dispatches there, so the reservation,
                 // and whatever the caller does with it, runs after that write has returned.
                 yield()
-                when (val turn = takeTurn(waiter, gate)) {
+                when (val turn = lock.withLock { take(waiter, gate()) }) {
                     is Turn.Over -> {
                         if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
                         return turn.outcome
@@ -897,11 +900,19 @@ public class HeddleNode internal constructor(
      */
     internal var afterReservedForTest: (() -> Unit)? = null
 
-    /** Whether this thread is inside a write to the ledger ([LedgerReplicator.isWritingOnThisThread]): a test's witness. */
-    internal val isWritingLedgerOnThisThreadForTest: Boolean get() = ledgerReplicator.isWritingOnThisThread()
+    /** Which of the node's lock and the replicator's this thread holds, as `node=… replicator=…`: a test's witness. */
+    internal val locksHeldForTest: String
+        get() = "node=${lock.isHeldByThisThread()} replicator=${ledgerReplicator.isLockHeldByThisThread()}"
 
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
+
+    /**
+     * Turns on the replicator's publication oracle ([Quilter.checkEveryPublication]) for a test on
+     * real threads, where the node's dispatcher leaves it off (#4128).
+     */
+    internal fun checkEveryLedgerPublicationForTest(onCheck: (isTheJoin: Boolean) -> Unit) =
+        ledgerReplicator.checkEveryPublication(onCheck)
 
     /**
      * Whether nothing will serve a wait any more: the node's scope is cancelled, or the seam the ledger
@@ -931,54 +942,9 @@ public class HeddleNode internal constructor(
     }
 
     /**
-     * A woken waiter's try ([take]), refused when it runs inside a write to the ledger: one of the
-     * node's own, or a merge from a peer that the replicator applies on its own collector
-     * ([LedgerReplicator.isWritingOnThisThread]). Only the writing thread can see that, and only when
-     * its dispatcher resumed this waiter on the writer's stack and its `yield` stayed there.
-     *
-     * **Asked before [lock], never under it.** The answer is read under the replicator's lock, which
-     * another thread holds through a full-state encode or the decode and merge of a frame. Asked
-     * under [lock], the waiter would hold the node's lock through that wait, and every node call
-     * would queue behind it. Asked first, nothing is held while it waits. It is the same answer at
-     * both points: it depends only on this thread's stack, and between the two this thread only
-     * takes [lock], which enters no write. Every wake is sent with no lock held, so the only stack
-     * that reaches here holding [lock] is an inline one under a write, whose replicator lock this
-     * thread already holds and the check refuses.
-     *
-     * A fresh call asks the same question before [arrive] takes [lock] (#4080). It can arrive on a
-     * write's stack too, from a collector of [ledger] that the write resumed inline, where [arrive]
-     * would reserve at once on a free leaf; it yields off that stack first, as a woken waiter does,
-     * and refuses only if it is still there. Unlike a woken waiter, it can also arrive holding
-     * [lock]: from a collector of [unreachable] resumed inline by a liveness update, which the node
-     * makes under [lock] and outside any write. Asking there takes the replicator's lock after the
-     * node's, the order every write takes, so it cannot deadlock; it only holds [lock] through the
-     * wait, as that caller already does.
-     */
-    private fun takeTurn(waiter: Waiter, gate: () -> GateReading): Turn {
-        refuseOnAWritersStack("awaitReserve resumed")
-        return lock.withLock { take(waiter, gate()) }
-    }
-
-    /**
-     * Throw when this thread is inside a write to the ledger ([LedgerReplicator.isWritingOnThisThread]),
-     * where [awaitReserve] must not reserve. Both callers have already yielded, so a `true` here
-     * means the dispatcher kept the call on the writer's stack through a `yield`. [what] says which
-     * call: a fresh one before [arrive], or a woken waiter before [take]. Asked without taking
-     * [lock]; see [takeTurn] for why, and for the one fresh caller that already holds it.
-     */
-    private fun refuseOnAWritersStack(what: String) {
-        check(!ledgerReplicator.isWritingOnThisThread()) {
-            "$what inside a write to this HeddleNode's ledger (one of its own, or a merge from a peer), " +
-                "and was still on the writer's stack after a yield: its dispatcher does not dispatch one. " +
-                "Dispatchers.Unconfined and UnconfinedTestDispatcher are not supported; use one that " +
-                "dispatches, or an immediate one such as Dispatchers.Main.immediate"
-        }
-    }
-
-    /**
      * A woken waiter's try: at the head of its queue it reserves, as [reserve] would; behind the head
      * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
-     * does. Under [lock], reached only through [takeTurn].
+     * does. Under [lock].
      */
     private fun take(waiter: Waiter, gate: GateReading): Turn {
         if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
@@ -1116,7 +1082,7 @@ public class HeddleNode internal constructor(
      * re-home has nowhere to land yet. Always called under [lock].
      */
     private fun charge(capturedPath: List<AttachmentId>, amount: Long) {
-        val path = rehomedPath(ledger.value, capturedPath)
+        val path = rehomedPath(ledgerReplicator.current, capturedPath)
         if (path == null) {
             bufferedCharges += BufferedCharge(capturedPath, amount)
             return
@@ -1249,29 +1215,43 @@ public class HeddleNode internal constructor(
     /**
      * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
      * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
-     * [lock] and then the replicator's lock: a ledger write resumes the ledger's collectors, and on a
-     * dispatcher that does not dispatch they can run on this stack, so a waiter's try asks
-     * [isWritingOnThisThread] to refuse to reserve there ([takeTurn]). A new writer cannot write
-     * outside the replicator's lock, since it has no other way in.
+     * [lock] and then the replicator's lock, and publishes nothing there: it marks [lock] dirty, and
+     * [lock] publishes once its outermost hold lets go ([NodeLock]; #4128). So a collector of the
+     * ledger that a write resumes runs with neither lock held, on any dispatcher, and a new writer
+     * cannot publish under [lock], since it has no other way in. Except in a governed node, whose
+     * ledger publishes inside the control lock until #4165: [asControlSink] writes holding it.
      */
     private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
         val state: StateFlow<EntitlementLedger> get() = quilter.state
 
+        /** Whether this thread is inside the replicator's lock: [locksHeldForTest]'s witness. */
+        fun isLockHeldByThisThread(): Boolean = quilter.isLockHeldByThisThread()
+
+        /** [Quilter.checkEveryPublication], for [checkEveryLedgerPublicationForTest]. */
+        fun checkEveryPublication(onCheck: (isTheJoin: Boolean) -> Unit) = quilter.checkEveryPublication(onCheck)
+
         /**
-         * Whether this thread is inside the replicator's lock: a write of the node's own, which
-         * holds it throughout ([mutate], [mutateOrSkip]), or a merge of a peer's delta or state,
-         * which holds it and not the node's lock (#3820). A merge's waiter can run outside the
-         * merge's own write and still inside that lock, when the resume that ran it was queued
-         * behind an earlier section of the replicator's on the same stack, so the lock is the
-         * question, not the write. Asked with no lock of the node's held ([takeTurn]): the answer
-         * waits out another thread's section, which must not hold up [lock].
+         * The ledger with this node's own writes in it, published or not. Read it under [lock], where
+         * [state] can lag a write the same hold made: that write is published only once [lock] lets go.
          */
-        fun isWritingOnThisThread(): Boolean = quilter.isLockHeldByThisThread()
+        val current: EntitlementLedger get() = quilter.current
 
-        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock { quilter.mutate { patch } }
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock {
+            lock.wrote()
+            quilter.writeWithoutPublishing { quilter.mutate { patch } }
+        }
 
-        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-            lock.withLock { quilter.mutateOrSkip(transform) }
+        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean = lock.withLock {
+            lock.wrote()
+            quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
+        }
+
+        /**
+         * Publishes what this node wrote, and starts the sends it left. With neither the node's lock
+         * nor the replicator's held: [NodeLock]. A governed node's control plane still holds its own
+         * here, until #4165.
+         */
+        fun publish(): Unit = quilter.publish()
     }
 
     /**
@@ -1484,10 +1464,9 @@ public class HeddleNode internal constructor(
             name = "heddle.awaitReserve",
         ) {
             // Off the writer's stack first. On an immediate dispatcher (`Dispatchers.Main.immediate`)
-            // a write made on the scope's own thread resumes this collector inline, inside the write's
-            // node lock and the replicator's lock. `yield` dispatches there, so the wakes go out once
-            // the write is over, with no lock held. Without it, a merge resumed this way would take the
-            // node lock while holding the replicator's, the reverse of a `schedule`'s order.
+            // a write made on the scope's own thread resumes this collector inline, once the write has
+            // let go of every lock (#4128). `yield` dispatches there, so the wakes go out once the
+            // writer's call has returned, as a woken waiter's own `yield` would also ensure.
             yield()
             beforeLedgerWakeForTest?.invoke()
             lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)

@@ -65,13 +65,17 @@ internal class StressTally(
     val waiting: Int,
     val worstArrivalToGrant: Duration,
     val phases: CallerPhases.Report,
+    /** The run's ledger publications the oracle checked, and how many were not a join ([LedgerOracle]). */
+    val publicationsChecked: Long,
+    val publicationsNotTheJoin: Long,
 ) {
     val handedBack: Long get() = made - reserved
 
     override fun toString(): String =
         "$shape callers=$callers finished=$finished reserved=$reserved reservedAfterWaiting=$reservedAfterWaiting " +
             "timedOutAfterWaiting=$timedOutAfterWaiting cancelledFromOutside=$cancelledFromOutside made=$made " +
-            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting worstArrivalToGrant=$worstArrivalToGrant $phases"
+            "handedBack=$handedBack earmarked=$earmarked waiting=$waiting worstArrivalToGrant=$worstArrivalToGrant $phases " +
+            "publicationsChecked=$publicationsChecked publicationsNotTheJoin=$publicationsNotTheJoin"
 }
 
 /**
@@ -112,6 +116,8 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             random = Random(seed),
         )
         val node = HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, MonotonicMillis { 0L }, config, epoch = 1L)
+        // On before the first write: the pool is no test dispatcher, so nothing else checks these.
+        val oracle = LedgerOracle(node)
         node.advertise(edge, Demand(targetOutstanding = FUNDED, maximumUsefulGrant = FUNDED))
         node.advertise(probeEdge, Demand(targetOutstanding = 1L, maximumUsefulGrant = 1L))
         node.schedule(root)
@@ -188,6 +194,8 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
             waiting = waiting,
             worstArrivalToGrant = worstArrivalToGrantNanos.load().nanoseconds,
             phases = phases.report { it % 3 == 0 },
+            publicationsChecked = oracle.publicationsChecked,
+            publicationsNotTheJoin = oracle.publicationsNotTheJoin,
         )
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
@@ -249,6 +257,8 @@ internal fun assertStressLeftNothing(tallies: List<StressTally>) {
                 { assertEquals(0L, t.earmarked, "nothing stays earmarked: $t") },
                 { assertEquals(0, t.waiting, "nobody is left waiting: $t") },
                 { if (shape == WaitShape.TIMED) assertEquals(0L, t.handedBack, "every reservation the timed form made reached its caller: $t") },
+                { assertTrue(t.publicationsChecked > 0, "the ledger oracle checked the run's publications (it was on): $t") },
+                { assertEquals(0L, t.publicationsNotTheJoin, "every ledger publication was the join of the view it replaced: $t") },
             )
         }.toTypedArray(),
     )

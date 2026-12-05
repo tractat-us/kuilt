@@ -4,8 +4,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -592,68 +590,65 @@ class HeddleNodeAwaitReserveTest {
         )
     }
 
-    // ── an unsupported dispatcher fails loudly ───────────────────────────────────
+    // ── a write's inline resume holds no lock ─────────────────────────────────────
 
     /**
-     * Under `UnconfinedTestDispatcher` a waiter's `yield` stays on the writer's stack, so its try would
-     * run inside the ledger write that woke it, with the node's lock held. It throws there instead of
-     * reserving, and the write it ran inside finishes as if no waiter existed. Two writers, because
-     * every one reaches the ledger through the same guarded handle: a [HeddleNode.schedule] that
-     * delegates, and an [HeddleNode.activate] that gives the leaf a child.
+     * Under `UnconfinedTestDispatcher` a waiter's `yield` stays on the writer's stack, so its try runs
+     * inside the call whose ledger write woke it. The write publishes only once it has let go of the
+     * node's lock and the replicator's (#4128), so the try finds neither held, and answers as it would
+     * off that stack. Before #4128 the publication ran under both locks, and the try threw rather than
+     * reserve there. Two writers, because every one reaches the ledger through the same handle: a
+     * [HeddleNode.schedule] that delegates, and an [HeddleNode.activate] that gives the leaf a child.
      */
     @Test
-    fun aWaiterResumedInsideAScheduleThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aWaiterResumedInsideAScheduleReservesWithNoLockHeld() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         val seen = resumedInside(c) {
             c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
             assertIs<ScheduleOutcome.Delegated>(c.node.schedule(root), "the outer write finished")
         }
-        seen.assertRefusedInsideTheWrite(c)
+        seen.assertAnsweredInsideTheWriteWithNoLockHeld(c, earmarked = 10L) { assertIs<ReserveOutcome.Reserved>(it) }
     }
 
     @Test
-    fun aWaiterResumedInsideAnActivateThrowsInsteadOfAnswering() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aWaiterResumedInsideAnActivateAnswersWithNoLockHeld() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         val under = AttachmentRecord(AttachmentId("e3"), g1, GroupId("g3"), Weight.ONE)
         val seen = resumedInside(c) {
             assertTrue(c.node.prepare(under) && c.node.activate(under.id), "the outer write finished")
         }
-        seen.assertRefusedInsideTheWrite(c)
+        seen.assertAnsweredInsideTheWriteWithNoLockHeld(c, earmarked = 0L) {
+            assertEquals(AwaitReserveOutcome.Unreservable(g1, AwaitReserveOutcome.Reason.HasActiveChildren), it)
+        }
     }
 
-    /** A complete that charges writes the ledger too, inside its own lock, and wakes the waiter from there. */
+    /** A complete that charges writes the ledger too, inside its own lock, and wakes the waiter after it. */
     @Test
-    fun aWaiterResumedInsideAChargingCompleteThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aWaiterResumedInsideAChargingCompleteReservesWithNoLockHeld() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         c.fundG1(50L)
         val hold = assertIs<ReserveOutcome.Reserved>(c.node.reserve(g1, 50L)).id
         val seen = resumedInside(c) { c.node.complete(hold, actualCost = 30L) }
-        seen.assertRefusedInsideTheWrite(c)
+        seen.assertAnsweredInsideTheWriteWithNoLockHeld(c, earmarked = 10L) { assertIs<ReserveOutcome.Reserved>(it) }
     }
 
     /**
      * A fresh call, not a woken waiter (#4080). A collector of the node's [HeddleNode.ledger] on
      * `UnconfinedTestDispatcher` runs on the stack of the write that moved the ledger, so an
-     * [HeddleNode.awaitReserve] it makes there arrives inside the write, with nobody queued at g1 and
-     * g1's holdings already raised. It throws, as a woken waiter does, instead of reserving there.
+     * [HeddleNode.awaitReserve] it makes there arrives inside that call, with nobody queued at g1 and
+     * g1's holdings already raised. The write has let go of both locks by then (#4128), so the call
+     * reserves with neither held.
      */
     @Test
-    fun aFreshCallFromALedgerCollectorInsideAScheduleThrowsInsteadOfReserving() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aFreshCallFromALedgerCollectorInsideAScheduleReservesWithNoLockHeld() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val c = onePeer()
         var writeReturned = false
         val calls = mutableListOf<String>()
-        var failure: Throwable? = null
         backgroundScope.launch {
             c.node.ledger.collect { s ->
                 if (calls.isNotEmpty() || s.holdings(g1, c.node.self) < 10L) return@collect
-                val inside = "writeReturned=$writeReturned writing=${c.node.isWritingLedgerOnThisThreadForTest}"
-                try {
-                    calls += "$inside answered ${c.node.awaitReserve(g1, 10L)::class.simpleName}"
-                } catch (e: IllegalStateException) {
-                    currentCoroutineContext().ensureActive()
-                    failure = e
-                    calls += "$inside threw"
-                }
+                val inside = "writeReturned=$writeReturned ${c.node.locksHeldForTest}"
+                calls += "$inside answered ${c.node.awaitReserve(g1, 10L)::class.simpleName}"
             }
         }
         c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
@@ -661,37 +656,59 @@ class HeddleNodeAwaitReserveTest {
         writeReturned = true
         assertAll(
             { assertEquals(50L, c.heldAtG1(), "the rig: the schedule delegated 50 to g1") },
-            { assertEquals(listOf("writeReturned=false writing=true threw"), calls, "the call arrived inside the write, and refused there") },
-            { assertTrue(failure?.message.orEmpty().contains("awaitReserve was called inside a write"), "the fresh call refused, by its own message: $failure") },
-            { assertEquals(0L, c.node.earmarked(g1), "nothing was earmarked") },
+            {
+                assertEquals(
+                    listOf("writeReturned=false node=false replicator=false answered Reserved"),
+                    calls,
+                    "the call arrived inside the write's call, with no lock held, and reserved",
+                )
+            },
+            { assertEquals(10L, c.node.earmarked(g1), "it earmarked its 10") },
             { assertEquals(0, c.node.waitersForTest, "and nothing queued") },
         )
     }
 
-    private class Resumed(val outcome: AwaitReserveOutcome?, val failure: Throwable?) {
-        fun assertRefusedInsideTheWrite(c: StaticCluster) = assertAll(
-            { assertEquals(null, outcome, "the waiter took no answer from inside the write") },
-            { assertTrue(failure?.message.orEmpty().contains("awaitReserve resumed inside a write"), "the woken waiter refused, by its own message: $failure") },
-            { assertEquals(0L, c.peers[0].node.earmarked(GroupId("g1"))) },
+    /**
+     * A collector of [HeddleNode.ledger] that a schedule of several grants resumes sees all of them at
+     * once, never the first of five (#4128): the node publishes once its own lock lets go, not per
+     * grant. A collector that acts on what it sees, a waiter's wake among them, so acts on the
+     * ledger the call left.
+     */
+    @Test
+    fun aLedgerCollectorSeesAllOfAScheduleGrantsAtOnce() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val c = onePeer()
+        val seen = mutableListOf<Long>()
+        backgroundScope.launch { c.node.ledger.collect { seen += it.holdings(g1, c.node.self) } }
+        c.node.advertise(e1, Demand(targetOutstanding = 50L, maximumUsefulGrant = 50L))
+        val outcome = c.node.schedule(root)
+        assertAll(
+            { assertEquals(ScheduleOutcome.Delegated(5), outcome, "the rig: one call made five grants of the quantum") },
+            { assertEquals(listOf(0L, 50L), seen, "the collector saw g1 before the call and with all five grants, nothing between") },
+        )
+    }
+
+    private class Resumed(val outcome: AwaitReserveOutcome?, val heldAtTheAnswer: String?, val writeReturned: Boolean?) {
+        fun assertAnsweredInsideTheWriteWithNoLockHeld(c: StaticCluster, earmarked: Long, answer: (AwaitReserveOutcome?) -> Unit) = assertAll(
+            { assertEquals(false, writeReturned, "the rig: the waiter was answered inside the write's call") },
+            { assertEquals("node=false replicator=false", heldAtTheAnswer, "no lock was held when it was answered") },
+            { answer(outcome) },
+            { assertEquals(earmarked, c.peers[0].node.earmarked(GroupId("g1"))) },
             { assertEquals(0, c.peers[0].node.waitersForTest, "and left its queue") },
         )
     }
 
-    /** Queue one waiter at g1 on the unconfined dispatcher, run [write], and report how the waiter ended. */
+    /** Queue one waiter at g1 on the unconfined dispatcher, run [write], and report how the waiter was answered. */
     private fun TestScope.resumedInside(c: StaticCluster, write: () -> Unit): Resumed {
-        var failure: Throwable? = null
-        var outcome: AwaitReserveOutcome? = null
+        var writeReturned = false
+        var answered: Resumed? = null
         backgroundScope.launch {
-            try {
-                outcome = c.node.awaitReserve(g1, 10L)
-            } catch (e: IllegalStateException) {
-                currentCoroutineContext().ensureActive()
-                failure = e
-            }
+            val outcome = c.node.awaitReserve(g1, 10L)
+            answered = Resumed(outcome, c.node.locksHeldForTest, writeReturned)
         }
         assertEquals(1, c.node.waitersForTest, "the rig: the waiter queues")
         write()
-        return Resumed(outcome, failure)
+        writeReturned = true
+        return answered ?: Resumed(null, null, null)
     }
 
     // ── the sample's hand-back window, opened on one thread ──────────────────────

@@ -1909,15 +1909,16 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
 }
 ```
 
-- **No reservation is made on a writer's stack.** The wakes go out once the write that caused them
-  has let go of the node's lock and the replicator's, and a woken waiter yields before it
-  reserves. So on a dispatcher that dispatches, or an immediate one such as
-  `Dispatchers.Main.immediate`, a waiter never runs inside the `schedule` or `complete` that woke
-  it. A fresh call made inside a write, as from a `ledger` collector the write resumed inline,
-  yields first too, so on an immediate dispatcher it reserves once the write is over.
-  `Dispatchers.Unconfined` and `UnconfinedTestDispatcher` are not supported: a `yield` there stays
-  inside the write, or inside a merge from a peer, so the call, fresh or woken, throws
-  `IllegalStateException` rather than reserving.
+- **No reservation is made under a writer's lock.** A write to the ledger, the node's own or a
+  merge from a peer, is published only once it has let go of the node's lock and the replicator's
+  (#4128). So a `ledger` collector it resumes, every wake that collector sends, and a fresh call
+  made from that collector all run with no lock held, on any dispatcher. Except in a governed node,
+  until #4165: its control plane writes the ledger holding its control lock, so those run inside
+  that lock, though never under the node's or the replicator's. A woken waiter also yields
+  before it reserves, so on a dispatcher that dispatches, or an immediate one such as
+  `Dispatchers.Main.immediate`, it never runs inside the `schedule` or `complete` that woke it. On
+  `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can, after that call has let go of its
+  locks.
   The timer runs on the node's scope, so the timeout is measured by that scope's dispatcher.
 - **What it does not do.** There is no ceiling across peers: `maxConcurrent` is `LocalHeddle`'s.
 - **A governed node waits on its write gate too.** `GovernedHeddleNode.awaitReserve` and
