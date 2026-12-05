@@ -2,8 +2,9 @@
  * [Quilter.isLockHeldByThisThread] answers `true` only on the stack of one of the replicator's
  * locked sections (#3820): inside a transform. A collector of [Quilter.state] that a write resumes
  * inline on `UnconfinedTestDispatcher` runs after the section has let go (#4128), so it reads
- * `false` there, as it does before and after. That it answers `false` to another thread while a section runs is a real-thread property,
- * pinned in `:kuilt-heddle`'s `HeddleNodeAwaitReserveMergeOnAnotherThreadTest`.
+ * `false` there, as it does before and after. That it answers `false` to another thread while a
+ * section runs is a real-thread property, which no test pins since #4128 retired the heddle test
+ * that did along with the write-stack refusal it served.
  */
 @file:OptIn(QuilterInternalApi::class)
 

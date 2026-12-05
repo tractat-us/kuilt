@@ -411,9 +411,9 @@ public class Quilter<S : Quilted<S>>(
     public fun <T> writeWithoutPublishing(block: () -> T): T = lock.deferred(block)
 
     /**
-     * Publishes whatever [writeWithoutPublishing] left unpublished, and starts the sends it left,
-     * before it returns. Call it holding no lock: collectors of [state] may run inline here. Does
-     * nothing when nothing is waiting.
+     * Publishes whatever [writeWithoutPublishing] left unpublished before it returns, and starts the
+     * sends it left unless another thread's section has already started them. Call it holding no
+     * lock: collectors of [state] may run inline here. Does nothing when nothing is waiting.
      */
     @QuilterInternalApi
     public fun publish(): Unit = lock.section {}
@@ -732,6 +732,24 @@ public class Quilter<S : Quilted<S>>(
     /** Runs [hook] on every publishing thread between its release of the lock and its publication. */
     internal fun beforePublishForTest(hook: (() -> Unit)?) {
         lock.beforePublishForTest = hook
+    }
+
+    /** This replicator's lock itself, for a JVM test that asks `isHeldByCurrentThread` (#4128). */
+    internal val rawLockForTest get() = lock.rawLockForTest
+
+    /**
+     * Test-only (#4128): from now on, checks every publication on any dispatcher, and hands [onCheck]
+     * `true` when the view published is the join of the one it replaced. A replicator built on a
+     * test dispatcher checks every publication already and throws on a failure; this is for one on
+     * real threads, where a throw on another thread could go unseen, so the test counts the checks
+     * and the failures itself and asserts on both.
+     *
+     * Public behind the opt-in because a type wrapping this replicator in another module, as a
+     * heddle node does, forwards it to its own tests.
+     */
+    @QuilterInternalApi
+    public fun checkEveryPublication(onCheck: (isTheJoin: Boolean) -> Unit) {
+        lock.checkPublish = { old, new -> onCheck(isTheJoin(old, new)) }
     }
 
     init {
@@ -2232,14 +2250,16 @@ private fun runsOnATestDispatcher(scope: CoroutineScope): Boolean =
  * the max. A failure means a snapshot came from somewhere else, or `S`'s `piece` is not a join.
  */
 internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) {
-    val joined = old.state.piece(new.state)
-    if (joined != new.state) {
+    if (!isTheJoin(old, new)) {
         throw AssertionError(
             "Quilter published version ${new.version} over ${old.version}, but the old state joined with the " +
                 "new is not the new one: the published versions are not a chain (#4128).",
         )
     }
 }
+
+/** Whether [new] is the join of [old] and itself: the oracle's question, without the throw. */
+internal fun <S : Quilted<S>> isTheJoin(old: View<S>, new: View<S>): Boolean = old.state.piece(new.state) == new.state
 
 /**
  * The one [QuiltMessage.FullStateRequest] a [Quilter] has in flight: the [peer] it asked, and the

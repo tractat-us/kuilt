@@ -8,8 +8,10 @@
  * probe's arm 5 on #4128. So each test here asks, at every publication and every send, whether the
  * thread holds any replicator's lock, across every trigger that publishes.
  *
- * Run on `UnconfinedTestDispatcher` here; `QuilterPublishesUnlockedImmediateTest` runs the same
- * rig on an immediate dispatcher on a real thread.
+ * Run on `UnconfinedTestDispatcher` here, where the witness is [Quilter.isLockHeldByThisThread].
+ * `QuilterPublicationThreadsTest` runs the same rig on an immediate dispatcher on a real thread, with
+ * the JVM lock's own `isHeldByCurrentThread` as the witness, which also sees the moment between the
+ * last hold counted down and the unlock.
  */
 @file:OptIn(QuilterInternalApi::class)
 
@@ -47,7 +49,7 @@ class QuilterPublishesUnlockedTest {
 
     @Test
     fun everyPublicationOfEveryTriggerResumesItsCollectorsWithNoLockHeld() = runTest(UnconfinedTestDispatcher()) {
-        val rig = PublicationRig()
+        val rig = PublicationRig { it.isLockHeldByThisThread() }
         runScenario(rig)
         val held = rig.sightings.filter { it.held }
         assertAll(
@@ -60,7 +62,7 @@ class QuilterPublishesUnlockedTest {
 
     @Test
     fun noFrameIsHandedToTheSeamWithALockHeld() = runTest(UnconfinedTestDispatcher()) {
-        val rig = PublicationRig()
+        val rig = PublicationRig { it.isLockHeldByThisThread() }
         runScenario(rig)
         val held = rig.sends.filter { it.held }
         assertAll(

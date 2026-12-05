@@ -26,8 +26,13 @@ import us.tractat.kuilt.crdt.RgaId
  * [Quilter.deliveredLocal] and [Quilter.cutFrontier] stay empty for a CRDT that carries no dots.
  * The dispatcher is the caller's, so the same rig runs on `UnconfinedTestDispatcher` in
  * `commonTest` and on an immediate dispatcher on a real thread in `jvmTest`.
+ *
+ * @param held the witness: whether this thread holds the given replicator's lock. In `commonTest`
+ *   it is [Quilter.isLockHeldByThisThread], which counts holds and so reads `false` once the last
+ *   one is counted down, before the lock is let go. The JVM asks the lock itself, which is the only
+ *   witness that sees a publication or a send made in that gap.
  */
-internal class PublicationRig {
+internal class PublicationRig(private val held: (Quilter<*>) -> Boolean) {
     /** One of the four views a [Quilter] publishes. */
     enum class Published { STATE, DELIVERED, CUT, UNIVERSAL_ACK }
 
@@ -44,7 +49,7 @@ internal class PublicationRig {
     /** What the test is doing now, written into every sighting. */
     var phase: String = "setup"
 
-    private fun anyHeld(): Boolean = watched.any { it.isLockHeldByThisThread() }
+    private fun anyHeld(): Boolean = watched.any(held)
 
     /**
      * Wraps [seam] so that each send records whether a watched lock is held. Nothing comes in until
