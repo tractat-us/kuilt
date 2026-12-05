@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.StoredPersona
 
@@ -69,5 +70,31 @@ public sealed interface ActAs {
         }
 
         override fun toString(): String = "ActAs.Persona(${persona.id.value})"
+    }
+
+    /**
+     * A throwaway persona, [persona], that lives only in this process: a room for which nothing
+     * should be saved (personas Task 8.1).
+     *
+     * The room signs with the persona's in-memory key and shows a host its inception, which is all
+     * the proof the persona has, so a host admits it as a persona like any other. It sends no device
+     * id: the factory's `deviceId` provider is never called, and the host's roster shows none. It
+     * writes nothing to any store on this device: a pass a host hands it is dropped rather than kept,
+     * since the device's store is the only place to keep one, and the device store's passes are never
+     * read. So once its seat is gone it comes back on nothing of its own: on the last pass the host
+     * signed it, while the host's record of its departure keeps that, and as a newcomer, vetted again,
+     * once the host has forgotten it, after a restart or when that pass runs out. Hosting, it issues passes as
+     * its one key rather than in its name, and keeps nothing of itself in its persona cache. A host that
+     * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to.
+     *
+     * One persona may act in several rooms, which a host can then link as one; mint one per room for
+     * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key
+     * scheme: [persona] must have been minted in that scheme, or the room's entry point throws
+     * [IllegalArgumentException].
+     *
+     * @sample us.tractat.kuilt.session.sampleEphemeralRoom
+     */
+    public class Ephemeral(public val persona: EphemeralPersona) : ActAs {
+        override fun toString(): String = "ActAs.Ephemeral(${persona.id.value})"
     }
 }

@@ -8,6 +8,12 @@ public final class us/tractat/kuilt/session/ActAs$Device : us/tractat/kuilt/sess
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/session/ActAs$Ephemeral : us/tractat/kuilt/session/ActAs {
+	public fun <init> (Lus/tractat/kuilt/identity/EphemeralPersona;)V
+	public final fun getPersona ()Lus/tractat/kuilt/identity/EphemeralPersona;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/session/ActAs$Persona : us/tractat/kuilt/session/ActAs {
 	public fun <init> (Lus/tractat/kuilt/identity/StoredPersona;Lus/tractat/kuilt/identity/PersonaStore;)V
 	public final fun getPersona ()Lus/tractat/kuilt/identity/StoredPersona;

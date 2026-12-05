@@ -588,7 +588,7 @@ internal suspend fun sampleDeviceKeyStore() {
 }
 ```
 
-**The app's own device id goes on the factory, beside the key store.** A `SeamRoomFactory` that joins takes a required `deviceId: () -> String` and reads it once at every `join`, joiner `adopt` and lobby `awaitRoom`, so every join names its device and a join after the app minted a new id (an account wipe) sends the new one. The host records it as the member's `MemberIdentity.deviceId`. A room acting as a persona (`ActAs`, below) sends the persona's own id instead and does not call the provider. An empty id is refused like an unsignable one, because a proof signs `""` exactly as it signs no id. Do not hand-roll a wrapper that makes every client factory pass one, or a guard against building a factory outside it: the constructor already refuses to build one without it. A device that only hosts — a server, a relay — builds a `SeamHostRoomFactory`, which takes no device id and has no `join`.
+**The app's own device id goes on the factory, beside the key store.** A `SeamRoomFactory` that joins takes a required `deviceId: () -> String` and reads it once at every `join`, joiner `adopt` and lobby `awaitRoom`, so every join names its device and a join after the app minted a new id (an account wipe) sends the new one. The host records it as the member's `MemberIdentity.deviceId`. A room acting as a persona (`ActAs`, below) sends the persona's own id instead and does not call the provider, and one acting as an ephemeral persona sends no id at all. An empty id is refused like an unsignable one, because a proof signs `""` exactly as it signs no id. Do not hand-roll a wrapper that makes every client factory pass one, or a guard against building a factory outside it: the constructor already refuses to build one without it. A device that only hosts — a server, a relay — builds a `SeamHostRoomFactory`, which takes no device id and has no `join`.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#returnIsAutomaticSample -->
 ```kotlin
@@ -1347,6 +1347,32 @@ public suspend fun sampleActAs(
         deviceId = deviceId,
     )
     return factory.join(tag, memberName = "Ada")
+}
+```
+
+**A throwaway room, nothing saved:** `EphemeralPersona` and `ActAs.Ephemeral`. You want a one-off board, a demo or a guest who leaves no trace, and you are reaching for a persona minted into the device's `PersonaStore` and forgotten after, a key the store makes and erases, a random device id per room, or a flag that stops the room keeping its pass. `EphemeralPersona.mint(secureRandom)` makes a persona in memory only: a new key and an inception, written nowhere. Pass it as `actAs = { ActAs.Ephemeral(guest) }`. The room signs with that key and shows a host the inception, so the host admits it as a persona like any other, under whatever `AdmissionPolicy` it runs, and its roster shows no device id: the factory's `deviceId` provider is never called. The room keeps no pass a host hands it and reads none from the store, so nothing on the device changes. Once its seat is gone it comes back on the last pass the host signed it, while the host's record of its departure keeps that, and is vetted as a newcomer after. Hosting, it issues passes as its one key and keeps nothing of itself in the host's persona cache. Its key reaches a room only as a plain `DeviceKey`, never the `PersonaDeviceKey` that `endorse`, `revoke` and the other writes take, so nothing can add a device to it or write to it after its inception. When the process ends it is gone. Two mints share nothing, so mint one per room that should not be linked: one persona in two rooms is one person to a host that sees both. Nothing stays on *this* device, but a host may keep it: a host whose `PersonaCache` is opened over a `DurableStore` pins every persona it issues a pass to, and an ephemeral joiner's inception is no exception, so it sits in that host's store for good. Each fresh mint is another pinned entry there (#4159). The factory still needs its `DeviceKeyStore`, whose key scheme the persona must have been minted in.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleEphemeralRoom -->
+```kotlin
+public suspend fun sampleEphemeralRoom(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    guest: EphemeralPersona,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Signs with the guest's in-memory key. The deviceId provider is never called.
+        actAs = { ActAs.Ephemeral(guest) },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Guest")
 }
 ```
 

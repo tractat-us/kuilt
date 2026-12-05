@@ -358,6 +358,20 @@ public final class us/tractat/kuilt/identity/Endorsement : us/tractat/kuilt/iden
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/EphemeralPersona {
+	public static final field Companion Lus/tractat/kuilt/identity/EphemeralPersona$Companion;
+	public final fun getGraph ()Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun getId ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getKey ()Lus/tractat/kuilt/identity/DeviceKey;
+	public final fun getKeyScheme ()Lus/tractat/kuilt/identity/KeyScheme;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/EphemeralPersona$Companion {
+	public final fun mint (Lkotlin/random/Random;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun mint (Lkotlin/random/Random;Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/identity/Grant {
 	public static final field Companion Lus/tractat/kuilt/identity/Grant$Companion;
 	public static final field ID_SIZE I

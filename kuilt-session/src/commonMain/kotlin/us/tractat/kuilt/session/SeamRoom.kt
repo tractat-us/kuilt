@@ -199,8 +199,9 @@ public typealias JoinerReconnectControllerFactory =
  *
  * A room acting as a persona sends that persona's own id instead,
  * [us.tractat.kuilt.identity.StoredPersona.localDeviceId], and never calls [deviceId]: one id under
- * two personas would link them at every host (personas Decided 16). So an app whose rooms all act as
- * personas still passes a provider, which only an [ActAs.Device] room reads.
+ * two personas would link them at every host (personas Decided 16). A room acting as an ephemeral
+ * persona sends no id at all. So an app whose rooms all act as personas still passes a provider, which
+ * only an [ActAs.Device] room reads.
  *
  * A host signs its room id into every challenge, and a joiner signs its device id into every proof,
  * so [host], [join] and [adopt] throw [IllegalArgumentException] for a `roomId` or device id no
@@ -384,9 +385,10 @@ public class SeamRoomFactory(
      * Reads the id a room acting as [actAs] sends, refuses an id no proof could carry, and then reads
      * the key for [actAs], for a joining entry point to call before it builds anything.
      *
-     * The id follows [actAs] (personas Decided 16): [ActAs.Device] reads [deviceId] once, and
+     * The id follows [actAs] (personas Decided 16): [ActAs.Device] reads [deviceId] once,
      * [ActAs.Persona] sends the persona's [us.tractat.kuilt.identity.StoredPersona.localDeviceId] and
-     * never calls [deviceId], so two personas on one device send two ids. Empty is refused as well as
+     * never calls [deviceId], so two personas on one device send two ids, and [ActAs.Ephemeral] sends
+     * none and never calls [deviceId] either (personas Task 8.1). Empty is refused as well as
      * unsignable: the proof signs `""` exactly as it signs no id, and a host would record none.
      *
      * The id and the key are read together so that a wipe — [DeviceKeyStore.forget] and a new id —
@@ -404,6 +406,8 @@ public class SeamRoomFactory(
             }
             // 32 lowercase hex characters, made by the persona store: never empty, always signable.
             is ActAs.Persona -> actAs.persona.localDeviceId
+            // An ephemeral persona names no device, so its Hello and proof carry none.
+            is ActAs.Ephemeral -> null
         }
         return JoiningDevice(id, rooms.device(actAs))
     }
@@ -552,10 +556,10 @@ public class SeamHostRoomFactory(
 
 /**
  * A joining device as one read: the [id] it sends (the app's for the device itself, a persona's own
- * for a persona) and its [device] key, taken together by [SeamRoomFactory.joiningDevice] so a room
- * never pairs one with the other's successor.
+ * for a persona, and none, `null`, for an ephemeral persona) and its [device] key, taken together by
+ * [SeamRoomFactory.joiningDevice] so a room never pairs one with the other's successor.
  */
-internal class JoiningDevice(val id: String, val device: RoomDevice)
+internal class JoiningDevice(val id: String?, val device: RoomDevice)
 
 /**
  * What [SeamRoomFactory] and [SeamHostRoomFactory] share: building a [SeamRoom] for each entry point.
@@ -1286,11 +1290,12 @@ internal class SeamRoom(
      * **Host only, acting as a persona.** How this host checks a pass issued in its persona's name, by
      * whichever of the persona's devices hosted then: trusted while that device is valid for the
      * persona in [HostAdmission.personas] at the check (spec Decided 22, personas Task 5.5). The
-     * cache holds this host's own persona because [refreshOwnPersona] merges it before every check.
-     * Null on a joiner, and on a host acting as its device, which trusts no persona's pass.
+     * cache holds this host's own persona because [cacheOwnPersona] merges it before every check.
+     * Null on a joiner, and on a host acting as its device or an ephemeral persona, which issues its
+     * passes as its key and trusts no persona's ([RoomDevice.passPersona]).
      */
     private val personaTrust: GrantTrust? = admission?.let { a ->
-        device.persona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
+        device.passPersona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
     }
 
     init {
@@ -3383,11 +3388,12 @@ internal class SeamRoom(
      * Who the passes of a member with [key], admitted as [persona] (`null` for its device), whose Hello
      * declared [joinerVersion], are issued as and to ([PassForm], personas Task 5.5). Persona forms
      * only for a joiner at [ProtocolVersion.PERSONA_HOSTS] or later, which keeps them: as this host's
-     * persona when it acts as one, and to the member's persona when it was admitted as one.
+     * stored persona when it acts as one ([RoomDevice.passPersona]; an ephemeral one issues as its key),
+     * and to the member's persona when it was admitted as one.
      */
     private fun passFormFor(key: DidKey, persona: PersonaId?, joinerVersion: Int?): PassForm {
         val keepsPersonaPasses = ProtocolVersion.personaHosts(joinerVersion)
-        val hostPersona = device.persona?.takeIf { keepsPersonaPasses }
+        val hostPersona = device.passPersona?.takeIf { keepsPersonaPasses }
         val authority = hostPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
         val subject = persona?.takeIf { keepsPersonaPasses }?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
         return PassForm(authority, subject, persona)
@@ -4318,23 +4324,27 @@ internal class SeamRoom(
      */
     private fun trustFor(issuer: GrantAuthority): GrantTrust? = when (issuer) {
         GrantAuthority.Key(device.key.id) -> checkNotNull(keyTrust) { "only a host checks a pass" }
-        is GrantAuthority.Persona -> personaTrust?.takeIf { issuer.persona == device.persona }
+        is GrantAuthority.Persona -> personaTrust?.takeIf { issuer.persona == device.passPersona }
         else -> null
     }
 
     /**
-     * **Host only, acting as a persona.** Put this host's own persona graph into [HostAdmission.personas]
-     * and pin it there (personas Task 5.5), so [personaTrust] can tell which of the persona's devices
-     * speak for it now, and the cache never evicts it. The graph is the one this device's
-     * [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of it, so a
-     * revocation this device has heard of reaches the check at once and a check costs no write when
-     * nothing is new. A host acting as its device does nothing.
+     * **Host only, acting as a stored persona.** Put this host's own persona graph into
+     * [HostAdmission.personas] and pin it there (personas Task 5.5), so [personaTrust] can tell which
+     * of the persona's devices speak for it now, and the cache never evicts it. The graph is the one
+     * this device's [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of
+     * it, so a revocation this device has heard of reaches the check at once and a check costs no write
+     * when nothing is new.
+     *
+     * A host acting as its device does nothing, and so does one acting as an ephemeral persona: it
+     * issues and checks its passes as its one key ([RoomDevice.passPersona]), so nothing reads its
+     * graph here, and a pin on a durable cache would outlive the persona.
      *
      * Throws what the cache's write throws.
      */
     private suspend fun cacheOwnPersona() {
-        val asPersona = device.actAs as? ActAs.Persona ?: return
-        val own = asPersona.personas.graph(asPersona.persona.id) ?: return
+        if (device.passPersona == null) return
+        val own = device.personaGraph() ?: return
         val cache = hostPersonas()
         val cached = cache.graph(own.persona)
         val known = cached?.statements.orEmpty().mapTo(HashSet()) { it.hash }
@@ -4444,7 +4454,8 @@ internal class SeamRoom(
      * the room ever signs with, so the proof and the passes cannot name two keys.
      *
      * A store that cannot be read presents nothing: the device is then vetted as a newcomer, not left
-     * unanswered, and the failure is logged.
+     * unanswered, and the failure is logged. A room acting as an ephemeral persona ([ActAs.Ephemeral])
+     * holds no pass and reads no store ([RoomPasses.None]), so it presents nothing.
      */
     /**
      * Whether this pass was issued by the host [hostKey] proved itself as: as that key, or in the name
@@ -4455,12 +4466,9 @@ internal class SeamRoom(
         is GrantAuthority.Persona -> hostPersona != null && issuer.persona == hostPersona
     }
 
-    /** The persona this room acts as, or `null` when it acts as the device itself. */
-    private fun actingPersona(): PersonaId? = (device.actAs as? ActAs.Persona)?.persona?.id
-
     private suspend fun passesFrom(hostKey: DidKey, hostPersona: PersonaId?, roomId: String, signer: DidKey): List<ByteArray> = try {
-        val named = setOfNotNull(GrantSubject.Key(signer), actingPersona()?.let { GrantSubject.Persona(it) })
-        device.store.grants()
+        val named = setOfNotNull(GrantSubject.Key(signer), device.persona?.let { GrantSubject.Persona(it) })
+        device.passes.held()
             .filter { it.issuedBy(hostKey, hostPersona) && it.subject in named && it.coversRoom(roomId) }
             .sortedByDescending { it.issuedAt }
             .map { it.wire }
@@ -4683,11 +4691,15 @@ internal class SeamRoom(
      * persona's key, beside the device's own: the store keeps one per signing device, scope and
      * subject, so none displaces another (personas Tasks 3.9 and 5.5), and each room presents only the
      * passes naming who it acts as ([passesFrom]).
+     *
+     * A room acting as an ephemeral persona ([ActAs.Ephemeral]) checks the pass as any room does, then
+     * keeps it nowhere ([RoomPasses.None]): the persona ends with the process, and the device's store
+     * is not written.
      */
     private suspend fun keepPass(pass: IssuedPass) {
         val grant = Grant.decode(pass.wire)
         val asHost = setOfNotNull(GrantAuthority.Key(pass.hostKey), pass.hostPersona?.let { GrantAuthority.Persona(it, pass.hostKey) })
-        val toMe = setOfNotNull(GrantSubject.Key(device.key.id), actingPersona()?.let { GrantSubject.Persona(it) })
+        val toMe = setOfNotNull(GrantSubject.Key(device.key.id), device.persona?.let { GrantSubject.Persona(it) })
         val fault = when {
             grant == null -> "it does not decode"
             grant.issuer !in asHost -> "another key issued it"
@@ -4703,7 +4715,7 @@ internal class SeamRoom(
                 logger.info { "room.grant.dropped from=${pass.sender.value}: its issuer did not sign it" }
                 return
             }
-            if (pass.fresh) device.store.keepFreshGrant(grant) else device.store.keepGrant(grant)
+            device.passes.keep(grant, pass.fresh)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.keep-failed from=${pass.sender.value}" }

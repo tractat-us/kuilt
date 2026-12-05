@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.StoredPersona
 import kotlin.time.Instant
@@ -43,3 +44,29 @@ public suspend fun sampleActAs(
  */
 public fun samplePeopleInRoom(room: Room): Collection<List<Member>> =
     room.roster.value.groupBy { member -> member.persona ?: member.key }.values
+
+/**
+ * Join a throwaway room, one nothing about which is saved, as [guest]: an ephemeral persona minted for
+ * this room alone, with `EphemeralPersona.mint(secureRandom)`. The host admits it as a persona and
+ * sees no device id; the device keeps no pass and writes nothing.
+ */
+public suspend fun sampleEphemeralRoom(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    guest: EphemeralPersona,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Signs with the guest's in-memory key. The deviceId provider is never called.
+        actAs = { ActAs.Ephemeral(guest) },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Guest")
+}
