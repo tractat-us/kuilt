@@ -2,8 +2,6 @@ package us.tractat.kuilt.heddle
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -445,7 +443,7 @@ internal class HeddleControlPlane(
     private val incarnation: String,
     nextIndex: Long = 1L,
 ) {
-    private val lock = reentrantLock()
+    private val lock = ControlLock()
 
     /** The log-pure control-state projection — mutated ONLY by [applyEntry], in index order. */
     private var projection: EntitlementLedger = initial
@@ -532,6 +530,9 @@ internal class HeddleControlPlane(
 
     /** Why this peer's write gate is closed, or `null` when it is open (see the class KDoc). */
     val writeGateClosedBecause: GateClosed.Reason? get() = closedBecause.value
+
+    /** Whether this thread is inside the control lock: a test's witness. */
+    fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
 
     /** The log-order control state as applied so far — test/inspection support (never the Quilter). */
     fun projectionSnapshot(): EntitlementLedger = lock.withLock { projection }
