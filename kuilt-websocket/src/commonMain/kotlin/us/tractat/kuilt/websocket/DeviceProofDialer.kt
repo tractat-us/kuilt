@@ -10,6 +10,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.session.ActAs
@@ -114,6 +115,9 @@ public class DeviceProofDialer(
      *   [PERSONA_PROOF_BUDGET_BYTES], read from [ActAs.Persona.personas] at this call. It is sent on
      *   every persona dial, an empty list when the store no longer holds the persona, so the hub
      *   always reads one frame and judges on its own graph when it holds one.
+     * - **[ActAs.Ephemeral]** dials as its persona the same way, under its one in-memory key, with its
+     *   inception as the first frame. It presents **no pass**: nothing of this device's is read for
+     *   it, the store's passes included, so the hub admits it on its proof and inception alone.
      *
      * The label is the caller's, so one device can keep several links to a hub under one key, one per
      * tab, and a caller that needs a fresh id on every dial passes a fresh label. Two personas on
@@ -127,6 +131,7 @@ public class DeviceProofDialer(
      *   for any [url] [dialContext] refuses. Nothing is fetched then.
      * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
      */
+    @OptIn(IdentityInternalApi::class) // an ephemeral persona's key and graph, read only to dial as it
     public suspend fun hubDialContext(url: String, actAs: ActAs, label: String): HubDialContext {
         val target = DialTarget.of(url)
         require(label.isNotEmpty() && KeyedPeerId.SEPARATOR !in label) {
@@ -148,6 +153,15 @@ public class DeviceProofDialer(
                     ?.proofFor(persona.key.id, hostHasSeen = emptySet(), budgetBytes = PERSONA_PROOF_BUDGET_BYTES)
                     ?.statements.orEmpty()
                 HubDialContext(query(proof, pass), KeyedPeerId(persona.key.id, label).peerId, PersonaGraphFrame.encode(statements.map { it.wire }))
+            }
+            is ActAs.Ephemeral -> {
+                val persona = actAs.persona
+                val nonce = fetchNonce(url)
+                val proof = DeviceProof.sign(persona.key, target.audience, target.resource, nonce, persona.id)
+                val statements = persona.graph
+                    .proofFor(persona.key.id, hostHasSeen = emptySet(), budgetBytes = PERSONA_PROOF_BUDGET_BYTES)
+                    .statements
+                HubDialContext(query(proof, pass = null), KeyedPeerId(persona.key.id, label).peerId, PersonaGraphFrame.encode(statements.map { it.wire }))
             }
         }
     }
