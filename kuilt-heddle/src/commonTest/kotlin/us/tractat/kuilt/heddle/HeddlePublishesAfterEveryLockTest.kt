@@ -100,7 +100,7 @@ class HeddlePublishesAfterEveryLockTest {
             lateinit var plane: HeddleControlPlane
             plane = HeddleControlPlane(
                 raft = raft, self = self, scope = backgroundScope,
-                sink = ControlLedgerSink { },
+                sink = DiscardingControlSink,
                 membership = ControlMembershipSink { replica -> effects += "enrolled ${replica.value} control=${plane.isLockHeldByThisThreadForTest()}" },
                 gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
                 initial = EntitlementLedger.bootstrap(ROOT, emptyMap(), nonce = "publishes-after-every-lock"),

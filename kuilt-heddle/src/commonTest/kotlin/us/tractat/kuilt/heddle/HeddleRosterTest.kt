@@ -397,7 +397,9 @@ class HeddleRosterTest {
     private class RecordingSink : ControlLedgerSink {
         private val lock = reentrantLock()
         private val state = MutableStateFlow(EntitlementLedger.ZERO)
-        override fun publish(patch: Patch<EntitlementLedger>) {
+        override fun publish() = Unit
+
+        override fun write(patch: Patch<EntitlementLedger>) {
             lock.withLock { state.value = state.value.piece(patch.delta) }
         }
         fun snapshot(): EntitlementLedger = state.value

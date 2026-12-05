@@ -1209,7 +1209,7 @@ class HeddleNodeTest {
         val seen = node.ledger.value
         val e1Ticks = Int128.of(CEILING_AT_WEIGHT_ONE)
         val e1Issued = checkNotNull(seen.edge(e1)) { "the rig: e1 is active" }.issued
-        node.asControlSink().publish(
+        node.asControlSink().writeAndPublish(
             Patch(
                 EntitlementLedger.of(
                     gauges = mapOf(e1 to Gauge(folded = e1Issued, ticksHigh = e1Ticks.high, ticksLow = e1Ticks.low)),
@@ -1267,7 +1267,7 @@ class HeddleNodeTest {
         val node = h.peers[0].node
         val atCeiling = Gauge(folded = 0L, ticksLow = CEILING_AT_WEIGHT_ONE)
         val twoR = CEILING_AT_WEIGHT_ONE / 16L * 2L
-        node.asControlSink().publish(Patch(EntitlementLedger.of(gauges = mapOf(e1 to atCeiling, e2 to Gauge(folded = 0L, ticksLow = twoR)))))
+        node.asControlSink().writeAndPublish(Patch(EntitlementLedger.of(gauges = mapOf(e1 to atCeiling, e2 to Gauge(folded = 0L, ticksLow = twoR)))))
         node.advertise(e1, hungry)
         node.advertise(e2, hungry)
         h.pump()
@@ -1653,7 +1653,7 @@ class HeddleNodeTest {
         val h = harness(peers = 1, mint = mapOf(0 to MAX_GRANT), topology = listOf(light, heavy), quantum = MAX_GRANT)
         h.pump()
         val node = h.peers[0].node
-        node.asControlSink().publish(us.tractat.kuilt.crdt.Patch(EntitlementLedger.of(gauges = mapOf(light.id to Gauge(folded = 0L, ticksHigh = 1L shl 30, ticksLow = 0L)))))
+        node.asControlSink().writeAndPublish(us.tractat.kuilt.crdt.Patch(EntitlementLedger.of(gauges = mapOf(light.id to Gauge(folded = 0L, ticksHigh = 1L shl 30, ticksLow = 0L)))))
         for (edge in listOf(light, heavy)) node.advertise(edge.id, Demand(4L * MAX_GRANT, MAX_GRANT))
         val before = node.ledger.value
         val outcome = node.schedule(root)

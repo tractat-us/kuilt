@@ -162,7 +162,7 @@ class HeddleNodeReconcileOwnTest {
                 config = heddleTestConfig(seed = 13), epoch = 1L,
             )
             val stale = node.reconcileOwn(ACME)
-            node.asControlSink().publish(lateCharge) // its own earlier write, back by anti-entropy
+            node.asControlSink().writeAndPublish(lateCharge) // its own earlier write, back by anti-entropy
             val conflicts = node.ledger.value.validate()
             val after = node.reconcileOwn(ACME)
             assertAll(
