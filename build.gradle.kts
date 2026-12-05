@@ -6454,6 +6454,17 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
 //     (#4128). A new wrapper whose body call is not named `with…Lock` is neither scanned nor reported
 //     until its type joins the two regexes below: `ReplicatorLock`'s `section` was missed that way.
 object LockBodyScanner {
+    /**
+     * The cheap text pre-filter the task runs before stripping a file: a file naming none of these
+     * is not scanned at all. The wrappers' type names are here because `Quilter`'s sections are
+     * `lock.section`, with no `withLock` in the file — dropping `Quilter.kt` from the scan silently is
+     * how #4128 found it. `LockBodyControls` sends one arm through this, so it cannot drift alone.
+     */
+    private val mayLockTokens = listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock")
+
+    /** Whether [raw], a file's whole text, can hold a lock body at all: the task's pre-filter. */
+    fun mayLock(raw: String): Boolean = mayLockTokens.any { it in raw }
+
     /** One offending site: the suspend-shaped call, and the lock whose body it sits in. */
     data class Violation(val line: Int, val call: String, val holder: String, val lockLine: Int)
 
@@ -6504,6 +6515,11 @@ object LockBodyScanner {
      * Lambdas that do NOT execute under the lock: the coroutine builders (dispatched onto a scope) and
      * cold-flow builders (run on collection). A SAM constructor is handled separately, by the
      * capitalised-identifier test — it is stored and invoked by its consumer.
+     *
+     * Matched by bare name, whatever the receiver, like every entry here: a `foo.afterRelease { … }`
+     * on some other type, whose body did run under the lock, would be masked too. Only
+     * `ReplicatorLock` declares `afterRelease` and only `Quilter` declares `launchAfterRelease`
+     * today; a second declaration of either name is the point to make this receiver-aware.
      */
     private val deferring = setOf(
         "launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy",
@@ -6859,6 +6875,16 @@ object LockBodyControls {
         expect("aliased (NearbySeam's inverted alias: only the atomicfu one fires)", aliased, 1, listOf(".send("))
         expect("synchronized (JVM monitor, inline forEach)", synchronized, 1, listOf(".emit("))
         expect("wrapper (ReplicatorLock's section; a send started after release)", wrapper, 1, listOf(".broadcast("))
+        // The same wrapper source again, through the task's own file pre-filter rather than straight
+        // into the scanner: the arm above stays green when the pre-filter stops naming the wrapper,
+        // which is the exact way `Quilter.kt` once fell out of the scan (#4128).
+        arms++
+        val throughFilter = if (LockBodyScanner.mayLock(wrapper)) scan(wrapper) else emptyList()
+        if (throughFilter.map { it.call } != listOf(".broadcast(")) {
+            failures += "  wrapper/pre-filter — the task's file pre-filter must let a file whose only lock is a " +
+                "ReplicatorLock through to the scanner, expected [.broadcast(], got " +
+                throughFilter.map { "${it.call}@${it.line}(${it.holder})" }
+        }
         // The unresolved-receiver report is the guard's silent-miss detector, so it gets both arms too.
         arms++
         val unresolved = LockBodyScanner.unresolvedLockReceivers(KotlinCodeScanner.stripNonCode(unresolvable))
@@ -6934,8 +6960,7 @@ val forbidSuspendCallUnderLock by tasks.registering {
             scanned += path
             val raw = file.readText()
             // The wrappers' names too: `Quilter`'s sections are `lock.section`, with no `withLock` in the file.
-            val mayLock = listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock")
-            if (mayLock.none { it in raw }) return@forEach
+            if (!LockBodyScanner.mayLock(raw)) return@forEach
             val code = KotlinCodeScanner.stripNonCode(raw)
             regions++
             LockBodyScanner.violations(code).takeIf { it.isNotEmpty() }?.let { found[path] = it }
