@@ -57,6 +57,7 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Qui
 
     final fun <#A1: kotlin/Any?> writeWithoutPublishing(kotlin/Function0<#A1>): #A1 // us.tractat.kuilt.quilter/Quilter.writeWithoutPublishing|writeWithoutPublishing(kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
     final fun apply(us.tractat.kuilt.crdt/Patch<#A>) // us.tractat.kuilt.quilter/Quilter.apply|apply(us.tractat.kuilt.crdt.Patch<1:0>){}[0]
+    final fun checkEveryPublication(kotlin/Function1<kotlin/Boolean, kotlin/Unit>) // us.tractat.kuilt.quilter/Quilter.checkEveryPublication|checkEveryPublication(kotlin.Function1<kotlin.Boolean,kotlin.Unit>){}[0]
     final fun isLockHeldByThisThread(): kotlin/Boolean // us.tractat.kuilt.quilter/Quilter.isLockHeldByThisThread|isLockHeldByThisThread(){}[0]
     final fun mutate(kotlin/Function1<#A, us.tractat.kuilt.crdt/Patch<#A>>) // us.tractat.kuilt.quilter/Quilter.mutate|mutate(kotlin.Function1<1:0,us.tractat.kuilt.crdt.Patch<1:0>>){}[0]
     final fun mutateOrSkip(kotlin/Function1<#A, us.tractat.kuilt.crdt/Patch<#A>?>): kotlin/Boolean // us.tractat.kuilt.quilter/Quilter.mutateOrSkip|mutateOrSkip(kotlin.Function1<1:0,us.tractat.kuilt.crdt.Patch<1:0>?>){}[0]
