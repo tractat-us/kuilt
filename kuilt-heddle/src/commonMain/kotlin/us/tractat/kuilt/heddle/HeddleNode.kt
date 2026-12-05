@@ -198,6 +198,7 @@ public class HeddleNode internal constructor(
      */
     @Volatile
     internal var beforeLedgerPublishForTest: (() -> Unit)? = null
+
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
