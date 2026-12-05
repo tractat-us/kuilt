@@ -9,11 +9,14 @@ import kotlinx.atomicfu.locks.withLock
  * A ledger write under this lock goes into the replicator without being published, and marks the
  * hold dirty ([wrote]). When the outermost hold on the thread lets go, [publish] runs, holding no
  * lock of the node's and none of the replicator's, so a collector of the ledger that the write
- * resumes runs with nothing held, whatever its dispatcher. Under the old order the node published
- * from inside its own lock, and an inline collector that called back into the node or waited on
- * another thread took a lock out of order.
+ * resumes runs with neither held, whatever its dispatcher. A caller's own lock is another matter:
+ * a governed node's control plane writes through the node holding its control lock, so that write
+ * publishes inside the control lock until #4165. Under the old order the node published from
+ * inside its own lock, and an inline collector that called back into the node or waited on another
+ * thread took a lock out of order.
  *
- * @param publish called with no lock held, after an outermost hold that wrote.
+ * @param publish called holding neither the node's lock nor the replicator's, after an outermost
+ *   hold that wrote.
  */
 internal class NodeLock(private val publish: () -> Unit) {
     /**
@@ -28,13 +31,21 @@ internal class NodeLock(private val publish: () -> Unit) {
     /** Whether a hold of the current outermost one wrote the ledger. Under [lock]. */
     private var dirty = false
 
-    /** Runs [block] under the lock, and publishes once the outermost hold lets go, also when [block] throws. */
+    /**
+     * Runs [block] under the lock, and publishes once the outermost hold lets go, also when [block]
+     * throws: its exception then carries one the publication throws as suppressed, rather than being
+     * replaced by it.
+     */
     inline fun <T> withLock(block: () -> T): T {
         enter()
+        var failure: Throwable? = null
         try {
             return block()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
-            exit()
+            exit(primary = failure)
         }
     }
 
@@ -52,7 +63,8 @@ internal class NodeLock(private val publish: () -> Unit) {
         holds++
     }
 
-    fun exit() {
+    /** Leaves a hold; [primary] is the block's own throwable when it threw, which a failing publication must not mask. */
+    fun exit(primary: Throwable?) {
         val publishNow: Boolean
         try {
             holds--
@@ -61,6 +73,15 @@ internal class NodeLock(private val publish: () -> Unit) {
         } finally {
             lock.unlock()
         }
-        if (publishNow) publish()
+        if (!publishNow) return
+        if (primary == null) {
+            publish()
+        } else {
+            try {
+                publish()
+            } catch (thrown: Throwable) {
+                if (thrown !== primary) primary.addSuppressed(thrown)
+            }
+        }
     }
 }

@@ -177,7 +177,10 @@ public class HeddleNode internal constructor(
 
     private val _unreachable = MutableStateFlow<Set<ReplicaId>>(emptySet())
 
-    /** Peers currently flagged unresponsive or lost by the liveness detectors. */
+    /**
+     * Peers currently flagged unresponsive or lost by the liveness detectors. Updated under the node's
+     * lock, so a collector an update resumes inline runs holding it, until #4165.
+     */
     public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
@@ -423,6 +426,10 @@ public class HeddleNode internal constructor(
      * this only replicates a patch the log already ordered and admitted, so a rejected act never
      * reaches the Quilter. Applied under the node lock, keeping lock ordering uniform with
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
+     *
+     * The control plane calls this holding its control lock, so the write publishes, and resumes the
+     * ledger's collectors, inside that lock: the one place a ledger write publishes under a lock,
+     * until #4165.
      */
     internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
         lock.withLock {
@@ -693,9 +700,8 @@ public class HeddleNode internal constructor(
      * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
-     *   charge that settles the id, on a node whose seam has torn.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservation
      */
     public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
@@ -710,9 +716,8 @@ public class HeddleNode internal constructor(
      * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says; or from the
-     *   charge that settles the id, on a node whose seam has torn.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
      * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
      */
     public suspend fun <T> withReservation(
@@ -752,8 +757,6 @@ public class HeddleNode internal constructor(
      * (see the timed form). [withReservation] owns it instead, and is the safe default.
      *
      * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
-     * @throws IllegalStateException when the wait runs inside a write to this node's ledger and its
-     *   dispatcher keeps it there through a `yield`, as the timed [awaitReserve] says.
      * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
      */
     public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =
@@ -811,7 +814,10 @@ public class HeddleNode internal constructor(
      * **No reservation is made under a writer's lock.** A write to the ledger, this node's own or a
      * merge from another peer, is published only once it has let go of the node's lock and the
      * replicator's (#4128), so a collector of [ledger] that it resumes, and every wake that collector
-     * sends, runs with no lock of this node's held, on any dispatcher. A woken waiter also yields
+     * sends, runs with no lock of this node's held, on any dispatcher. Except in a governed node,
+     * whose control plane writes the ledger holding its control lock and so publishes inside that
+     * lock until #4165: there a collector, and on an unconfined dispatcher a waiter it wakes, runs
+     * holding the control lock, though never the node's or the replicator's. A woken waiter also yields
      * before it reserves, so on a dispatcher that dispatches, or an immediate one such as
      * `Dispatchers.Main.immediate`, it never runs inside another call either. On
      * `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can: a waiter, or a fresh call from a
@@ -886,6 +892,13 @@ public class HeddleNode internal constructor(
 
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
+
+    /**
+     * Turns on the replicator's publication oracle ([Quilter.checkEveryPublication]) for a test on
+     * real threads, where the node's dispatcher leaves it off (#4128).
+     */
+    internal fun checkEveryLedgerPublicationForTest(onCheck: (isTheJoin: Boolean) -> Unit) =
+        ledgerReplicator.checkEveryPublication(onCheck)
 
     /**
      * Whether nothing will serve a wait any more: the node's scope is cancelled, or the seam the ledger
@@ -1191,13 +1204,17 @@ public class HeddleNode internal constructor(
      * [lock] and then the replicator's lock, and publishes nothing there: it marks [lock] dirty, and
      * [lock] publishes once its outermost hold lets go ([NodeLock]; #4128). So a collector of the
      * ledger that a write resumes runs with neither lock held, on any dispatcher, and a new writer
-     * cannot publish under [lock], since it has no other way in.
+     * cannot publish under [lock], since it has no other way in. Except in a governed node, whose
+     * ledger publishes inside the control lock until #4165: [asControlSink] writes holding it.
      */
     private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
         val state: StateFlow<EntitlementLedger> get() = quilter.state
 
         /** Whether this thread is inside the replicator's lock: [locksHeldForTest]'s witness. */
         fun isLockHeldByThisThread(): Boolean = quilter.isLockHeldByThisThread()
+
+        /** [Quilter.checkEveryPublication], for [checkEveryLedgerPublicationForTest]. */
+        fun checkEveryPublication(onCheck: (isTheJoin: Boolean) -> Unit) = quilter.checkEveryPublication(onCheck)
 
         /**
          * The ledger with this node's own writes in it, published or not. Read it under [lock], where
@@ -1215,7 +1232,11 @@ public class HeddleNode internal constructor(
             quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
         }
 
-        /** Publishes what this node wrote, and starts the sends it left. With no lock held: [NodeLock]. */
+        /**
+         * Publishes what this node wrote, and starts the sends it left. With neither the node's lock
+         * nor the replicator's held: [NodeLock]. A governed node's control plane still holds its own
+         * here, until #4165.
+         */
         fun publish(): Unit = quilter.publish()
     }
 
