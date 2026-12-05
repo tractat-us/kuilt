@@ -262,9 +262,9 @@ class DeviceProofGateCacheMatrixTest {
 
     /** Brings [cache] to [state], as a host does by admitting devices and hearing news. */
     private suspend fun prepare(cache: PersonaCache, state: State, world: World) {
-        suspend fun admitP() = assertNotNull(cache.merge(world.p, world.graph, presenterAdmitted = true), "the rig: P is cached")
-        suspend fun hearRevocation() = assertNotNull(cache.merge(world.p, listOf(world.revocation), presenterAdmitted = false), "the rig: the news merged")
-        suspend fun admitQ() = assertNotNull(cache.merge(world.q.persona, listOf(world.q), presenterAdmitted = true), "the rig: Q is cached")
+        suspend fun admitP() = assertNotNull(cache.merge(world.p, world.graph, presenterAdmitted = true, now = 0), "the rig: P is cached")
+        suspend fun hearRevocation() = assertNotNull(cache.merge(world.p, listOf(world.revocation), presenterAdmitted = false, now = 0), "the rig: the news merged")
+        suspend fun admitQ() = assertNotNull(cache.merge(world.q.persona, listOf(world.q), presenterAdmitted = true, now = 0), "the rig: Q is cached")
         when (state) {
             State.Absent, State.Cold -> Unit
             State.Warm -> admitP()
@@ -282,7 +282,7 @@ class DeviceProofGateCacheMatrixTest {
                 admitQ()
             }
             State.Pinned -> {
-                cache.recordPassIssuedTo(world.p)
+                cache.recordPassIssuedTo(world.p, Grant.NO_EXPIRY)
                 admitP()
                 hearRevocation()
                 admitQ()

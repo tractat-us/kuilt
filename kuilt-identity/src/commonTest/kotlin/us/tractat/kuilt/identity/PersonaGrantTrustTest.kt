@@ -56,8 +56,8 @@ class PersonaGrantTrustTest {
         val asKey = GrantTrust(GrantHost.Key(o.id), revocations, cache, scheme)
 
         suspend fun admitBoth() {
-            assertNotNull(cache.merge(h.persona, h.all, presenterAdmitted = true), "rig: the host's persona is cached")
-            assertNotNull(cache.merge(g.persona, g.all, presenterAdmitted = true), "rig: the guest's persona is cached")
+            assertNotNull(cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0), "rig: the host's persona is cached")
+            assertNotNull(cache.merge(g.persona, g.all, presenterAdmitted = true, now = 0), "rig: the guest's persona is cached")
         }
 
         fun graphOf(persona: PersonaId): PersonaGraph = assertNotNull(cache.graph(persona), "rig: $persona is cached")
@@ -110,7 +110,7 @@ class PersonaGrantTrustTest {
         val pass = w.personaPass(signer = b)
         val before = w.verify(w.asPersona, pass, w.asGuest(q))
         val revocation = revoke(w.h.persona, o, device(o, w.h.third), b.id)
-        w.cache.merge(w.h.persona, listOf(revocation), presenterAdmitted = true)
+        w.cache.merge(w.h.persona, listOf(revocation), presenterAdmitted = true, now = 0)
         val graph = w.graphOf(w.h.persona)
         val after = w.verify(w.asPersona, pass, w.asGuest(q))
         val sibling = w.verify(w.asPersona, w.personaPass(signer = a), w.asGuest(q))
@@ -129,7 +129,7 @@ class PersonaGrantTrustTest {
         val pass = w.personaPass()
         val before = w.verify(w.asPersona, pass, w.asGuest(q))
         val retirement = retire(w.h.persona, o, device(o, w.h.third))
-        w.cache.merge(w.h.persona, listOf(retirement), presenterAdmitted = true)
+        w.cache.merge(w.h.persona, listOf(retirement), presenterAdmitted = true, now = 0)
         val after = w.verify(w.asPersona, pass, w.asGuest(q))
         assertAll(
             { assertEquals(GrantVerdict.Valid, before, "rig: good before H retired") },
@@ -143,7 +143,7 @@ class PersonaGrantTrustTest {
         // The same host, but its cache never heard of H: refused, never trusted.
         val w = world()
         val empty = PersonaCache.inMemory(bound = 8, scheme)
-        empty.merge(w.g.persona, w.g.all, presenterAdmitted = true)
+        empty.merge(w.g.persona, w.g.all, presenterAdmitted = true, now = 0)
         val blind = GrantTrust(GrantHost.Persona(w.h.persona), w.revocations, empty, scheme)
         val pass = w.personaPass()
         val presenter = w.asGuest(q)
@@ -227,7 +227,7 @@ class PersonaGrantTrustTest {
         // P endorses B into G too, so B speaks for both. Presenting as H, it gets nothing from a pass
         // to G: which persona a device presents as is the device's choice, and never widened.
         val w = world()
-        w.cache.merge(w.g.persona, listOf(endorse(w.g.persona, p, device(p, w.g.third), b.id)), presenterAdmitted = true)
+        w.cache.merge(w.g.persona, listOf(endorse(w.g.persona, p, device(p, w.g.third), b.id)), presenterAdmitted = true, now = 0)
         val pass = w.personaPass()
         val asH = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.h.persona))
         val asG = w.verify(w.asPersona, pass, GrantPresenter.PersonaKey(b.id, w.g.persona))
@@ -245,7 +245,7 @@ class PersonaGrantTrustTest {
         val pass = w.personaPass()
         val before = w.verify(w.asPersona, pass, w.asGuest(r))
         val revocation = revoke(w.g.persona, p, device(p, w.g.third), r.id)
-        w.cache.merge(w.g.persona, listOf(revocation), presenterAdmitted = true)
+        w.cache.merge(w.g.persona, listOf(revocation), presenterAdmitted = true, now = 0)
         val after = w.verify(w.asPersona, pass, w.asGuest(r))
         val fromQ = w.verify(w.asPersona, pass, w.asGuest(q))
         assertAll(
@@ -260,7 +260,7 @@ class PersonaGrantTrustTest {
         val w = world()
         val pass = w.personaPass()
         val before = w.verify(w.asPersona, pass, w.asGuest(q))
-        w.cache.merge(w.g.persona, listOf(retire(w.g.persona, p, device(p, w.g.third))), presenterAdmitted = true)
+        w.cache.merge(w.g.persona, listOf(retire(w.g.persona, p, device(p, w.g.third))), presenterAdmitted = true, now = 0)
         val afterRetiring = w.verify(w.asPersona, pass, w.asGuest(q))
         assertAll(
             { assertEquals(GrantVerdict.Valid, before, "rig: good before G retired") },
@@ -319,7 +319,7 @@ class PersonaGrantTrustTest {
         val pass = w.personaPass()
         val atHello = w.graphOf(w.g.persona)
         val before = w.verify(w.asPersona, pass, w.asGuest(r))
-        w.cache.merge(w.g.persona, listOf(revoke(w.g.persona, p, device(p, w.g.third), r.id)), presenterAdmitted = true)
+        w.cache.merge(w.g.persona, listOf(revoke(w.g.persona, p, device(p, w.g.third), r.id)), presenterAdmitted = true, now = 0)
         val after = w.verify(w.asPersona, pass, w.asGuest(r))
         assertAll(
             { assertTrue(atHello.isValid(r.id), "rig: the earlier graph still holds R valid") },
@@ -372,7 +372,7 @@ class PersonaGrantTrustTest {
         // order, and each step must report the first left: the order of GrantTrustTest's key walk.
         val w = world()
         val revocation = revoke(w.h.persona, o, device(o, w.h.third), b.id)
-        w.cache.merge(w.h.persona, listOf(revocation), presenterAdmitted = true)
+        w.cache.merge(w.h.persona, listOf(revocation), presenterAdmitted = true, now = 0)
         w.revocations.revoke(GrantSubject.Persona(w.g.persona), notBefore = ISSUED_AT + 1)
         val stranger = GrantPresenter.PersonaKey(a.id, w.h.persona)
 

@@ -135,7 +135,7 @@ class KtorPersonaHubAcceptTest {
             val known = Server.create()
             val stranger = Server.create()
             val phone = Phone.create()
-            known.personas.merge(phone.graph.persona, phone.graph.statements, presenterAdmitted = true)
+            known.personas.merge(phone.graph.persona, phone.graph.statements, presenterAdmitted = true, now = 0)
             val knownSource = known.personaSource(this, KNOWN_PATH) { false }
             val strangerSource = stranger.personaSource(this, STRANGER_PATH) { false }
             val accepted = Accepted(CoroutineScope(currentCoroutineContext() + Job()), knownSource, strangerSource)
@@ -591,7 +591,7 @@ class KtorPersonaHubAcceptTest {
         testApplication {
             val server = Server.create()
             val phone = Phone.create()
-            server.personas.merge(phone.graph.persona, phone.graph.statements, presenterAdmitted = true)
+            server.personas.merge(phone.graph.persona, phone.graph.statements, presenterAdmitted = true, now = 0)
             val hubKey = server.store.deviceKey()
             val personaPass = Grant.issue(
                 hubKey, GrantAuthority.Key(hubKey.id), GrantSubject.Persona(phone.graph.persona),
@@ -631,7 +631,7 @@ class KtorPersonaHubAcceptTest {
             val incepted = incept(owner, recovery = emptyList(), random = Random(3L))
             val endorsement = assertIs<PersonaWrite.Written<*>>(incepted.endorse(owner, phoneKey.id, phoneKey.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val graph = incepted.merge(listOf(endorsement.statement), server.store.keyScheme).graph
-            server.personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
+            server.personas.merge(graph.persona, graph.statements, presenterAdmitted = true, now = 0)
             val revocation = assertIs<PersonaWrite.Written<*>>(graph.revoke(owner, phoneKey.id)).statement
             val waiting = Channel<Unit>(Channel.UNLIMITED)
             val inner = KtorDeviceProof.principal(server.gate, { false }, 30.seconds, server.judgements, server.wall)
@@ -651,7 +651,7 @@ class KtorPersonaHubAcceptTest {
                 dialer.sendGraph(dial(), graph.statements.map { it.wire })
                 val control = accepted.principal()
                 val revoked = dial()
-                server.personas.merge(graph.persona, listOf(revocation), presenterAdmitted = true)
+                server.personas.merge(graph.persona, listOf(revocation), presenterAdmitted = true, now = 0)
                 dialer.sendGraph(revoked, graph.statements.map { it.wire })
                 val closed = revoked.closeCode()
                 val sentWires = PersonaGraphFrame.decode(dialer.sent.last()).orEmpty()

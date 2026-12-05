@@ -102,8 +102,12 @@ public class PersonaCache private constructor(
 
     internal val evictions: Int get() = lock.withLock { state.evicted }
 
-    /** How many times the cache warned that the entries kept for their revocations reached [revocationCap], for the tests. */
-    internal val revocationCapAlerts: Int get() = lock.withLock { capAlerts }
+    /**
+     * How many times the cache warned that the entries kept for their revocations reached
+     * [revocationCap]: what a test in another module reads to see the warning fired.
+     */
+    @IdentityInternalApi
+    public val revocationCapAlerts: Int get() = lock.withLock { capAlerts }
 
     /** The cached personas, least recently admitted first. */
     internal fun personas(): List<PersonaId> = lock.withLock { state.entries.keys.toList() }
@@ -137,7 +141,7 @@ public class PersonaCache private constructor(
      * @throws IllegalStateException when the cache's [KeyScheme] cannot run on this platform at all,
      *   which is not a verdict on any signature.
      */
-    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, presenterAdmitted: Boolean): PersonaMerge? = changes.withLock {
+    public suspend fun merge(persona: PersonaId, statements: Collection<PersonaStatement>, presenterAdmitted: Boolean, now: Long): PersonaMerge? = changes.withLock {
         val (own, foreign) = statements.partition { (it as? PersonaScopedStatement)?.persona == persona }
         val now = lock.withLock { state }
         val current = now.entries[persona]
@@ -186,7 +190,7 @@ public class PersonaCache private constructor(
      * On a cache from [open], returns once the set is written, and a write that throws leaves the
      * pass unrecorded, so calling again records and writes it, as [merge] does.
      */
-    public suspend fun recordPassIssuedTo(persona: PersonaId) {
+    public suspend fun recordPassIssuedTo(persona: PersonaId, notAfter: Long) {
         changes.withLock {
             val now = lock.withLock { state }
             // A pass can only take an entry out of the revocation count, never bring one to the cap.
