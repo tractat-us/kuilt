@@ -221,10 +221,11 @@ class DeviceProofDialerPersonaTest {
 
         val dial = dialer.hubDialContext(BOARD_URL, ActAs.Ephemeral(ephemeral), LABEL)
         val proof = proofIn(dial)
+        val held = store.grants().size
         val wires = assertNotNull(PersonaGraphFrame.decode(assertNotNull(dial.firstFrame, "an ephemeral dial sends a first frame")))
 
         assertAll(
-            { assertEquals(2, store.grants().size, "rig: the store holds a pass for the persona and one for its key") },
+            { assertEquals(2, held, "rig: the store holds a pass for the persona and one for its key") },
             { assertEquals(ephemeral.key.id, proof.subject, "signed by the ephemeral persona's key") },
             { assertEquals(ephemeral.id, proof.persona, "naming the persona inside the signed bytes") },
             { assertEquals(KeyedPeerId(ephemeral.key.id, LABEL).peerId, dial.peerId) },
