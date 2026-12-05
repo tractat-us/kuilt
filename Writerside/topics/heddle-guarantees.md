@@ -230,14 +230,14 @@ The rules taught in [Waiting for budget on a peer](heddle-waiting.md).
   `aTornSeamAnswersItsWaitersAndEveryLaterCall`
 
 - **A waiter never reserves while a write holds a lock.** On any dispatcher,
-  with one exception for now. In a governed node, a change the control plane
-  makes is published while the control plane still holds its own lock, so on
-  an unconfined dispatcher a waiter it wakes runs inside that lock. On
-  dispatching and immediate ones a waiter also runs only after the write that
-  woke it has returned.
+  and that includes a governed node's control plane, which publishes its
+  changes once it has let go of its own lock too. On dispatching and immediate
+  dispatchers a waiter also runs only after the write that woke it has
+  returned.
 
   `HeddleNodeAwaitReserveImmediateDispatcherTest`: `aScheduleOnTheNodesOwnThreadResumesTheWaiterOnlyAfterItReturns` (**JVM**)
   · `HeddleNodeAwaitReserveTest`: `aWaiterResumedInsideAScheduleReservesWithNoLockHeld`
+  · `HeddlePublishesAfterEveryLockTest`: `aLedgerCollectorResumedByAControlApplyRunsWithNoLockHeld`
 
 - **Under load, nothing is left set aside.** Many threads timing out at once.
 
@@ -406,9 +406,7 @@ The rules taught in [Changing the budget and the teams](heddle-changes.md).
   together, and give Heddle a Raft node of its own.
 - **Waiting off the writer's stack on an unconfined dispatcher.** A waiter
   there can be answered inside the call that woke it, after that call has let
-  go of every lock. In a governed node, a change the control plane makes is
-  the exception for now: the waiter it wakes runs inside the control plane's
-  lock.
+  go of every lock.
 
 ## Claims no test pins yet {id="unpinned"}
 

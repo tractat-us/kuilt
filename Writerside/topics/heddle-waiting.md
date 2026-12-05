@@ -179,9 +179,8 @@ it can a plain `reserve`. Stop local work before you call `depart`.
   `complete` that woke it holds a lock, on any dispatcher. On one that
   dispatches, or an immediate one such as `Dispatchers.Main.immediate`, it
   never runs inside that call at all. On `Dispatchers.Unconfined` it can,
-  once the call has let go of its locks. One exception remains for now: in a
-  governed node, a change the control plane makes wakes the waiter while the
-  control plane still holds its own lock.
+  once the call has let go of its locks. A governed node's control plane
+  lets go of its own lock first too.
 - **The clock is the node's.** The timer runs on the node's scope, so a
   timeout is measured by that scope's dispatcher.
 
