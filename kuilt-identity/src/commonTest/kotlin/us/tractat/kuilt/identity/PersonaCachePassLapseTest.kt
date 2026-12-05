@@ -98,11 +98,12 @@ class PersonaCachePassLapseTest {
         cache.recordPassIssuedTo(control.persona, notAfter = T0 + HOUR)
         val evicted = cache.flood(6, from = 600, now = T0 + 2 * HOUR)
         val kept = cache.graph(revoked.persona)
+        val afterStale = kept?.merge(revoked.all, scheme)?.graph
         assertAll(
             { assertTrue(evicted, "the rig: the flood evicted") },
             { assertNull(cache.graph(control.persona), "the control: the same history and pass, with no revocation, is evicted once its pass lapsed") },
             { assertNotNull(kept, "the revocation still pins its persona once the pass has lapsed") },
-            { assertEquals(false, kept?.merge(revoked.all, scheme)?.graph?.isValid(b.id), "and B's stale statements do not make it valid again") },
+            { assertEquals(false, afterStale?.isValid(b.id), "and B's stale statements do not make it valid again") },
         )
     }
 
