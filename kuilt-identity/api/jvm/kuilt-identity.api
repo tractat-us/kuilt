@@ -764,10 +764,11 @@ public final class us/tractat/kuilt/identity/PersonaCache {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaCache$Companion;
 	public static final field DEFAULT_REVOCATION_CAP I
 	public final fun checksSignaturesLike (Lus/tractat/kuilt/identity/KeyScheme;)Z
+	public final fun getRevocationCapAlerts ()I
 	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
 	public final fun isRetired (Lus/tractat/kuilt/identity/PersonaId;)Z
-	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun recordPassIssuedTo (Lus/tractat/kuilt/identity/PersonaId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;ZJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordPassIssuedTo (Lus/tractat/kuilt/identity/PersonaId;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/PersonaCache$Companion {

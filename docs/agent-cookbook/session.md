@@ -870,7 +870,7 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     check(judged is PersonaVerdict.Proven && judged.persona == graph.persona)
 
     // The app admits it, and caches the persona: that is the app's call, never the gate's.
-    personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
+    personas.merge(graph.persona, graph.statements, presenterAdmitted = true, now = now)
 
     // Later dials present nothing, and the cache decides, revocations it heard included.
     val later = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
@@ -985,8 +985,8 @@ internal suspend fun samplePersonaGrantTrust() {
 
     // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
     val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
-    cache.merge(host.persona, listOf(host), presenterAdmitted = true)
-    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true)
+    cache.merge(host.persona, listOf(host), presenterAdmitted = true, now = now)
+    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true, now = now)
     val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
 
     // A pass in the host's persona's name, to every device of the guest's persona.
@@ -1213,16 +1213,17 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaCacheSamples.kt#samplePersonaCache -->
 ```kotlin
-internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId, presented: List<ByteArray>, key: DidKey, admitted: Boolean): Boolean {
+internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId, presented: List<ByteArray>, key: DidKey, admitted: Boolean, now: Long, passNotAfter: Long): Boolean {
     // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
     val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
 
     // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
     // only the revocations and retirements that stand reach a persona already cached.
-    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, presenterAdmitted = admitted)
+    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, presenterAdmitted = admitted, now = now)
 
-    // A pass for the persona pins its entry, so a revocation heard for it is never evicted.
-    if (admitted) cache.recordPassIssuedTo(persona)
+    // A pass you issue the persona pins its entry until the pass runs out (its Grant.notAfter), so
+    // news of the persona is kept while the pass may come back. `now` is the clock you judge passes by.
+    if (admitted) cache.recordPassIssuedTo(persona, passNotAfter)
 
     // Does this key speak for the persona now? Ask isValid, never hasAuthority, a writer's question.
     return cache.graph(persona)?.isValid(key) == true
