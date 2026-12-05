@@ -218,9 +218,16 @@ internal fun List<Grant>.keeping(grant: Grant, now: Long, fresh: Boolean = false
  * [Grant.notAfter] exactly, on the host's clock; the store's clock is another one, and a pass a host
  * would still take must not be dropped because the device's clock runs ahead. The allowance is the one
  * a host gives a grant's [Grant.issuedAt] for the same reason, read here at the other end of the pass.
+ */
+private fun Grant.hasRunOutAt(now: Long): Boolean = passHasRunOut(notAfter, now)
+
+/**
+ * Whether a pass good until [notAfter] ran out at least [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] before
+ * [now], so no clock within the allowance of the one [now] was read from takes it any more: what a
+ * device's store drops a kept pass by, and what a [PersonaCache] releases a pass's pin by.
  * [Grant.NO_EXPIRY] never runs out. Saturates.
  */
-private fun Grant.hasRunOutAt(now: Long): Boolean {
+internal fun passHasRunOut(notAfter: Long, now: Long): Boolean {
     val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
     return notAfter != Grant.NO_EXPIRY && notAfter <= Long.MAX_VALUE - allowance && now >= notAfter + allowance
 }
