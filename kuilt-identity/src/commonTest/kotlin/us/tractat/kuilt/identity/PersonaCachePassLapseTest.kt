@@ -108,6 +108,27 @@ class PersonaCachePassLapseTest {
     }
 
     /**
+     * A revocation of the persona's first key kills no endorsement, since nothing endorsed that key, so
+     * the pin cannot rest on the killed endorsements alone: A, trusted, revokes O, and O stays invalid
+     * past a flood.
+     */
+    @Test
+    fun aRevocationOfTheFirstKeyPinsItsPersona() = runTest {
+        val h = history(first = 1)
+        val revokesO = revoke(h.persona, a, device(a, null, listOf(h.ob)), o.id)
+        val cache = PersonaCache.inMemory(bound = 2, scheme)
+        cache.merge(h.persona, h.all + revokesO, presenterAdmitted = true, now = T0)
+        val held = assertNotNull(cache.graph(h.persona))
+        val evicted = cache.flood(6, from = 650, now = T0)
+        assertAll(
+            { assertTrue(revokesO.hash in held.counted && !held.isValid(o.id), "the rig: A's revocation of O stands") },
+            { assertTrue(held.killed().isEmpty(), "the rig: and kills no endorsement") },
+            { assertTrue(evicted, "the rig: the flood evicted") },
+            { assertNotNull(cache.graph(h.persona), "the revocation still pins its persona") },
+        )
+    }
+
+    /**
      * A refused joiner's news reaches a persona the cache does not hold only while the persona holds a
      * live pass: once it has lapsed nobody can come back on it, and the news caches nothing, as for any
      * stranger.
