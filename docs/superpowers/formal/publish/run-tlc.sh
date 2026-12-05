@@ -7,7 +7,8 @@
 #       checks each variant against each property alone and prints one row
 #       per variant: pass, or FAIL with the depth of the shortest trace.
 #
-# JAVA defaults to $JAVA_HOME/bin/java. WORKERS defaults to 2.
+# JAVA defaults to $JAVA_HOME/bin/java. WORKERS defaults to 2. VARIANTS, a space-separated
+# list, limits the matrix to those variants.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,10 +46,11 @@ fi
 
 checks="Deadlock NoLockAtCollector NeverFalls OwnWriteOnReturn AtRest PubIsAState PubWithinCur"
 checks="$checks WitnessNestedWriteReturns WitnessTwoPublishersRace WitnessRestAfterAllWrites"
+checks="$checks WitnessNoOpWriteReturns WitnessControlCallerResumes"
 printf '%-17s' variant
 for check in $checks; do printf ' %-9.9s' "$check"; done
 echo
-for variant in underLock plainSet versionGuard join joinDelta joinDeltaGuarded drainFlag; do
+for variant in ${VARIANTS:-underLock plainSet versionGuard join joinDelta joinDeltaGuarded drainFlag deferred deferredUnderControl}; do
     row=$(printf '%-17s' "$variant")
     for check in $checks; do
         cfg="$OUT/$variant-$check.cfg"
