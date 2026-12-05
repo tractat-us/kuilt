@@ -454,8 +454,8 @@ class PersonaCacheRoomTest {
 
     /**
      * #4159: a room's passes pin each admitted persona only until the pass runs out. Under an open
-     * policy with a one-hour term, one member admits a wave of throwaway personas, goes quiet, and
-     * comes back two hours later with a second wave. The first wave's passes have lapsed by then, so
+     * policy with a one-hour term, one member admits a wave of throwaway personas, which go quiet and
+     * leave, and comes back two hours later with a second wave. The first wave's passes have lapsed by then, so
      * the bound evicts them; the second wave's are live and pinned. P's revocation of the laptop, heard
      * before either wave, still refuses the laptop on its stale statements, and the cap counts it at
      * once, though P holds a pass too.
@@ -473,10 +473,12 @@ class PersonaCacheRoomTest {
         host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
         f.revokeLaptop()
         host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
+        val phoneAdmittedAs = host.member(bob)?.persona
         val alertsOnceRevoked = personas.revocationCapAlerts
         val first = firstWave.mapIndexed { i, peer ->
             phoneAndLaptop(device = 101 + 2 * i, seed = 10 + i).also { t -> host.knock(peer, t.phone.key, t.phone.id, t.proof(t.phone.key), nonce = (10 + i).toByte()) }
         }
+        val firstAdmittedAs = firstWave.map { host.member(it)?.persona }
         val firstHeldAtOnce = first.count { personas.graph(it.phone.id) != null }
         val firstPass = host.passesTo(firstWave[0]).single()
         testScheduler.advanceTimeBy(2.hours)
@@ -486,8 +488,8 @@ class PersonaCacheRoomTest {
         }
         host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 3)
         assertAll(
-            { assertEquals(f.phone.id, host.member(bob)?.persona, "rig: the phone, carrying the revocation, was admitted") },
-            { assertEquals(first.map { it.phone.id }, firstWave.map { host.member(it)?.persona }, "rig: every first-wave throwaway was admitted as its own persona") },
+            { assertEquals(f.phone.id, phoneAdmittedAs, "rig: the phone, carrying the revocation, was admitted") },
+            { assertEquals(first.map { it.phone.id }, firstAdmittedAs, "rig: every first-wave throwaway was admitted as its own persona") },
             { assertEquals(second.map { it.phone.id }, secondWave.map { host.member(it)?.persona }, "rig: and every second-wave one") },
             { assertEquals(first.size, firstHeldAtOnce, "rig: while their passes live, the first wave is held past a bound of 1") },
             { assertTrue(firstPass.notAfter + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS <= 2.hours.inWholeMilliseconds, "rig: the first wave's pass ran out, by the allowance, before the second wave: ${firstPass.notAfter}") },
