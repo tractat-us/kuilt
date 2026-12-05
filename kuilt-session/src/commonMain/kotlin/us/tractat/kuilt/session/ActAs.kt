@@ -85,7 +85,8 @@ public sealed interface ActAs {
      * signed it, while the host's record of its departure keeps that, and as a newcomer, vetted again,
      * once the host has forgotten it, after a restart or when that pass runs out. Hosting, it issues passes as
      * its one key rather than in its name, and keeps nothing of itself in its persona cache. A host that
-     * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to.
+     * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to
+     * until that pass runs out, and keeps it after while its bound has room.
      *
      * One persona may act in several rooms, which a host can then link as one; mint one per room for
      * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key

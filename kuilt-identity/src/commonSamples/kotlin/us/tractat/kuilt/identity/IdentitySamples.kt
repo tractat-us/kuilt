@@ -159,8 +159,8 @@ internal suspend fun samplePersonaGrantTrust() {
 
     // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
     val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
-    cache.merge(host.persona, listOf(host), presenterAdmitted = true)
-    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true)
+    cache.merge(host.persona, listOf(host), presenterAdmitted = true, now = now)
+    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true, now = now)
     val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
 
     // A pass in the host's persona's name, to every device of the guest's persona.

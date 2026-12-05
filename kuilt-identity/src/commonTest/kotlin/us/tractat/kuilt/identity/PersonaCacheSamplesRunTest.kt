@@ -17,8 +17,8 @@ class PersonaCacheSamplesRunTest {
     fun personaCacheSampleRuns() = runTest {
         val first = DeviceKey.generate()
         val inception = Inception.create(first.asStatementSigner(), PersonaSealingKey(first.id.compressedPoint()), recoveryKeys = emptyList())
-        val refused = samplePersonaCache(InMemoryDurableStore(), inception.persona, listOf(inception.wire), first.id, admitted = false)
-        val admitted = samplePersonaCache(InMemoryDurableStore(), inception.persona, listOf(inception.wire), first.id, admitted = true)
+        val refused = samplePersonaCache(InMemoryDurableStore(), inception.persona, listOf(inception.wire), first.id, admitted = false, now = 1_700_000_000_000L, passNotAfter = 1_700_003_600_000L)
+        val admitted = samplePersonaCache(InMemoryDurableStore(), inception.persona, listOf(inception.wire), first.id, admitted = true, now = 1_700_000_000_000L, passNotAfter = 1_700_003_600_000L)
         assertAll(
             { assertTrue(admitted) },
             { assertFalse(refused, "a persona nobody admitted is not cached") },
