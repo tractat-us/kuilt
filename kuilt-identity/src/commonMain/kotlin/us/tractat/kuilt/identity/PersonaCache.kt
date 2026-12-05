@@ -22,11 +22,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
  * device carried the news.
  *
  * **Who gets space.** A persona is cached only once the host has admitted a device presenting it
- * (`presenterAdmitted` on [merge]) or issued it a pass that has not run out ([recordPassIssuedTo]). Anyone can mint a
- * persona, so a flood of throwaway inceptions from joiners the host refuses buys nothing. Only an
- * admitted presenter's statements are merged in full. From anyone else, a pass holder's presenter
- * included, only the revocations and retirements that stand are merged, with the statements they
- * name: news travels with anyone, and junk travels with nobody.
+ * (`presenterAdmitted` on [merge]) or issued it a pass that has not run out ([recordPassIssuedTo]).
+ * Anyone can mint a persona, so a flood of throwaway inceptions from joiners the host refuses buys
+ * nothing. Only an admitted presenter's statements are merged in full. From anyone else, a pass
+ * holder's presenter included, only the revocations and retirements that stand are merged, with the
+ * statements they name: news travels with anyone, and junk travels with nobody.
  *
  * **The bound.** At most `bound` personas are kept that hold no live pass, nor a retirement, nor a
  * standing statement that makes a key invalid. Past it, the one least recently admitted is evicted.
