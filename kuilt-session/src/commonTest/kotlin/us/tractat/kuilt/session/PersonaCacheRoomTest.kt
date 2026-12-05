@@ -419,8 +419,8 @@ class PersonaCacheRoomTest {
      * phone before the flood, comes back on the statements it showed before and is refused.
      *
      * The flood evicts nothing, and that is asserted: a room issues every member admitted as a persona
-     * a pass, and the pass pins the persona's entry, so in a room every admitted persona is kept
-     * (#4159). So this arm was green before #4109's fix as well. The cache's own rule, which a
+     * a pass, and the pass pins the persona's entry until it runs out, which no time here reaches. So
+     * this arm was green before #4109's fix as well; the arm after it lets the passes lapse. The cache's own rule, which a
      * server's gate relies on, is pinned in `:kuilt-identity`'s `PersonaCacheOpenFloodTest`; this arm
      * keeps the room's composition from losing it.
      */

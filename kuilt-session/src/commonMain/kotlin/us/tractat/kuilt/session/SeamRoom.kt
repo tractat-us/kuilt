@@ -964,8 +964,9 @@ private class Membership(val id: String, val admittedAtMs: Long, val terms: Gran
  * - [subject] is the member's key, or, for a member admitted as a persona, that persona
  *   ([GrantSubject.Persona]): any valid device of it then comes back on it.
  * - [persona] is the persona the member was admitted as, `null` for its device. Every pass it is
- *   issued pins it in the host's persona cache, whichever subject the pass names, so a revocation the
- *   host heard for it is never evicted while a pass may come back (#4101, I3).
+ *   issued pins it in the host's persona cache until the pass runs out, whichever subject the pass
+ *   names, so news the host heard for it is never evicted while a pass may come back (#4101, I3,
+ *   #4159).
  *
  * A joiner that declared protocol 12 or older keeps neither persona form, so it is issued the key
  * pass, as the host itself, that it always was ([ProtocolVersion.personaHosts]).
