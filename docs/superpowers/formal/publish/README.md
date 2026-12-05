@@ -1,10 +1,11 @@
 # A model of the publish protocol (TLA+)
 
-When a replicator's state changes, its collectors have to hear about it. Today the write tells
-them while it still holds its locks, and a collector that calls back into the node can deadlock
+When a replicator's state changes, its collectors have to hear about it. The write used to tell
+them while it still held its locks, and a collector that called back into the node could deadlock
 against another thread's write (#4128, the probe's arm 5). The fix moves publication after the
 locks are let go. That opens a different race: two threads can publish in either order. This
-model checks the candidate ways of publishing against both hazards.
+model checks the candidate ways of publishing against both hazards, and the protocol that shipped
+(#4161, #4165) as its own variant, `deferred`.
 
 `Publish.tla` is a PlusCal algorithm with its TLA+ translation, checked by TLC. It is not a gate:
 Gradle never builds it and CI never runs it. It searches every interleaving within the scopes
@@ -26,8 +27,10 @@ docs/superpowers/formal/publish/run-tlc.sh join      # one variant, every proper
 docs/superpowers/formal/publish/run-tlc.sh --matrix  # every variant × every property alone
 ```
 
-`run-tlc.sh` copies the spec and configs into `OUT` and writes each TLC log there. One variant
-takes about two seconds; the matrix runs 70 checks in about three minutes on two workers.
+`run-tlc.sh` copies the spec and configs into `OUT` and writes each TLC log there. One of the first
+seven variants takes about two seconds and a `deferred` one about a minute. The matrix runs 108
+checks, 9 variants × 12, in about fifteen minutes on two workers. `VARIANTS="deferred
+deferredUnderControl"` limits it to the variants named.
 
 After editing the PlusCal, translate it again before checking:
 `java -cp tla2tools.jar pcal.trans -nocfg Publish.tla`. It rewrites the part between
@@ -44,6 +47,13 @@ After editing the PlusCal, translate it again before checking:
   snapshot under the replicator lock: the effect the section returns. A node write publishes that
   snapshot after its node lock is let go. A `publish()` that re-reads `cur` instead would publish a
   later snapshot of the same chain; that reading is argued, not checked.
+- **The deferred protocol.** Under `deferred` a write publishes nothing in its own section. Once
+  it has let every lock go, a fresh replicator section takes the snapshot: `cur` as it stands
+  then, under the next version only if it changed since the last snapshot. That is
+  `Quilter.publish()` after the version bump of #4161. The snapshot is published by version
+  guard. A control write first takes and lets go of the node lock, as its sink's `publish` does,
+  and its caller is then resumed on the same thread, where it may run a collector: the
+  `deferred.complete` of #4165. A write may change nothing, and then returns no new id.
 - **Collectors run inline.** Any publish may resume a collector on the publishing thread, as
   `Dispatchers.Unconfined` or `Main.immediate` does. A collector may do nothing, call `reserve`,
   or call `schedule`, whose own publish may resume a collector one level down. Collector depth is
@@ -67,10 +77,13 @@ a collector whether or not the value changed, and every thread chooses every ope
 | `joinDelta` | After release, `update { it ⊔ δ }`, where δ is only what this write added |
 | `joinDeltaGuarded` | As `joinDelta` when the view already holds the state δ was made from, else the whole state |
 | `drainFlag` | After release; the first publisher takes a flag and publishes `cur` until no one marked it dirty. A publisher that finds the flag taken marks it dirty and returns |
+| `deferred` | What shipped: after every lock is let go, a fresh section snapshots `cur`, bumps the version only on a change, and publishes by version guard. A control write's caller resumes after |
+| `deferredUnderControl` | As `deferred`, but a control write snapshots, publishes and resumes its caller still holding the control lock: #4161's governed node, before #4165 |
 
-The last three are not in the brief. The two delta forms test the cheaper join that ruling 1 asks
-the measurement to consider. `drainFlag` is the design review's rejected alternative (§ 4). It
-also gives `OwnWriteOnReturn` a positive control that fails nothing else.
+`joinDelta`, `joinDeltaGuarded` and `drainFlag` are not in #4128's brief. The two delta forms
+test the cheaper join that ruling 1 asks the measurement to consider. `drainFlag` is the design review's rejected alternative (§ 4). It
+also gives `OwnWriteOnReturn` a positive control that fails nothing else. `deferredUnderControl`
+is the positive control for `deferred`: the one lock it keeps must fail `NoLockAtCollector`.
 
 ### Properties
 
@@ -80,16 +93,17 @@ also gives `OwnWriteOnReturn` a positive control that fails nothing else.
 | `NoLockAtCollector` | invariant | no collector step runs with a lock held by its thread |
 | `NeverFalls` | action property | the published value never goes down: `⊆` in the lattice, and `≤` by version |
 | `OwnWriteOnReturn` | invariant | a write's id is published by the time it returns, nested writes included |
-| `AtRest` | invariant | with no call in flight on any thread, the published view equals `cur` |
+| `AtRest` | invariant | with no call in flight on any thread, the published view equals `cur`, and under the deferred variants its version is the last snapshot's |
 | `PubIsAState` | invariant | the published view is a state the replicator was in |
 | `PubWithinCur` | invariant | sanity: nothing is published that was never written |
 
-Three witnesses guard against a vacuous pass. Each is the negation of a state the properties
+Five witnesses guard against a vacuous pass. Each is the negation of a state the properties
 must be checked through, so TLC must report each one violated, meaning that state was reached: a
-write made by a depth-2 collector returning, two threads between release and publish at once, and
-every write spent with every thread done.
+write made by a depth-2 collector returning, two threads between release and publish at once,
+every write spent with every thread done, a write that changed nothing returning, and a control
+write's caller resumed into a collector. The last two exist only under the deferred variants.
 
-## Results (2026-12-04, TLC 2.19 from tla2tools v1.7.4)
+## Results (2026-12-05, TLC 2.19 from tla2tools v1.7.4)
 
 Scope: three threads, one call each, at most three writes, collector depth two, thread symmetry.
 Each cell is one TLC run checking that property alone. `FAIL@n` means a counterexample of `n`
@@ -104,6 +118,12 @@ states (for a witness, the state was reached, which is the expected result).
 | `joinDelta` | pass | pass | pass | pass | pass | **FAIL@15** | pass | all reached |
 | `joinDeltaGuarded` | pass | pass | pass | pass | pass | pass | pass | all reached |
 | `drainFlag` | pass | pass | pass | **FAIL@18** | pass | pass | pass | depth-2 write not reached |
+| `deferred` | pass | pass | pass | pass | pass | pass | pass | all five reached |
+| `deferredUnderControl` | pass | **FAIL@18** | pass | pass | pass | pass | pass | all five reached |
+
+The first seven variants never reach the two deferred-only witnesses, as they should not, and
+their cells and state counts are unchanged from 2026-12-04's run, before the deferred variants
+were added.
 
 The whole state space of each variant, from its `PubWithinCur` run, which passes everywhere and so
 explores every state (deadlock checking off):
@@ -114,6 +134,8 @@ explores every state (deadlock checking off):
 | `plainSet` | 172,174 | 567,469 | 45 |
 | `versionGuard`, `join`, `joinDelta`, `joinDeltaGuarded` | 92,071 | 298,147 | 45 |
 | `drainFlag` | 128,356 | 392,436 | 52 |
+| `deferred` | 3,427,120 | 11,152,918 | 71 |
+| `deferredUnderControl` | 2,500,077 | 8,029,563 | 71 |
 
 At a larger scope, two calls per thread and four writes, `versionGuard`, `join` and
 `joinDeltaGuarded` each pass every property and deadlock check: 4,715,587 distinct states,
@@ -147,6 +169,16 @@ At a larger scope, two calls per thread and four writes, `versionGuard`, `join` 
   marks dirty and returns before t1 has published t2's write. Nothing else fails. A write nested in
   the drainer's own collector returns unpublished the same way, so the depth-2 write witness is
   never reached: that write's depth-1 parent never resumes a collector.
+- **`deferred` passes everything, and reaches every witness.** Taking the snapshot in a section
+  of its own, after every lock is let go, is still a chain: each snapshot is `cur` at the moment
+  of one section, and the version moves only when `cur` did. So the version guard is still the
+  join, and a write whose change another thread's drain already published returns with its id
+  shown. A write that changed nothing and a control caller resumed into a collector are both
+  reached, so neither path is passed vacuously.
+- **`deferredUnderControl` fails `NoLockAtCollector` in 18 states.** A control write snapshots,
+  publishes and resumes a collector while its thread still holds the control lock, which is what a
+  governed node did between #4161 and #4165. It passes everything else: no collector here takes
+  the control lock, so holding it longer deadlocks nothing, and the failure is the one #4165 fixed.
 
 ### Counterexamples as tests
 
@@ -178,8 +210,18 @@ regression is test 4's control. The two not yet there:
   the four projections and their consistency are not modelled.
 - **A non-chain lattice.** Every candidate is a snapshot of one replicator, so the lattice is
   exercised only as a chain. Laws a real `piece` must obey are taken as given.
-- **The control plane's completions.** A `deferred.complete` that resumes a `submit` caller
-  inline is a second kind of effect; only publication is modelled.
+- **The control plane's other effects.** A control caller's completion is modelled, as
+  `WComplete`. The membership notice an `Enroll` sends and the acknowledgement a `Quiesce`
+  launches are the same kind of effect after the same release, and are not modelled on their own.
+- **A second published field.** The node's `unreachable` set is published by the node lock's
+  drain beside the ledger, through the same version max-register. The model has one published
+  value, so that field is covered only by analogy.
+- **The barrier's deferred writes.** A quiesce flushes buffered charges under the control lock
+  through a node section that publishes nothing, and leaves publication to the control lock's
+  release. The model's control write always writes in a section of its own.
+- **`WarpNode` and the demo.** `WarpNode`'s lock is the node lock's shape, with four replicators
+  in place of one, so `deferred` covers it by analogy. The demo's `PatchworkSession` is not
+  modelled.
 - **Liveness.** Only safety. `AtRest` checks that nothing is left unpublished once calls finish,
   not that publication happens promptly.
 

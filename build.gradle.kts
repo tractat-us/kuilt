@@ -6449,10 +6449,13 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
 //     ReentrantLock`), which is also what makes it readable. Zero sites need this today.
 //   * A capitalised identifier before `{` is read as a SAM constructor and masked, so a suspend call
 //     inside a capitalised INLINE helper's lambda would be missed. No such helper exists in tree.
-//   * A thread-bound WRAPPER is known by name: `ReplicatorLock` (`:kuilt-quilter`) and `NodeLock`
-//     (`:kuilt-heddle`), each a `reentrantLock` behind an inline body call that publishes on release
-//     (#4128). A new wrapper whose body call is not named `with…Lock` is neither scanned nor reported
-//     until its type joins the two regexes below: `ReplicatorLock`'s `section` was missed that way.
+//   * A thread-bound WRAPPER is known by name: `ReplicatorLock` (`:kuilt-quilter`), `NodeLock` and
+//     `ControlLock` (`:kuilt-heddle`) and `WarpLock` (`:kuilt-warp`), each a `reentrantLock` behind an
+//     inline body call that publishes or runs its effects on release (#4128, #4165). A new wrapper
+//     whose body call is not named `with…Lock` is neither scanned nor reported until its type joins
+//     the two regexes below: `ReplicatorLock`'s `section` was missed that way. A wrapper whose body
+//     call IS `withLock` but whose type is missing here fails as unresolved, which is how #4165's two
+//     were caught.
 object LockBodyScanner {
     /**
      * The cheap text pre-filter the task runs before stripping a file: a file naming none of these
@@ -6460,7 +6463,8 @@ object LockBodyScanner {
      * `lock.section`, with no `withLock` in the file — dropping `Quilter.kt` from the scan silently is
      * how #4128 found it. `LockBodyControls` sends one arm through this, so it cannot drift alone.
      */
-    private val mayLockTokens = listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock")
+    private val mayLockTokens =
+        listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock", "ControlLock", "WarpLock")
 
     /** Whether [raw], a file's whole text, can hold a lock body at all: the task's pre-filter. */
     fun mayLock(raw: String): Boolean = mayLockTokens.any { it in raw }
@@ -6476,12 +6480,12 @@ object LockBodyScanner {
     private val threadBoundInit =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
-                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock)\s*\(""",
+                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)\s*\(""",
         )
     private val threadBoundTyped =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
-                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock)(?![A-Za-z0-9_])""",
+                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)(?![A-Za-z0-9_])""",
         )
     private val coroutineBoundInit =
         Regex(
