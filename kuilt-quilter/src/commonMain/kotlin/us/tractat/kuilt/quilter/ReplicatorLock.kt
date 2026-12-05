@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.concurrent.Volatile
 import us.tractat.kuilt.crdt.VersionVector
 
 /**
@@ -56,8 +57,15 @@ internal class View<S>(
 internal class ReplicatorLock<S>(
     initial: View<S>,
     private val snapshot: () -> View<S>,
-    private val checkPublish: ((old: View<S>, new: View<S>) -> Unit)?,
+    checkPublish: ((old: View<S>, new: View<S>) -> Unit)?,
 ) {
+    /**
+     * The oracle [publish] runs at every replacement, or `null`. A test may swap it in after
+     * construction, from any thread, to check a replicator its dispatcher left unchecked.
+     */
+    @Volatile
+    var checkPublish: ((old: View<S>, new: View<S>) -> Unit)? = checkPublish
+
     /**
      * Named `lock` because `:kuilt-heddle`'s real-thread tests read it by reflection, as
      * `Quilter.lock.lock`, to see who holds it and who queues on it.
@@ -79,32 +87,38 @@ internal class ReplicatorLock<S>(
      * Test-only: runs between the release of the lock and the publication of the view the
      * section left, so a test can park one thread there while another publishes.
      */
+    @Volatile
     internal var beforePublishForTest: (() -> Unit)? = null
 
     /**
      * Runs [block] under the lock. When this is the outermost section on the stack, the view it
      * changed is published and its [afterRelease] effects run once the lock is let go, also when
-     * [block] throws.
+     * [block] throws, whose exception then carries any they throw as suppressed.
      */
     inline fun <T> section(block: () -> T): T {
         enter()
+        var failure: Throwable? = null
         try {
             return block()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
-            exit(drain = true)
+            exit(drain = true, primary = failure)
         }
     }
 
     /**
      * [section], except that the outermost one publishes nothing and runs no effects: they wait
-     * for the next section that ends normally on any thread, or for [section] with an empty block.
+     * for the next outermost [section] to exit on any thread, whether it returns or throws, or for
+     * [section] with an empty block.
      */
     inline fun <T> deferred(block: () -> T): T {
         enter()
         try {
             return block()
         } finally {
-            exit(drain = false)
+            exit(drain = false, primary = null)
         }
     }
 
@@ -117,12 +131,26 @@ internal class ReplicatorLock<S>(
     /** Whether this thread is inside a section. Under the lock, so another thread's section is waited out. */
     fun isHeldByThisThread(): Boolean = lock.withLock { holds > 0 }
 
+    /**
+     * The lock itself, for a JVM test's witness: its `isHeldByCurrentThread` is still `true` after
+     * [exit] has counted the last hold down and before it unlocks, where [isHeldByThisThread] reads
+     * `false`.
+     */
+    internal val rawLockForTest get() = lock
+
     fun enter() {
         lock.lock()
         holds++
     }
 
-    fun exit(drain: Boolean) {
+    /**
+     * Leaves a section. When it was the outermost and [drain] is set, runs the effects and publishes
+     * once the lock is let go. Each effect runs even if an earlier one throws, and the view is
+     * published even if every one does, since a publication skipped is a wake-up lost. The first
+     * throwable is rethrown with the rest suppressed in it, unless [primary], the section's own, is
+     * already on its way out: then it carries them all.
+     */
+    fun exit(drain: Boolean, primary: Throwable?) {
         var view: View<S>? = null
         var toRun: List<() -> Unit> = emptyList()
         try {
@@ -137,22 +165,37 @@ internal class ReplicatorLock<S>(
         } finally {
             lock.unlock()
         }
-        // Sends first, so a collector that writes from its resume sends after this section's frames.
-        // The view is published even if one throws: a publication skipped is a wake-up lost.
-        try {
-            toRun.forEach { it() }
-        } finally {
-            if (view != null) publish(view)
+        var failure: Throwable? = primary
+        fun record(thrown: Throwable) {
+            val first = failure
+            if (first == null) failure = thrown else if (first !== thrown) first.addSuppressed(thrown)
         }
+        // Sends first, so a collector that writes from its resume sends after this section's frames.
+        for (effect in toRun) {
+            try {
+                effect()
+            } catch (thrown: Throwable) {
+                record(thrown)
+            }
+        }
+        if (view != null) {
+            try {
+                publish(view)
+            } catch (thrown: Throwable) {
+                record(thrown)
+            }
+        }
+        if (primary == null) failure?.let { throw it }
     }
 
     private fun publish(next: View<S>) {
         beforePublishForTest?.invoke()
+        val check = checkPublish
         flow.update { old ->
             if (old.version >= next.version) {
                 old
             } else {
-                checkPublish?.invoke(old, next)
+                check?.invoke(old, next)
                 next
             }
         }
