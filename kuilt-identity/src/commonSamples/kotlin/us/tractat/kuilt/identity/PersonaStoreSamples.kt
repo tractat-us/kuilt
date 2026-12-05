@@ -15,11 +15,9 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val other = personas.mint(secureRandom)
     check(me.localDeviceId != other.localDeviceId)
 
-    // Merge every write into the store, so the next launch reads it back.
+    // Write through the store: it keeps every write, so the next launch reads it back.
     val laptop = keys.newPersonaKey()
-    val graph = checkNotNull(personas.graph(me.id))
-    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)
-    personas.merge(me.id, listOf((write as PersonaWrite.Written).statement))
+    check(personas.endorse(me.id, by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
 
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
@@ -27,17 +25,19 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 }
 
 /** @suppress — sample only */
-internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, passkey: DidKey) {
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val board = personas.mint(secureRandom)
-    val home = personas.mint(secureRandom)
+    val recovery = listOf(RecoveryKeySource { recoveryKey })
+    val board = personas.mint(secureRandom, recovery)
+    val home = personas.mint(secureRandom, recovery)
 
-    // Note which recovery method serves which persona, on this device only.
-    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
-    personas.recordRecovery(home.id, passkey)
+    // Note which recovery method serves which persona, on this device only. A written-down key is
+    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
+    personas.recordRecovery(board.id, recoveryKey, rpId = null)
+    personas.recordRecovery(home.id, recoveryKey, rpId = null)
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
-    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
 
     // Forget one persona: its keys, passes, graph and device id go, and no one is told.
     personas.forget(board.id)

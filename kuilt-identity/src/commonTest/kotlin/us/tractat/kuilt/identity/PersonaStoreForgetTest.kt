@@ -50,9 +50,9 @@ class PersonaStoreForgetTest {
         val b = store.mint(Random(2))
         val shared = method()
         val onlyA = method()
-        store.recordRecovery(a.id, shared, credentialId = byteArrayOf(1, 2, 3))
-        store.recordRecovery(b.id, shared)
-        store.recordRecovery(a.id, onlyA)
+        store.recordRecovery(a.id, shared, rpId = null, credentialId = byteArrayOf(1, 2, 3))
+        store.recordRecovery(b.id, shared, rpId = null)
+        store.recordRecovery(a.id, onlyA, rpId = null)
         val reopened = open()
         assertAll(
             { assertEquals(listOf(onlyA), store.recoveryMethodsServingOnly(a.id), "the shared method serves b too") },
@@ -71,8 +71,8 @@ class PersonaStoreForgetTest {
         val store = open()
         val a = store.mint(Random(1))
         val m = method()
-        store.recordRecovery(a.id, m, byteArrayOf(1))
-        store.recordRecovery(a.id, m, byteArrayOf(2))
+        store.recordRecovery(a.id, m, rpId = null, credentialId = byteArrayOf(1))
+        store.recordRecovery(a.id, m, rpId = null, credentialId = byteArrayOf(2))
         val read = open().recoveryMethods(a.id)
         assertAll(
             { assertEquals(1, read.size) },
@@ -86,13 +86,53 @@ class PersonaStoreForgetTest {
         val a = store.mint(Random(1))
         val stranger = PersonaStore.open(InMemoryDurableStore(), keysOver(), scheme).mint(Random(9)).id
         val m = method()
-        assertFailsWith<IllegalArgumentException>("a persona not held") { store.recordRecovery(stranger, m) }
-        assertFailsWith<IllegalArgumentException>("an empty credential id") { store.recordRecovery(a.id, m, ByteArray(0)) }
-        assertFailsWith<IllegalArgumentException>("a credential id past 1023 bytes") { store.recordRecovery(a.id, m, ByteArray(1024)) }
-        store.recordRecovery(a.id, m, ByteArray(1023))
+        assertFailsWith<IllegalArgumentException>("a persona not held") { store.recordRecovery(stranger, m, rpId = null) }
+        assertFailsWith<IllegalArgumentException>("an empty credential id") { store.recordRecovery(a.id, m, rpId = null, credentialId = ByteArray(0)) }
+        assertFailsWith<IllegalArgumentException>("a credential id past 1023 bytes") { store.recordRecovery(a.id, m, rpId = null, credentialId = ByteArray(1024)) }
+        store.recordRecovery(a.id, m, rpId = null, credentialId = ByteArray(1023))
         assertAll(
             { assertEquals(listOf(m), store.recoveryMethods(a.id).map { it.method }, "control: 1023 bytes is kept") },
             { assertEquals(1023, store.recoveryMethods(a.id).single().credentialId?.size) },
+        )
+    }
+
+    /**
+     * A passkey's rpId is kept with its method (#4105), across a reopen, and recording the method
+     * again replaces it: what the writer's guard reads to refuse an endorsement of the passkey's key.
+     */
+    @Test
+    fun aPasskeysRpIdIsKeptAndReplaced() = runTest {
+        val store = open()
+        val passkey = method()
+        val a = store.holdPasskeyPersona(keys, passkey, listOf("a.example", "b.example"), scheme)
+        val p256 = method()
+        store.recordRecovery(a.id, passkey, rpId = "a.example", credentialId = byteArrayOf(1))
+        store.recordRecovery(a.id, p256, rpId = null)
+        val reopened = open()
+        store.recordRecovery(a.id, passkey, rpId = "b.example", credentialId = byteArrayOf(1))
+        val replaced = open()
+        assertAll(
+            { assertEquals("a.example", reopened.recoveryMethods(a.id).single { it.method == passkey }.rpId, "the rpId survives a reopen") },
+            { assertNull(reopened.recoveryMethods(a.id).single { it.method == p256 }.rpId, "a method with none keeps none") },
+            { assertEquals("b.example", replaced.recoveryMethods(a.id).single { it.method == passkey }.rpId, "recording again replaces it") },
+        )
+    }
+
+    /** An rpId is what a passkey commitment covers ([CommittedKey]): 1 to 255 bytes of UTF-8. */
+    @Test
+    fun recordRecoveryRefusesABadRpId() = runTest {
+        val store = open()
+        val m = method()
+        val a = store.holdPasskeyPersona(keys, m, listOf("a".repeat(255)), scheme)
+        assertFailsWith<IllegalArgumentException>("an empty rpId") { store.recordRecovery(a.id, m, rpId = "") }
+        assertFailsWith<IllegalArgumentException>("an rpId past 255 bytes") { store.recordRecovery(a.id, m, rpId = "a".repeat(256)) }
+        assertFailsWith<IllegalArgumentException>("an rpId that is not UTF-8") { store.recordRecovery(a.id, m, rpId = "a\ud800b") }
+        val refusedLeavesNothing = store.recoveryMethods(a.id)
+        store.recordRecovery(a.id, m, rpId = "a".repeat(255))
+        val kept = open().recoveryMethods(a.id)
+        assertAll(
+            { assertEquals(emptyList(), refusedLeavesNothing, "a refused record keeps nothing") },
+            { assertEquals("a".repeat(255), kept.single().rpId, "control: 255 bytes is kept") },
         )
     }
 
@@ -105,7 +145,7 @@ class PersonaStoreForgetTest {
         val signsBefore = keys.signs
         val m = method()
         val credential = byteArrayOf(7, 7, 7, 7, 7, 7, 7, 7)
-        store.recordRecovery(a.id, m, credential)
+        store.recordRecovery(a.id, m, rpId = null, credentialId = credential)
         val graphAfter = assertNotNull(store.graph(a.id))
         val wires = graphAfter.statements.map { it.wire }
         val headAfter = a.key.lastSigned()
@@ -132,13 +172,13 @@ class PersonaStoreForgetTest {
         val minted = x.mint(Random(1))
         val y = open()
         val y1 = keys.newPersonaKey()
-        x.merge(minted.id, listOf(written(assertNotNull(x.graph(minted.id)).endorse(minted.key, y1.id, y1.sealingKey, DeviceRank.Trusted))))
+        written(x.endorse(minted.id, minted.key, y1.id, y1.sealingKey, DeviceRank.Trusted))
         assertNotNull(y.adopt(y1, assertNotNull(x.graph(minted.id))))
         x.merge(minted.id, listOf(written(assertNotNull(x.graph(minted.id)).revoke(minted.key, y1.id))))
         val y2 = keys.newPersonaKey()
-        x.merge(minted.id, listOf(written(assertNotNull(x.graph(minted.id)).endorse(minted.key, y2.id, y2.sealingKey, DeviceRank.Trusted))))
+        written(x.endorse(minted.id, minted.key, y2.id, y2.sealingKey, DeviceRank.Trusted))
         val second = assertNotNull(y.adopt(y2, assertNotNull(x.graph(minted.id))))
-        y.recordRecovery(minted.id, method())
+        y.recordRecovery(minted.id, method(), rpId = null)
         val other = y.mint(Random(2))
         val before = keys.personaKeyHandles().toSet()
         val host = scheme.generate()
@@ -178,10 +218,10 @@ class PersonaStoreForgetTest {
         val store = open()
         val p = store.mint(Random(1))
         val sibling = scheme.generate().id
-        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, sibling, newSealingKey(), DeviceRank.Ordinary))))
+        written(store.endorse(p.id, p.key, sibling, newSealingKey(), DeviceRank.Ordinary))
         val retirement = written(assertNotNull(store.graph(p.id)).retire(p.key))
         store.merge(p.id, listOf(retirement))
-        store.recordRecovery(p.id, method())
+        store.recordRecovery(p.id, method(), rpId = null)
 
         store.forget(p.id)
 
@@ -209,7 +249,7 @@ class PersonaStoreForgetTest {
         val minted = x.mint(Random(1))
         val y = open()
         val y1 = keys.newPersonaKey()
-        x.merge(minted.id, listOf(written(assertNotNull(x.graph(minted.id)).endorse(minted.key, y1.id, y1.sealingKey, DeviceRank.Trusted))))
+        written(x.endorse(minted.id, minted.key, y1.id, y1.sealingKey, DeviceRank.Trusted))
         assertNotNull(y.adopt(y1, assertNotNull(x.graph(minted.id))))
         val xBefore = assertNotNull(x.graph(minted.id)).statements.map { it.hash }
         val grantsBefore = keys.grants()
@@ -233,8 +273,8 @@ class PersonaStoreForgetTest {
         val p = store.mint(Random(1))
         // A key endorsed for this persona that signed for it, and was never adopted here: no persona names it.
         val stray = keys.newPersonaKey()
-        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, stray.id, stray.sealingKey, DeviceRank.Trusted))))
-        written(assertNotNull(store.graph(p.id)).endorse(stray, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
+        written(store.endorse(p.id, p.key, stray.id, stray.sealingKey, DeviceRank.Trusted))
+        written(assertNotNull(store.graph(p.id)).endorse(stray, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary, recoveryIndex = emptyList()))
         val unrelated = keys.newPersonaKey()
         val pendingBefore = store.pending().toSet()
 
@@ -268,7 +308,7 @@ class PersonaStoreForgetTest {
     fun aFailedForgetWriteChangesNothingAndARetryRedoesIt() = runTest {
         val store = open()
         val p = store.mint(Random(1))
-        store.recordRecovery(p.id, method())
+        store.recordRecovery(p.id, method(), rpId = null)
         val bytesBefore = durable.peek()
         durable.failNextWrite()
 
@@ -333,7 +373,7 @@ class PersonaStoreForgetTest {
         val store = open()
         val a = store.mint(Random(1))
         val b = store.mint(Random(2))
-        store.recordRecovery(a.id, method(), byteArrayOf(1))
+        store.recordRecovery(a.id, method(), rpId = null, credentialId = byteArrayOf(1))
         store.merge(b.id, listOf(written(assertNotNull(store.graph(b.id)).retire(b.key))))
         store.forget(b.id)
         durable.failNextWrite()
@@ -419,7 +459,7 @@ class PersonaStoreForgetTest {
         val store = open()
         val a = store.mint(Random(1))
         val b = store.mint(Random(2))
-        store.recordRecovery(a.id, method(), byteArrayOf(1))
+        store.recordRecovery(a.id, method(), rpId = null, credentialId = byteArrayOf(1))
         durable.failNextWrite()
         runCatchingIse { store.mint(Random(3)) }
         val pendingHandle = store.pending().single()
@@ -508,7 +548,7 @@ class PersonaStoreForgetTest {
 
         val crash = runCatchingIse { store.forgetPersonas() }
         val afterCrash = keys.personaKeyHandles().toSet()
-        val refused = runCatchingIse { store.recordRecovery(b.id, method()) }
+        val refused = runCatchingIse { store.recordRecovery(b.id, method(), rpId = null) }
         val listed = store.personas()
 
         val reopened = open()
@@ -532,7 +572,7 @@ class PersonaStoreForgetTest {
         val store = open()
         val p = store.mint(Random(1))
         val k = keys.newPersonaKey()
-        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
+        written(store.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Trusted))
         val graph = assertNotNull(store.graph(p.id))
         var adopted: Result<StoredPersona?>? = null
         keys.beforeForgetGrants = {
@@ -566,8 +606,8 @@ class PersonaStoreForgetTest {
         val store = open()
         val p = store.mint(Random(1))
         val k = keys.newPersonaKey()
-        store.merge(p.id, listOf(written(assertNotNull(store.graph(p.id)).endorse(p.key, k.id, k.sealingKey, DeviceRank.Trusted))))
-        written(assertNotNull(store.graph(p.id)).endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
+        written(store.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Trusted))
+        written(assertNotNull(store.graph(p.id)).endorse(k, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary, recoveryIndex = emptyList()))
         val graph = assertNotNull(store.graph(p.id))
         val host = scheme.generate()
         keys.keepGrant(Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(k.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY))
@@ -600,9 +640,9 @@ class PersonaStoreForgetTest {
         val stray = keys.newPersonaKey()
         // Endorsed in a copy only, so the store's graph never holds it; then it signs for the persona.
         val copy = assertNotNull(store.graph(p.id)).let { g ->
-            g.merge(listOf(written(g.endorse(p.key, stray.id, stray.sealingKey, DeviceRank.Trusted))), scheme).graph
+            g.merge(listOf(written(g.endorse(p.key, stray.id, stray.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))), scheme).graph
         }
-        written(copy.endorse(stray, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary))
+        written(copy.endorse(stray, scheme.generate().id, newSealingKey(), DeviceRank.Ordinary, recoveryIndex = emptyList()))
         val host = scheme.generate()
         val pass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Key(stray.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY)
         keys.keepGrant(pass)
@@ -665,7 +705,7 @@ class PersonaStoreForgetTest {
         val first = open()
         val firstPersonas = first.personas().map { it.id }
         val stillKept = keys.personaKeyHandles().toSet()
-        first.recordRecovery(other.id, method())
+        first.recordRecovery(other.id, method(), rpId = null)
         val second = open()
         val after = keys.personaKeyHandles()
 
@@ -749,7 +789,7 @@ class PersonaStoreForgetTest {
             { assertEquals(listOf(p.id), reopened.personas().map { it.id }) },
             { assertEquals(p.localDeviceId, reopened.personas().single().localDeviceId) },
             { assertEquals(emptyList(), reopened.recoveryMethods(p.id)) },
-            { assertEquals(2.toByte(), rewritten[3], "written back as version 2") },
+            { assertEquals(3.toByte(), rewritten[3], "written back as version 3") },
         )
     }
 

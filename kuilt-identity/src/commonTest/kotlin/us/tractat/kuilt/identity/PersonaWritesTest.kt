@@ -41,10 +41,10 @@ class PersonaWritesTest {
     private suspend fun PersonaGraph.with(write: PersonaWrite<*>): PersonaGraph = with(written(write))
 
     private suspend fun PersonaGraph.endorsing(by: PersonaDeviceKey, key: PersonaDeviceKey, rank: DeviceRank = DeviceRank.Trusted): PersonaGraph =
-        with(endorse(by, key.id, key.sealingKey, rank))
+        with(endorse(by, key.id, key.sealingKey, rank, recoveryIndex = emptyList()))
 
     private suspend fun PersonaGraph.endorseTrusted(by: PersonaDeviceKey, key: PersonaDeviceKey): PersonaWrite<Endorsement> =
-        endorse(by, key.id, key.sealingKey, DeviceRank.Trusted)
+        endorse(by, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
 
     @Test
     fun inceptThenEndorseMakesTwoValidKeys() = runTest {
@@ -289,7 +289,7 @@ class PersonaWritesTest {
         val n = keys.newPersonaKey()
         val graph = incept(o, withRecovery = true)
         val revoked = graph.with(graph.revokeAsRecovery(recoveryMethod, o.id))
-        val recovered = revoked.with(revoked.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted))
+        val recovered = revoked.with(revoked.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
         assertAll(
             { assertFalse(revoked.isValid(o.id)) },
             { assertEquals(mapOf(n.id to DeviceRank.Trusted), recovered.validKeys) },
@@ -305,9 +305,9 @@ class PersonaWritesTest {
         val rm = recoveryMethod.key
         val sealing = PersonaSealingKey(rm.compressedPoint())
         val writes = listOf(
-            graph.endorse(o, rm, sealing, DeviceRank.Trusted),
+            graph.endorse(o, rm, sealing, DeviceRank.Trusted, recoveryIndex = emptyList()),
             graph.revoke(o, rm),
-            graph.endorseAsRecovery(recoveryMethod, rm, sealing, DeviceRank.Trusted),
+            graph.endorseAsRecovery(recoveryMethod, rm, sealing, DeviceRank.Trusted, recoveryIndex = emptyList()),
             graph.revokeAsRecovery(recoveryMethod, rm),
         )
         val control = graph.endorseTrusted(o, a)
@@ -371,11 +371,11 @@ class PersonaWritesTest {
         val graph = incept(o, withRecovery = true)
         val retired = graph.with(graph.retireAsRecovery(recoveryMethod))
         val writes = listOf(
-            retired.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted),
+            retired.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()),
             retired.revokeAsRecovery(recoveryMethod, o.id),
             retired.retireAsRecovery(recoveryMethod),
         )
-        val control = graph.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted)
+        val control = graph.endorseAsRecovery(recoveryMethod, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
         assertAll(
             { assertTrue(writes.all { (it as? PersonaWrite.Refused)?.reason.orEmpty().contains("retired") }, "$writes") },
             { assertIs<PersonaWrite.Written<*>>(control, "control: before it, the recovery method writes") },
@@ -408,7 +408,7 @@ class PersonaWritesTest {
         val d = keys.newPersonaKey()
         val shared = incept(o).endorsing(o, b)
         val byO = written(shared.endorseTrusted(o, c))
-        val byB = written(shared.endorse(b, d.id, d.sealingKey, DeviceRank.Ordinary))
+        val byB = written(shared.endorse(b, d.id, d.sealingKey, DeviceRank.Ordinary, recoveryIndex = emptyList()))
         val onO = shared.with(byO).with(byB)
         val onB = shared.with(byB).with(byO)
         assertAll(

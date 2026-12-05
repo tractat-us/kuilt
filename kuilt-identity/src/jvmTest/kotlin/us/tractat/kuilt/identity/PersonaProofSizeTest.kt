@@ -49,7 +49,7 @@ class PersonaProofSizeTest {
     private suspend fun PersonaGraph.with(write: PersonaWrite<*>): PersonaGraph = merge(listOf(written(write)), KeyScheme.P256).graph
 
     private suspend fun PersonaGraph.endorsing(by: PersonaDeviceKey, key: PersonaDeviceKey): PersonaGraph =
-        with(endorse(by, key.id, key.sealingKey, DeviceRank.Trusted))
+        with(endorse(by, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
 
     private suspend fun recoveryMethod(): StatementSigner = DeviceKey.generate().asStatementSigner()
 
@@ -109,7 +109,7 @@ class PersonaProofSizeTest {
         var replaced = incept(phone, listOf(RecoveryKeySource { recovery.key }), Random(5))
         repeat(LOST_PHONES) {
             val next = keys.newPersonaKey()
-            replaced = replaced.with(replaced.endorseAsRecovery(recovery, next.id, next.sealingKey, DeviceRank.Trusted))
+            replaced = replaced.with(replaced.endorseAsRecovery(recovery, next.id, next.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             replaced = replaced.with(replaced.revokeAsRecovery(recovery, phone.id))
             phone = next
         }

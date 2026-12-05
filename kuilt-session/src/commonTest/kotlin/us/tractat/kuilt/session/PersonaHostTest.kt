@@ -29,7 +29,6 @@ import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
-import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.test.FakeKeyOperation
@@ -742,9 +741,7 @@ class PersonaHostTest {
     private suspend fun laptopEndorsed(): LaptopEndorsed {
         val (personas, phone) = mint(fakeKeyStore(42))
         val laptop = fakeKeyStore(43).newPersonaKey()
-        val graph = checkNotNull(personas.graph(phone.id))
-        val written = assertIs<PersonaWrite.Written<*>>(graph.endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
-        personas.merge(phone.id, listOf(written.statement))
+        assertIs<PersonaWrite.Written<*>>(personas.endorse(phone.id, phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
         return LaptopEndorsed(personas, phone, laptop)
     }
 

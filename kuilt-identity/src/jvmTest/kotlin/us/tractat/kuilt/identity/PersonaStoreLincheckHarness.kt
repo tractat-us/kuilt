@@ -103,12 +103,12 @@ abstract class PersonaStoreLincheckHarness {
             // merge or an adopt carries it there a forget of A finds the signer by its last statement
             // alone, and must take its pass with it (#4061).
             val held = checkNotNull(store.graph(a.id))
-            val endorsement = held.endorse(a.key, signer.id, signer.sealingKey, DeviceRank.Trusted)
+            val endorsement = held.endorse(a.key, signer.id, signer.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
             val withSigner = held.mergeWith(listOf(checkNotNull((endorsement as? PersonaWrite.Written)?.statement)), scheme).graph
             // The signer endorses a key of its own, so its last statement names A while no persona
             // here holds it: the shape of a key a forget must erase and an adopt may be working on.
             val fresh = scheme.generate().id
-            check(withSigner.endorse(signer, fresh, PersonaSealingKey(fresh.compressedPoint()), DeviceRank.Ordinary) is PersonaWrite.Written)
+            check(withSigner.endorse(signer, fresh, PersonaSealingKey(fresh.compressedPoint()), DeviceRank.Ordinary, recoveryIndex = emptyList()) is PersonaWrite.Written)
             withSigner
         }
         keysOfA = setOf(a.key.id, spare.id, signer.id)
@@ -122,10 +122,9 @@ abstract class PersonaStoreLincheckHarness {
 
     /** [persona]'s graph with [key] endorsed in it, merged into the store as the persona's own writes are. */
     private suspend fun endorsed(persona: StoredPersona, key: PersonaDeviceKey): PersonaGraph {
-        val graph = checkNotNull(store.graph(persona.id))
-        val write = graph.endorse(persona.key, key.id, key.sealingKey, DeviceRank.Trusted)
-        val statement = checkNotNull((write as? PersonaWrite.Written)?.statement) { "endorse refused: $write" }
-        return store.merge(persona.id, listOf(statement)).graph
+        val write = store.endorse(persona.id, persona.key, key.id, key.sealingKey, DeviceRank.Trusted)
+        check(write is PersonaWrite.Written) { "endorse refused: $write" }
+        return checkNotNull(store.graph(persona.id))
     }
 
     open suspend fun mint() = record(Op.MINT) {

@@ -211,6 +211,44 @@ class PersonaRevealRulesTest {
         )
     }
 
+    /**
+     * The theft hole the guard keeps an honest app out of (#4105, the Fable review on #4136), which
+     * the checker's P3 and P10 do not see: the owner endorses K, K's passkey signs and reveals K, the
+     * owner endorses T having seen the reveal, and T is stolen. K, answering, revokes T. The reveal
+     * killed K's endorsement, so K is no device and its revocation does not count: **T stays trusted.**
+     *
+     * **An accepted limitation, pinned so it cannot change unnoticed.** Option B accepts this verdict
+     * for a graph that bypassed the guard: an honest writer refuses O→K, the endorsement that opens
+     * the hole (`PersonaStoreEndorseTest`, `PersonaRevealWritesTest`), but a peer that skipped the
+     * guard, or a device that recorded the passkey only after endorsing K, can still build it. A
+     * change to the rules that closes the hole flips the third assertion. That change must also
+     * update the spec's *The guard* paragraph, which states the limitation, and this KDoc. The
+     * control: a P-256 method reveals nothing, so K stays a device and its revocation removes T.
+     */
+    @Test
+    fun theTheftHoleStaysOpenForAGraphThatBypassedTheGuard() {
+        fun graph(reveals: Int?): Triple<List<Rs>, Rs, Rs> = RuleGraph().run {
+            val inc = inception()
+            val ok = endorse(by = O, key = K, ctx = listOf(inc))
+            // RM's honest write under option B leaves O's endorsement of K out.
+            val reveal = endorseAsRecovery(rm = RM, key = N, ctx = listOf(inc), reveals = reveals)
+            val ot = endorse(by = O, key = T, ctx = listOf(ok, reveal))
+            val answer = revoke(by = K, key = T, ctx = listOf(ot))
+            Triple(statements, ok, answer)
+        }
+        val (g, ok, answer) = graph(reveals = K)
+        val six = passkey.valid(g)
+        val (pg, _, panswer) = graph(reveals = null)
+        val p = p256.valid(pg)
+        assertAll(
+            { assertTrue(ok.hash in six.killed, "the rig: K's reveal kills O's endorsement of K") },
+            { assertFalse(K in six.keys, "the rig: K is no device") },
+            { assertEquals(Rank.Trusted, six.keys[T], "the accepted hole: T stays trusted (closing it is a spec change, see KDoc)") },
+            { assertFalse(answer.hash in six.counted, "K's revocation of T does not count") },
+            { assertTrue(K in p.keys && T !in p.keys && panswer.hash in p.counted, "control, a P-256 method: K answers and T is gone") },
+        )
+    }
+
     /** [s] signed by a P-256 recovery method instead: the same statement, revealing nothing. */
     private fun asP256(s: Rs): Rs {
         val causal = s.causal as? RuleCausal.Recovery ?: return s

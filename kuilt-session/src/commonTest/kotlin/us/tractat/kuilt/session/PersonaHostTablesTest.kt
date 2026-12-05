@@ -23,7 +23,6 @@ import us.tractat.kuilt.identity.PersonaWrite
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StatementSignature
 import us.tractat.kuilt.identity.StoredPersona
-import us.tractat.kuilt.identity.endorse
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.revoke
 import us.tractat.kuilt.identity.test.fakeDeviceKey
@@ -401,8 +400,7 @@ class PersonaHostTablesTest {
         val phone = phonePersonas.mint(Random(3))
         val laptopStore = fakeKeyStore(HOST_DEVICE + 1)
         val laptop = laptopStore.newPersonaKey()
-        val written = assertIs<PersonaWrite.Written<*>>(checkNotNull(phonePersonas.graph(phone.id)).endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
-        phonePersonas.merge(phone.id, listOf(written.statement))
+        assertIs<PersonaWrite.Written<*>>(phonePersonas.endorse(phone.id, phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
         val laptopPersonas = PersonaStore.open(InMemoryDurableStore(), laptopStore, laptopStore.keyScheme)
         assertNotNull(laptopPersonas.adopt(laptop, checkNotNull(phonePersonas.graph(phone.id))), "rig: the laptop adopts the persona")
         return HostPersona(phoneStore, phonePersonas, phone, laptopStore, laptopPersonas, laptop)
@@ -422,8 +420,7 @@ class PersonaHostTablesTest {
         val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
         val phone = personas.mint(Random(seed))
         val laptop = fakeKeyStore(device + 1).newPersonaKey()
-        val written = assertIs<PersonaWrite.Written<*>>(checkNotNull(personas.graph(phone.id)).endorse(phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
-        personas.merge(phone.id, listOf(written.statement))
+        assertIs<PersonaWrite.Written<*>>(personas.endorse(phone.id, phone.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted))
         return GuestPersona(personas, phone, laptop)
     }
 

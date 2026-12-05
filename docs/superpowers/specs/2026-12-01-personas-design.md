@@ -318,7 +318,10 @@ version byte, `u16`-length-prefixed fields.
   opens no commitment: it is judged as signed by an uncommitted key and has no authority, and the
   writer refuses to sign it (Iain, 2026-12-03, #4025). Such a commitment can then never be opened,
   so it still counts as a recovery method, and no device retires the persona. For every other key
-  the roles are disjoint by the reveal rules in § *Persona graph* (#4066).
+  the roles are disjoint by the reveal rules in § *Persona graph* (#4066): the rules settle a key
+  holding both, and the reveal wins. An honest writer also never gives a committed passkey's key a
+  device role at all (*The guard*, beside the rules in § *Persona graph*), so the rules settle that only
+  for a writer that bypassed it, or one that never recorded the passkey.
 - **An extension slot.** The inception carries one reserved field that must be empty in v1, so a
   later version can give new personas a per-persona setting, such as witnesses and their grace
   window, without a new statement tag. A persona cannot change its inception, so nothing is added
@@ -427,6 +430,8 @@ fails loudly instead.
   entry per kept statement that nothing else kept lies above: usually one per replica, but both
   sides of a fork, or two statements by one recovery method, when the device kept both. A device
   a thief revoked therefore still revokes the thief, which keeps the race mutual. A device's contexts need not grow monotonically.
+  It never endorses a key the persona commits as a passkey (*The guard*, below), and once its own
+  key's passkey has revealed it, it signs nothing as a device (§ *Reveals*).
   Checking each statement on its own is not enough: two statements can each leave the device
   trusted and together leave it with no live chain (#3971's item 2).
 - **How a recovery method writes (option B, Iain, 2026-12-03, #4066).** A recovery method writes
@@ -441,6 +446,24 @@ fails loudly instead.
   is never a device again. If that device was answering a theft, its revocation of the thief still
   counts (P4) but stops killing what it did not see, so P3 and P10 hold only for an owner that never endorses a key it committed as a
   passkey.
+- **The guard: no honest writer endorses a committed passkey's key (Iain, 2026-12-03 on #4066;
+  where the rpId comes from, 2026-12-04 on #4105).** Endorsing a key, as a device or as a recovery
+  method, is refused when the persona commits a passkey over that key, so an honest app never pays
+  the cost above. A passkey's commitment covers its rpId, and the key alone does not open it, so the
+  writer tries every rpId it knows: those in this device's local recovery index, where the device
+  that recorded the passkey keeps it (checked against the commitment when recorded, since the
+  device holds the salt), and the rpId of every passkey signature in the graph, whether that
+  statement counts or not. A passkey whose reveal was refused still proves whose key it is. The
+  persona store's writer reads its own graph and index, so no caller can hand the guard the wrong
+  one. This is local storage only, with no wire or statement change, and it has three limits. It
+  guards only a device that holds the record or has seen an rpId: a device that never recorded the
+  passkey, before any passkey under that rpId signs, endorses its key unrefused. The record can
+  arrive after the endorsement it would have refused, here or on another device, and nothing
+  checks a signed endorsement again. And a graph from a peer that bypassed the guard is judged by
+  the rules alone, where the reveal still wins. In the theft above, the owner's device that answers
+  a stolen T is then no device once its passkey reveals, so T stays trusted. Option B accepts that
+  limitation; `PersonaRevealRulesTest` pins it, and a rule change that closes it updates this
+  paragraph.
 - **A device that cuts its own chain (#4010 ruling D).** Ruling A stands as written. A device that
   revokes a key on its own chain, the first key included, and keeps nothing cuts that chain. If a
   recovery method then re-endorses that ancestor, the device is valid again in the whole set, but
@@ -698,8 +721,9 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   revoked ones included: the store cannot see the graph. A revoked device's pass that never expires
   keeps its slot for good; the host sets it aside, unchecked, before its signature-check cap.
 - **A local recovery index**, on the person's devices only, records which recovery methods serve
-  which personas. It is how kuilt answers "the recovery methods that served only this persona"
-  (Decided 23) without a shared key appearing in any inception (Decided 26).
+  which personas, with each passkey's rpId. It is how kuilt answers "the recovery methods that
+  served only this persona" (Decided 23) without a shared key appearing in any inception (Decided
+  26), and the rpIds are what the writer's guard reads (*The guard*, § *Persona graph*).
 - **Ephemeral personas (Decided 18)** use an in-memory key and graph, and are a distinct type, so
   pairing, endorsement, and passes the persona would issue or keep durably refuse them by type. An
   ephemeral joiner still receives and holds a host's pass in memory, since a room gives newcomers

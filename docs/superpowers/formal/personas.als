@@ -6,8 +6,10 @@
  * With no Flag set the model is the six rules as adopted, plus #4066's reveal rules and option B's
  * honest write (ruled 2026-12-03). The spec states both (§ Persona graph: Reveals, and How a
  * recovery method writes), and since #4105 the engine implements both. #4066's guard, which refuses
- * a device endorsement of a committed passkey's key, is not in the engine yet, so the theft
- * scenario's assumption below is still only assumed there. Each Flag weakens one rule, so the holes
+ * an endorsement of a committed passkey's key, is in the engine's writer since #4105 too, but it
+ * sees a passkey only through the rpId its device recorded, or one a passkey signature shows. So the
+ * theft scenario's assumption below still holds only for an owner whose endorsing device recorded
+ * the passkey, and stays an assumption here. Each Flag weakens one rule, so the holes
  * they close can be reproduced (the positive control); the engine's SixMutant has RevealUnchecked
  * and RecoveryWritesAll too. The engine's model checker (SixRulesModelCheckTest) enumerates a
  * passkey recovery method in its PasskeyRecovery scenario (#4124), with both mutants as controls.
@@ -60,7 +62,8 @@ sig Recovery extends Key { pk: lone Device }
  *    option B that passkey's reveal kills the endorsement, so the device the owner answers with, or
  *    one it endorsed, can stop being a device (P3P10_six_rec and _small go SAT without it). The
  *    endorsement itself is allowed, and checked; only the later reveal is assumed away. #4066's
- *    guard, not yet in the engine, would make the assumption hold by refusing that endorsement.
+ *    guard, in the engine's writer since #4105, makes the assumption hold by refusing that
+ *    endorsement on a device that recorded the passkey's rpId; the model does not model the record.
  */
 pred noFirstKeyPasskey { no Inception.incRec.pk & Inception.first }
 fun ownerEndorsed: set Device { { e: Endorse | e.proposer not in Adv }.ekey }

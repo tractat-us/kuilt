@@ -1180,31 +1180,32 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 }
 ```
 
-**Writing to a persona:** `incept` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `incept(firstKey, recovery, random)` mints the persona and returns its graph. `endorse`, `revoke` and `retire` sign as a device, through the key's `signNext`, so the statement is the key's head before it leaves; `endorseAsRecovery`, `revokeAsRecovery` and `retireAsRecovery` sign as a recovery method. Each returns `PersonaWrite.Written` with the statement to merge and send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. `revoke` and `retire` on the `PersonaGraph`, and their `…AsRecovery` forms, sign the same way; merge what they return into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method, an endorsement of a passkey's key. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
-internal suspend fun samplePersonaWrites(keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
-    val phone = keys.newPersonaKey()
-    var graph = incept(phone, recovery = listOf(RecoveryKeySource { recoveryKey }), random = secureRandom)
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { recoveryKey }))
 
-    // The phone adds a laptop. Every write signs through the key, which keeps it as its head first.
+    // The phone adds a laptop. The store signs through the key, which keeps it as its head first,
+    // reads this device's recovery index so it never endorses a passkey's key, and keeps the result.
     val laptop = keys.newPersonaKey()
-    when (val write = graph.endorse(by = phone, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
-        is PersonaWrite.Written -> graph = graph.merge(listOf(write.statement), KeyScheme.P256).graph
+    when (val write = personas.endorse(phone.id, by = phone.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
+        is PersonaWrite.Written -> check(personas.graph(phone.id)?.isValid(laptop.id) == true)
         is PersonaWrite.Refused -> error(write.reason)
     }
-    check(graph.isValid(laptop.id))
 
     // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always.
-    val replaced = graph.revoke(by = laptop, key = phone.id) as PersonaWrite.Written
-    graph = graph.merge(listOf(replaced.statement), KeyScheme.P256).graph
-    check(!graph.isValid(phone.id) && graph.isValid(laptop.id))
+    val graph = checkNotNull(personas.graph(phone.id))
+    val replaced = graph.revoke(by = laptop, key = phone.key.id) as PersonaWrite.Written
+    val after = personas.merge(phone.id, listOf(replaced.statement)).graph
+    check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 
     // A device cannot retire a persona that has a recovery method: only the method can.
-    check(graph.retire(by = laptop) is PersonaWrite.Refused)
-    return graph
+    check(after.retire(by = laptop) is PersonaWrite.Refused)
+    return after
 }
 ```
 
@@ -1238,7 +1239,7 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     return HostAdmission(policy, revocations, personas)
 ```
 
-**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Merge every write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
+**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Write through the store (`endorse`), and merge every other write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
@@ -1253,11 +1254,9 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val other = personas.mint(secureRandom)
     check(me.localDeviceId != other.localDeviceId)
 
-    // Merge every write into the store, so the next launch reads it back.
+    // Write through the store: it keeps every write, so the next launch reads it back.
     val laptop = keys.newPersonaKey()
-    val graph = checkNotNull(personas.graph(me.id))
-    val write = graph.endorse(by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)
-    personas.merge(me.id, listOf((write as PersonaWrite.Written).statement))
+    check(personas.endorse(me.id, by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
 
     val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
@@ -1282,21 +1281,23 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 }
 ```
 
-**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, credentialId)` notes on this device which recovery method serves which persona; no statement carries it. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, rpId, credentialId)` notes on this device which recovery method serves which persona, with a passkey's rpId, which `PersonaStore.endorse` reads to refuse an endorsement of the passkey's key; no statement carries it. The rpId must be the one the persona commits, byte for byte, or it throws `PasskeyNotCommittedException`, and a passkey recorded without one (as a store from before the rpId was kept reads back) shows `missingRpId`. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
 ```kotlin
-internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, passkey: DidKey) {
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val board = personas.mint(secureRandom)
-    val home = personas.mint(secureRandom)
+    val recovery = listOf(RecoveryKeySource { recoveryKey })
+    val board = personas.mint(secureRandom, recovery)
+    val home = personas.mint(secureRandom, recovery)
 
-    // Note which recovery method serves which persona, on this device only.
-    personas.recordRecovery(board.id, passkey, credentialId = byteArrayOf(1, 2, 3))
-    personas.recordRecovery(home.id, passkey)
+    // Note which recovery method serves which persona, on this device only. A written-down key is
+    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
+    personas.recordRecovery(board.id, recoveryKey, rpId = null)
+    personas.recordRecovery(home.id, recoveryKey, rpId = null)
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
-    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the passkey serves home too
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
 
     // Forget one persona: its keys, passes, graph and device id go, and no one is told.
     personas.forget(board.id)

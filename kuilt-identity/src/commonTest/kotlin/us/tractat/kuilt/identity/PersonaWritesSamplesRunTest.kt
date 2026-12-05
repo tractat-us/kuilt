@@ -1,6 +1,7 @@
 package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -16,7 +17,7 @@ class PersonaWritesSamplesRunTest {
     @Test
     fun personaWritesSampleRuns() = runTest {
         val keys = InMemoryDeviceKeyStore()
-        val graph = samplePersonaWrites(keys, Random(3928), recoveryKey = DeviceKey.generate().id)
+        val graph = samplePersonaWrites(InMemoryDurableStore(), keys, Random(3928), recoveryKey = DeviceKey.generate().id)
         assertAll(
             { assertEquals(1, graph.validKeys.size) },
             { assertEquals(DeviceRank.Trusted, graph.validKeys.values.single()) },

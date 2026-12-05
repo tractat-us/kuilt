@@ -4,7 +4,7 @@ package us.tractat.kuilt.identity
  * The bytes a [PersonaStore] keeps in its [DurableStore][us.tractat.kuilt.store.DurableStore]: what
  * a restarted device reads back, so a format every later version must read.
  *
- * Version 2, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x02`), a flags byte, a
+ * Version 3, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x03`), a flags byte, a
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
  * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id. The
  * flags byte is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way, when both counts are 0
@@ -19,17 +19,22 @@ package us.tractat.kuilt.identity
  * | judged statements | a 4-byte count, then each wire form after its 4-byte length, sorted by hash |
  * | held statements | a 4-byte count, then each wire form after its 4-byte length, in arrival order |
  * | state | `0x00` held, `0x01` being forgotten ([PersonaStore.forget]) |
- * | recovery index | a 4-byte count, then per method its 33-byte compressed point and its credential id |
+ * | recovery index | a 4-byte count, then per method its 33-byte compressed point, its credential id and its rpId |
  *
  * A credential id is `0x00` for none, or `0x01`, a 4-byte length from 1 to [MAX_CREDENTIAL_ID], and
- * the bytes. Methods are sorted by `did:key`, with no repeats. A tombstone is its statements, written
- * as judged statements are: exactly one inception, sorted by hash.
+ * the bytes. An rpId is `0x00` for a method that is not a passkey, or `0x01`, a 2-byte big-endian
+ * length from 1 to [CommittedKey.MAX_RP_ID_SIZE], and that many bytes of well-formed UTF-8. Methods
+ * are sorted by `did:key`, with no repeats. A tombstone is its statements, written as judged
+ * statements are: exactly one inception, sorted by hash.
  *
- * `PersonaStoreLayoutGoldenTest` holds fixed bytes of version 2, held, being forgotten, a tombstone and
- * both marks.
+ * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2 and 3: held, being forgotten, a
+ * tombstone, both marks, and in version 3 a passkey's rpId.
  *
- * Version 1, which the first build of [PersonaStore] wrote, has no flags byte, no state, no recovery
- * index and no tombstones; [decode] reads it as a store with none.
+ * Version 2 is version 3 without the rpIds; [decode] reads its methods as having none, which the
+ * writer then guards only once a statement shows their rpId (#4105). A passkey read back that way,
+ * one with a credential id, is [RecordedRecovery.missingRpId]. Version 1, which the first build of
+ * [PersonaStore] wrote, also has no flags byte, no state, no recovery index and no tombstones;
+ * [decode] reads it as a store with none.
  *
  * The persona's id is not stored: it is the hash of the one inception among the judged statements.
  *
@@ -40,7 +45,8 @@ package us.tractat.kuilt.identity
 internal object PersonaStoreLayout {
     private val MAGIC = byteArrayOf('K'.code.toByte(), 'P'.code.toByte(), 'S'.code.toByte())
     private const val VERSION_1: Byte = 0x01
-    private const val VERSION: Byte = 0x02
+    private const val VERSION_2: Byte = 0x02
+    private const val VERSION: Byte = 0x03
     private const val NO_FLAGS: Byte = 0x00
     private const val FLAG_WIPING: Byte = 0x01
     private const val FLAG_CLEARING: Byte = 0x02
@@ -50,6 +56,7 @@ internal object PersonaStoreLayout {
     private const val PRESENT: Byte = 0x01
     private const val HEX_SIZE = 32
     private const val POINT_SIZE = 33
+    private const val U16_SIZE = 2
     private const val U32_SIZE = 4
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFF
@@ -114,6 +121,15 @@ internal object PersonaStoreLayout {
                     out.u32(id.size)
                     out.bytes(id)
                 }
+                val rpId = r.rpId
+                if (rpId == null) {
+                    out.bytes(byteArrayOf(ABSENT))
+                } else {
+                    val text = StatementCodec.text(rpId)
+                    out.bytes(byteArrayOf(PRESENT))
+                    out.bytes(Layout.u16(text.size))
+                    out.bytes(text)
+                }
             }
         }
         out.u32(tombstones.size)
@@ -124,11 +140,8 @@ internal object PersonaStoreLayout {
     fun decode(bytes: ByteArray): Decoded? {
         val input = Input(bytes)
         if (!input.take(MAGIC.size).contentEquals(MAGIC)) return null
-        val v2 = when (input.take(1).singleOrNull()) {
-            VERSION -> true
-            VERSION_1 -> false
-            else -> return null
-        }
+        val version = input.take(1).singleOrNull()?.takeIf { it == VERSION || it == VERSION_2 || it == VERSION_1 } ?: return null
+        val v2 = version != VERSION_1
         val flags = if (v2) input.take(1).singleOrNull() ?: return null else NO_FLAGS
         if (flags != NO_FLAGS && flags != FLAG_WIPING && flags != FLAG_CLEARING) return null
         val count = input.u32() ?: return null
@@ -136,7 +149,7 @@ internal object PersonaStoreLayout {
         val handles = HashSet<PersonaKeyHandle>()
         var previous: PersonaId? = null
         repeat(count) {
-            val record = input.record(v2) ?: return null
+            val record = input.record(version) ?: return null
             val persona = record.persona
             if (previous != null && persona.value <= requireNotNull(previous).value) return null
             previous = persona
@@ -161,7 +174,7 @@ internal object PersonaStoreLayout {
         return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING) else null
     }
 
-    private fun Input.record(v2: Boolean): Record? {
+    private fun Input.record(version: Byte): Record? {
         val localDeviceId = hex() ?: return null
         val current = hex()?.let(::PersonaKeyHandle) ?: return null
         val generation = u32() ?: return null
@@ -175,13 +188,13 @@ internal object PersonaStoreLayout {
         val held = statements() ?: return null
         if (held.any { it.persona != persona }) return null
         if (held.map { it.hash }.toSet().size != held.size || held.any { h -> judged.any { it.hash == h.hash } }) return null
-        if (!v2) return Record(localDeviceId, current, generation, former, judged, held, forgetting = false, recovery = emptyList())
+        if (version == VERSION_1) return Record(localDeviceId, current, generation, former, judged, held, forgetting = false, recovery = emptyList())
         val forgetting = when (take(1).singleOrNull()) {
             HELD -> false
             FORGETTING -> true
             else -> return null
         }
-        val recovery = recovery() ?: return null
+        val recovery = recovery(withRpIds = version == VERSION) ?: return null
         return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery)
     }
 
@@ -193,7 +206,8 @@ internal object PersonaStoreLayout {
         return judged.takeIf { all -> all.all { it.persona == inception.persona } }
     }
 
-    private fun Input.recovery(): List<RecordedRecovery>? {
+    /** The recovery index; each method's rpId follows its credential id [withRpIds], as version 3 writes it. */
+    private fun Input.recovery(withRpIds: Boolean): List<RecordedRecovery>? {
         val count = u32() ?: return null
         val out = ArrayList<RecordedRecovery>()
         repeat(count) {
@@ -212,10 +226,39 @@ internal object PersonaStoreLayout {
                 }
                 else -> return null
             }
-            out += RecordedRecovery(method, credentialId)
+            val rpId = if (!withRpIds) {
+                null
+            } else {
+                when (val field = rpId() ?: return null) {
+                    RpIdField.Absent -> null
+                    is RpIdField.Present -> field.rpId
+                }
+            }
+            out += RecordedRecovery(method, credentialId, rpId)
         }
         if (out.zipWithNext().any { (a, b) -> a.method.value >= b.method.value }) return null
         return out
+    }
+
+    /** A recovery method's rpId field as read: [Absent] for a method that is not a passkey, or [Present]. */
+    private sealed interface RpIdField {
+        object Absent : RpIdField
+
+        class Present(val rpId: String) : RpIdField
+    }
+
+    /**
+     * The next rpId field, or `null` when it is damaged (a flag other than 0 or 1, a length outside 1
+     * to 255, a cut, or bytes that are not well-formed UTF-8).
+     */
+    private fun Input.rpId(): RpIdField? = when (take(1).singleOrNull()) {
+        ABSENT -> RpIdField.Absent
+        PRESENT -> {
+            val field = take(U16_SIZE)
+            val size = if (field.size == U16_SIZE) Layout.u16At(field, 0) else -1
+            if (size !in 1..CommittedKey.MAX_RP_ID_SIZE || size > remaining) null else StatementCodec.textOrNull(take(size))?.let(RpIdField::Present)
+        }
+        else -> null
     }
 
     private fun Input.statements(): List<PersonaScopedStatement>? {

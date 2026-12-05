@@ -52,8 +52,105 @@ class PersonaRevealWritesTest {
         return Rig(o, k, method, PersonaGraph.of(inception, scheme) ?: fail("the inception does not verify"))
     }
 
+    /**
+     * Endorses with nothing in the recovery index: the write of a device that never recorded the
+     * passkey, or a peer that bypassed the guard. The engine's rules are what these arms test.
+     */
     private suspend fun PersonaGraph.endorsed(by: PersonaDeviceKey, key: PersonaDeviceKey): PersonaGraph =
-        with(endorse(by, key.id, key.sealingKey, DeviceRank.Trusted))
+        with(endorse(by, key.id, key.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
+
+    private fun refusedAsPasskey(w: PersonaWrite<*>) = (w as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey")
+
+    /** O's index entry for K's passkey, as `PersonaStore.recordRecovery` keeps it: K's key under [rpId]. */
+    private fun indexOf(r: Rig, rpId: String?): List<RecordedRecovery> = listOf(RecordedRecovery(r.k.id, credentialId = null, rpId = rpId))
+
+    /**
+     * The guard (#4105, ruled on #4066 and #4105): the writer refuses to endorse a key the persona
+     * commits as a recovery passkey, reading the passkey's rpId from this device's recovery index.
+     * This is the endorsement that opens the theft hole `PersonaRevealRulesTest` pins: O→K, then K's
+     * passkey signs, and K's answer to a theft stops counting.
+     *
+     * Both writers refuse it, a device's and a recovery method's. The controls: the same write with
+     * nothing in the index, or K under an rpId the persona did not commit, signs, so the refusal reads
+     * the commitment and the recorded rpId together; and a P-256 method has no key behind it, so the
+     * same index refuses nothing there.
+     */
+    @Test
+    fun theGuardRefusesToEndorseARecordedPasskeysKey() = runTest {
+        suspend fun arm(passkey: Boolean): List<() -> Unit> {
+            // Each write on a fresh rig: one that signs moves O's head, and the next write from the
+            // same graph would be refused for that instead.
+            suspend fun asDevice(index: (Rig) -> List<RecordedRecovery>) =
+                rig(passkey).let { r -> r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index(r)) }
+            suspend fun asMethod(index: (Rig) -> List<RecordedRecovery>) =
+                rig(passkey).let { r -> r.graph.endorseAsRecovery(r.method, r.k.id, r.k.sealingKey, DeviceRank.Trusted, index(r)) }
+            val device = asDevice { indexOf(it, "a.example") }
+            val method = asMethod { indexOf(it, "a.example") }
+            val unrecorded = asDevice { emptyList() }
+            val otherRp = asDevice { indexOf(it, "b.example") }
+            val asP256 = asDevice { indexOf(it, rpId = null) }
+            return listOf(
+                { assertTrue(refusedAsPasskey(device) == passkey, "passkey=$passkey: a device's endorsement of K, $device") },
+                { assertTrue(refusedAsPasskey(method) == passkey, "passkey=$passkey: a recovery method's endorsement of K, $method") },
+                { assertIs<PersonaWrite.Written<*>>(unrecorded, "passkey=$passkey: nothing recorded, so nothing to refuse") },
+                { assertIs<PersonaWrite.Written<*>>(otherRp, "passkey=$passkey: K under an rpId the persona did not commit") },
+                { assertIs<PersonaWrite.Written<*>>(asP256, "passkey=$passkey: K recorded with no rpId names no passkey") },
+            )
+        }
+        assertAll(*(arm(passkey = true) + arm(passkey = false)).toTypedArray())
+    }
+
+    /**
+     * The guard needs no record once the passkey has revealed: K's reveal counts in the graph, so the
+     * writer refuses an endorsement of K that would not stand over it. A P-256 method's statement
+     * reveals nothing, and the same endorsement signs.
+     */
+    @Test
+    fun theGuardRefusesToEndorseARevealedKeyWithNothingRecorded() = runTest {
+        suspend fun arm(passkey: Boolean): List<() -> Unit> {
+            val r = rig(passkey)
+            val n = keys.newPersonaKey()
+            val signed = written(r.graph.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
+            val after = r.graph.with(signed)
+            val write = after.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
+            return listOf(
+                { assertTrue(signed.hash in after.counted, "the rig, passkey=$passkey: the method's statement stands") },
+                { assertTrue(after.revealedAsRecovery(r.k.id) == passkey, "the rig, passkey=$passkey: only a passkey reveals K") },
+                { assertTrue((write as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey") == passkey, "passkey=$passkey: $write") },
+            )
+        }
+        assertAll(*(arm(passkey = true) + arm(passkey = false)).toTypedArray())
+    }
+
+    /**
+     * One passkey's statement shows its rpId, and the guard reads it for every passkey of the persona
+     * (#4105 review): a persona committing passkeys over K and J under one rpId, where K's has signed
+     * and J's has not, refuses an endorsement of J with nothing recorded. The control is a persona
+     * whose second passkey is under another rpId, which nothing here shows, so J signs.
+     */
+    @Test
+    fun aPasskeysSignatureShowsItsRpIdForEveryPasskey() = runTest {
+        suspend fun endorseJ(jRpId: String): PersonaWrite<*> {
+            val o = keys.newPersonaKey()
+            val k = keys.newPersonaKey()
+            val j = keys.newPersonaKey()
+            val n = keys.newPersonaKey()
+            val salt = Random(8).nextBytes(Inception.SALT_SIZE)
+            val committed = listOf(CommittedKey(k.id, SignatureKind.WebAuthn, "a.example"), CommittedKey(j.id, SignatureKind.WebAuthn, jRpId))
+            val layout = Inception.layout(o.id, o.sealingKey, committed.map { Commitment.of(it, salt) }, salt)
+            val signed = o.signNext(compose = { _, _ -> layout }, wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) })
+            val inception = assertIs<Inception>(PersonaStatement.decode(PersonaStatementCodec.wire(signed.layout, listOf(signed.signature))))
+            val graph = PersonaGraph.of(inception, scheme) ?: fail("the inception does not verify")
+            val revealed = graph.with(graph.endorseAsRecovery(FakePasskey(k, "a.example"), n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
+            return revealed.endorse(o, j.id, j.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
+        }
+        val sameRp = endorseJ("a.example")
+        val otherRp = endorseJ("b.example")
+        assertAll(
+            { assertTrue(refusedAsPasskey(sameRp), "J's passkey under the rpId K's showed: $sameRp") },
+            { assertIs<PersonaWrite.Written<*>>(otherRp, "control: under an rpId nothing showed, J signs") },
+        )
+    }
 
     /**
      * Option B's accepted cost (the model's `honestEndorseThenReveal`): O endorses K, then K's passkey
@@ -68,7 +165,7 @@ class PersonaRevealWritesTest {
             val n = keys.newPersonaKey()
             val endorsedK = r.graph.endorsed(r.o, r.k)
             val ok = endorsedK.lastOf(r.o.id)?.hash ?: fail("no endorsement of K")
-            val signed = written(endorsedK.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val signed = written(endorsedK.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val after = endorsedK.with(signed)
             val sawIt = signed.causal.context.any { it.hash == ok }
             return listOf(
@@ -104,7 +201,7 @@ class PersonaRevealWritesTest {
             val tk = thiefs.lastOf(t.id)?.hash ?: fail("no thief endorsement")
             val revokeT = written(thiefs.revokeAsRecovery(r.method, t.id))
             val revoked = thiefs.with(revokeT)
-            val endorseN = written(revoked.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val endorseN = written(revoked.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val after = revoked.with(endorseN)
             return listOf(
                 { assertTrue(thiefs.isValid(r.k.id), "the rig, passkey=$passkey: the thief's endorsement of K stands") },
@@ -136,11 +233,11 @@ class PersonaRevealWritesTest {
             val e = keys.newPersonaKey()
             val n = keys.newPersonaKey()
             val endorsedK = r.graph.endorsed(r.o, r.k)
-            val before = endorsedK.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted)
+            val before = endorsedK.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
             val withD = endorsedK.with(before)
-            val after = withD.with(withD.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+            val after = withD.with(withD.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
             val writes = listOf(
-                after.endorse(r.k, e.id, e.sealingKey, DeviceRank.Trusted),
+                after.endorse(r.k, e.id, e.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()),
                 after.revoke(r.k, d.id),
                 after.retire(r.k),
             )
@@ -162,10 +259,14 @@ class PersonaRevealWritesTest {
             val layout = Endorsement.layout(endorsedK.persona, CausalFields.Recovery(r.method.key, endorsedK.authorityContext(r.o.id)), n.id, n.sealingKey, DeviceRank.Trusted)
             val overIt = PersonaStatement.decode(PersonaStatementCodec.wire(layout, listOf(r.method.sign(layout)))) as? PersonaScopedStatement ?: fail("no recovery statement")
             val after = endorsedK.with(overIt)
-            val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted)
+            val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
             val signed = (write as? PersonaWrite.Written)?.statement
             val merged = signed?.let { after.with(it) }
+            // The guard is keyed on knowledge, not standing (#4105 review): the refused statement
+            // still proves K is the passkey's, so O endorsing K again is refused with nothing recorded.
+            val again = after.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Ordinary, recoveryIndex = emptyList())
             return listOf(
+                { assertTrue(refusedAsPasskey(again) == passkey, "passkey=$passkey: a refused reveal still tells the writer K is the passkey's, $again") },
                 { assertTrue(overIt.causal.context.any { it.hash == ok }, "the rig, passkey=$passkey: the statement saw O's endorsement of K") },
                 { assertTrue((overIt.hash in after.counted) != passkey, "the rig, passkey=$passkey: only a passkey's statement is refused") },
                 { assertTrue(after.isValid(r.k.id), "passkey=$passkey: K is still a device") },
@@ -185,8 +286,8 @@ class PersonaRevealWritesTest {
     fun aProofCarriesTheRevealThatKillsAnEndorsement() = runTest {
         val r = rig(passkey = true)
         val n = keys.newPersonaKey()
-        val ok = written(r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted))
-        val reveal = written(r.graph.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted))
+        val ok = written(r.graph.endorse(r.o, r.k.id, r.k.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
+        val reveal = written(r.graph.endorseAsRecovery(r.method, n.id, n.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))
         val graph = r.graph.with(ok, reveal)
         val proof = graph.proofFor(r.o.id, hostHasSeen = setOf(r.k.id), budgetBytes = 0)
         val inception = graph.inceptionStatement
