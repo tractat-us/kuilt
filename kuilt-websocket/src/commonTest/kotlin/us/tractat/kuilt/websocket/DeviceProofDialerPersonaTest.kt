@@ -6,11 +6,13 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceProof
+import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.IdentityInternalApi
+import us.tractat.kuilt.identity.PersonaSealingKey
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
@@ -200,6 +202,34 @@ class DeviceProofDialerPersonaTest {
             { assertNotEquals(asWork.peerId, asHome.peerId, "one label, two ids") },
             { assertEquals(GrantSubject.Persona(work.persona.id), passIn(asWork).subject) },
             { assertEquals(GrantSubject.Persona(home.persona.id), passIn(asHome).subject) },
+        )
+    }
+
+    /**
+     * An ephemeral persona dials as its persona: a version 2 proof under its one key, naming it, an
+     * id under that key, and its inception as the graph frame. It presents no pass, even when the
+     * device's store holds one naming the persona's key: nothing of the device's is read for it.
+     */
+    @Test
+    fun anEphemeralPersonaDialsAsItselfAndPresentsNoPass(): TestResult = runTest {
+        val store = fakeKeyStore(DEVICE)
+        val ephemeral = EphemeralPersona.mint(Random(3), store.keyScheme) { PersonaSealingKey(store.keyScheme.generate().id.compressedPoint()) }
+        store.keepGrant(pass(GrantSubject.Key(ephemeral.key.id), issuedAt = 10))
+        store.keepGrant(pass(GrantSubject.Persona(ephemeral.id), issuedAt = 20))
+        val expected = ephemeral.graph.proofFor(ephemeral.key.id, hostHasSeen = emptySet(), budgetBytes = DeviceProofDialer.PERSONA_PROOF_BUDGET_BYTES)
+        val dialer = DeviceProofDialer(store, host.id, ROOM, someNonce)
+
+        val dial = dialer.hubDialContext(BOARD_URL, ActAs.Ephemeral(ephemeral), LABEL)
+        val proof = proofIn(dial)
+        val wires = assertNotNull(PersonaGraphFrame.decode(assertNotNull(dial.firstFrame, "an ephemeral dial sends a first frame")))
+
+        assertAll(
+            { assertEquals(2, store.grants().size, "rig: the store holds a pass for the persona and one for its key") },
+            { assertEquals(ephemeral.key.id, proof.subject, "signed by the ephemeral persona's key") },
+            { assertEquals(ephemeral.id, proof.persona, "naming the persona inside the signed bytes") },
+            { assertEquals(KeyedPeerId(ephemeral.key.id, LABEL).peerId, dial.peerId) },
+            { assertEquals(expected.statements.map { it.wire.toList() }, wires.map { it.toList() }, "the frame is its inception's proof") },
+            { assertNull(dial.dialContext.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "no pass is presented") },
         )
     }
 
