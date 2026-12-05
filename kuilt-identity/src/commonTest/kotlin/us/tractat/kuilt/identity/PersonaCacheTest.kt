@@ -362,25 +362,26 @@ class PersonaCacheTest {
     }
 
     /**
-     * An entry the host issued a pass to is pinned by the pass, so its revocation does not count
-     * against the cap: the cap counts only what a stranger can add to. The control, the same
-     * history with no pass, reaches the cap of one.
+     * The cap counts every entry holding a standing revocation, pass or no pass (#4159, the ruling on
+     * #4109: "revocation-holding entries get a separate cap"). A room issues every persona it admits a
+     * pass, so a cap that left pass holders out counted nothing in a room. Here the pass holder's
+     * revocation alone reaches a cap of one; the control, a pass holder with no revocation, does not.
      */
     @Test
-    fun aPassHoldersRevocationIsNotCountedAgainstTheCap() = runTest {
+    fun aPassHoldersRevocationCountsAgainstTheCap() = runTest {
         val issued = history(first = 1)
         val other = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        cache.merge(other.persona, other.all, presenterAdmitted = true, now = 0)
+        cache.recordPassIssuedTo(other.persona, Grant.NO_EXPIRY)
+        val alertsWithPassAlone = cache.revocationCapAlerts
         cache.merge(issued.persona, issued.all, presenterAdmitted = true, now = 0)
         cache.recordPassIssuedTo(issued.persona, Grant.NO_EXPIRY)
         cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false, now = 0)
-        val alertsWithPass = cache.revocationCapAlerts
-        cache.merge(other.persona, other.all, presenterAdmitted = true, now = 0)
-        cache.merge(other.persona, listOf(revokeB(other, first = 5)), presenterAdmitted = false, now = 0)
         assertAll(
             { assertEquals(false, cache.graph(issued.persona)?.isValid(b.id), "the rig: the pass holder's revocation stands") },
-            { assertEquals(0, alertsWithPass, "a pass holder's revocation does not reach a cap of one") },
-            { assertEquals(1, cache.revocationCapAlerts, "the control: the same history with no pass does") },
+            { assertEquals(0, alertsWithPassAlone, "the control: a pass alone is not counted") },
+            { assertEquals(1, cache.revocationCapAlerts, "a pass holder's revocation reaches a cap of one") },
         )
     }
 
