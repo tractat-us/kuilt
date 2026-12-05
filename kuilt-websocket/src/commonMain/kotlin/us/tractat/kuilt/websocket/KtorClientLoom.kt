@@ -100,7 +100,9 @@ public class KtorClientLoom(
      * - [Rendezvous.Existing] — connects to the [WebSocketAdvertisement] URL and returns a 2-peer [Seam].
      *
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
+     *   context carries a device proof made out to another origin or path than its URL. Nothing is
+     *   sent then.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {

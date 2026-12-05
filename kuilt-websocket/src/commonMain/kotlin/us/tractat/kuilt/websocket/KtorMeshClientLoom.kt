@@ -1,7 +1,6 @@
 package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.header
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -101,7 +100,9 @@ public class KtorMeshClientLoom(
      *   spoke [Seam] over one [WebSocketConnection], completing the `MeshHello` preamble.
      *
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
+     *   context carries a device proof made out to another origin or path than its URL. Nothing is
+     *   sent then.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
@@ -115,19 +116,7 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                val dialContext = weft()
-                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfPeerId)
-                val wsSession =
-                    httpClient.ownedWebSocketSession(urlWithPeer) {
-                        dialContext.headers.forEach { (key, value) -> header(key, value) }
-                    }
-                peerMesh(
-                    selfId = selfPeerId,
-                    connections = listOf(WebSocketConnection(wsSession)),
-                    dispatcher = dispatcher,
-                    random = random,
-                    policy = policy,
-                )
+                httpClient.dialHubLink(advertisement.url, HubDialContext(weft(), selfPeerId), dispatcher, random, policy)
             }
         }
 }
