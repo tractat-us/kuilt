@@ -179,7 +179,9 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             val node = main.onMain {
                 HeddleNode(scope, seam, self, ledger, { Instant.fromEpochMilliseconds(0L) }, MonotonicMillis { 0L }, config, epoch = 1L)
             }
+            val oracle = LedgerOracle(node)
             body(Rig(main, scope, node))
+            main.onMain { oracle.assertRanAndHeld() }
         } finally {
             scope.cancel()
             main.executor.shutdownNow()

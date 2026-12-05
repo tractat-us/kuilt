@@ -94,6 +94,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
         try {
             val rig = main.onMain { Merge(scope) }
             val a = rig.a
+            val oracle = LedgerOracle(a)
             val nodeLock = a.field("lock").field("lock") as ReentrantLock
             val quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             val witness = Witness()
@@ -128,6 +129,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
                 },
                 { assertTrue(returned, "the call returned (other thread: ${witness.otherThread})") },
                 { assertEquals("node=false replicator=false", witness.heldAtTheCall, "locks held by the collector at the call") },
+                { oracle.assertRanAndHeld() },
             )
         } finally {
             scope.cancel()

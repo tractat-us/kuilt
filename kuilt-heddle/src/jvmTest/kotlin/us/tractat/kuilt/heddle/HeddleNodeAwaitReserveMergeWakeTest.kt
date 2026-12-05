@@ -6,6 +6,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -37,10 +39,9 @@ import kotlin.time.Instant
  * ledger wake and the waiter it wakes run with none of A's locks held. This pins it on
  * `Dispatchers.Main.immediate`'s shape, a dispatcher that resumes inline.
  *
- * An arm on `UnconfinedTestDispatcher` pinned, until #4128, that the waiter there threw rather than
- * reserve under A's replicator lock (#3820). Its rig needed the wake to run under that lock, which a
- * merge no longer reaches, so it is retired; `HeddleNodeLedgerCollectorOnAMergeTest` and
- * `:kuilt-quilter`'s `QuilterPublishesUnlockedTest` pin that a merge resumes nothing under a lock.
+ * On `UnconfinedTestDispatcher` a `yield` stays on the merge's stack, so the wake and the waiter run
+ * inside the merge's call. Until #4128 they ran there under A's replicator lock, and the waiter threw
+ * rather than reserve (#3820); now the second arm pins that it is answered there with no lock held.
  *
  * The merge is the restart case: A has forgotten delegating 50 to g1, B still carries it, and A is
  * cut off until its waiter has queued, so the merge is the only thing that can raise A's holdings.
@@ -71,8 +72,38 @@ class HeddleNodeAwaitReserveMergeWakeTest {
         }
     }
 
-    /** What a wake or the waiter saw: the locks of A's this thread held. */
-    private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean)
+    @Test
+    fun aMergeOnUnconfinedTestDispatcherAnswersItsWaiterInsideTheMergeWithNoLockHeld() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        try {
+            val rig = MergeRig(scope, realTimeConfig(seed = 1), realTimeConfig(seed = 2))
+            rig.queueWaiter()
+            assertEquals(1, rig.a.waitersForTest, "the rig: the waiter queued")
+            rig.gateA.connected.value = true
+            // Anti-entropy carries the merge, on virtual time: step it until the waiter has answered.
+            var steps = 0
+            while (rig.outcome.isEmpty() && steps < MAX_STEPS) {
+                testScheduler.advanceTimeBy(50.milliseconds)
+                testScheduler.runCurrent()
+                steps++
+            }
+            rig.assertServedOffTheReplicatorsStack()
+            val wakes = rig.wakes.toList()
+            val seen = rig.outcome.toList()
+            assertAll(
+                { assertTrue(wakes.all { it.insideReplicator }, "the rig: the wake ran inside the merge's call, on the replicator's stack: $wakes") },
+                { assertTrue(seen.all { it.insideReplicator }, "the rig: the waiter was answered there too: $seen") },
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /**
+     * What a wake or the waiter saw: the locks of A's this thread held, and whether it ran inside a
+     * call of the replicator's, which only a dispatcher that resumes inline makes it do.
+     */
+    private data class Seen(val what: String, val nodeLock: Boolean, val quilterLock: Boolean, val insideReplicator: Boolean)
 
     private inner class MergeRig(
         private val scope: CoroutineScope,
@@ -86,6 +117,9 @@ class HeddleNodeAwaitReserveMergeWakeTest {
 
         private val nodeLock: ReentrantLock
         private val quilterLock: ReentrantLock
+
+        /** On for both arms: the immediate one runs on a real thread, which checks nothing by itself. */
+        private val oracle: LedgerOracle
 
         init {
             val loom = InMemoryLoom()
@@ -104,9 +138,15 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             nodeLock = a.field("lock").field("lock") as ReentrantLock
             quilterLock = a.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
             a.beforeLedgerWakeForTest = { wakes += look("ledger wake") }
+            oracle = LedgerOracle(a)
         }
 
-        private fun look(what: String) = Seen(what, nodeLock.isHeldByCurrentThread, quilterLock.isHeldByCurrentThread)
+        private fun look(what: String) = Seen(
+            what,
+            nodeLock.isHeldByCurrentThread,
+            quilterLock.isHeldByCurrentThread,
+            Thread.currentThread().stackTrace.any { it.className.startsWith("us.tractat.kuilt.quilter.") },
+        )
 
         fun queueWaiter() {
             scope.launch {
@@ -126,6 +166,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
                 { assertTrue(seen.none { it.quilterLock || it.nodeLock }, "and with none of A's locks held: $seen") },
                 { assertEquals(10L, a.earmarked(g1)) },
                 { assertEquals(0, a.waitersForTest) },
+                { oracle.assertRanAndHeld() },
             )
         }
     }
@@ -166,5 +207,8 @@ class HeddleNodeAwaitReserveMergeWakeTest {
 
     private companion object {
         val AWAIT_LIMIT = 10.seconds
+
+        /** Anti-entropy steps of 50 ms the Unconfined arm allows the merge: 10 s of virtual time. */
+        const val MAX_STEPS = 200
     }
 }
