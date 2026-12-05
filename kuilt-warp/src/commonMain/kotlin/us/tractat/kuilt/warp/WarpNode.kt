@@ -3,8 +3,6 @@
 package us.tractat.kuilt.warp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -414,7 +412,7 @@ public class WarpNode(
     )
 
     // --- Shared mutable state (guarded by lock) ---
-    private val lock = reentrantLock()
+    private val lock = WarpLock()
 
     /**
      * Monotonic per-replica publish clock for this peer's capability slot. Guarded by [lock].
@@ -904,6 +902,9 @@ public class WarpNode(
      */
     public val results: Results<TaskId, OpResult>
         get() = Results.from(resultsQuilter.state.value)
+
+    /** Whether this thread is inside the node's lock: a test's witness. */
+    internal fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
 
     /**
      * The [TaskId]s currently holding an entry in the intent register, as seen by this peer.
