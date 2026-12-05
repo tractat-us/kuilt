@@ -358,7 +358,7 @@ class DeviceProofGateTest {
         val world = rig.personaWorld()
         rig.admit(world.g)
         val before = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
-        rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = true)
+        rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = true, now = 0)
         val graph = rig.graphOf(world.g.persona)
         val after = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
         val sibling = rig.judge(rig.proof(persona = world.g.persona, signer = world.first), world.g.all)
@@ -379,7 +379,7 @@ class DeviceProofGateTest {
         val rig = rig()
         val world = rig.personaWorld()
         rig.admit(world.g)
-        rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = false)
+        rig.personas.merge(world.g.persona, listOf(world.revokesDevice), presenterAdmitted = false, now = 0)
         val heard = rig.graphOf(world.g.persona).isValid(DEVICE_KEY)
         val refused = rig.judge(rig.proof(persona = world.g.persona), world.g.all)
         val emptyCache = PersonaCache.inMemory(bound = 8, rig.server.keyScheme)
@@ -533,7 +533,7 @@ class DeviceProofGateTest {
 
         /** Caches [persona] as a server does once it admitted one of its devices. */
         suspend fun admit(persona: Persona) {
-            assertNotNull(personas.merge(persona.persona, persona.all, presenterAdmitted = true), "the rig: ${persona.persona} is cached")
+            assertNotNull(personas.merge(persona.persona, persona.all, presenterAdmitted = true, now = 0), "the rig: ${persona.persona} is cached")
         }
 
         fun graphOf(persona: PersonaId): PersonaGraph = assertNotNull(personas.graph(persona), "the rig: $persona is cached")

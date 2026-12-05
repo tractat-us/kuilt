@@ -84,7 +84,7 @@ class PersonaCacheOpenFloodTest {
 
         /** [judge], and on a proof, admits the device: what it presented is merged whole, as an open policy's host does. */
         suspend fun admit(device: DeviceKey, persona: PersonaId, frame: List<PersonaStatement>): PersonaVerdict =
-            judge(device, persona, frame).also { if (it is PersonaVerdict.Proven) cache.merge(persona, frame, presenterAdmitted = true) }
+            judge(device, persona, frame).also { if (it is PersonaVerdict.Proven) cache.merge(persona, frame, presenterAdmitted = true, now = 0) }
     }
 
     private companion object {

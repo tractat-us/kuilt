@@ -170,7 +170,7 @@ class PersonaCacheRoomTest {
         val policy = AdmissionPolicy { request ->
             if (request.displayName == "dave") {
                 val revocation = f.revokeLaptop()
-                personas.merge(f.phone.id, listOf(revocation), presenterAdmitted = false)
+                personas.merge(f.phone.id, listOf(revocation), presenterAdmitted = false, now = 0)
                 mergedDuringPolicy++
             }
             AdmissionDecision.Admit(GrantTerms(1.hours))
@@ -258,7 +258,7 @@ class PersonaCacheRoomTest {
         val desk = f.endorseDesk()
         var merged = 0
         host.hold.beforeAnswer = {
-            if (merged++ == 0) personas.merge(f.phone.id, listOf(desk), presenterAdmitted = true)
+            if (merged++ == 0) personas.merge(f.phone.id, listOf(desk), presenterAdmitted = true, now = 0)
         }
         val rejudged = CompletableDeferred<Unit>()
         var parked = 0
