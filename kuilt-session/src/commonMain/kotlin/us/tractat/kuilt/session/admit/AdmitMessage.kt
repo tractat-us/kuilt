@@ -215,12 +215,11 @@ public sealed interface AdmitMessage {
      *   host intro names the host's own persona too, and a joiner shows on the host's roster entry the
      *   persona the signed [hostWelcome] proved, not this field.
      * [hostWelcome] — the wire form of a signed `us.tractat.kuilt.identity.HostWelcome` (v12, personas
-     *   Task 5.3, ProVerif finding F3), on the direct Welcome only, to a joiner that declared protocol 12
-     *   or later: the host's signature, with the key that signed its challenge, over the room, both
-     *   keys, both personas and both nonces of the exchange. A joiner that answered a version-2
-     *   challenge refuses a direct Welcome without a good one, so a frame forged on its link cannot
-     *   admit it. `null` everywhere else, and on a version-1 exchange (spec Decided 30). To a joiner
-     *   that declared 13 or later (personas Task 5.5, spec § A9) it is version 2, which also signs
+     *   Task 5.3, ProVerif finding F3), on the direct Welcome only: the host's signature, with the key
+     *   that signed its challenge, over the room, both keys, both personas and both nonces of the
+     *   exchange. A joiner refuses a direct Welcome without a good one, so a frame forged on its link
+     *   cannot admit it. `null` everywhere else. Since v13 (personas Task 5.5, spec § A9) it is
+     *   version 2, which also signs
      *   [membership], [returnKind], [previousPeerId] and [grant] by its SHA-256 digest, and the joiner
      *   refuses a direct Welcome whose [roomId], [key], [persona], [answers] or any of those four is
      *   not the one signed. Of the rest, [assignedPeerId] only says which Welcome this is and

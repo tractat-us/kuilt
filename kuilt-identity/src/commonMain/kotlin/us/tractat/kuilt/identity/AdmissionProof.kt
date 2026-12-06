@@ -13,23 +13,18 @@ package us.tractat.kuilt.identity
  * Its [wire] form is the signed bytes themselves — the layout below, then the 64-byte signature —
  * and two proofs are equal when their wire bytes are. The arrays it hands out are copies.
  *
- * There are two [version]s, and [decode] reads both. Version 1 is what [sign] writes:
- *
- * ```
- * Layout tag "kuilt/admit-proof", version 1, seven fields in this order:
- *   room id (UTF-8) ‖ host key (33-byte compressed point) ‖ host peer id (UTF-8) ‖
- *   joiner peer id (UTF-8) ‖ device id (UTF-8, empty when absent) ‖ host nonce (16 bytes) ‖
- *   channel binding (reserved: always empty)
- * ```
- *
- * Version 2 is what [signV2] writes: version 1's seven fields, then the two personas, each the
- * 32-byte hash its [PersonaId] names, or empty when that end acts as its device.
+ * [signV2] writes it, and [decode] reads it, as version 2, whose two personas are each the 32-byte
+ * hash its [PersonaId] names, or empty when that end acts as its device:
  *
  * ```
  * Layout tag "kuilt/admit-proof", version 2, nine fields in this order:
- *   room id ‖ host key ‖ host peer id ‖ joiner peer id ‖ device id ‖ host nonce ‖
+ *   room id (UTF-8) ‖ host key (33-byte compressed point) ‖ host peer id (UTF-8) ‖
+ *   joiner peer id (UTF-8) ‖ device id (UTF-8, empty when absent) ‖ host nonce (16 bytes) ‖
  *   channel binding (reserved: always empty) ‖ joiner persona ‖ host persona
  * ```
+ *
+ * Version 1, the first seven fields alone, signed neither persona. Builds before protocol 17 wrote
+ * it; this one neither writes nor reads it (personas Task 10.1).
  *
  * Both personas are inside the signed bytes. The [joinerPersona] is the persona the joiner asks to
  * be admitted as, so nobody on the path can relabel the proof as another persona that also lists the
@@ -40,7 +35,7 @@ package us.tractat.kuilt.identity
  *
  * The channel-binding field is reserved for a value tying the proof to the fabric connection it
  * travels on, such as the hash of a TLS-terminating host's certificate. Nothing fills it yet, so
- * [sign] writes it empty and [decode] refuses a proof where it is not. A binding would stop only an
+ * [signV2] writes it empty and [decode] refuses a proof where it is not. A binding would stop only an
  * active relay on a member's own link: it would not stop a bystander taking a partitioned member's
  * peer id under its own key, since that bystander binds its own link honestly.
  *
@@ -65,16 +60,13 @@ public class AdmissionProof internal constructor(
      */
     public val deviceId: String,
     hostNonce: ByteArray,
-    /**
-     * The layout's version: `1` from [sign], `2` from [signV2]. Only a version-2 proof carries
-     * [joinerPersona] and [hostPersona], so read this before taking a `null` in either to mean "none".
-     */
+    /** The layout's version: always `2`, the only one this build writes or reads. */
     public val version: Int,
-    /** The persona the joiner asks to be admitted as, or `null` when it joins as its device. Always `null` at version 1. */
+    /** The persona the joiner asks to be admitted as, or `null` when it joins as its device. */
     public val joinerPersona: PersonaId?,
     /**
      * The persona the host acts as, as the joiner's verified [Challenge] named it, or `null` when it
-     * acts as its device. Always `null` at version 1.
+     * acts as its device.
      */
     public val hostPersona: PersonaId?,
     wire: ByteArray,
@@ -86,10 +78,7 @@ public class AdmissionProof internal constructor(
         require(hostNonceBytes.size == Challenge.NONCE_SIZE) {
             "the host nonce is ${hostNonceBytes.size} bytes, not ${Challenge.NONCE_SIZE}"
         }
-        require(version == VERSION_1 || version == VERSION_2) { "version $version is neither $VERSION_1 nor $VERSION_2" }
-        require(version == VERSION_2 || (joinerPersona == null && hostPersona == null)) {
-            "a version-1 proof carries no persona"
-        }
+        require(version == VERSION_2) { "version $version is not $VERSION_2" }
     }
 
     /** The nonce from the challenge this proof answers: a copy. */
@@ -122,9 +111,7 @@ public class AdmissionProof internal constructor(
 
     public companion object {
         private const val TAG = "kuilt/admit-proof"
-        private const val VERSION_1 = 1
         private const val VERSION_2 = 2
-        private const val V1_FIELD_COUNT = 7
         private const val V2_FIELD_COUNT = 9
         private const val HOST_NONCE_FIELD = 5
         private const val CHANNEL_BINDING_FIELD = 6
@@ -132,33 +119,16 @@ public class AdmissionProof internal constructor(
         private const val HOST_PERSONA_FIELD = 8
 
         /**
-         * The version-1 proof [joiner] signs to answer a challenge from [hostKey] at [hostPeerId],
-         * carrying that challenge's [hostNonce]. A `null` [deviceId] is written as the empty string,
-         * so the two cannot be told apart afterwards.
+         * The version-2 proof [joiner] signs to answer a challenge from [hostKey] at [hostPeerId],
+         * carrying that challenge's [hostNonce], for [roomId], as [joinerPeerId] with the app's
+         * [deviceId], plus the [joinerPersona] it asks to be admitted as (`null` when it joins as its
+         * device) and the [hostPersona] the challenge named (`null` when the host acts as its device),
+         * both inside the signed bytes. A `null` [deviceId] is written as the empty string, so the two
+         * cannot be told apart afterwards.
          *
          * @throws IllegalArgumentException when [hostNonce] is not [Challenge.NONCE_SIZE] bytes, or
          *   a string's UTF-8 is longer than a layout field can carry (65 535 bytes), or a string
          *   holds an unpaired surrogate, which has no UTF-8 and would otherwise be signed as a replacement.
-         * @throws IllegalStateException when [joiner] cannot sign here.
-         */
-        public suspend fun sign(
-            joiner: DeviceKey,
-            roomId: String,
-            hostKey: DidKey,
-            hostPeerId: String,
-            joinerPeerId: String,
-            deviceId: String?,
-            hostNonce: ByteArray,
-        ): AdmissionProof =
-            signed(joiner, Layout.encode(TAG, VERSION_1, v1Fields(roomId, hostKey, hostPeerId, joinerPeerId, deviceId, hostNonce)))
-
-        /**
-         * The version-2 proof [joiner] signs to answer a challenge from [hostKey] at [hostPeerId]:
-         * [sign]'s fields, plus the [joinerPersona] it asks to be admitted as (`null` when it joins as
-         * its device) and the [hostPersona] the challenge named (`null` when the host acts as its
-         * device), both inside the signed bytes.
-         *
-         * @throws IllegalArgumentException as [sign] does.
          * @throws IllegalStateException when [joiner] cannot sign here.
          */
         public suspend fun signV2(
@@ -172,35 +142,27 @@ public class AdmissionProof internal constructor(
             deviceId: String?,
             hostNonce: ByteArray,
         ): AdmissionProof {
-            val fields = v1Fields(roomId, hostKey, hostPeerId, joinerPeerId, deviceId, hostNonce) +
+            val fields = commonFields(roomId, hostKey, hostPeerId, joinerPeerId, deviceId, hostNonce) +
                 listOf(StatementCodec.optionalPersona(joinerPersona), StatementCodec.optionalPersona(hostPersona))
             return signed(joiner, Layout.encode(TAG, VERSION_2, fields))
         }
 
         /**
-         * The proof [wire] holds, or `null` when [wire] is not a version-1 or version-2
-         * `kuilt/admit-proof` layout followed by 64 bytes. Checks the layout and every field's form —
-         * the key's syntax, well-formed UTF-8, a [Challenge.NONCE_SIZE]-byte nonce, an empty channel
-         * binding, and at version 2 two personas each empty or one hash — but not the signature: that
-         * is [isSignedBy]. Never throws.
+         * The proof [wire] holds, or `null` when [wire] is not a version-2 `kuilt/admit-proof` layout
+         * followed by 64 bytes: a version-1 proof is `null` too. Checks the layout and every field's
+         * form — the key's syntax, well-formed UTF-8, a [Challenge.NONCE_SIZE]-byte nonce, an empty
+         * channel binding, and two personas each empty or one hash — but not the signature: that is
+         * [isSignedBy]. Never throws.
          */
         public fun decode(wire: ByteArray): AdmissionProof? {
             val (layout, _) = Layout.split(wire) ?: return null
-            val v1 = Layout.decode(layout, TAG, VERSION_1, V1_FIELD_COUNT)
-            val fields = v1 ?: Layout.decode(layout, TAG, VERSION_2, V2_FIELD_COUNT) ?: return null
+            val fields = Layout.decode(layout, TAG, VERSION_2, V2_FIELD_COUNT) ?: return null
             val (roomId, hostKey, hostPeerId, joinerPeerId, deviceId) = fields
             val hostNonce = fields[HOST_NONCE_FIELD]
             if (hostNonce.size != Challenge.NONCE_SIZE) return null
             if (fields[CHANNEL_BINDING_FIELD].isNotEmpty()) return null
-            val joinerPersona: PersonaId?
-            val hostPersona: PersonaId?
-            if (v1 != null) {
-                joinerPersona = null
-                hostPersona = null
-            } else {
-                joinerPersona = (StatementCodec.optionalPersonaOrNull(fields[JOINER_PERSONA_FIELD]) ?: return null).value
-                hostPersona = (StatementCodec.optionalPersonaOrNull(fields[HOST_PERSONA_FIELD]) ?: return null).value
-            }
+            val joinerPersona = (StatementCodec.optionalPersonaOrNull(fields[JOINER_PERSONA_FIELD]) ?: return null).value
+            val hostPersona = (StatementCodec.optionalPersonaOrNull(fields[HOST_PERSONA_FIELD]) ?: return null).value
             return AdmissionProof(
                 roomId = StatementCodec.textOrNull(roomId) ?: return null,
                 hostKey = StatementCodec.keyOrNull(hostKey) ?: return null,
@@ -208,14 +170,15 @@ public class AdmissionProof internal constructor(
                 joinerPeerId = StatementCodec.textOrNull(joinerPeerId) ?: return null,
                 deviceId = StatementCodec.textOrNull(deviceId) ?: return null,
                 hostNonce = hostNonce,
-                version = if (v1 != null) VERSION_1 else VERSION_2,
+                version = VERSION_2,
                 joinerPersona = joinerPersona,
                 hostPersona = hostPersona,
                 wire = wire,
             )
         }
 
-        private fun v1Fields(
+        /** The seven fields the proof opens with, the channel binding last. */
+        private fun commonFields(
             roomId: String,
             hostKey: DidKey,
             hostPeerId: String,

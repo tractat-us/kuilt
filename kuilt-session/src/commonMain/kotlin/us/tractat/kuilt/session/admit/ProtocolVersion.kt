@@ -252,8 +252,29 @@ package us.tractat.kuilt.session.admit
  * is a hub-link refusal, not an admission one: like versions 14 and 15, 16 gates nothing at
  * admission, and an older joiner of any room it reaches is still admitted.
  *
+ * ## Version 17 — version 1 is dropped (personas Task 10.1)
+ *
+ * The personas epic's last wire change (Decided 30). This build neither writes nor reads version 1 of
+ * the `Challenge`, the `AdmissionProof` or the `DeviceProof`, and [MIN_SUPPORTED] moves up to
+ * [CURRENT]: every joiner older than 17 is refused [RejectCode.ProtocolMismatch] before it is
+ * challenged. A v16 joiner would still answer a version-1 challenge, which signs no target, and take
+ * the unsigned `Welcome` after it, so the gate refuses it with every older peer.
+ *
+ * That closes the two downgrades versions 11 and 12 left open for `ActAs.Device`. A joiner's Hello
+ * travels unsigned, so an attacker on the path could rewrite a device joiner's declared version to 9
+ * or 10 and draw a version-1 challenge, which the joiner answered (F4), then admit it on an unsigned
+ * `Welcome` (F3). Now a rewritten Hello is refused, and a version-1 challenge does not decode at the
+ * joiner, so it is never answered. Every host challenges with version 2 and signs version 2 of the
+ * `Welcome`, and every joiner reads only those.
+ *
+ * A hub link drops version 1 too: a device dialling a hub or a WebSocket upgrade as itself signs a
+ * version-2 `DeviceProof` with an empty persona, and a server refuses a version-1 one as malformed.
+ * Like every bump, 17 meets no older joiner: a v16 host refuses a Hello declaring 17 with
+ * [RejectCode.ProtocolMismatch]. A server from version 14 on reads the version-2 device proof a v17
+ * device signs as itself; an older one reads only version 1, and refuses it as malformed.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
- * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
+ * terms its host meant, bumps this line again.
  *
  * ## The limit of this gate, stated plainly
  *
@@ -263,13 +284,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 16
+    public const val CURRENT: Int = 17
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 9
+    public const val MIN_SUPPORTED: Int = 17
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 16
+    public const val MAX_SUPPORTED: Int = 17
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
@@ -279,33 +300,4 @@ public object ProtocolVersion {
      */
     public fun isSupported(version: Int?): Boolean =
         version != null && version in MIN_SUPPORTED..MAX_SUPPORTED
-
-    /**
-     * The first version whose joiner is challenged with the version-2 `Challenge` and answers with the
-     * version-2 `AdmissionProof` (see Version 11 above). An older joiner is challenged with version 1,
-     * the only one it reads.
-     */
-    internal const val SIGNED_PERSONAS: Int = 11
-
-    /** Whether a joiner that declared [version] is challenged with the version-2 `Challenge`. */
-    internal fun challengesV2(version: Int?): Boolean = version != null && version >= SIGNED_PERSONAS
-
-    /**
-     * The first version whose joiner the host sends a signed direct `Welcome`, with its persona
-     * statements beside it (see Version 12 above). An older joiner reads neither.
-     */
-    internal const val SIGNED_WELCOME: Int = 12
-
-    /** Whether a joiner that declared [version] is sent a signed direct `Welcome`. */
-    internal fun signsWelcome(version: Int?): Boolean = version != null && version >= SIGNED_WELCOME
-
-    /**
-     * The first version whose joiner the host sends a version-2 signed `Welcome`, which signs its
-     * outer fields too, and whose joiner keeps a pass naming its persona or issued in a persona's
-     * name (see Version 13 above). A v12 joiner gets version 1 and passes to its key, as itself.
-     */
-    internal const val PERSONA_HOSTS: Int = 13
-
-    /** Whether a joiner that declared [version] is sent a version-2 signed `Welcome` and persona passes. */
-    internal fun personaHosts(version: Int?): Boolean = version != null && version >= PERSONA_HOSTS
 }

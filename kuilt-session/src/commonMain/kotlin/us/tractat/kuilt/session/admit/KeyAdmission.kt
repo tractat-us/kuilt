@@ -40,15 +40,14 @@ import us.tractat.kuilt.session.partition.RoomId
  * cannot run on this platform throws `IllegalStateException` out of either; a bad signature is never
  * a throw.
  *
- * Since protocol 11 (personas Task 5.2) a joiner that declared 11 or later gets the version-2
- * challenge and answers with the version-2 proof, which carry the target room and the personas; an
- * older joiner gets version 1, the only one it reads ([ProtocolVersion.challengesV2]). A joiner
- * admitted as a persona shows the statements behind it beside the proof, and [judgePersona] is the
- * host's check of them.
+ * The challenge and the proof are version 2 (personas Task 5.2), which carry the target room and
+ * the personas; version 1 is neither signed nor read since protocol 17 (personas Task 10.1). A
+ * joiner admitted as a persona shows the statements behind it beside the proof, and [judgePersona] is
+ * the host's check of them.
  *
- * Since protocol 12 (personas Task 5.3) the host signs the direct `Welcome` to a joiner that
- * declared 12 or later ([ProtocolVersion.signsWelcome]), and shows its own persona statements beside
- * it; [checkWelcome] is the joiner's check of both, by the rule [judgeStatements] applies on the host.
+ * The host signs the direct `Welcome` (personas Task 5.3) and shows its own persona statements
+ * beside it; [checkWelcome] is the joiner's check of both, by the rule [judgeStatements] applies on
+ * the host.
  */
 internal object KeyAdmission {
 
@@ -85,20 +84,15 @@ internal object KeyAdmission {
     }
 
     /**
-     * Which challenge a joiner's Hello gets: [V1] for a joiner older than protocol 11, which reads no
-     * other, and [V2] for every other, with the [target] the host checked inside the signed bytes
-     * (ProVerif finding F4): the Hello's target when it equals the host's own room key, and `null`
-     * otherwise.
+     * What a joiner's challenge signs beyond the exchange itself: the [target] the host checked,
+     * inside the signed bytes (ProVerif finding F4), which is the Hello's target when it equals the
+     * host's own room key, and `null` otherwise.
      */
-    internal sealed interface ChallengeForm {
-        data object V1 : ChallengeForm
-
-        class V2(val target: EchoedTarget?) : ChallengeForm
-    }
+    internal class ChallengeForm(val target: EchoedTarget?)
 
     /**
      * The challenge form a host whose own room key is [hostRoomKey] signs for [hello], or `null` when
-     * the Hello's target cannot be echoed: a v11 Hello whose target holds an unpaired surrogate or more
+     * the Hello's target cannot be echoed: a Hello whose target holds an unpaired surrogate or more
      * than 65 534 bytes of UTF-8 ([EchoedTarget.ofOrNull]). The host refuses that Hello rather than
      * sign a challenge it cannot build.
      *
@@ -110,17 +104,16 @@ internal object KeyAdmission {
      * own room.
      */
     fun challengeForm(hello: AdmitMessage.Hello, hostRoomKey: String?): ChallengeForm? {
-        if (!ProtocolVersion.challengesV2(hello.protocolVersion)) return ChallengeForm.V1
-        val target = hello.targetRoom ?: return ChallengeForm.V2(null)
+        val target = hello.targetRoom ?: return ChallengeForm(null)
         val echoable = EchoedTarget.ofOrNull(target) ?: return null
-        return ChallengeForm.V2(echoable.takeIf { target == hostRoomKey })
+        return ChallengeForm(echoable.takeIf { target == hostRoomKey })
     }
 
     /**
      * The wire form of the challenge [host] signs for [joiner]'s Hello, which sent [joinerNonce]:
      * this room ([roomId]), this host's peer id ([hostPeerId]), and the fresh [hostNonce] the proof
-     * must sign over, in [form]. A version-2 challenge also signs [hostPersona], the persona this host
-     * acts as, and the target the Hello named.
+     * must sign over, as a version-2 challenge, which also signs [hostPersona], the persona this host
+     * acts as, and [form]'s target.
      *
      * @throws IllegalArgumentException when a string cannot be signed (an unpaired surrogate, or
      *   longer than a layout field).
@@ -135,10 +128,7 @@ internal object KeyAdmission {
         joiner: PeerId,
         joinerNonce: ByteArray,
         hostNonce: ByteArray,
-    ): ByteArray = when (form) {
-        ChallengeForm.V1 -> Challenge.sign(host, roomId, hostPeerId.value, joiner.value, joinerNonce, hostNonce)
-        is ChallengeForm.V2 -> Challenge.signV2(host, hostPersona, roomId, form.target, hostPeerId.value, joiner.value, joinerNonce, hostNonce)
-    }.wire
+    ): ByteArray = Challenge.signV2(host, hostPersona, roomId, form.target, hostPeerId.value, joiner.value, joinerNonce, hostNonce).wire
 
     /** Why a [checkProof] refused a proof. Logged, never sent: the joiner hears only `BadProof`. */
     internal enum class ProofFault {
@@ -149,7 +139,6 @@ internal object KeyAdmission {
         WrongJoinerPeer,
         WrongNonce,
         WrongDeviceId,
-        WrongVersion,
         WrongHostPersona,
         BadSignature,
     }
@@ -158,12 +147,12 @@ internal object KeyAdmission {
      * Whether [statement] is the proof the pending challenge asked for: `null` when it is, else what
      * is wrong with it. The proof must name this room ([roomId]), this host by its key ([hostKey]) and
      * peer id ([hostPeerId]), the fabric [sender] it arrived from as the joiner, the device id the
-     * joiner's Hello sent (`""` for none, as [AdmissionProof.sign] writes it), and the nonce this host
-     * chose for [pending]; it must be the version the challenge was (version 2 for a joiner that
-     * declared protocol 11 or later, [ProtocolVersion.challengesV2]), so a v11 joiner cannot answer
-     * with a proof that signs neither persona; and it must be signed by the key that Hello named.
+     * joiner's Hello sent (`""` for none, as [AdmissionProof.signV2] writes it), and the nonce this
+     * host chose for [pending]; and it must be signed by the key that Hello named. A version-1 proof,
+     * which signs neither persona, does not decode (personas Task 10.1), so a joiner cannot answer with
+     * one.
      *
-     * A version-2 proof must also name [hostPersona], the persona this host acts as and so the one
+     * The proof must also name [hostPersona], the persona this host acts as and so the one
      * its challenge named, or `null` when it acts as its device (ProVerif finding F1). The joiner signs
      * the host persona it was shown, so a thief holding this host's key, who showed the joiner another
      * persona listing that key, cannot have the joiner admitted here as though it had joined this one.
@@ -181,16 +170,14 @@ internal object KeyAdmission {
         scheme: KeyScheme,
     ): ProofFault? {
         val proof = AdmissionProof.decode(statement) ?: return ProofFault.Undecodable
-        val expectedVersion = if (ProtocolVersion.challengesV2(pending.keyed.hello.protocolVersion)) 2 else 1
         return when {
-            proof.version != expectedVersion -> ProofFault.WrongVersion
             proof.roomId != roomId -> ProofFault.WrongRoom
             proof.hostKey != hostKey -> ProofFault.WrongHostKey
             proof.hostPeerId != hostPeerId.value -> ProofFault.WrongHostPeer
             proof.joinerPeerId != sender.value -> ProofFault.WrongJoinerPeer
             !proof.hostNonce.contentEquals(pending.hostNonce) -> ProofFault.WrongNonce
             proof.deviceId != pending.keyed.hello.deviceId.orEmpty() -> ProofFault.WrongDeviceId
-            proof.version == 2 && proof.hostPersona != hostPersona -> ProofFault.WrongHostPersona
+            proof.hostPersona != hostPersona -> ProofFault.WrongHostPersona
             !proof.isSignedBy(pending.keyed.key, scheme) -> ProofFault.BadSignature
             else -> null
         }
@@ -217,20 +204,16 @@ internal object KeyAdmission {
      * [latestNonce] (the nonce of this joiner's latest Hello, `null` before the first), or it is not
      * signed by the key it names.
      *
-     * **Version 2 (protocol 11).** The challenge echoes the target the joiner's Hello named, inside
-     * the signed bytes, and the joiner answers only one echoing [helloTarget], its own Hello's
-     * (`null` when it named none): the Hello travels unsigned, so the host's own target check guards
-     * against accidents, and this is the check an attacker cannot pass (ProVerif finding F4). The
-     * proof is version 2, signing [persona] (the persona this joiner asks to be admitted as, `null`
-     * when it joins as its device) and the host persona the challenge named.
+     * The challenge echoes the target the joiner's Hello named, inside the signed bytes, and the
+     * joiner answers only one echoing [helloTarget], its own Hello's (`null` when it named none): the
+     * Hello travels unsigned, so the host's own target check guards against accidents, and this is the
+     * check an attacker cannot pass (ProVerif finding F4). The proof signs [persona] (the persona this
+     * joiner asks to be admitted as, `null` when it joins as its device) and the host persona the
+     * challenge named.
      *
-     * **Version 1**, from a host older than protocol 11, is answered with a version-1 proof as before
-     * when [persona] is `null` (spec Decided 30). Such a challenge signs no target, and the Hello's
-     * protocol version travels unsigned, so an attacker on the path can make a v11 host send one by
-     * rewriting the Hello to say v10: **F4 is not enforced for `ActAs.Device` against an active
-     * attacker until version 1 is dropped.** A joiner asking to be admitted as a persona never
-     * answers one, since a version-1 proof cannot carry the persona and the host would admit the key
-     * alone, so a persona joiner is safe.
+     * A version-1 challenge, which signs no target, does not decode, so it is never answered
+     * (personas Task 10.1): an attacker who rewrites a device joiner's Hello to an older version draws
+     * a refusal, never a challenge this joiner would answer.
      *
      * The proof names [sender] as the host's peer id — never the id the challenge carries — so a
      * challenge forwarded from somewhere else proves nothing to the host it was forwarded to. Every
@@ -256,36 +239,21 @@ internal object KeyAdmission {
             return ChallengeAnswer.Ignored("it answers no Hello this joiner is waiting on")
         }
         if (challenge.joinerPeerId != selfId.value) return ChallengeAnswer.Ignored("it names another joiner")
-        if (challenge.version == 1 && persona != null) {
-            return ChallengeAnswer.Ignored("a version-1 challenge cannot admit this joiner as its persona")
-        }
-        if (challenge.version != 1 && challenge.targetRoom != helloTarget) {
+        if (challenge.targetRoom != helloTarget) {
             return ChallengeAnswer.Ignored("it is signed for another room than this joiner's Hello named")
         }
         if (!challenge.isSignedByHost(scheme)) return ChallengeAnswer.Ignored("it is not signed by the key it names")
-        val proof = if (challenge.version == 1) {
-            AdmissionProof.sign(
-                joiner = joiner,
-                roomId = challenge.roomId,
-                hostKey = challenge.hostKey,
-                hostPeerId = sender.value,
-                joinerPeerId = selfId.value,
-                deviceId = deviceId,
-                hostNonce = challenge.hostNonce,
-            )
-        } else {
-            AdmissionProof.signV2(
-                joiner = joiner,
-                joinerPersona = persona,
-                roomId = challenge.roomId,
-                hostKey = challenge.hostKey,
-                hostPersona = challenge.hostPersona,
-                hostPeerId = sender.value,
-                joinerPeerId = selfId.value,
-                deviceId = deviceId,
-                hostNonce = challenge.hostNonce,
-            )
-        }
+        val proof = AdmissionProof.signV2(
+            joiner = joiner,
+            joinerPersona = persona,
+            roomId = challenge.roomId,
+            hostKey = challenge.hostKey,
+            hostPersona = challenge.hostPersona,
+            hostPeerId = sender.value,
+            joinerPeerId = selfId.value,
+            deviceId = deviceId,
+            hostNonce = challenge.hostNonce,
+        )
         return ChallengeAnswer.Answer(challenge, proof)
     }
 
@@ -441,7 +409,7 @@ internal object KeyAdmission {
 
     /** What [checkWelcome] made of the direct `Welcome` answering this joiner's latest Hello. */
     internal sealed interface WelcomeVerdict {
-        /** Admitted, by a host acting as [hostPersona] (`null` for its device, or a version-1 exchange). */
+        /** Admitted, by a host acting as [hostPersona] (`null` for its device). */
         class Accepted(val hostPersona: PersonaId?) : WelcomeVerdict
 
         /** Not a `Welcome` to take, for [reason]: the joiner drops it and keeps waiting. */
@@ -450,27 +418,24 @@ internal object KeyAdmission {
 
     /**
      * The joiner's check of the direct [welcome] answering its latest Hello, against [challenge], the
-     * challenge from that `Welcome`'s sender it answered ([ChallengeAnswer.Answer.challenge]):
+     * challenge from that `Welcome`'s sender it answered ([ChallengeAnswer.Answer.challenge]).
      *
-     * - **Version 1.** A host challenges with version 1 only a Hello that declared protocol 9 or 10,
-     *   so a current joiner meets one only before 12, or when an attacker rewrote its Hello downward.
-     *   Either way the exchange is [WelcomeVerdict.Accepted] unsigned, as it was, naming no host
-     *   persona (spec Decided 30): **F3 is not enforced for `ActAs.Device` against an active attacker
-     *   until version 1 is dropped.** A persona joiner never answers version 1 ([answerChallenge]), so
-     *   it never reaches this arm.
-     * - **Version 2.** The `Welcome` must carry a [HostWelcome] (ProVerif finding F3) that decodes,
-     *   names the exchange the challenge did — its room, its host key and persona, both nonces — and
-     *   this joiner as [joiner] and [joinerPersona], is signed by the challenge's key, and signs the
-     *   very Hello nonce the `Welcome` answers ([AdmitMessage.Welcome.answers]), which travels
-     *   unsigned beside it. This joiner declares protocol 13, so the signed welcome must be its
-     *   version 2 (spec § A9), which also signs what the `Welcome` carries beside it: its membership,
-     *   its return kind ([signedByte]), the previous peer id it names, and its pass, by digest. Any of
-     *   them rewritten, stripped or swapped on the path is refused, so a pass the joiner keeps is the
-     *   one its host signed for this exchange. So is a room, key or persona on the `Welcome` other
-     *   than the signed one, since the joiner reads each off the `Welcome`. That is checked first,
-     *   and only then are the host's statements read: when
-     *   the challenge named a host persona, [judgeStatements] must find the challenge key valid in it
-     *   now. A host acting as its device shows none, and anything beside its `Welcome` is not read.
+     * The `Welcome` must carry a [HostWelcome] (ProVerif finding F3) that decodes, names the exchange
+     * the challenge did — its room, its host key and persona, both nonces — and this joiner as [joiner]
+     * and [joinerPersona], is signed by the challenge's key, and signs the very Hello nonce the
+     * `Welcome` answers ([AdmitMessage.Welcome.answers]), which travels unsigned beside it. The signed welcome must be its version 2 (spec § A9), which also signs what
+     * the `Welcome` carries beside it: its membership, its return kind ([signedByte]), the previous
+     * peer id it names, and its pass, by digest. Any of them rewritten, stripped or swapped on the path
+     * is refused, so a pass the joiner keeps is the one its host signed for this exchange. So is a
+     * room, key or persona on the `Welcome` other than the signed one, since the joiner reads each off
+     * the `Welcome`. That is checked first, and only then are the host's statements read: when the
+     * challenge named a host persona, [judgeStatements] must find the challenge key valid in it now. A
+     * host acting as its device shows none, and anything beside its `Welcome` is not read.
+     *
+     * An unsigned `Welcome` admits nobody. Until protocol 17 a device joiner took one after a
+     * version-1 challenge, which an attacker could draw by rewriting its Hello downward (ProVerif
+     * finding F3); a version-1 challenge is no longer answered (personas Task 10.1), so every
+     * exchange this joiner completes is a version-2 one.
      *
      * This check alone does not make a `Welcome` single-use. The caller ties [challenge] to the
      * joiner's latest Hello, takes one `Welcome` per Hello from each sender, and answers no second
@@ -490,12 +455,11 @@ internal object KeyAdmission {
         joinerPersona: PersonaId?,
         scheme: KeyScheme,
     ): WelcomeVerdict {
-        if (challenge.version == 1) return WelcomeVerdict.Accepted(hostPersona = null)
         val wire = welcome.hostWelcome ?: return WelcomeVerdict.Refused("it is unsigned, after a version-2 challenge")
         val signed = HostWelcome.decode(wire) ?: return WelcomeVerdict.Refused("its signed welcome does not decode")
         val fault = when {
-            // This joiner declared 13 or later, so its host signs version 2 (spec § A9). A version-1
-            // welcome means the Hello was rewritten downward on the path, or the host is broken.
+            // Every host this joiner can meet signs version 2 (spec § A9). A version-1 welcome comes
+            // from a host before protocol 13, which refuses this joiner's Hello, or a broken one.
             signed.version != 2 -> "it is signed as version ${signed.version}, not the version 2 this joiner asked for"
             signed.membership != welcome.membership -> "its membership is not the one it signs"
             signed.returnKind != signedByte(welcome.returnKind) -> "its return kind is not the one it signs"
