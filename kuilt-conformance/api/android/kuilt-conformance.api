@@ -835,6 +835,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun rosterIsEmptyBeforeAnyHandshake ()V
 	public final fun theTeardownFaultReallyFires ()V
 	public final fun twoPersonasOnOneDeviceSendNothingInCommon ()V
+	public final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect ()V
 	public final fun untrustedIssuerIsIgnored ()V
 }
 
@@ -1045,6 +1046,7 @@ public final class us/tractat/kuilt/conformance/TwoPersonaCapture$Unsupported : 
 }
 
 public abstract interface class us/tractat/kuilt/conformance/TwoPersonaRig {
+	public abstract fun drop (Lus/tractat/kuilt/conformance/TwoPersonaRole;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getAsPersonaA ()Lus/tractat/kuilt/session/RoomFactory;
 	public abstract fun getAsPersonaB ()Lus/tractat/kuilt/session/RoomFactory;
 	public abstract fun getHostOne ()Lus/tractat/kuilt/session/RoomFactory;
@@ -1056,9 +1058,21 @@ public abstract interface class us/tractat/kuilt/conformance/TwoPersonaRig {
 	public abstract fun getPersonaA ()Lus/tractat/kuilt/identity/PersonaId;
 	public abstract fun getPersonaB ()Lus/tractat/kuilt/identity/PersonaId;
 	public abstract fun getUnrelated ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun heals (Lus/tractat/kuilt/conformance/TwoPersonaRole;)I
+	public abstract fun heldByTheDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun restore (Lus/tractat/kuilt/conformance/TwoPersonaRole;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun sentAsA ()Ljava/util/List;
 	public abstract fun sentAsB ()Ljava/util/List;
 	public abstract fun sentByUnrelated ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/conformance/TwoPersonaRole : java/lang/Enum {
+	public static final field PersonaA Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static final field PersonaB Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static final field Unrelated Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static fun values ()[Lus/tractat/kuilt/conformance/TwoPersonaRole;
 }
 
 public abstract class us/tractat/kuilt/conformance/WireCodecConformanceSuite {
