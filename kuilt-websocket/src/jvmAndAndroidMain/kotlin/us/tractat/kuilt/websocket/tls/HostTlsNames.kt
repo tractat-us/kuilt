@@ -1,7 +1,5 @@
 package us.tractat.kuilt.websocket.tls
 
-import java.net.Inet4Address
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.PublicKey
@@ -109,12 +107,19 @@ public class IpRange(public val network: InetAddress, public val prefixLength: I
     override fun toString(): String = "${network.hostAddress}/$prefixLength"
 
     public companion object {
-        /** Parse `address/prefix`, for example `10.0.0.0/8` or `fc00::/7`. */
+        /**
+         * Parse `address/prefix`, for example `10.0.0.0/8` or `fc00::/7`. The address must be a
+         * literal; it is never looked up.
+         *
+         * @throws IllegalArgumentException for anything else.
+         */
         public fun parse(cidr: String): IpRange {
             val parts = cidr.split('/')
-            require(parts.size == 2) { "expected address/prefix, got $cidr" }
+            require(parts.size == 2 && prefixDigits.matches(parts[1])) { "expected address/prefix, got $cidr" }
             return IpRange(literalAddress(parts[0]), parts[1].toInt())
         }
+
+        private val prefixDigits = Regex("[0-9]{1,3}")
 
         private fun mask(size: Int, prefixLength: Int): ByteArray =
             ByteArray(size) { i -> (0xff shl (8 - (prefixLength - i * 8).coerceIn(0, 8))).toByte() }
@@ -224,12 +229,51 @@ private fun canonicalDnsName(name: String): String {
     return lower
 }
 
-/** An address from a literal only, so parsing a range can never cost a DNS lookup. */
-private fun literalAddress(literal: String): InetAddress {
-    val ipv4 = literal.split('.').let { octets -> octets.size == 4 && octets.all { it.isNotEmpty() && it.all(Char::isDigit) } }
-    val ipv6 = literal.contains(':') && literal.all { it.isLetterOrDigit() || it == ':' || it == '.' }
-    require(ipv4 || ipv6) { "not an IP literal: $literal" }
-    val address = InetAddress.getByName(literal)
-    check(address is Inet4Address || address is Inet6Address) { "not an IP literal: $literal" }
-    return address
+/**
+ * An address from a literal only. The bytes are parsed here and handed to
+ * [InetAddress.getByAddress], which never resolves, so parsing a range can never cost a DNS lookup.
+ */
+private fun literalAddress(literal: String): InetAddress = InetAddress.getByAddress(
+    ipv4Bytes(literal) ?: ipv6Bytes(literal) ?: throw IllegalArgumentException("not an IP literal: $literal"),
+)
+
+/** Decimal, 0..255, no leading zero: `010` could mean eight or ten, so it means neither. */
+private val ipv4Octet = Regex("0|[1-9][0-9]{0,2}")
+private val ipv6Group = Regex("[0-9a-fA-F]{1,4}")
+private const val IPV6_GROUPS = 8
+
+/** Dotted-quad IPv4, or null. */
+private fun ipv4Bytes(literal: String): ByteArray? {
+    val octets = literal.split('.')
+    if (octets.size != 4 || !octets.all(ipv4Octet::matches)) return null
+    val values = octets.map(String::toInt)
+    if (values.any { it > 255 }) return null
+    return ByteArray(4) { values[it].toByte() }
+}
+
+/** RFC 4291 §2.2 text: eight groups, at most one `::`, a dotted IPv4 allowed as the last two. Null otherwise. */
+private fun ipv6Bytes(literal: String): ByteArray? {
+    if (':' !in literal) return null
+    val halves = literal.split("::")
+    if (halves.size > 2) return null
+    val compressed = halves.size == 2
+    val head = ipv6Words(halves[0], endsLiteral = !compressed) ?: return null
+    val tail = if (compressed) ipv6Words(halves[1], endsLiteral = true) ?: return null else emptyList()
+    val gap = IPV6_GROUPS - head.size - tail.size
+    if (if (compressed) gap < 1 else gap != 0) return null
+    val words = head + List(gap) { 0 } + tail
+    return ByteArray(16) { i -> (words[i / 2] shr if (i % 2 == 0) 8 else 0).toByte() }
+}
+
+/** The 16-bit groups of one side of a `::`; only the side that ends the literal may end in dotted IPv4. */
+private fun ipv6Words(part: String, endsLiteral: Boolean): List<Int>? {
+    if (part.isEmpty()) return emptyList()
+    val groups = part.split(':')
+    val dotted = groups.last().takeIf { endsLiteral && '.' in it }
+    val hex = if (dotted == null) groups else groups.dropLast(1)
+    if (!hex.all(ipv6Group::matches)) return null
+    val embedded = dotted?.let { ipv4Bytes(it) ?: return null }?.let { v4 ->
+        listOf(0, 2).map { i -> (v4[i].toInt() and 0xff shl 8) or (v4[i + 1].toInt() and 0xff) }
+    }
+    return hex.map { it.toInt(16) } + embedded.orEmpty()
 }
