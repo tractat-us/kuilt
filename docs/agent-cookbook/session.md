@@ -1423,6 +1423,20 @@ public suspend fun sampleEphemeralRoom(
 }
 ```
 
+**A persona's own peer id in each room:** `SeamRoomFactory.derivedPeerId(actAs, tag)` (and `(actAs, pattern)` for a host or lobby). You want two personas on one phone to show a host nothing in common, and you are reaching for a loom per persona, a random peer id per room you then have to save, or a hash of the persona and the room name of your own. A room acting as a persona or an ephemeral persona already presents an id derived from its key on this device and the dialled tag or pattern: `kp-` and 22 base58 characters, the same after a restart, different in every room and for every persona. The factory's one loom weaves each id, so switching persona needs no new loom. Read it before the join to configure with it. `ActAs.Device` derives nothing, `derivedPeerId` returns `null`, and the room keeps the id the app gave its loom. Pass `join(tag, memberName, peerId)` to present an id of your own instead, such as the `KeyedPeerId` a keyed hub admits; an explicit id always wins, and it links whatever it is shared between.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleDerivedPeerId -->
+```kotlin
+public suspend fun sampleDerivedPeerId(factory: SeamRoomFactory, persona: ActAs.Persona, tag: Tag): Room {
+    val peerId = checkNotNull(factory.derivedPeerId(persona, tag)) { "a persona always derives an id" }
+    println("joining ${tag.sessionName} as $peerId")
+    // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
+    val room = factory.join(tag, memberName = "Ada")
+    check(room.selfId == peerId)
+    return room
+}
+```
+
 **Recognising a person, not a device:** `Member.persona`. You want one row per player, and you are about to key a scoreboard on `member.key` or on the display name, so the same person on a phone and a laptop counts twice and a person whose key was replaced becomes a stranger. A member admitted as a persona carries it on every roster entry: the host checked it, and every other member hears it from the host, as it hears the key. Merge rows on `member.persona ?: member.key`, which keeps a member admitted as its device a person of its own. The host's own entry on a joiner's roster names no persona yet.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#samplePeopleInRoom -->
