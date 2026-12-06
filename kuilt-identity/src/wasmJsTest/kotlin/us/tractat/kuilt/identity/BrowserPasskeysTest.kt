@@ -115,14 +115,59 @@ class BrowserPasskeysTest {
         )
     }
 
+    /**
+     * A page whose origin is not `https://<rpId>` is refused before the browser is asked, so the person
+     * is never prompted for a signature that cannot count: from `https://www.board.example` a `get`
+     * under `board.example` succeeds, and its client data names the subdomain.
+     */
+    @Test
+    fun aPageOnAnotherOriginIsRefusedBeforeTheBrowserIsAsked() = runTest {
+        val fake = authenticator()
+        val passkey = createIn(fake, rpId, "Ada", Random(1))
+        val page = FakeAuthenticator(fake.device, PasskeyAvailability.PageOriginIsNotTheRpId("https://www.$rpId")) { "https://www.$it" }
+        val onSubdomain = BrowserPasskey(passkey.credentialId, passkey.key, rpId, page)
+        val refused = assertFailsWith<IllegalStateException> { onSubdomain.sign(personaLayout()) }
+        assertAll(
+            { assertTrue("https://www.$rpId" in refused.message.orEmpty(), "the refusal names the page: ${refused.message}") },
+            { assertEquals(emptyList(), page.challenges, "the browser was never asked") },
+        )
+    }
+
+    /**
+     * A browser whose assertion would not count, here one that writes a subdomain's origin while the
+     * page reports itself available, is refused after it answers: [BrowserPasskey.sign] never returns
+     * a signature the persona's rules would drop. The control is the same passkey on the rpId's origin.
+     */
+    @Test
+    fun anAssertionThatWouldNotCountIsRefused() = runTest {
+        val fake = authenticator()
+        val passkey = createIn(fake, rpId, "Ada", Random(1))
+        val lying = FakeAuthenticator(fake.device, PasskeyAvailability.Available) { "https://www.$it" }
+        val onSubdomain = BrowserPasskey(passkey.credentialId, passkey.key, rpId, lying)
+        val refused = assertFailsWith<IllegalStateException> { onSubdomain.sign(personaLayout()) }
+        val control = passkey.sign(personaLayout())
+        assertAll(
+            { assertEquals(1, lying.challenges.size, "the rig: the browser was asked and answered") },
+            { assertTrue("does not verify" in refused.message.orEmpty(), refused.message) },
+            { assertEquals(SignatureKind.WebAuthn, control.kind, "control: the rpId's own origin signs") },
+        )
+    }
+
+    private suspend fun personaLayout(): ByteArray = Inception.layout(scheme.generate().id, sealingKey(), emptyList(), ByteArray(Inception.SALT_SIZE))
+
     private suspend fun sealingKey(): PersonaSealingKey = PersonaSealingKey(scheme.generate().id.compressedPoint())
 }
 
 /**
  * A fake `navigator.credentials` over [device]'s key: authenticator data, client data and DER
- * signatures in the WebAuthn shapes, with the origin a browser on the rpId's own site writes.
+ * signatures in the WebAuthn shapes, with the origin a browser on the rpId's own site writes unless
+ * [origin] says otherwise.
  */
-internal class FakeAuthenticator(val device: DeviceKey, private val page: PasskeyAvailability) : WebAuthnClient {
+internal class FakeAuthenticator(
+    val device: DeviceKey,
+    private val page: PasskeyAvailability,
+    private val origin: (rpId: String) -> String = { "https://$it" },
+) : WebAuthnClient {
     val credentialId: ByteArray = byteArrayOf(0x0c, 0x0d, 0x1d)
     val createdUnder = ArrayList<String>()
     val challenges = ArrayList<String>()
@@ -144,7 +189,7 @@ internal class FakeAuthenticator(val device: DeviceKey, private val page: Passke
         val encoded = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(challenge)
         challenges += encoded
         val authenticatorData = Sha256.digest(rpId.encodeToByteArray()) + byteArrayOf(0x05, 0, 0, 0, 1)
-        val clientData = """{"type":"webauthn.get","challenge":"$encoded","origin":"https://$rpId","crossOrigin":false}""".encodeToByteArray()
+        val clientData = """{"type":"webauthn.get","challenge":"$encoded","origin":"${origin(rpId)}","crossOrigin":false}""".encodeToByteArray()
         val raw = device.sign(authenticatorData + Sha256.digest(clientData))
         return WebAuthnClient.Assertion(authenticatorData, clientData, der(raw))
     }
