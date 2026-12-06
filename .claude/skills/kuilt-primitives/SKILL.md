@@ -43,6 +43,6 @@ In kuilt, read it directly; consumers take the first working rung:
 
 `<path>` may also be `.claude/skills/kuilt-primitives/` plus a file the table names, on `main`, for a copy that lacks it.
 
-**Editing this skill:** description ≤ 1,536 chars, this body ≤ 8 KiB, each `reference/` file ≤ 4 KiB.
+**Editing this skill:** description ≤ 1,024 chars, this body ≤ 8 KiB, each `reference/` file ≤ 4 KiB.
 A new route is a row in its family's file; past 4 KiB, split it into `reference/<family>/<section>.md`.
 Name every reference file here. Move prose to `docs/agent-cookbook*`, never drop a route.

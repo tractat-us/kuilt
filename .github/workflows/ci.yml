@@ -744,8 +744,8 @@ jobs:
   #     (#2257). CLAUDE.md is `*.md`, so DELETING a row is a docs-only change; only the other
   #     direction (adding a module) touches `settings.gradle.kts` and reaches the heavy build.
   #   - verifySkillDescriptionBudget — no `.claude/skills/*/SKILL.md` `description:` exceeds the
-  #     1536-char skill-listing cap, past which the harness TRUNCATES and a trigger phrase routes
-  #     nothing (#2662). Belongs here above all the others: a SKILL.md is `*.md`, so editing one is
+  #     Agent Skills spec's 1,024-char cap (#4211); past 1,536 the harness TRUNCATES and a trigger
+  #     phrase routes nothing (#2662). Belongs here above all the others: a SKILL.md is `*.md`, so editing one is
   #     docs-only by definition and the heavy build never runs — and appending a trigger phrase to a
   #     skill that "isn't firing" is exactly the docs-only edit this guard exists to catch.
   #   - verifySkillBodyBudget — the kuilt-primitives body stays within 8,192 bytes (8 KiB), and
