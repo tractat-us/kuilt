@@ -30,7 +30,7 @@ import kotlin.time.Instant
  *  - a **blank** tracking URL fails every gated obligation — this is the one runtime hole the sealed
  *    fixture leaves, since `Unsupported("")` is the only way left to write a declaration that
  *    declares nothing;
- *  - a **real** tracking URL lets all thirty-four skip cleanly, which is the survivability check above.
+ *  - a **real** tracking URL lets all thirty-five skip cleanly, which is the survivability check above.
  *
  * ## Why `jvmTest` and not `commonTest`
  *
@@ -168,6 +168,7 @@ class RoomConformanceGapDeclarationTest {
             { assertFailsWith<AssertionError> { suite.everyMemberSeesMemberPersona() } },
             { assertFailsWith<AssertionError> { suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() } },
             { assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommon() } },
+            { assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() } },
         )
     }
 
@@ -186,26 +187,34 @@ class RoomConformanceGapDeclarationTest {
 
     @Test
     fun blankTrackingUrlFailsTheTwoPersonaRowUnderASupportedPersonaRig() {
-        val failure = assertFailsWith<AssertionError> { captureUnsupported("").twoPersonasOnOneDeviceSendNothingInCommon() }
-        assertTrue(
-            "TwoPersonaCapture.Unsupported was declared with a blank trackingUrl" in failure.message.orEmpty(),
-            "expected the blank declaration to be what failed, got: ${failure.message}",
+        val suite = captureUnsupported("")
+        val failures = listOf(
+            assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommon() },
+            assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() },
         )
+        failures.forEach { failure ->
+            assertTrue(
+                "TwoPersonaCapture.Unsupported was declared with a blank trackingUrl" in failure.message.orEmpty(),
+                "expected the blank declaration to be what failed, got: ${failure.message}",
+            )
+        }
     }
 
     @Test
     fun aDeclaredTwoPersonaGapSkipsUnderASupportedPersonaRig() {
-        captureUnsupported(tracked).twoPersonasOnOneDeviceSendNothingInCommon()
+        val suite = captureUnsupported(tracked)
+        suite.twoPersonasOnOneDeviceSendNothingInCommon()
+        suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect()
     }
 
     // ── A declared gap skips cleanly — the survivability half ──
 
     /**
-     * All thirty-four gated obligations skip without throwing, without hanging and without leaking a
+     * All thirty-five gated obligations skip without throwing, without hanging and without leaking a
      * coroutine, so a harness that genuinely cannot partition its links can still subclass this
-     * suite. Deliberately **one** test over all thirty-four rather than thirty-four: what is under assertion is
+     * suite. Deliberately **one** test over all thirty-five rather than thirty-five: what is under assertion is
      * that the declared-gap path is survivable as a whole, and a per-obligation split would report
-     * thirty-four identical greens for one property.
+     * thirty-five identical greens for one property.
      *
      * Note what this cannot do: it cannot tell a harness that *truly* cannot fault-inject from one
      * that could and declared otherwise. Nothing at this layer can — the declaration is a claim
@@ -249,6 +258,7 @@ class RoomConformanceGapDeclarationTest {
         suite.everyMemberSeesMemberPersona()
         suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation()
         suite.twoPersonasOnOneDeviceSendNothingInCommon()
+        suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect()
     }
 
     // ── The forging hooks inside a supported return rig (#3710) ──
