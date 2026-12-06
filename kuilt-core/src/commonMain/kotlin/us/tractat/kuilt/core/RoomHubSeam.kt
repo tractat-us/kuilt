@@ -138,8 +138,8 @@ internal sealed interface SpokeWire {
  * every frame, so before admitting a spoke such a hub tells it the room's id
  * ([SpokeWire.ReadsRoomIds]), and the spoke's channel view presents the hub under it. A spoke that
  * cannot read that ([SpokeWire.Legacy]) is refused, structurally and silently as an authorizer
- * denial is, before the authorizer is asked: admitted, it would credit the room's frames to
- * [linkId]. A hub whose [selfId] is [linkId] tells nobody anything and refuses nobody for it.
+ * denial is: admitted, it would credit the room's frames to [linkId]. Both happen after the
+ * authorizer admits the spoke, so a room's chosen id is told only to a client the room would have. A hub whose [selfId] is [linkId] tells nobody anything and refuses nobody for it.
  *
  * @param channelName the room name, matching the [NamedMux] channel tag clients use.
  * @param selfId the peer id this room presents as.
@@ -277,13 +277,9 @@ public class RoomHubSeam internal constructor(
         if (state.value is SeamState.Torn) return
         val alreadyRegistered = lock.withLock { registered[connPeerId] === sender }
         if (!alreadyRegistered) {
-            // A spoke that cannot read the room's id is refused before the authorizer is asked, and
-            // one that can is told the id only after the authorizer admits it: a room's chosen id is
-            // not told to a client the room would not have.
-            val presentsChosenId = selfId != linkId
-            if (presentsChosenId && sender.wire == SpokeWire.Legacy) return
             if (!authorizer.authorize(connPeerId, channelName)) return
-            if (presentsChosenId && !toldRoomId(sender)) return
+            // After the authorizer, so a room's chosen id is told only to a client the room would have.
+            if (selfId != linkId && !toldRoomId(sender)) return
             val admitted = lock.withLock {
                 // Re-check INSIDE the registration critical section: a close() may have collapsed the
                 // roster while we were suspended in the authorizer above. Registering here would
