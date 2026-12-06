@@ -22,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -38,6 +39,12 @@ import kotlin.time.Duration.Companion.seconds
  * forming is the TLS handshake. Bonjour is not needed to prove that, and the real-network pass is the
  * `-P`-gated [NwBridgeBonjourTest].
  *
+ * ## Two deadlines, one per arm
+ * The matching-key pair is built by [loopbackLoomPair], so it weaves under
+ * [LOOPBACK_CONFORMANCE_WEAVE_BACKSTOP]: a short deadline on a real handshake makes a contended host look
+ * like a broken fabric (#2386). The refusal arm is the opposite case. Its weave is *expected* to time out,
+ * so its deadline is its runtime, and it keeps the short [REFUSAL_WEAVE_TIMEOUT].
+ *
  * ## What the refusal is told apart from
  * A wrong-key weave times out, and so would a joiner that never dialled at all. The refusal test therefore
  * also reads the formation dump the failure carries: the joiner saw the host, dialled it at least once,
@@ -53,11 +60,17 @@ class NwBridgeTlsPskTest {
         const val ROOM_KEY = "desktop-room-code"
         const val WRONG_ROOM_KEY = "desktop-room-code-WRONG"
 
-        /** Long enough for a loaded machine to finish a real handshake, short enough for the refusal arm. */
-        val WEAVE_TIMEOUT = 10.seconds
+        /**
+         * The refusal arm's weave deadline. That weave always times out, so this bounds the arm's runtime;
+         * it is never a gate on a handshake that should succeed, which gets the backstop instead.
+         */
+        val REFUSAL_WEAVE_TIMEOUT = 10.seconds
 
-        /** Outer guard so a bug can never hang the runner. */
-        val HARNESS_TIMEOUT = 60.seconds
+        /** Outer guard so a bug can never hang the runner; above the backstop, so it never preempts a weave. */
+        val HARNESS_TIMEOUT = LOOPBACK_CONFORMANCE_WEAVE_BACKSTOP + 60.seconds
+
+        /** The matching-key arm's weaves pass through this, as the loopback conformance suites' do. */
+        val FAIL_FAST = LoopbackWeaveFailFast("NwBridgeTlsPskTest")
 
         /** The dial count of the one host a loopback joiner sees, in the loom's formation dump. */
         val DIAL_ATTEMPTS = Regex("""redialers=\[loopback-peer\(name=loopback-peer [^)]*attempts=(\d+)""")
@@ -91,15 +104,20 @@ class NwBridgeTlsPskTest {
         return host to joiner
     }
 
-    private fun loom(api: NwApi, selfId: String, seed: Int): NwLoom =
-        NwLoom(api, serviceType = SERVICE_TYPE, selfId = PeerId(selfId), random = Random(seed), weaveTimeout = WEAVE_TIMEOUT)
+    private fun refusalLoom(api: NwApi, selfId: String, seed: Int): NwLoom =
+        NwLoom(api, serviceType = SERVICE_TYPE, selfId = PeerId(selfId), random = Random(seed), weaveTimeout = REFUSAL_WEAVE_TIMEOUT)
 
     @Test
     fun theSameRoomKeyConnectsAndCarriesFramesBothWays() = runBlocking(Dispatchers.Default) {
         withTimeout(HARNESS_TIMEOUT) {
             val (hostApi, joinerApi) = bridgePair(ROOM_KEY, ROOM_KEY)
-            val hostLoom = loom(hostApi, "desktop-host", seed = 0)
-            val joinerLoom = loom(joinerApi, "desktop-joiner", seed = 1)
+            val (hostLoom, joinerLoom) = loopbackLoomPair(
+                failFast = FAIL_FAST,
+                serviceType = SERVICE_TYPE,
+                hostApi = hostApi,
+                joinerApi = joinerApi,
+                weaveDispatcher = Dispatchers.Default,
+            )
 
             val hostWeave = async { hostLoom.weave(Rendezvous.New(Pattern(sessionName = "host", roomKey = ROOM_KEY))) }
             val joinerSeam = joinerLoom.weave(Rendezvous.New(Pattern(sessionName = "host", roomKey = ROOM_KEY)))
@@ -111,13 +129,15 @@ class NwBridgeTlsPskTest {
                 joinerSeam.sendTo(hostSeam.selfId, "from the joiner".encodeToByteArray())
                 val joinerGot = atJoiner.await()
                 val hostGot = atHost.await()
+                val both = setOf(hostSeam.selfId, joinerSeam.selfId)
                 assertAll(
-                    { assertEquals(setOf(PeerId("desktop-host"), PeerId("desktop-joiner")), hostSeam.peers.value) },
-                    { assertEquals(setOf(PeerId("desktop-host"), PeerId("desktop-joiner")), joinerSeam.peers.value) },
+                    { assertNotEquals(hostSeam.selfId, joinerSeam.selfId, "two looms, two ids") },
+                    { assertEquals(both, hostSeam.peers.value) },
+                    { assertEquals(both, joinerSeam.peers.value) },
                     { assertEquals("from the host", joinerGot.decodeToString()) },
-                    { assertEquals(PeerId("desktop-host"), joinerGot.sender) },
+                    { assertEquals(hostSeam.selfId, joinerGot.sender) },
                     { assertEquals("from the joiner", hostGot.decodeToString()) },
-                    { assertEquals(PeerId("desktop-joiner"), hostGot.sender) },
+                    { assertEquals(joinerSeam.selfId, hostGot.sender) },
                 )
             } finally {
                 joinerSeam.close()
@@ -130,8 +150,8 @@ class NwBridgeTlsPskTest {
     fun aDifferentRoomKeyIsRefusedByTheHandshake() = runBlocking(Dispatchers.Default) {
         withTimeout(HARNESS_TIMEOUT) {
             val (hostApi, joinerApi) = bridgePair(ROOM_KEY, WRONG_ROOM_KEY)
-            val hostLoom = loom(hostApi, "desktop-host", seed = 0)
-            val joinerLoom = loom(joinerApi, "desktop-intruder", seed = 1)
+            val hostLoom = refusalLoom(hostApi, "desktop-host", seed = 0)
+            val joinerLoom = refusalLoom(joinerApi, "desktop-intruder", seed = 1)
 
             // The host must be listening for the joiner to dial anything. It never reaches a peer either, so
             // its own timeout is swallowed; the joiner's outcome is the assertion.
