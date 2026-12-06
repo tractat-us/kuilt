@@ -104,6 +104,12 @@ public class NwUnreachableException(message: String) : Exception(message)
  * [selfId] defaults to a fresh random UUID via [freshPeerId], so two devices never mint the same
  * identity and collide the instant they meet — unlike a per-loom monotonic counter.
  *
+ * ## A chosen id (#3954)
+ * A weave whose [Rendezvous.selfId] chooses an id is woven as that id instead of [selfId]: the seam
+ * presents it, its hello carries it, and it is the name this peer advertises and the id it skips as
+ * itself. One session at a time still holds, so a weave choosing another id while a session is live
+ * is refused like any other second rendezvous.
+ *
  * ## Await-first-peer
  * [weave] does not return until the seam has resolved its first remote peer (mirrors the role-split
  * conformance contract: `host()`/`join()` both return *connected* seams). If no peer resolves within
@@ -145,7 +151,8 @@ public class NwUnreachableException(message: String) : Exception(message)
  *
  * @param api         the Network.framework binding (real `RealNwApi`, or `FakeNwApi` under test).
  * @param serviceType the Bonjour service type both advertised and browsed; peers with the same type meet.
- * @param selfId      this peer's stable identity; defaults to a fresh random UUID ([freshPeerId], #1405).
+ * @param selfId      this peer's stable identity, presented by a weave that chooses none; defaults to a
+ *   fresh random UUID ([freshPeerId], #1405).
  * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
  * @param random      source of the seam's per-connection dedup nonces; production defaults to
  *   [Random.Default], tests inject a seeded [Random] for a deterministic dedup tiebreak.
@@ -180,11 +187,12 @@ public class NwLoom(
     public val visiblePeers: StateFlow<Set<NwEndpoint>> = _visiblePeers.asStateFlow()
 
     /**
-     * One [weave]'s session: the rendezvous that started it, the seam and the scope it runs on, the dial
-     * campaign driving it, and the name this loom asked to advertise.
+     * One [weave]'s session: the rendezvous that started it, the id it is woven as, the seam and the scope
+     * it runs on, the dial campaign driving it, and the name this loom asked to advertise.
      */
     private class Formation(
         val rendezvous: Rendezvous,
+        val selfId: PeerId,
         val seam: NwSeam,
         val scope: CoroutineScope,
         val redial: RedialCoordinator,
@@ -239,7 +247,7 @@ public class NwLoom(
 
     /** Compose one formation's line from its three collaborators' read-only snapshots. */
     private fun render(formation: Formation): String = renderFormationDump(
-        selfId = selfId.value,
+        selfId = formation.selfId.value,
         serviceType = serviceType,
         requestedName = formation.requestedServiceName,
         effectiveName = api.advertisedName.value,
@@ -375,7 +383,7 @@ public class NwLoom(
      */
     private suspend fun awaitHeldSession(session: Formation): Seam? {
         val seam = session.seam
-        log.info { "nw.loom.weave-repeat self=${selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
+        log.info { "nw.loom.weave-repeat self=${session.selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
         val settled = withTimeoutOrNull(weaveTimeout) { awaitFirstPeerOrTorn(seam) } != null
         if (seam.state.value is SeamState.Torn) return null
         if (settled) return seam
@@ -390,6 +398,9 @@ public class NwLoom(
 
     /** Build a session and take the [formation] slot. The listen, the browse and the wait are [formSession]'s. */
     private suspend fun startSession(rendezvous: Rendezvous): Formation {
+        // The id this session is woven as: the one the rendezvous chooses, else the loom's own (#3954).
+        // Everything below that names this peer names it, so the far side sees one id everywhere.
+        val selfId = rendezvous.selfId ?: this.selfId
         // Derive from the caller so background work runs on the test dispatcher; independent Job
         // so seam close() cancels only this session's coroutines.
         val seamScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
@@ -428,7 +439,7 @@ public class NwLoom(
         // `NwSeam.close` — consumer close, weave timeout, caller cancellation, a failed byte stream. One
         // mechanism. By identity, because this can run after a waiter in [heldSessionAfterAnyClose] has
         // already started the next session.
-        val session = Formation(rendezvous, seam, seamScope, redial, serviceName)
+        val session = Formation(rendezvous, selfId, seam, seamScope, redial, serviceName)
         formationLock.withLock { formation = session }
         seam.tornDown.invokeOnCompletion {
             formationLock.withLock { if (formation === session) formation = null }
@@ -441,6 +452,7 @@ public class NwLoom(
 
     /** Listen, browse and await the first peer, for the session this [weave] call started. */
     private suspend fun formSession(session: Formation): Seam {
+        val selfId = session.selfId
         val seam = session.seam
         val serviceName = session.requestedServiceName
         val seamScope = session.scope
@@ -523,7 +535,7 @@ public class NwLoom(
             try {
                 seam.close(CloseReason.Unreachable)
             } catch (failure: Throwable) {
-                log.debug { "nw.loom.discard-close-failed self=${selfId.value} reason=${failure::class.simpleName}" }
+                log.debug { "nw.loom.discard-close-failed self=${seam.selfId.value} reason=${failure::class.simpleName}" }
             }
         }
     }
