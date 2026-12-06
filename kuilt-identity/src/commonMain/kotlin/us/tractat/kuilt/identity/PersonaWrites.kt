@@ -13,9 +13,12 @@ import kotlin.random.Random
  * records each method in the same write as the inception, so a passkey's rpId is never left for the
  * app to record (#4105's guard reads it).
  *
- * A source must give the same method each time it is asked for the same salt. [PersonaStore.mint]
- * asks again when it retries a mint that threw, and a different method fails the retry with
- * [UnfinishedMintException]. A source that makes a passkey makes it once and gives it again.
+ * [PersonaStore.mint] asks each source once per persona: it keeps the methods it was given before the
+ * persona's key signs, and a retry, in this process or after a reload, finishes with those and asks
+ * no source. The one window is before that first write: a mint whose first write failed asks again.
+ * So a source that makes a passkey makes it once and gives it again, and an app retrying a mint
+ * passes the same source object; a new one, or one after a reload, makes another passkey, which the
+ * persona never commits to.
  */
 public fun interface RecoveryKeySource {
     /** The recovery method for the persona whose inception has [salt], a copy the source may keep. */

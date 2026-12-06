@@ -62,10 +62,12 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 /** @suppress — sample only */
 internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
     // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    // Pass the same source objects to every retry: a passkey source keeps the passkey it made, so a
+    // retry whose first write never landed commits that passkey rather than making another.
     return try {
         personas.mint(secureRandom, recovery)
     } catch (unfinished: UnfinishedMintException) {
-        // An earlier mint signed a persona with other recovery methods and failed to keep it.
+        // An earlier mint with no recovery methods signed a persona and failed to keep it.
         // Mint again with that call's recovery to finish it, or erase its key and mint anew.
         personas.reclaimPending(unfinished.handle)
         personas.mint(secureRandom, recovery)

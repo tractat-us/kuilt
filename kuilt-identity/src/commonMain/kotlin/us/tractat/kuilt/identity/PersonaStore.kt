@@ -141,8 +141,12 @@ public class PasskeyNotCommittedException internal constructor(
 
 /**
  * A [PersonaStore.mint] found a mint of its own that failed after its key signed the inception of
- * [persona], under [handle], and the recovery methods asked for this time are not the ones that
- * inception commits to. Nothing was made or kept.
+ * [persona], under [handle], kept no plan, and the recovery methods asked for this time are not the
+ * ones that inception commits to. Nothing was made or kept.
+ *
+ * A mint with recovery methods keeps them before its key signs, and its retry finishes with those
+ * and asks no source, so this is thrown only for a mint that kept none: one with no recovery methods,
+ * retried with some.
  *
  * Either call [PersonaStore.mint] again with the recovery sources the first call had, which finishes
  * [persona], or erase the key with [PersonaStore.reclaimPending] and mint again.
@@ -262,15 +266,30 @@ public class PersonaStore private constructor(
      * head), and then the persona is written here with a new random [StoredPersona.localDeviceId]. If
      * any step throws, the persona is not here and its key is [pending].
      *
-     * **A mint that threw is finished by the next one, not repeated.** This store remembers, for as
-     * long as it is open, the key of each mint that threw, and the next [mint] takes one of those
-     * before it makes a key. A key that is gone is dropped, and a new one made. A key that never signed
-     * is incepted on now, with this call's [random] and [recovery]. A key that holds its inception is
-     * finished as that persona, when [recovery] commits to what that inception commits to (no recovery
-     * method against an inception with none counts): the call returns the persona the first call
-     * would have, and the device holds one persona, not two. A process that dies before the retry
-     * leaves the key to [open], which binds it from its inception. A key the app has since adopted as
-     * that persona's is finished too: the call returns the persona under its current key.
+     * **A mint with recovery methods keeps its plan before its key signs.** The salt and the methods
+     * [recovery] gave, a passkey's rpId and credential id included, are written here first, as a
+     * pending mint on the new key, and the write that holds the persona drops it. So a throw, a crash
+     * or a page reload anywhere after that first write loses no method, and no source is asked twice
+     * for one persona: a passkey source asked again would make a second passkey. A mint with no
+     * recovery methods keeps nothing first, since it has nothing to lose.
+     *
+     * **A mint that threw is finished by the next one, not repeated.** This store remembers the key
+     * of each mint that threw, for as long as it is open, and the key of each pending mint across a
+     * reopen; the next [mint] takes one of those before it makes a key. A key that is gone is dropped,
+     * with its plan, and a new one made. A key with a kept plan is finished with that plan, signed or
+     * not: this call's [recovery] is not asked, and [random] draws nothing. A key without one that
+     * never signed is incepted on now, with this call's [random] and [recovery]; one that holds its
+     * inception is finished as that persona when [recovery] commits to what that inception commits to
+     * (no recovery method against an inception with none counts). Either way the call returns the
+     * persona the first call would have, and the device holds one persona, not two. A process that
+     * dies after the key signed leaves the key to [open], which binds it from its inception with the
+     * methods its plan kept. A key the app has since adopted as that persona's is finished too: the
+     * call returns the persona under its current key.
+     *
+     * Before the plan is written, nothing is kept: a source asked by a mint whose first write failed
+     * may have made a passkey that commits to nothing. A passkey source that keeps what it made, as
+     * [RecoveryKeySource] asks, gives the same passkey to the retry, if the app passes the same source
+     * object; across a reload that passkey is a stray the browser still lists.
      *
      * **A forget that runs while a mint is under way wins.** [forget], [forgetPersonas] and
      * [forgetAll] may erase the key a mint is working on; the mint then throws, keeps nothing, and the
@@ -280,9 +299,9 @@ public class PersonaStore private constructor(
      *
      * [random] draws the inception's salt; pass a cryptographically secure source outside a test.
      *
-     * @throws UnfinishedMintException when an earlier mint's key holds an inception that does not
-     *   commit to [recovery]. Nothing is made, and that mint stays unfinished: mint again with its
-     *   recovery, or [reclaimPending] its key.
+     * @throws UnfinishedMintException when an earlier mint that kept no plan left a key holding an
+     *   inception that does not commit to [recovery]. Nothing is made, and that mint stays
+     *   unfinished: mint again with its recovery, or [reclaimPending] its key.
      * @throws UnreadableMintKeyException when an earlier mint's key cannot be read. That mint stays
      *   unfinished: [reclaimPending] its key, or mint again once the key store reads it.
      * @throws IllegalArgumentException as [incept] does.

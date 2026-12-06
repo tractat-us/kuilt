@@ -50,8 +50,11 @@ public object BrowserPasskeys {
 
     /**
      * A recovery source that makes one passkey under [rpId] for [userName] ([create]) the first time
-     * a mint asks, and gives the same one to every ask after, so a mint that is retried commits the
-     * same passkey. [rpId] must be dedicated to persona signing; see the object's KDoc.
+     * a mint asks, and gives the same one to every ask after. A mint keeps the passkey before its key
+     * signs and its retry asks no source, so this matters only when that first write fails: a retry
+     * passed this same source commits the same passkey, while a new source, or this one after a page
+     * reload, makes another and leaves the first committed to nothing. [rpId] must be dedicated to
+     * persona signing; see the object's KDoc.
      */
     public fun recoveryKeySource(rpId: String, userName: String): RecoveryKeySource = OncePasskeySource { create(rpId, userName) }
 }
