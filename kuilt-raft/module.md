@@ -287,7 +287,7 @@ third (surviving a liar), are in
   (#1900) — `_leader` is cleared by a *same-term* step-down, so a node that led term T and stood
   down at T used to accept a `TimeoutNow` from any voter for the rest of that term. Without the
   pin, `_leader` took whichever leader→peer frame arrived last, so any voter could redirect a
-  victim's belief to itself in one ordinary frame — and `_leader` was read as authority, so the
+  victim's belief to itself in one ordinary frame. And `_leader` was read as authority, so the
   second frame cashed it in: a `TimeoutNow` that then passed its sender check, or an
   `AppendEntries` from a §3.10 transfer target that falsely *resolved* the transfer, cancelling
   the timer that would have reported the truth (#1906).
@@ -348,12 +348,12 @@ third (surviving a liar), are in
 
 The lane decides who can lie. On the **snapshot** lane (1–3) the first two are told *to*
 a follower, so the liar must be an admitted voter — the §5.2 gate drops leader→peer
-frames from anyone else — except against a joiner that has not yet learned any voters,
+frames from anyone else. The exception is a joiner that has not yet learned any voters,
 where the gate is deliberately skipped so the join cannot deadlock, and there exposure 2
-is open to any admitted peer; the third runs the other way, told *to* the leader by
+is open to any admitted peer. The third runs the other way, told *to* the leader by
 whichever peer it is currently catching up (voter or learner), since a peer→leader ack is
 outside the gate. The **vote** lane (4–5) and the **forwarding** lane (6) are peer→peer
-and sit outside the gate entirely, so any admitted peer can lie on them — which is why the
+and sit outside the gate entirely, so any admitted peer can lie on them. That is why the
 *response* half of the forwarding lane had to grow a witness of its own rather than inherit
 one (#1911, above); what remains accepted here is the `Forward.dedupKey` half (6), and only
 the durable-id part of that. The

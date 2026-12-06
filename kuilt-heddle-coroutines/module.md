@@ -74,8 +74,8 @@ after the lock is released, so a waiter that completes its lease the moment it r
 next slot itself.
 
 - **Estimates.** Every pick is made at the engine's default reservation, and the lease is then sized
-  to the waiter's own `reservation` at the grant: a smaller one is handed back at once with
-  `LocalHeddle.shrink`, which leaves the books as a lease opened at that size would, and a larger
+  to the waiter's own `reservation` at the grant. A smaller one is handed back at once with
+  `LocalHeddle.shrink`, which leaves the books as a lease opened at that size would. A larger
   one is extended, or arrives as an overrun at `complete` when the engine cannot extend it.
 
 - **Cancellation.** A waiter cancelled while queued leaves its queue. One cancelled after its grant
