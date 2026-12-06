@@ -40,8 +40,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * ## What the refusal is told apart from
  * A wrong-key weave times out, and so would a joiner that never dialled at all. The refusal test therefore
- * also requires that the joiner's bridge saw at least one connection close and none open: it dialled,
- * and the handshake turned it away.
+ * also reads the formation dump the failure carries: the joiner saw the host, dialled it at least once,
+ * and holds no link. A failed dial leaves nothing in the bridge's `connectionStates` (a connection that
+ * never became ready is never published), so the dump is the one record of the attempts.
  *
  * macOS only: off macOS, or without the dylib, each test is skipped by an assumption.
  */
@@ -57,6 +58,9 @@ class NwBridgeTlsPskTest {
 
         /** Outer guard so a bug can never hang the runner. */
         val HARNESS_TIMEOUT = 60.seconds
+
+        /** The dial count of the one host a loopback joiner sees, in the loom's formation dump. */
+        val DIAL_ATTEMPTS = Regex("""redialers=\[loopback-peer\(name=loopback-peer [^)]*attempts=(\d+)""")
     }
 
     private var lib: NwNativeLib? = null
@@ -139,21 +143,15 @@ class NwBridgeTlsPskTest {
                 val failure = assertFailsWith<NwUnreachableException> {
                     joinerLoom.weave(Rendezvous.New(Pattern(sessionName = "host", roomKey = WRONG_ROOM_KEY)))
                 }
-                val states = joinerApi.connectionStates.value
+                // The weave's failure carries the loom's formation dump: whom it saw, how often it dialled each,
+                // and the links it holds. A refusal is a host seen, dialled, and no link.
+                val dump = failure.message.orEmpty()
+                val dials = DIAL_ATTEMPTS.find(dump)?.groupValues?.get(1)?.toInt() ?: 0
                 assertAll(
-                    { assertTrue(failure.message.orEmpty().contains("timed out"), "an unreachable weave: ${failure.message}") },
-                    {
-                        assertTrue(
-                            states.values.any { it is NwConnState.Closed },
-                            "the joiner dialled and the handshake closed it; a weave that never dialled is not a refusal: $states",
-                        )
-                    },
-                    {
-                        assertTrue(
-                            states.values.none { it is NwConnState.Viable },
-                            "no connection may survive the handshake: $states",
-                        )
-                    },
+                    { assertTrue(dump.contains("timed out"), "an unreachable weave: $dump") },
+                    { assertTrue(dump.contains("visible=[loopback-peer"), "the joiner saw the host: $dump") },
+                    { assertTrue(dials >= 1, "the joiner dialled the host; a weave that never dialled is not a refusal: $dump") },
+                    { assertTrue(dump.contains("links=[]"), "and no dial became a link: $dump") },
                 )
             } finally {
                 hostScope.cancel()
