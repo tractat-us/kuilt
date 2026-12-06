@@ -113,7 +113,7 @@ class ChallengeTest {
         assertFailsWith<IllegalArgumentException>("17-byte joiner nonce") { sign(host, joinerNonce = ByteArray(17)) }
         assertFailsWith<IllegalArgumentException>("17-byte host nonce") { sign(host, hostNonce = ByteArray(17)) }
         assertFailsWith<IllegalArgumentException>("15-byte joiner nonce at construction") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, ByteArray(15), HOST_NONCE, 1, null, null, ByteArray(0))
+            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, ByteArray(15), HOST_NONCE, null, null, ByteArray(0))
         }
         assertFailsWith<IllegalArgumentException>("15-byte host nonce at version 2") {
             Challenge.signV2(host, PERSONA, ROOM, EchoedTarget.ofOrNull(TARGET), HOST_PEER, JOINER_PEER, JOINER_NONCE, ByteArray(15))

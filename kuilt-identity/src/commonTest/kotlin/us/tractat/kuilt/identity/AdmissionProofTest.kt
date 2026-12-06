@@ -137,7 +137,7 @@ class AdmissionProofTest {
         assertFailsWith<IllegalArgumentException>("15-byte host nonce") { sign(joiner, hostNonce = ByteArray(15)) }
         assertFailsWith<IllegalArgumentException>("17-byte host nonce") { sign(joiner, hostNonce = ByteArray(17)) }
         assertFailsWith<IllegalArgumentException>("15-byte host nonce at construction") {
-            AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, ByteArray(15), 1, null, null, ByteArray(0))
+            AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, ByteArray(15), null, null, ByteArray(0))
         }
         assertFailsWith<IllegalArgumentException>("15-byte host nonce at version 2") {
             AdmissionProof.signV2(joiner, JOINER_PERSONA, ROOM, GENERATOR_KEY, HOST_PERSONA, HOST_PEER, JOINER_PEER, DEVICE, ByteArray(15))
