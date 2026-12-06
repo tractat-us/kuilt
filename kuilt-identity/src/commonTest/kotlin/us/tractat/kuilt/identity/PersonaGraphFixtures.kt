@@ -74,10 +74,15 @@ internal object Graphs {
  * tests instead of moving the fixture with it.
  *
  * Built over [device], it is that device key's own secret: a passkey whose key a persona may also
- * hold as a device, which #4066's rules keep apart.
+ * hold as a device, which #4066's rules keep apart. [origin] is that site's unless a test says
+ * otherwise: from `https://www.<rpId>` a browser signs all the same, and the signature never counts.
  */
-internal class FakePasskey(private val device: DeviceKey, private val rpId: String) : StatementSigner {
-    constructor(index: Int, rpId: String) : this(fakeDeviceKey(index), rpId)
+internal class FakePasskey(
+    private val device: DeviceKey,
+    private val rpId: String,
+    private val origin: String = "https://$rpId",
+) : StatementSigner {
+    constructor(index: Int, rpId: String, origin: String = "https://$rpId") : this(fakeDeviceKey(index), rpId, origin)
 
     override val key: DidKey get() = device.id
 
@@ -87,7 +92,7 @@ internal class FakePasskey(private val device: DeviceKey, private val rpId: Stri
     override suspend fun sign(layout: ByteArray): StatementSignature {
         val hash = StatementHash.of(layout)
         val authenticatorData = Sha256.digest(rpId.encodeToByteArray()) + byteArrayOf(0x01, 0, 0, 0, 0)
-        val clientData = """{"type":"webauthn.get","challenge":"${WebAuthnSignature.challenge(hash)}","origin":"https://$rpId"}""".encodeToByteArray()
+        val clientData = """{"type":"webauthn.get","challenge":"${WebAuthnSignature.challenge(hash)}","origin":"$origin"}""".encodeToByteArray()
         val raw = device.sign(authenticatorData + Sha256.digest(clientData))
         return WebAuthnSignature(rpId, authenticatorData, clientData, der(raw)).toStatementSignature(key)
     }

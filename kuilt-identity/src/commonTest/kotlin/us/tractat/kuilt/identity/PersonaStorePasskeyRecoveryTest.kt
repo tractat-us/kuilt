@@ -120,6 +120,34 @@ class PersonaStorePasskeyRecoveryTest {
         )
     }
 
+    /**
+     * A recovery signature the persona's rules drop is a refusal, never a write: here the persona's
+     * own passkey, signing from `https://www.a.example`, whose assertion opens the commitment and
+     * fails the origin pin. Nothing is kept, the persona is not retired, and the same passkey on its
+     * own origin is the control.
+     */
+    @Test
+    fun aRecoverySignatureThatDoesNotCountIsRefused() = runTest {
+        val store = open()
+        val passkey = FakePasskey(5, "a.example")
+        val onSubdomain = FakePasskey(5, "a.example", origin = "https://www.a.example")
+        val p = store.mint(Random(7), listOf(passkeySource(passkey, "a.example")))
+        val newcomer = keys.newPersonaKey()
+        val statementsBefore = requireNotNull(store.graph(p.id)).statements.size
+        val endorsed = store.endorseAsRecovery(p.id, onSubdomain, newcomer.id, newcomer.sealingKey, DeviceRank.Trusted)
+        val retired = store.retireAsRecovery(p.id, onSubdomain)
+        val after = requireNotNull(store.graph(p.id))
+        val control = store.retireAsRecovery(p.id, passkey)
+        assertAll(
+            { assertEquals(onSubdomain.key, passkey.key, "the rig: the same passkey, so its signature opens the commitment") },
+            { assertIs<PersonaWrite.Refused>(endorsed, "an endorsement that would not count: $endorsed") },
+            { assertIs<RetirementOutcome.Refused>(retired, "a retirement that would not count: $retired") },
+            { assertEquals(statementsBefore, after.statements.size, "nothing was kept") },
+            { assertTrue(!after.isRetired && !after.isValid(newcomer.id)) },
+            { assertIs<RetirementOutcome.Retired>(control, "control: from its own origin it retires the persona") },
+        )
+    }
+
     /** The first key is a device, never a recovery method, under either kind. Nothing is signed. */
     @Test
     fun theFirstKeyIsNeverAPasskeyMethod() = runTest {
