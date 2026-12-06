@@ -18,6 +18,7 @@ import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -149,9 +150,17 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
             "with no error. The host's burst still runs; CioClientWebSocketConformanceTest is the other end.",
     )
 
-    override fun joinTag(): Tag = WebSocketAdvertisement(
+    override fun joinTag(): Tag = advertisement(serverLoom.selfPeerId)
+
+    /** The advertisement names the server's id, so a host woven as [hostId] is advertised as [hostId]. */
+    override fun joinTag(hostId: PeerId): Tag = advertisement(hostId)
+
+    /** Presents the id a rendezvous chooses, at both ends (#3954). */
+    override fun chosenSelfIdGap(): String? = null
+
+    private fun advertisement(serverPeerId: PeerId): Tag = WebSocketAdvertisement(
         url = "ws://$LOOPBACK_HOST:$port$serverPath",
-        serverPeerId = serverLoom.selfPeerId,
+        serverPeerId = serverPeerId,
         sessionName = "conformance-client",
     )
 
