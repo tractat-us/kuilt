@@ -26,14 +26,14 @@ import kotlin.test.assertFalse
  */
 class HubRoomIdTest {
 
-    private class Hub(scope: TestScope) {
+    private class Hub(scope: TestScope, authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll) {
         val dispatcher = requireNotNull(scope.coroutineContext[ContinuationInterceptor])
         val source = InMemoryConnectionSource()
         val loom = MuxServerLoom(
             source = source,
             scope = scope.backgroundScope,
             selfId = SERVER,
-            authorizer = RoomAuthorizer.AllowAll,
+            authorizer = authorizer,
             dispatcher = dispatcher,
             random = Random(13L),
         )
@@ -91,6 +91,39 @@ class HubRoomIdTest {
             assertAll(
                 { assertEquals(setOf(SERVER, ADA), ownRoom.peers.value, "the server's own room admits it, as before 16") },
                 { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the chosen-id room refuses it") },
+            )
+        }
+
+    /**
+     * A room's chosen id is told only to a client its authorizer admits. The client here says it
+     * reads room ids, is refused by the chosen-id room's authorizer, then joins the server's own
+     * room: if the refused room had told it the id, that word would be on the link ahead of the own
+     * room's first frame.
+     */
+    @Test
+    fun aRoomsIdIsNotToldToAClientItsAuthorizerRefuses() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this, authorizer = { _, room -> room != TABLE })
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+            val link = hub.link(ADA, seed = 4L)
+
+            link.broadcast(HubControl.encode(HubControl.ReadsRoomIds))
+            link.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
+            link.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
+            ownRoom.peers.first { ADA in it }
+            val atClient = async { link.incoming.first() }
+            ownRoom.broadcast(byteArrayOf(2))
+
+            assertAll(
+                { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the authorizer refused it") },
+                {
+                    assertEquals(
+                        NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)).toList(),
+                        atClient.await().toByteArray().toList(),
+                        "nothing about the refused room reached the link first",
+                    )
+                },
             )
         }
 
