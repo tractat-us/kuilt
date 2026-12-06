@@ -203,7 +203,8 @@ public class MuxClientLoom(
      * to read a chosen id dials it.
      */
     private fun baseRendezvousAs(identity: PeerId?): Rendezvous {
-        // Only the default identity can be null: a weave choosing none runs as the base's own.
+        // Only the default identity can be null (a weave choosing none runs as the base's own), so
+        // the null test decides nothing the second one does not; it is the smart cast below needs.
         if (identity == null || identity == baseRendezvous.selfId) return baseRendezvous
         return when (val own = baseRendezvous) {
             is Rendezvous.New -> own.copy(chosenId = ChosenHostId(identity, ChosenHostId.OldClients.TellNothing))

@@ -359,6 +359,35 @@ class HubRoomIdTest {
         }
 
     /**
+     * A room open as a chosen id cannot be hosted again telling old clients something else: it would
+     * keep the first answer and quietly break the second host's. A room hosted as the server's own id
+     * refuses no client, so its repeat host may say anything; that arm is the control.
+     */
+    @Test
+    fun aRoomOpenAsAChosenIdCannotBeHostedTellingOldClientsSomethingElse() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val refusing = ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(REFUSAL))
+            hub.loom.weave(Rendezvous.New(Pattern(TABLE), refusing))
+            hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+
+            // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
+            assertFailsWith<IllegalStateException> {
+                hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
+            }
+            assertFailsWith<IllegalStateException> {
+                hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(byteArrayOf(9)))))
+            }
+            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), refusing.copy(oldClients = ChosenHostId.OldClients.Refuse(REFUSAL.copyOf()))))
+            val own = hub.loom.weave(Rendezvous.New(Pattern(LOBBY), ChosenHostId(SERVER, ChosenHostId.OldClients.Refuse(REFUSAL))))
+
+            assertAll(
+                { assertEquals(CHOSEN, again.selfId, "the same refusal, by content, is still idempotent") },
+                { assertEquals(SERVER, own.selfId, "a room hosted as the server's own id ignores what old clients are told") },
+            )
+        }
+
+    /**
      * An empty session name is the hub link's control frames' own, and no [NamedMux] channel can
      * carry it or one past 255 bytes, so neither can be hosted. Refused at host, for a room hosted as
      * the server's own id as for one hosted as a chosen id; a valid name is the control.

@@ -10,13 +10,14 @@ import us.tractat.kuilt.session.admit.RejectCode
  *
  * A hub room hosted as a chosen id refuses a client whose link has not said it reads a room's id,
  * and every client older than hub protocol 16 is one. Told nothing, such a joiner would wait out its
- * admit deadline. Told [reject], it fails at once: every joiner since protocol 7 reads a
- * [RejectCode.ProtocolMismatch] that names no Hello, before its first admission, as the host's
- * refusal, because a host older than 7 can name none.
+ * admit deadline. Told [reject], a [RejectCode.ProtocolMismatch] that names no Hello, it fails at once:
+ * `v0.7.1` to `v0.7.6` fail admission on any Reject they can decode, and `v0.7.7` on takes one that
+ * names no Hello, before its first admission, as the host's refusal. Only `v0.7.0` ignores a Reject,
+ * and waits out its deadline as it would have untold.
  *
  * Wherever this layer hosts a room as a chosen id, it passes [hostAs], so no chosen host id leaves it
- * without the refusal. The bytes are pinned against the oldest field set a joiner reads in
- * `OldJoinerRefusalTest`, so a change to [AdmitMessage.Reject] that an old joiner cannot decode is
+ * without the refusal. The bytes are pinned against the `v0.7.8` field set, which `v0.7.7`
+ * shares, in `OldJoinerRefusalTest`, so a change to [AdmitMessage.Reject] that an old joiner cannot decode is
  * caught there.
  */
 internal object OldJoinerRefusal {

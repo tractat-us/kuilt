@@ -177,7 +177,7 @@ internal sealed interface SpokeWire {
 public class RoomHubSeam internal constructor(
     private val roomId: HubControl.RoomId,
     private val linkId: PeerId,
-    private val oldClients: ChosenHostId.OldClients,
+    internal val oldClients: ChosenHostId.OldClients,
     private val authorizer: RoomAuthorizer,
     private val onClose: (RoomHubSeam) -> Unit,
 ) : Seam, PrincipalRoster {
@@ -410,9 +410,9 @@ public class RoomHubSeam internal constructor(
      * `runCatchingCancellable` rethrows this coroutine's own cancellation, and a link's send is not
      * one that mints one.
      *
-     * A spoke that does not ([SpokeWire.Legacy]) is told nothing it can read, and this is the one
-     * place that decides whether it is admitted: only to a room presenting as the id its link knows the
-     * hub by. Any other room refuses it, telling it [oldClients] ([refuseOldClient]).
+     * A spoke that does not ([SpokeWire.Legacy]) is told nothing on the link's control channel, and
+     * this is the one place that decides whether it is admitted: only to a room presenting as the id
+     * its link knows the hub by. Any other room refuses it, telling it [oldClients] ([refuseOldClient]).
      */
     private suspend fun introduce(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
         SpokeWire.Legacy -> selfId == linkId || refuseOldClient(sender)
@@ -425,9 +425,14 @@ public class RoomHubSeam internal constructor(
      * whatever it is told.
      *
      * Sent on this room's channel, through [sender], and best-effort as [broadcast] is: a link tearing
-     * as it is refused is the loom's to deregister. A closed room sends nothing, decided in the same
-     * critical section that records the send, so a refusal is never sent after [close] collapsed the
-     * room. The send itself runs outside [lock].
+     * as it is refused is the loom's to deregister. Whether to send is decided in the same critical
+     * section that records it, so a refusal is never *decided* after [close] collapsed the room. The
+     * send itself runs outside [lock], so a close racing it can still let that one refusal out, which
+     * is harmless: the spoke is refused either way.
+     *
+     * The `!closed` term is reachable only on a multi-threaded dispatcher. [deliver] checks [closed]
+     * under [lock] just before calling here, with no suspension point between, so on a single-threaded
+     * one no [close] can run in between and no test there can make the term matter.
      */
     private suspend fun refuseOldClient(sender: OutboundSender): Boolean {
         val payload = when (val told = oldClients) {

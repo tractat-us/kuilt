@@ -241,6 +241,31 @@ class HubRoomIdAdmissionTest {
         )
     }
 
+    /**
+     * A room forgets a link's refusal at that link's [RoomHubSeam.deregister], so the set of refused
+     * links does not grow with every old client that ever dialled. From outside, the one trace of
+     * the forgetting is the same handle, delivering again after its deregister, being told again;
+     * [aNewLinkForTheSameIdIsSentTheRefusalAgain] cannot show it, since its second link is a new
+     * handle the room never told. A handle that was never deregistered is the control.
+     */
+    @Test
+    fun aDeregisteredLinksRefusalIsForgotten() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(CHOSEN, oldClients = refuse)
+        val torn = Spoke(readsRoomIds = false)
+        val kept = Spoke(readsRoomIds = false)
+
+        room.deliver(BOB, frame(BOB), torn, principal = null)
+        room.deliver(CAROL, frame(CAROL), kept, principal = null)
+        room.deregister(BOB, torn)
+        room.deliver(BOB, frame(BOB), torn, principal = null)
+        room.deliver(CAROL, frame(CAROL), kept, principal = null)
+
+        assertAll(
+            { assertEquals(2, torn.refusals, "the deregistered handle was forgotten, so told again") },
+            { assertEquals(1, kept.refusals, "control: a handle still on its link is told once") },
+        )
+    }
+
     /** A room whose chosen id tells old clients nothing refuses an old spoke in silence. */
     @Test
     fun aRoomThatTellsOldClientsNothingRefusesInSilence() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {

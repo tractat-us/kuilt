@@ -427,8 +427,9 @@ public class MuxServerLoom(
      *
      * @throws IllegalArgumentException if the session name does not encode to 1..255 UTF-8 bytes, the
      *   names a [NamedMux] channel can carry. An empty name is the hub link's own control frames'.
-     * @throws IllegalStateException if the room is open already as a different id. Hosting is
-     *   idempotent per room, and one room cannot present two ids.
+     * @throws IllegalStateException if the room is open already as a different id, or as the same
+     *   chosen id telling old clients something else. Hosting is idempotent per room, and one room
+     *   cannot present two ids or refuse old clients two ways.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
         is Rendezvous.New -> roomFor(
@@ -448,7 +449,9 @@ public class MuxServerLoom(
      * each demuxed frame for [channelName] arrives, [readLoop] pushes it into this room, which
      * admits the peer on its first frame.
      *
-     * A repeat host of an open room keeps the room's first [oldClients].
+     * A repeat host of an open room must host it as the same id, and a room hosted as a chosen id
+     * must also tell old clients the same thing: one room cannot refuse them two ways. A room hosted
+     * as this loom's own id refuses no client, so what it would tell one is not compared.
      */
     private fun roomFor(channelName: String, roomId: PeerId, oldClients: ChosenHostId.OldClients): RoomHubSeam {
         // Built before anything else, so a name or id the room could never tell a client fails here,
@@ -461,6 +464,10 @@ public class MuxServerLoom(
             check(room.selfId == roomId) {
                 "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +
                     "close it before hosting it as another id"
+            }
+            check(roomId == selfId || room.oldClients == oldClients) {
+                "room \"$channelName\" is open as ${roomId.value} telling old clients ${room.oldClients}, so it " +
+                    "cannot be hosted telling them $oldClients: close it before changing what they are told"
             }
             room
         }

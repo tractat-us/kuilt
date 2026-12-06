@@ -5,6 +5,7 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
@@ -15,6 +16,8 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -22,6 +25,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.coroutines.ContinuationInterceptor
@@ -29,6 +33,8 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -41,22 +47,37 @@ import kotlin.time.Instant
  *
  * The old joiner here is this build's room over a plain [NamedMux], whose link never says it reads a
  * room's id, exactly as no client older than hub protocol 16 can. What it does with the refusal is
- * what every joiner since protocol 7 does; that an old one can also *decode* it is pinned against
- * the `v0.7.8` field set in [theRefusalDecodesUnderTheOldestFieldSet].
+ * what every released joiner from `v0.7.1` on does; only `v0.7.0` ignores it and waits out its
+ * deadline. That an old one can also *decode* it is pinned against the `v0.7.8` field set, which
+ * `v0.7.7` shares, in [theRefusalDecodesUnderTheOldestFieldSet].
  */
 class OldJoinerRefusalTest {
     private val clock = { Instant.fromEpochMilliseconds(0L) }
     private val open get() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
 
-    private fun TestScope.factory(loom: us.tractat.kuilt.core.Loom, device: Int) = SeamRoomFactory(
-        loom,
-        backgroundScope,
-        clock,
-        fakeKeyStore(device),
-        actAs = { ActAs.Device },
-        deviceId = { "device-$device" },
-        admitTimeout = ADMIT_TIMEOUT,
-    )
+    private suspend fun TestScope.factory(
+        loom: us.tractat.kuilt.core.Loom,
+        device: Int,
+        actAs: suspend (DeviceKeyStore) -> ActAs = { ActAs.Device },
+    ): SeamRoomFactory {
+        val store = fakeKeyStore(device)
+        val acting = actAs(store)
+        return SeamRoomFactory(
+            loom,
+            backgroundScope,
+            clock,
+            store,
+            actAs = { acting },
+            deviceId = { "device-$device" },
+            admitTimeout = ADMIT_TIMEOUT,
+        )
+    }
+
+    /** A freshly minted persona of [store]'s device, so a room it hosts presents a chosen id. */
+    private suspend fun persona(store: DeviceKeyStore): ActAs.Persona {
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        return ActAs.Persona(personas.mint(Random(7)), personas)
+    }
 
     /**
      * The old joiner's link carries two rooms: one hosted as the server's own id, which admits it, and
@@ -99,10 +120,67 @@ class OldJoinerRefusalTest {
     }
 
     /**
-     * The refusal's bytes, pinned, and decoded with the field set of `v0.7.8`, the oldest release a
-     * joiner reads it from: `AdmitMessage`'s prefix `0x61`, its CBOR settings, and `Reject`'s five
-     * fields under the same names. A change to [AdmitMessage.Reject] an old joiner cannot read, or a
-     * refusal whose code or answers it would not take as the host's, reds here.
+     * A room a persona hosts through the factory ([SeamRoomFactory.host]) presents the persona's
+     * derived id, so it refuses an old joiner, and the factory makes it say so: the joiner ends
+     * `Rejected(ProtocolMismatch)` inside its admit deadline. Told nothing, it would time out instead.
+     */
+    @Test
+    fun aRoomAPersonaHostsThroughTheFactoryRefusesAnOldJoinerAtOnce() = runTest {
+        val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "no dispatcher in the test context" }
+        val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
+        lateinit var hostAs: ActAs.Persona
+        val hosting = factory(fabric.serverLoom, device = 0) { store -> persona(store).also { hostAs = it } }
+        val table = hosting.host(Pattern(TABLE), admission = open)
+        val mux = NamedMux(fabric.clientSeam(PeerId("ada"), Random(1L)), backgroundScope)
+        val joining = factory(fabric.serverLoom, device = 1)
+
+        val askedAt = testScheduler.currentTime
+        val atTable = joining.adopt(mux.channel(TABLE), AdoptRole.Joiner)
+        val failed = atTable.events.first { it is MembershipEvent.AdmissionFailed } as MembershipEvent.AdmissionFailed
+        val waited = (testScheduler.currentTime - askedAt).milliseconds
+
+        assertAll(
+            { assertNotNull(SeamRoomFactory.derivedPeerId(hostAs, Pattern(TABLE)), "rig: a persona host chooses an id") },
+            {
+                val reason = assertIs<AdmissionFailure.Rejected>(failed.reason, "refused, not timed out")
+                assertEquals(RejectCode.ProtocolMismatch, reason.code)
+            },
+            { assertTrue(waited < ADMIT_TIMEOUT, "failed after $waited, inside the $ADMIT_TIMEOUT admit deadline") },
+            { assertEquals(emptySet(), table.roster.value, "the table admitted nobody") },
+        )
+        table.leave()
+    }
+
+    /**
+     * A lobby a persona elects through the factory ([SeamRoomFactory.electLobby]) is woven as the
+     * persona's derived id, so an old spoke dialling it is sent the refusal on the lobby's channel.
+     * Told nothing, the spoke would receive no frame at all, and the bounded wait would fail.
+     */
+    @Test
+    fun aLobbyAPersonaElectsThroughTheFactorySendsAnOldSpokeTheRefusal() = runTest {
+        val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "no dispatcher in the test context" }
+        val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
+        val lobby = factory(fabric.serverLoom, device = 0, actAs = { store -> persona(store) }).electLobby(Pattern(TABLE), priority = 0)
+        val channel = NamedMux(fabric.clientSeam(PeerId("ada"), Random(1L)), backgroundScope).channel(TABLE)
+
+        channel.broadcast(byteArrayOf(1))
+        val told = withTimeoutOrNull(ADMIT_TIMEOUT) { channel.incoming.first() }
+
+        assertAll(
+            { assertNotEquals(PeerId("server"), lobby.selfId, "rig: the lobby is woven as a chosen id") },
+            { assertEquals(AdmitMessage.encode(OldJoinerRefusal.reject).toHex(), told?.toByteArray()?.toHex(), "the refusal, on the lobby's channel") },
+        )
+        lobby.leave()
+    }
+
+    /**
+     * The refusal's bytes, pinned, and decoded with the field set of `v0.7.8`: `AdmitMessage`'s prefix
+     * `0x61`, its CBOR settings, and `Reject`'s five fields under the same names. `v0.7.7` declares the
+     * same fields and takes a Reject the same way, and `v0.7.1` to `v0.7.6` fail admission on any
+     * Reject they can decode, so these bytes refuse every release from `v0.7.1`. Only `v0.7.0` ignores
+     * a Reject, and waits out its deadline as it would have untold. A change to [AdmitMessage.Reject]
+     * an old joiner cannot read, or a refusal whose code or answers it would not take as the host's,
+     * reds here.
      */
     @Test
     fun theRefusalDecodesUnderTheOldestFieldSet() {

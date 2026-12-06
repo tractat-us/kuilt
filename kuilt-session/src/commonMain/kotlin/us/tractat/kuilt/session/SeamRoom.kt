@@ -386,8 +386,9 @@ public class SeamRoomFactory(
     public suspend fun electLobby(pattern: Pattern, priority: Int): ElectionLobby {
         require(priority >= 0) { "electLobby: an election priority is never negative, got $priority" }
         val acting = actAs()
-        // Woven as the id this device presents whichever role the election gives it.
-        val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern)))
+        // Woven as the id this device presents whichever role the election gives it, refusing a
+        // joiner too old to read that id (a device-acting peer chooses none and weaves as before).
+        val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern)?.let(OldJoinerRefusal::hostAs)))
         return SeamElectionLobby(
             seam = seam,
             factory = this,
@@ -646,7 +647,8 @@ private class SeamRooms(
         val chosen = PeerIdDerivation.of(acting, pattern)
         val device = RoomDevice.of(deviceKeyStore, acting)
         KeyAdmission.requirePersonaScheme(admission, device.scheme)
-        val seam = loom.weave(Rendezvous.New(pattern, chosen))
+        // A chosen id refuses a joiner too old to read it; a device-acting host chooses none.
+        val seam = loom.weave(Rendezvous.New(pattern, chosen?.let(OldJoinerRefusal::hostAs)))
         val resolvedRoomId = roomId ?: mintRoomId(seam)
         return SeamRoom(
             seam = seam,
