@@ -156,11 +156,16 @@ class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineCon
             is Rendezvous.New      -> MyRpcServer.accept()       // host role
             is Rendezvous.Existing -> MyRpcClient.connect(rendezvous.tag as MyRpcAddress)
         }
-        // Connection is already hot — go straight to handshaking.
-        return handshaking(MyRpcConnection(session), selfId, dispatcher)
+        // Connection is already hot — go straight to handshaking, as the id the rendezvous chose.
+        return handshaking(MyRpcConnection(session), rendezvous.selfId ?: selfId, dispatcher)
     }
 }
 ```
+
+A rendezvous may choose the id the seam presents (`Rendezvous.selfId`), so one
+loom can weave each session as a different identity. Present it whenever it is
+set, and your own id only when it is `null`; `SeamConformanceSuite`'s
+`chosenSelfIdIsHonouredAtBothEnds` checks that the far end sees it too.
 
 The `dispatcher` is **required** (not optional). See [Dispatcher](#dispatcher-is-a-required-parameter).
 
@@ -323,7 +328,7 @@ override suspend fun weave(rendezvous: Rendezvous): Seam {
             aSocket(selector).tcp().connect(address.host, address.port)
         }
     }
-    return handshaking(tcpConnection(socket, ioDispatcher), selfId, seamDispatcher, policy)
+    return handshaking(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId, seamDispatcher, policy)
 }
 ```
 

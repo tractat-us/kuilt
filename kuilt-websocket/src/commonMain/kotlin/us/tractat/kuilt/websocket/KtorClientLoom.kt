@@ -27,8 +27,9 @@ import us.tractat.kuilt.core.freshPeerId
  * (hub-spoke mesh) for a `MuxServerLoom` hub.
  *
  * **PeerId discovery:**
- *  - Client's own [PeerId] is fixed at construction as [selfPeerId] and
- *    appended as `?peer=<id>` on every join so the server can read it.
+ *  - Client's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else
+ *    [selfPeerId], fixed at construction. Either way it is appended as `?peer=<id>` on the dial so
+ *    the server can read it, and the woven seam presents it.
  *  - Server's [PeerId] comes from [WebSocketAdvertisement.serverPeerId].
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom
@@ -56,9 +57,9 @@ import us.tractat.kuilt.core.freshPeerId
  * @param dispatcher Scheduler for the per-connection seam's read/write loops; the loom
  *   confines it to a single thread via `limitedParallelism(1)`. Production default is
  *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
- * @param selfPeerId The fabric identity this loom presents on every join. Defaults to a
- *   random UUID minted once at construction; supply a deterministic value for stable
- *   cluster-client identity across reconnects.
+ * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
+ *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
+ *   stable cluster-client identity across reconnects.
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial. Defaults to an empty
  *   context (no extra query params/headers).
  * @param connectivity Live device-reachability observer driving every woven [Seam]'s
@@ -116,14 +117,15 @@ public class KtorClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                val selfId = rendezvous.selfId ?: selfPeerId
                 val dialContext = weft()
-                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfPeerId)
+                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfId)
                 val wsSession =
                     httpClient.ownedWebSocketSession(urlWithPeer) {
                         dialContext.headers.forEach { (key, value) -> header(key, value) }
                     }
                 WebSocketSeam(
-                    selfId = selfPeerId,
+                    selfId = selfId,
                     remoteId = advertisement.serverPeerId,
                     session = wsSession,
                     dispatcher = dispatcher.limitedParallelism(1),
