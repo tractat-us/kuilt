@@ -53,7 +53,7 @@ already make.
 
 - **Starting one** is a sentence signed by the first device's key: *this is a new persona, and I am
   its first device.* That is the `Inception`. The persona's name is the hash of that sentence, a
-  `PersonaId` written `persona:z…`. No server hands it out, and nobody can forge it.
+  `PersonaId` written `persona:z…`. No server hands it out, and nobody else can make a persona with that name.
 - **Adding a device** is a sentence from a device already in: *this key is ours too.* That is an
   `Endorsement`.
 - **Removing one** is *this key is no longer ours*, a `Revocation`.
@@ -152,9 +152,9 @@ First, not every device can do everything. Each persona key has a rank, a `Devic
 stolen ordinary phone can do nothing to the persona.
 
 A stolen *trusted* device is different. Say Maya's tablet was trusted, and it is stolen. On Monday
-she revokes it from her laptop. On Thursday the thief signs *the laptop is no longer ours*, the laptop
-being her only other trusted device, with a context that lists only what the tablet had seen before it was stolen. With no clock, nothing in the
-graph can tell Thursday from Monday. The two revocations look like two devices that disagreed at
+she revokes it from her laptop. On Thursday the thief signs *the laptop is no longer ours*. The laptop is her only other trusted
+device, and the thief's sentence lists only what the tablet had seen before it was stolen. With no
+clock, nothing in the graph can tell Thursday from Monday. The two revocations look like two devices that disagreed at
 the same moment. Each removes the other, and both stand.
 
 So the persona is left with no valid device. The thief has **destroyed** it, but cannot **keep**
@@ -177,7 +177,8 @@ Two things move the boundary.
 One more thing looks like an attack and usually is not: one key signing two different sentences
 under the same number. Two browser tabs open on one key do that, and so does restoring a backup.
 kuilt keeps both sentences as evidence and reports them, so the app can tell the person, the same
-signal as a device they never added. It removes nothing, because removing would turn an honest accident into a lost key:
+signal as a device they never added. It removes nothing, because removing would turn an honest
+accident into a lost key:
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaGraphSamples.kt#samplePersonaGraph -->
 ```kotlin
@@ -202,7 +203,7 @@ Three more limits, said plainly:
 
 ## Where it goes next
 
-Everything above is built. Past it, the plan keeps going:
+Everything above is built, except what it marks as planned. Past it, the plan keeps going:
 
 - **Pairing by QR code.** Point a new phone at a code on the laptop and everything is there, with no
   server; or log in to a server that relays a hand-off it cannot open. Today the app carries a new
@@ -214,6 +215,6 @@ Everything above is built. Past it, the plan keeps going:
   change any of them later.
 - **An identity card and a private store.** A persona could show a public card it signed, such as a
   name or a convention card, and keep data that only the person's own devices can read. Every
-  persona key already carries a sealing key for that day (`PersonaSealingKey`).
+  device's key for a persona already comes with a sealing key for that day (`PersonaSealingKey`).
 
 Those are dessert. The main course is a mint, and one choice per room.
