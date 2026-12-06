@@ -19,7 +19,9 @@ class NamedMuxSubscribeBeforeReturnTest {
         val buffered = FakeSeam(initialPeers = setOf(PeerId("self"), host))
         var drained = 0
         val base = object : Seam by buffered {
-            override val incoming = buffered.incoming.onEach { drained++ }
+            // The mux says it reads room ids before its first frame (protocol 16), and this base echoes
+            // that too; only the replies are counted.
+            override val incoming = buffered.incoming.onEach { if (!HubControl.isControl(it)) drained++ }
             override suspend fun broadcast(payload: ByteArray) {
                 // Echo the framed request immediately, without giving a dispatched subscriber a turn.
                 buffered.deliver(host, payload)
