@@ -326,6 +326,7 @@ sealed interface us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Ren
         abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.selfId.<get-selfId>|<get-selfId>(){}[0]
 
     final class Existing : us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Rendezvous.Existing|null[0]
+        constructor <init>(us.tractat.kuilt.core/Tag) // us.tractat.kuilt.core/Rendezvous.Existing.<init>|<init>(us.tractat.kuilt.core.Tag){}[0]
         constructor <init>(us.tractat.kuilt.core/Tag, us.tractat.kuilt.core/PeerId? = ...) // us.tractat.kuilt.core/Rendezvous.Existing.<init>|<init>(us.tractat.kuilt.core.Tag;us.tractat.kuilt.core.PeerId?){}[0]
 
         final val selfId // us.tractat.kuilt.core/Rendezvous.Existing.selfId|{}selfId[0]
@@ -342,6 +343,7 @@ sealed interface us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Ren
     }
 
     final class New : us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Rendezvous.New|null[0]
+        constructor <init>(us.tractat.kuilt.core/Pattern) // us.tractat.kuilt.core/Rendezvous.New.<init>|<init>(us.tractat.kuilt.core.Pattern){}[0]
         constructor <init>(us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/PeerId? = ...) // us.tractat.kuilt.core/Rendezvous.New.<init>|<init>(us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.PeerId?){}[0]
 
         final val pattern // us.tractat.kuilt.core/Rendezvous.New.pattern|{}pattern[0]
