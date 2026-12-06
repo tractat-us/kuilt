@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -28,6 +29,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
@@ -601,7 +603,7 @@ class ResumeAckAfterHostLostTest {
         runCurrent()
 
         // The host proves its key, as every host does before its first Welcome (#3211).
-        seam.deliver(handChallenge(assertNotNull(seam.hello, "precondition: the joiner said Hello"), joinerId, hostId))
+        seam.deliver(handChallenge(assertNotNull(seam.hello, "precondition: the joiner said Hello"), joinerId, hostId, roomId = ROOM))
         runCurrent()
         // The host admits the joiner: its own Welcome, naming that Hello and the membership, identifies
         // the host.
@@ -638,7 +640,7 @@ class ResumeAckAfterHostLostTest {
     /** The host challenges the joiner's latest re-Hello, which the joiner answers: its Welcome would now count. */
     private suspend fun TestScope.challengeReHello(seam: ScriptedSeam) {
         val hello = assertNotNull(seam.hello, "precondition: the joiner said Hello again")
-        seam.deliver(handChallenge(hello, joinerId, hostId))
+        seam.deliver(handChallenge(hello, joinerId, hostId, roomId = ROOM))
         runCurrent()
         assertTrue(seam.proofsSent > 0, "precondition: the joiner answered the host's challenge")
     }
@@ -653,20 +655,23 @@ class ResumeAckAfterHostLostTest {
      * admitted under (#3215), so it closes a reconnect only when that Hello is the latest the joiner
      * minted; delivered after a newer one, it is stale.
      */
-    private fun restoredWelcome(seam: ScriptedSeam) = AdmitMessage.Welcome(
+    private suspend fun restoredWelcome(seam: ScriptedSeam) = AdmitMessage.Welcome(
         assignedPeerId = joinerId.value,
         displayName = "joiner",
         sessionId = joinerId.value,
-        key = TEST_KEY_B,
-        roomId = "room-1",
+        key = fakeDidKey(0),
+        roomId = ROOM,
         returnKind = ReturnKind.Restored,
         answers = latestNonce(seam),
         membership = MEMBERSHIP,
-    )
+    ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
 
     private companion object {
         /** The membership id the scripted host admits the joiner under, and restores. */
         const val MEMBERSHIP = "membership-1"
+
+        /** The room the scripted host challenges in, and signs its Welcome over. */
+        const val ROOM = "room-1"
     }
 }
 

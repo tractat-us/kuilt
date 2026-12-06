@@ -12,9 +12,11 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
@@ -118,6 +120,30 @@ internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPee
     AdmissionProof.signV2(
         device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
     )
+
+/**
+ * This direct Welcome with the version-2 signed welcome [host] signs beside it, as a hand-built host
+ * must send it: since protocol 17 a joiner answers only a version-2 challenge, and after one takes no
+ * unsigned Welcome (personas Task 10.1). Signed over the exchange of the challenge [host] signed:
+ * [roomId] as that challenge named it, the Hello nonce this Welcome [answers][AdmitMessage.Welcome.answers]
+ * and the challenge's [hostNonce]; and over what this Welcome carries beside it, so the joiner finds
+ * each field the one signed.
+ */
+internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: String, hostNonce: ByteArray): AdmitMessage.Welcome = copy(
+    hostWelcome = HostWelcome.signV2(
+        host = host,
+        roomId = roomId,
+        joinerKey = key,
+        hostPersona = null,
+        joinerPersona = null,
+        joinerNonce = checkNotNull(answers) { "a direct Welcome names the Hello it answers" },
+        hostNonce = hostNonce,
+        membership = membership,
+        returnKind = KeyAdmission.signedByte(returnKind),
+        previousPeerId = previousPeerId,
+        grant = grant,
+    ).wire,
+)
 
 /**
  * The version-1 challenge [host] signs, as builds before protocol 17 wrote it, built here byte by

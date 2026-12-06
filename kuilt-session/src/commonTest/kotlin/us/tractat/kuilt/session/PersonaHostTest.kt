@@ -133,39 +133,17 @@ class PersonaHostTest {
     }
 
     /**
-     * A host that cannot sign the version-1 `Welcome` a v12 joiner reads refuses the joiner
-     * retryably, with [RejectCode.HostFailed], before it seats it, as it does a challenge it cannot
-     * sign: nobody is seated, and the joiner is sent no `Welcome` it would have to refuse. The
-     * control's signer works.
-     */
-    @Test
-    fun aWelcomeTheHostCannotSignRefusesBeforeSeating() = runTest {
-        val (fired, heard, seated) = answeredWelcome(fails = true, joinerVersion = 12)
-        val (controlFired, controlHeard, controlSeated) = answeredWelcome(fails = false, joinerVersion = 12)
-        val reject = heard.singleOrNull() as? AdmitMessage.Reject
-        assertAll(
-            { assertEquals(1, fired, "rig: the host was asked to sign the Welcome once") },
-            { assertEquals(RejectCode.HostFailed, reject?.code, "the joiner hears one retryable refusal: $heard") },
-            { assertEquals("host-failed: the host could not sign its Welcome", reject?.reason, "from the Welcome's signing") },
-            { assertNull(seated, "and nobody is seated") },
-            { assertEquals(1, controlFired, "rig: the control signed its Welcome once") },
-            { assertNotNull(controlSeated, "control: a host that can sign seats the joiner") },
-            { assertNotNull(controlHeard.filterIsInstance<AdmitMessage.Welcome>().singleOrNull { it.assignedPeerId == bob.value }?.hostWelcome, "control: on a signed Welcome") },
-        )
-    }
-
-    /**
-     * Version 2 signs what only seating decides (spec § A9), so a v13 joiner's `Welcome` is signed
-     * after it is seated. A host that cannot sign it sends none of the burst, releases the seat it had
-     * just announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its
-     * Hello, as a v12 joiner is refused before seating. A joiner says its first Hello once, so an
+     * Version 2 signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
+     * it is seated. A host that cannot sign it sends none of the burst, releases the seat it had just
+     * announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
+     * as it does a challenge it cannot sign. A joiner says its first Hello once, so an
      * unanswered one would end its join for good. The control's signer works, and its `Welcome` is
      * signed as version 2.
      */
     @Test
     fun aVersionTwoWelcomeTheHostCannotSignIsRefusedRetryably() = runTest {
-        val (fired, heard, seated) = answeredWelcome(fails = true, joinerVersion = 13)
-        val (controlFired, controlHeard, controlSeated) = answeredWelcome(fails = false, joinerVersion = 13)
+        val (fired, heard, seated) = answeredWelcome(fails = true)
+        val (controlFired, controlHeard, controlSeated) = answeredWelcome(fails = false)
         val controlSigned = controlHeard.filterIsInstance<AdmitMessage.Welcome>().singleOrNull { it.assignedPeerId == bob.value }?.hostWelcome
         val refused = heard.filterIsInstance<AdmitMessage.Reject>().singleOrNull()
         assertAll(
@@ -181,7 +159,7 @@ class PersonaHostTest {
     }
 
     /**
-     * The same failure seen by a real v13 joiner, beside a member admitted before it. The joiner ends
+     * The same failure seen by a real joiner, beside a member admitted before it. The joiner ends
      * `AdmissionFailed(Rejected(HostFailed))`, retryable, rather than waiting out its deadline on a
      * Hello it says only once (`TimedOut`, terminal). The member already in the room holds no seat for
      * it once the host has released it. Before the fix the joiner timed out while every roster kept it.
@@ -217,11 +195,11 @@ class PersonaHostTest {
     }
 
     /**
-     * What a joiner declaring [joinerVersion] hears from a host whose `Welcome` signer [fails], once its
+     * What a current joiner hears from a host whose `Welcome` signer [fails], once its
      * proof is in: how many times the host was asked to sign a Welcome, every frame but the challenge,
      * and its seat.
      */
-    private suspend fun TestScope.answeredWelcome(fails: Boolean, joinerVersion: Int): Triple<Int, List<AdmitMessage>, Member?> {
+    private suspend fun TestScope.answeredWelcome(fails: Boolean): Triple<Int, List<AdmitMessage>, Member?> {
         var fired = 0
         val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { op ->
             if (op is FakeKeyOperation.Sign && "kuilt/welcome" in op.message.decodeToString()) {
@@ -230,7 +208,7 @@ class PersonaHostTest {
             }
         }
         val host = rawHost(joiners = setOf(bob), store = fakeKeyStore(HOST_DEVICE, scheme))
-        host.say(bob, host.hello("bob", TEST_DEVICE_A.id, nonce = 1).copy(protocolVersion = joinerVersion))
+        host.say(bob, host.hello("bob", TEST_DEVICE_A.id, nonce = 1))
         val challenge = assertNotNull(host.challengesTo(bob).singleOrNull(), "rig: the Hello drew a challenge")
         host.say(bob, host.proof(challenge, TEST_DEVICE_A, bob))
         return Triple(fired, host.sentTo(bob).filter { it !is AdmitMessage.Challenge }, host.member(bob)).also { host.room.leave() }
@@ -562,34 +540,6 @@ class PersonaHostTest {
         )
     }
 
-    // ── An older joiner ───────────────────────────────────────────────────────
-
-    /**
-     * A v11 joiner (the build before this one) is challenged with version 2, as before, and admitted
-     * on today's unsigned Welcome, which carries no statements: it reads neither field. The control,
-     * a v12 joiner, gets both.
-     */
-    @Test
-    fun aVersion11JoinerGetsTheUnsignedWelcome() = runTest {
-        val (_, _, actAs) = personaHost(fakeKeyStore(HOST_DEVICE))
-        val host = rawHost(joiners = setOf(bob, CAROL), actAs = actAs)
-        host.say(bob, host.hello("bob", TEST_KEY_A, nonce = 1).copy(protocolVersion = 11))
-        val challenge = assertNotNull(host.challengesTo(bob).singleOrNull(), "rig: the v11 Hello drew a challenge")
-        host.say(bob, host.proof(challenge, TEST_DEVICE_A, bob))
-        host.admit(CAROL, TEST_DEVICE_B, nonce = 2)
-        val toBob = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == bob.value }
-        val toCarol = host.sentTo(CAROL).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == CAROL.value }
-        assertAll(
-            { assertEquals(2, challenge.version, "the v11 joiner is challenged with version 2") },
-            { assertNotNull(host.member(bob), "and admitted") },
-            { assertNull(toBob.hostWelcome, "on an unsigned Welcome") },
-            { assertTrue(toBob.hostPersonaStatements.isEmpty(), "with no statements") },
-            { assertNotNull(toCarol.hostWelcome, "control: the v12 joiner's Welcome is signed") },
-            { assertTrue(toCarol.hostPersonaStatements.isNotEmpty(), "control: and carries the statements") },
-        )
-        host.room.leave()
-    }
-
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
     /** A persona minted on [store], a store holding it, and the `ActAs` hosting as it. */
@@ -777,7 +727,7 @@ class PersonaHostTest {
         const val HAND_MEMBERSHIP = "m-1"
 
         /**
-         * The version-2 [HostWelcome] a v13 joiner reads (spec § A9), over a `Welcome` carrying
+         * The version-2 [HostWelcome] a joiner reads (spec § A9), over a `Welcome` carrying
          * [membership] — [HandHost.welcome]'s, by default — and no return kind, previous peer id or pass.
          */
         suspend fun signedV2(

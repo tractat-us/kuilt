@@ -103,7 +103,7 @@ public class DeviceProofDialer(
      * proof and pass in the query as [dialContext] puts them, the [KeyedPeerId] the link announces,
      * and, for a persona, the persona's statements to send as the link's first frame.
      *
-     * - **[ActAs.Device]** is [dialContext]'s dial: a version 1 proof under the device's key, the
+     * - **[ActAs.Device]** is [dialContext]'s dial: a version 2 proof under the device's key naming no persona, the
      *   device's pass, and the id `KeyedPeerId(deviceKey, label)`. It sends no first frame.
      * - **[ActAs.Persona]** proves the persona's key on this device, [StoredPersona.key], with a
      *   version 2 proof that names the persona inside the signed bytes. It presents the newest of

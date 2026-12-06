@@ -22,11 +22,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Spec § Crypto agility A9 (personas Task 5.5): a host signs a v13 joiner's direct `Welcome` as
+ * Spec § Crypto agility A9 (personas Task 5.5): a host signs a joiner's direct `Welcome` as
  * [HostWelcome] version 2, whose signature covers what travels beside it — the membership, the return
  * kind, the previous peer id and the pass, by digest — so none can be rewritten, stripped or swapped
- * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). A v12 joiner still gets
- * version 1, the only one it reads.
+ * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). Since protocol 17 it signs
+ * no version 1 (personas Task 10.1).
  */
 class WelcomeV2Test {
     private val bob = PeerId("bob")
@@ -34,7 +34,7 @@ class WelcomeV2Test {
     private val scheme = fakeKeyStore(HOST_DEVICE).keyScheme
 
     /**
-     * An admission and a return, each as a v13 joiner hears it. Each signed welcome is version 2 and
+     * An admission and a return, each as a current joiner hears it. Each signed welcome is version 2 and
      * carries the very membership, return kind, previous peer id and pass its `Welcome` does, and the
      * joiner accepts each.
      */
@@ -167,11 +167,9 @@ class WelcomeV2Test {
         from: PeerId,
         nonce: Byte,
         grants: List<us.tractat.kuilt.identity.Grant> = emptyList(),
-        version: Int? = null,
     ): Heard {
         val device = TEST_DEVICE_A
-        val hello = host.hello(from.value, device.id, nonce).let { if (version == null) it else it.copy(protocolVersion = version) }
-        host.say(from, hello)
+        host.say(from, host.hello(from.value, device.id, nonce))
         val challenge = assertNotNull(host.challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
         host.say(from, host.proof(challenge, device, from, grants))
         val welcome = assertNotNull(

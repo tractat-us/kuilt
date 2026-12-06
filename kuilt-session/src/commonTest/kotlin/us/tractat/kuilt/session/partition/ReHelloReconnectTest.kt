@@ -131,7 +131,7 @@ class ReHelloReconnectTest {
             val before = sentToHost().count { it is AdmitMessage.Proof }
             val signed = Challenge.signV2(
                 hostDevice, null, roomId.value, null, hostId.value, bob.value,
-                assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
+                assertNotNull(hello.joinerNonce), HOST_NONCE,
             )
             fromHost(AdmitMessage.Challenge(signed.wire))
             assertEquals(before + 1, sentToHost().count { it is AdmitMessage.Proof }, "rig: the joiner answered the challenge")
@@ -188,7 +188,7 @@ class ReHelloReconnectTest {
                     returnKind = returnKind,
                     answers = hello.joinerNonce,
                     membership = membership,
-                ),
+                ).signedBy(hostDevice, roomId.value, HOST_NONCE),
             )
         }
 
@@ -1134,6 +1134,9 @@ class ReHelloReconnectTest {
 
     private companion object {
         val TICK = 100.milliseconds
+
+        /** The nonce of every challenge the scripted host signs, and so of every Welcome it signs. */
+        val HOST_NONCE = ByteArray(Challenge.NONCE_SIZE) { 3 }
 
         /** The membership the scripted host admits Bob under. */
         const val FIRST_MEMBERSHIP = "membership-1"
