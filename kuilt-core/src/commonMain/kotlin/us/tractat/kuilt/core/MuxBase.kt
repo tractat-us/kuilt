@@ -203,14 +203,13 @@ internal class MuxBase<K>(
         private var torn = false
 
         private val gate = SeamStateGate(delegate.state.value)
-        private val _peers = MutableStateFlow(delegate.peers.value)
 
         /**
          * Who the base's one far side presents as on this channel ([ChannelFraming.presentedAs]).
          * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
          * target. Guarded by [viewLock], and read only through [livePresented]. `null` for good on
-         * every channel but a hub link's, whose framing alone reads the word, and opened with the
-         * word a resumed view carries ([resumedChannel]).
+         * every channel but a hub link's, whose framing alone reads the word. A resumed view opens
+         * with the word its predecessor carried ([resumedChannel]).
          */
         private var presented: Presented? = opening?.takeUnless { it.id == delegate.selfId }
 
@@ -228,6 +227,9 @@ internal class MuxBase<K>(
          * the base shows a different far side or a second one. Guarded by [viewLock].
          */
         private var carry: Presented? = presented
+
+        /** Opens with the word applied, so a resumed view lists its far side as that id from the start. */
+        private val _peers = MutableStateFlow(viewLock.withLock { presentedRoster(delegate.peers.value, livePresented()) })
 
         init {
             // Subscribe before channel() returns: a first send can receive an immediate reply.
