@@ -148,8 +148,8 @@ public final class us/tractat/kuilt/websocket/KtorDeviceProofKt {
 }
 
 public final class us/tractat/kuilt/websocket/KtorHubLinkLoom : us/tractat/kuilt/core/Loom {
-	public fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;)V
-	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Z)V
+	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

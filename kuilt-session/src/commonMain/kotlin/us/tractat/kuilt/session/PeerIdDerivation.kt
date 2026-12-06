@@ -1,20 +1,33 @@
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.derivedPeerIdValue
+import us.tractat.kuilt.identity.keyedPeerIdValue
 
 /**
  * The peer id a room presents, derived from who it acts as and what it dials (#3954).
  *
  * A persona, or an ephemeral persona, presents `kp-…`: the identity module's derivation over its key
  * on this device and the dialled bytes below. So one persona presents one id per room, the same after
- * a restart, two personas in one room present two, and nothing in the id ties a persona's rooms
- * together. [ActAs.Device] derives nothing and keeps the id the app gave its loom: `null`, as
+ * a restart, two personas in one room present two, and, except over a loom whose ids are keyed
+ * (below), nothing in the id ties a persona's rooms together. [ActAs.Device] derives nothing and keeps the id the app gave its loom: `null`, as
  * [us.tractat.kuilt.core.Rendezvous.selfId] means it. "Presents" is the loom's to keep: every fabric
  * does except Multipeer, which shows its own id whatever the rendezvous chose (#4187).
+ *
+ * ## Over a loom whose ids are keyed
+ *
+ * A loom that says its ids are keyed ([us.tractat.kuilt.core.TransportCapability.keyedPeerIds]), a
+ * hub link the app declared keyed, reaches a hub that admits an id only under the key the link
+ * proved. There the room presents the derived id as a label under the same key it is derived from:
+ * `<did:key>/kp-…`, the form `KeyedPeerId` writes. That key is the one a dial as the persona proves,
+ * so the hub admits it. It is not free: the label differs in every room, but the key does not, and
+ * on a mesh hub every spoke sees every other spoke's id, so one persona's rooms on that hub are
+ * visibly one key's. That is why the loom says so only when the app declares it. A `kp-` id is
+ * base58 and never contains the separator, so it is always a label.
  *
  * ## The dialled bytes
  *
@@ -38,9 +51,17 @@ import us.tractat.kuilt.identity.derivedPeerIdValue
  * vectors (`PeerIdDerivationTest`).
  */
 internal object PeerIdDerivation {
-    fun of(actAs: ActAs, pattern: Pattern): PeerId? = keyOf(actAs)?.let { PeerId(derivedPeerIdValue(it, dialled(pattern))) }
+    /** The id a room hosted or lobbied with [pattern] over [loom] presents, acting as [actAs]. */
+    fun of(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = keyOf(actAs)?.let { presented(it, dialled(pattern), loom) }
 
-    fun of(actAs: ActAs, tag: Tag): PeerId? = keyOf(actAs)?.let { PeerId(derivedPeerIdValue(it, dialled(tag))) }
+    /** The id a room joined through [tag] over [loom] presents, acting as [actAs]. */
+    fun of(actAs: ActAs, tag: Tag, loom: Loom): PeerId? = keyOf(actAs)?.let { presented(it, dialled(tag), loom) }
+
+    /** The derived id over [dialled], keyed under [key] when [loom] says its ids are keyed. */
+    private fun presented(key: DidKey, dialled: ByteArray, loom: Loom): PeerId {
+        val derived = derivedPeerIdValue(key, dialled)
+        return PeerId(if (loom.capability().keyedPeerIds) keyedPeerIdValue(key, derived) else derived)
+    }
 
     fun dialled(pattern: Pattern): ByteArray =
         byteArrayOf(HOSTED) + field(pattern.sessionName) + optional(pattern.roomKey)

@@ -520,7 +520,11 @@ splits back into its key and label one way only. `KeyedPeerId.parse` reads the k
 `DidKey.parse`, so it checks the point is on the curve too, and `parseOrNull` answers `null` for an
 id that is not keyed.
 
-Keyed ids are for hub links. A room's peer ids stay self-chosen. The principal must be the key a
+Keyed ids are for hub links, and a room's host checks no id against a key. A room acting as a
+persona over a `KtorHubLinkLoom` built with `keyedHub = true` presents one anyway, its per-room id
+as the label (`TransportCapability.keyedPeerIds`). It is the app's call because a loom cannot see
+a hub's admission before it dials, and it costs something: on a mesh hub every spoke sees every
+other spoke's id, so one key under two labels ties a persona's rooms there together. The principal must be the key a
 link proved when it was accepted, not one the link asserts: on a hub with no such proof, every
 principal is `null` and `keyed()` refuses every link.
 

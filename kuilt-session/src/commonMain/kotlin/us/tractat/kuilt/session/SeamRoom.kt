@@ -286,19 +286,20 @@ public class SeamRoomFactory(
 
     /**
      * As [join], presenting [peerId] in the room when it is given, and otherwise the id
-     * [derivedPeerId] gives for [tag] and the [ActAs] this join reads: a persona's or an ephemeral
-     * persona's own id for this room, or, acting as the device, the loom's own.
+     * [derivedPeerId] gives for [tag], this factory's loom and the [ActAs] this join reads: a
+     * persona's or an ephemeral persona's own id for this room, keyed under its key when the loom
+     * says its ids are keyed, or, acting as the device, the loom's own.
      *
      * An explicit id always wins, whoever the room acts as. It is how a caller presents an id the
-     * derivation cannot make, such as the keyed id a keyed hub admits. The id reaches the loom as
-     * [Rendezvous.selfId], on this weave and on every re-weave a resume makes.
+     * derivation does not make, such as a keyed id under a label of its own. The id reaches the loom
+     * as [Rendezvous.selfId], on this weave and on every re-weave a resume makes.
      *
      * @throws IllegalArgumentException as [join], before the loom is touched, and when no [peerId] is
      *   given and [tag]'s names are too long to derive over (see [derivedPeerId]).
      */
     public suspend fun join(tag: Tag, memberName: String?, peerId: PeerId?): Room {
         val acting = actAs()
-        val chosen = peerId ?: PeerIdDerivation.of(acting, tag)
+        val chosen = peerId ?: PeerIdDerivation.of(acting, tag, loom)
         return rooms.join(tag, memberName, joiningDevice(acting), chosen)
     }
 
@@ -388,7 +389,7 @@ public class SeamRoomFactory(
         val acting = actAs()
         // Woven as the id this device presents whichever role the election gives it, refusing a
         // joiner too old to read that id (a device-acting peer chooses none and weaves as before).
-        val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern)?.let(OldJoinerRefusal::hostAs)))
+        val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern, loom)?.let(OldJoinerRefusal::hostAs)))
         return SeamElectionLobby(
             seam = seam,
             factory = this,
@@ -459,14 +460,21 @@ public class SeamRoomFactory(
 
     public companion object {
         /**
-         * The peer id a room joined through [tag] presents while acting as [actAs], when no explicit
-         * id is passed to [join]: known before the join, and before any factory exists, so a caller
-         * can configure with it.
+         * The peer id a room joined through [tag] over [loom] presents while acting as [actAs], when
+         * no explicit id is passed to [join]: known before the join, and before any factory exists,
+         * so a caller can configure with it. Pass the loom the factory will be built with.
          *
          * A persona, or an ephemeral persona, derives its own id from its key on this device and from
          * [tag]: the same on every run, different in every room, and different for every persona. It
          * starts `kp-`. [ActAs.Device] derives nothing, and this returns `null`: the room presents the
          * id the app gave its loom, as [Rendezvous.selfId] means `null`.
+         *
+         * When [loom] says its ids are keyed ([us.tractat.kuilt.core.TransportCapability.keyedPeerIds]),
+         * as a hub link the app declared keyed does, the id is that `kp-` id as a label under the
+         * persona's key: `<did:key>/kp-…`. A keyed hub admits only an id under the key the link
+         * proved, and a dial as the persona proves this key. One persona's rooms then share the key
+         * and differ in the label, so on a mesh hub, where every spoke sees every other spoke's id,
+         * anyone on that hub can tell the persona's rooms there are one persona's.
          *
          * Only the fields [Tag] declares are read: its session name, its peer key and its room key.
          * Two tags that agree on those give one id, whatever else differs between them.
@@ -475,16 +483,16 @@ public class SeamRoomFactory(
          *   come to more than 65 535 bytes together, which one name that long does alone.
          * @sample us.tractat.kuilt.session.sampleDerivedPeerId
          */
-        public fun derivedPeerId(actAs: ActAs, tag: Tag): PeerId? = PeerIdDerivation.of(actAs, tag)
+        public fun derivedPeerId(actAs: ActAs, tag: Tag, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, tag, loom)
 
         /**
-         * The peer id a room hosted with [pattern], or an election lobby woven with it, presents while
-         * acting as [actAs]: as the [Tag] form, over the pattern's session name and room key.
-         * [Pattern.maxPeers] does not enter it.
+         * The peer id a room hosted with [pattern] over [loom], or an election lobby woven with it,
+         * presents while acting as [actAs]: as the [Tag] form, over the pattern's session name and
+         * room key, keyed as it is. [Pattern.maxPeers] does not enter it.
          *
          * @throws IllegalArgumentException as the [Tag] form, over those two names.
          */
-        public fun derivedPeerId(actAs: ActAs, pattern: Pattern): PeerId? = PeerIdDerivation.of(actAs, pattern)
+        public fun derivedPeerId(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, pattern, loom)
 
         /**
          * Production convenience constructor that wires [kotlin.time.Clock.System.now()]
@@ -575,11 +583,11 @@ public class SeamHostRoomFactory(
 
     public companion object {
         /**
-         * As [SeamRoomFactory.derivedPeerId]: the peer id a room hosted with [pattern] presents while
-         * acting as [actAs], or `null` for the device, whose room presents its loom's own id. A
-         * fabric whose joiners are told the host's id out of band must tell them this one.
+         * As [SeamRoomFactory.derivedPeerId]: the peer id a room hosted with [pattern] over [loom]
+         * presents while acting as [actAs], or `null` for the device, whose room presents its loom's
+         * own id. A fabric whose joiners are told the host's id out of band must tell them this one.
          */
-        public fun derivedPeerId(actAs: ActAs, pattern: Pattern): PeerId? = PeerIdDerivation.of(actAs, pattern)
+        public fun derivedPeerId(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, pattern, loom)
 
         /**
          * Production convenience constructor that wires [kotlin.time.Clock.System.now()] as the
@@ -644,7 +652,7 @@ private class SeamRooms(
     suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room {
         KeyAdmission.requireSignable(roomId = roomId)
         val acting = actAs()
-        val chosen = PeerIdDerivation.of(acting, pattern)
+        val chosen = PeerIdDerivation.of(acting, pattern, loom)
         val device = RoomDevice.of(deviceKeyStore, acting)
         KeyAdmission.requirePersonaScheme(admission, device.scheme)
         // A chosen id refuses a joiner too old to read it; a device-acting host chooses none.

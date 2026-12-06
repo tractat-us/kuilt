@@ -620,12 +620,18 @@ public final class us/tractat/kuilt/core/TieredSeamKt {
 
 public final class us/tractat/kuilt/core/TransportCapability {
 	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;)V
+	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Z)V
+	public synthetic fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Lus/tractat/kuilt/core/FabricAvailability;
+	public final fun component3 ()Z
 	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;)Lus/tractat/kuilt/core/TransportCapability;
+	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Z)Lus/tractat/kuilt/core/TransportCapability;
 	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ZILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAvailability ()Lus/tractat/kuilt/core/FabricAvailability;
+	public final fun getKeyedPeerIds ()Z
 	public final fun getRoles ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

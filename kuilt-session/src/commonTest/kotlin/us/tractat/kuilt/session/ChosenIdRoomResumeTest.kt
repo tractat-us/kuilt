@@ -75,7 +75,7 @@ class ChosenIdRoomResumeTest {
                 actAs = { hostAs },
                 heartbeatConfig = fastConfig,
             )
-            val chosen = requireNotNull(SeamHostRoomFactory.derivedPeerId(hostAs, Pattern(ROOM))) { "a persona host derives its id" }
+            val chosen = requireNotNull(SeamHostRoomFactory.derivedPeerId(hostAs, Pattern(ROOM), fabric.serverLoom)) { "a persona host derives its id" }
             val hostRoom = hosts.host(
                 Pattern(ROOM),
                 memberName = ROOM,

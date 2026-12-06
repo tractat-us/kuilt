@@ -118,6 +118,8 @@ public class KtorRoomHost internal constructor(
      * The id a client must be told, as [WebSocketAdvertisement.serverPeerId], to be admitted to a room
      * this host accepts while acting as [actAs]: the id [SeamHostRoomFactory.derivedPeerId] gives for a
      * persona or an ephemeral persona over this host's pattern, and `serverPeerId` for the device.
+     * Always the plain `kp-` form: this host accepts links rather than dialling a hub with a proof,
+     * so its loom does not say its ids are keyed.
      *
      * Pass the [ActAs] this host's `actAs` provider answers. The provider is read once per accepted
      * room, so a host whose provider answers differently from room to room presents a different id in
@@ -127,7 +129,7 @@ public class KtorRoomHost internal constructor(
      * @throws IllegalArgumentException as [SeamHostRoomFactory.derivedPeerId], for a pattern whose names
      *   are too long to derive over.
      */
-    public fun advertisedPeerId(actAs: ActAs): PeerId = SeamHostRoomFactory.derivedPeerId(actAs, pattern) ?: serverPeerId
+    public fun advertisedPeerId(actAs: ActAs): PeerId = SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom) ?: serverPeerId
 
     /**
      * Run the accept loop. Each call to [SeamHostRoomFactory.host] suspends until
