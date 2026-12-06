@@ -31,7 +31,7 @@ public fun kuilt_protocol_version(): Int = PROTOCOL_VERSION
  *
  * Bumped to `2` for the `nw_set_connection_closed_state_callback` export (#1539). Although the export is
  * additive, the JVM bridge now *registers* it at construction — so a stale dylib lacking the symbol must fail
- * the fast `kuilt_protocol_version()` ABI check ([NwFabric] `createRuntime`) rather than surface as a cryptic
+ * the fast `kuilt_protocol_version()` ABI check (the JVM side's `openBridge`) rather than surface as a cryptic
  * later JNA `UnsatisfiedLinkError`. Bump when an existing cdecl signature changes, OR when the JVM begins
  * unconditionally calling a newly-added export (as here).
  */
