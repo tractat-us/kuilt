@@ -194,7 +194,7 @@ class HubLinkMuxTest {
 
         assertAll(
             { assertTrue(aHeldInPreamble, "rig: A's preamble was held on the base") },
-            { assertTrue(bWaiting, "rig: B's send was still in flight while A's preamble was held") },
+            { assertTrue(bWaiting, "B's send waited while A's preamble was held") },
             { assertEquals(emptyList(), beforeGate, "nothing of B's reached the base before the preamble") },
             { assertEquals(PREAMBLE, written.firstOrNull(), "the preamble is the base's first write, got $written") },
             { assertEquals(1, written.count { it == PREAMBLE }, "the preamble is written once, got $written") },
