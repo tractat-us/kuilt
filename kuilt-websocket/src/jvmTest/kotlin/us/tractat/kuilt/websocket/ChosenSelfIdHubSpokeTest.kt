@@ -30,8 +30,9 @@ import kotlin.time.Duration.Companion.seconds
  * must list the spoke under the chosen id and attribute its frame to it, since a spoke could present
  * the chosen id locally and still announce its own on the wire.
  *
- * Each loom's own id differs from the chosen one, so a loom that ignored the rendezvous would put
- * that id on the hub's roster instead and wedge the roster wait, which is bounded.
+ * Each loom's own id differs from the chosen one. The near end's id is checked first, so a loom
+ * that ignored the rendezvous fails by name; one that presented the chosen id but announced its own
+ * would put that on the hub's roster instead, and the bounded roster wait times out.
  */
 class ChosenSelfIdHubSpokeTest {
 
@@ -57,12 +58,12 @@ class ChosenSelfIdHubSpokeTest {
                     selfId = CHOSEN_ID,
                 ),
             )
+            assertEquals(CHOSEN_ID, spoke.selfId, "the spoke must present the id its rendezvous chose")
             withTimeout(TIMEOUT) { hub.peers.first { CHOSEN_ID in it } }
             val atHub = hubScope.async { withTimeout(TIMEOUT) { hub.incoming.first() } }
             spoke.broadcast(byteArrayOf(1))
             val frame = atHub.await()
             assertAll(
-                { assertEquals(CHOSEN_ID, spoke.selfId, "the spoke must present the id its rendezvous chose") },
                 { assertEquals(CHOSEN_ID, frame.sender, "the hub must see the spoke's frame as sent by the chosen id") },
                 { assertEquals(setOf(HUB_ID, CHOSEN_ID), hub.peers.value, "the hub must not list the loom's own id") },
             )
