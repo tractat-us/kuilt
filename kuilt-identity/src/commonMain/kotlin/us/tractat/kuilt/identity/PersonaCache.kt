@@ -36,7 +36,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
  *   `notAfter` of the latest pass recorded for it, plus [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS], on
  *   the clock [merge] is told the time by (#4159). A room issues every persona it admits a pass,
  *   so a pin that never lapsed would keep every persona a room ever admitted, and the bound would
- *   evict nothing;
+ *   evict nothing. **A pass with no expiry ([Grant.NO_EXPIRY]) pins its persona forever:** a room
+ *   whose terms never expire (`GrantTerms(Duration.INFINITE)`) keeps every persona it admits, and
+ *   under an open policy that is every throwaway too;
  * - a persona holding a **standing revocation**, one that counts in its graph, or a standing
  *   **reveal** that kills an endorsement of its key (#4066), so the device made invalid cannot come
  *   back on its stale statements once the entry is gone (#4109, #4159). Under an open policy anyone
@@ -48,19 +50,21 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
  * - a retired persona's **tombstone**: the retirement and the statements it stands on, which
  *   replaces the rest of that persona's graph. Nothing grows on a tombstone, and it is never evicted.
  *
- * The last two grow without limit by design: a host that deletes many boards keeps one tombstone each.
+ * The last two, and a pass with no expiry, grow without limit by design: a host that deletes many
+ * boards keeps one tombstone each.
  *
- * **The revocation cap.** Every entry kept for a standing revocation or reveal, and not retired, is
- * counted against `revocationCap`, whether or not it also holds a pass (the ruling on #4109:
- * revocation-holding entries get a separate cap). These are what a stranger can add to: under an
- * open policy one member can mint persona after persona, revoke a device in each, and pin every one,
- * and in a room each of them holds a pass as well. Each time their number reaches the cap from below,
- * the cache logs a warning, once. A pass or a tombstone alone is not counted: a pass pin lapses on
- * its own, and a tombstone is the persona's end. Reaching the cap evicts nothing and refuses nothing.
- * Evicting a revocation is what the never-evict rule exists to stop, and refusing new ones would let
- * a stranger's revocations crowd out a real one heard later. The cap is the host's alarm that its
- * cache is growing past what honest use explains; a cache that opens already at or past it warns
- * once as it opens.
+ * **The cap.** Despite its name, `revocationCap` counts every entry the bound can never evict (the
+ * rulings on #4109 and #4159): one holding a standing revocation or reveal, a retired persona's
+ * tombstone, and one pinned by a pass with no expiry, whatever else it holds. Only a pin that lapses
+ * on its own, a pass with an expiry, is left out. These are what a stranger can add to for good:
+ * under an open policy one member can mint persona after persona and revoke a device in each, retire
+ * each, or join each on terms that never expire, and pin every one. Retiring a revoked persona keeps
+ * it counted, since the tombstone is pinned as surely as the revocation was. Each time their number
+ * reaches the cap from below, the cache logs a warning, once. Reaching the cap evicts nothing and
+ * refuses nothing. Evicting a revocation is what the never-evict rule exists to stop, and refusing
+ * new ones would let a stranger's revocations crowd out a real one heard later. The cap is the
+ * host's alarm that its cache is growing past what honest use explains; a cache that opens already
+ * at or past it warns once as it opens.
  *
  * **Asking about a device.** [graph]`(persona)?.`[isValid][PersonaGraph.isValid]`(key)` says whether
  * a key speaks for a persona now; it is empty once the persona retires. Do not ask
@@ -102,15 +106,16 @@ public class PersonaCache private constructor(
     init {
         requireLimits(bound, revocationCap)
         val entries = LinkedHashMap(initialEntries.associateBy { it.persona })
-        val pinned = revocationPinned(entries)
-        state = State(entries, initialPasses.toMap(), evicted = 0)
+        val passes = initialPasses.toMap()
+        val pinned = pinnedForGood(entries, passes)
+        state = State(entries, passes, evicted = 0)
         if (pinned >= revocationCap) warnAtCap(pinned)
     }
 
     internal val evictions: Int get() = lock.withLock { state.evicted }
 
     /**
-     * How many times the cache warned that the entries kept for their revocations reached
+     * How many times the cache warned that the entries the bound can never evict reached
      * [revocationCap]: what a test in another module reads to see the warning fired.
      */
     @IdentityInternalApi
@@ -128,8 +133,13 @@ public class PersonaCache private constructor(
      *
      * [presenterAdmitted] is whether the host admitted the device presenting [statements], and
      * nothing else: pass `false` for a joiner being refused, even one whose persona holds a pass.
-     * [now] is the host's time, in epoch milliseconds on the clock it judges passes by: a pass pins
-     * its persona until it has run out at [now] by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS].
+     * [now] is the host's time in **epoch milliseconds**, on the clock it judges passes by: a pass
+     * pins its persona until it has run out at [now] by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS]. The
+     * cache keeps no clock of its own, so [now] is the only time it knows, and a merge prunes every
+     * pass that has run out at it. **A wrong [now] prunes pass records for good:** on a cache two
+     * callers share, or one kept in a store, one caller passing a time in the future, or in seconds
+     * rather than milliseconds read as a date far ahead, drops every pass record that time has
+     * outrun, and a later merge with the right time does not bring one back.
      * - `true`: every statement is merged, the persona is cached if it was not (its inception must be
      *   among [statements]), and it becomes the most recently admitted.
      * - `false`: only the revocations and retirements among [statements] that stand are merged, with
@@ -209,9 +219,9 @@ public class PersonaCache private constructor(
     public suspend fun recordPassIssuedTo(persona: PersonaId, notAfter: Long) {
         changes.withLock {
             val before = lock.withLock { state }
-            // A pass is not counted against the revocation cap, so recording one never reaches it.
+            // A pass with no expiry pins its entry for good, so recording one can reach the cap.
             val held = before.passes[persona]
-            if (held == null || notAfter > held) commit(State(before.entries, before.passes + (persona to notAfter), before.evicted))
+            if (held == null || notAfter > held) commitAlerting(before, State(before.entries, before.passes + (persona to notAfter), before.evicted))
         }
     }
 
@@ -264,14 +274,14 @@ public class PersonaCache private constructor(
     }
 
     /**
-     * [commit]s [next], and warns if the entries kept for their revocations reached [revocationCap]
+     * [commit]s [next], and warns if the entries the bound can never evict reached [revocationCap]
      * from below [before]'s count: once per crossing, and only once the change is the cache's. The
      * warning is part of the commit, so a caller cancelled while the change is being written still
      * warns once the write lands.
      */
     private suspend fun commitAlerting(before: State, next: State) {
-        val was = revocationPinned(before.entries)
-        val held = revocationPinned(next.entries)
+        val was = pinnedForGood(before.entries, before.passes)
+        val held = pinnedForGood(next.entries, next.passes)
         val crossed = was < revocationCap && held >= revocationCap
         commit(next) { if (crossed) warnAtCap(held) }
     }
@@ -279,7 +289,8 @@ public class PersonaCache private constructor(
     private fun warnAtCap(held: Int) {
         lock.withLock { capAlerts++ }
         logger.warn {
-            "persona-cache.revocation-cap reached held=$held cap=$revocationCap: entries kept for a standing revocation " +
+            "persona-cache.revocation-cap reached held=$held cap=$revocationCap: entries kept for good, for a standing revocation " +
+                "or reveal, a retirement's tombstone, or a pass with no expiry, " +
                 "are never evicted, so this cache is growing past its bound of $bound; nothing is refused or evicted for it"
         }
     }
@@ -345,15 +356,17 @@ public class PersonaCache private constructor(
 
         /**
          * The `revocationCap` a cache warns at unless told otherwise: how many personas it may keep
-         * for their revocations alone before it says so. A host hears a revocation when someone loses
-         * a device, which is rare, so a thousand is far past honest use and still small in memory.
+         * for good, for a revocation or reveal, a tombstone or a pass with no expiry, before it says
+         * so. A host hears a revocation when someone loses a device, and a retirement when someone
+         * deletes a persona, both rare, so a thousand is far past honest use and still small in
+         * memory. A host whose terms never expire pins every persona it admits, and reaches it sooner.
          */
         public const val DEFAULT_REVOCATION_CAP: Int = 1_024
 
         /**
          * An empty cache held in memory, keeping at most [bound] personas beyond the ones it never
-         * evicts, checking signatures in [scheme], and warning when the personas it keeps only for
-         * their revocations reach [revocationCap]. It forgets everything when the process ends and
+         * evicts, checking signatures in [scheme], and warning when the personas it keeps for good
+         * reach [revocationCap]. It forgets everything when the process ends and
          * writes nothing anywhere.
          *
          * @throws IllegalArgumentException when [bound] or [revocationCap] is less than 1.
@@ -377,7 +390,7 @@ public class PersonaCache private constructor(
          * it, each statement's signature checked again in [scheme]. Each change writes the whole cache
          * back before returning. Open one cache per store key per process. It warns at
          * [revocationCap] as [inMemory] does, and once as it opens when the store already holds that
-         * many personas kept for their revocations alone.
+         * many personas kept for good.
          *
          * Nothing under [key] opens an empty cache. That is also what a lost store looks like, and it
          * forgets every revocation and tombstone the host heard.
@@ -434,11 +447,11 @@ private fun PersonaGraph.invalidatesAKey(): Boolean {
 }
 
 /**
- * How many of [entries] are kept past the bound for a standing revocation or reveal and are not
- * retired, pass or no pass. What the revocation cap counts.
+ * How many of [entries] the bound can never evict: retired, holding a standing revocation or reveal,
+ * or pinned by a pass in [passes] with no expiry. What the revocation cap counts (#4109, #4159).
  */
-private fun revocationPinned(entries: Map<PersonaId, PersonaGraph>): Int =
-    entries.values.count { graph -> !graph.isRetired && graph.invalidatesAKey() }
+private fun pinnedForGood(entries: Map<PersonaId, PersonaGraph>, passes: Map<PersonaId, Long>): Int =
+    entries.count { (persona, graph) -> graph.isRetired || graph.invalidatesAKey() || passes[persona] == Grant.NO_EXPIRY }
 
 /** The statements among [this] about [persona]. */
 private fun Collection<PersonaStatement>.ofPersona(persona: PersonaId): List<PersonaScopedStatement> =
