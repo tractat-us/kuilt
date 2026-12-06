@@ -281,7 +281,10 @@ the type system won't catch:
   `SeamConformanceSuite.chosenSelfIdGap` names those still waiting. A
   `MuxServerLoom`'s rooms share one link per client, so from protocol 16
   the hub tells each client a room's chosen id on that link before admitting
-  it, and refuses a client too old to read it into such a room.
+  it, and refuses a client too old to read it into such a room. The client
+  says it can read one in a HELLO, its link's first frame, and the hub
+  answers that once and never unprompted. A later hub feature is a new
+  capability bit in the HELLO, never a longer body for any other frame.
 - **`incoming` is single-collection.** One `Flow<Swatch>` carries *all* peers'
   frames, in send order, delivered to **one** collector. Collect it once per
   `Seam`. If multiple consumers need it, wrap it with `shareIn`/`MutableSharedFlow`
