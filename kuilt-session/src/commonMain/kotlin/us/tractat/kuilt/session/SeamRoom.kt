@@ -315,6 +315,7 @@ public class SeamRoomFactory(
      * tags that agree on those give one id, whatever else differs between them.
      *
      * @throws IllegalArgumentException when one of those names is longer than 65 535 bytes of UTF-8.
+     * @sample us.tractat.kuilt.session.sampleDerivedPeerId
      */
     public fun derivedPeerId(actAs: ActAs, tag: Tag): PeerId? = PeerIdDerivation.of(actAs, tag)
 

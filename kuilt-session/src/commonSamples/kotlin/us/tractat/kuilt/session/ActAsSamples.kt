@@ -70,3 +70,18 @@ public suspend fun sampleEphemeralRoom(
     )
     return factory.join(tag, memberName = "Guest")
 }
+
+/**
+ * The peer id [persona] will present in the room [tag] names, read before the join so the app can
+ * configure with it (a log context, a seat keyed on it), then the join that presents it. The id is the
+ * same after a restart, different in every room and for every persona, and starts `kp-`. Acting as the
+ * device derives nothing: `derivedPeerId` returns `null`, and the room keeps the loom's own id.
+ */
+public suspend fun sampleDerivedPeerId(factory: SeamRoomFactory, persona: ActAs.Persona, tag: Tag): Room {
+    val peerId = checkNotNull(factory.derivedPeerId(persona, tag)) { "a persona always derives an id" }
+    println("joining ${tag.sessionName} as $peerId")
+    // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
+    val room = factory.join(tag, memberName = "Ada")
+    check(room.selfId == peerId)
+    return room
+}

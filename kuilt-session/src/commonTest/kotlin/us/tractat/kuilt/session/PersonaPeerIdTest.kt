@@ -174,6 +174,24 @@ class PersonaPeerIdTest {
         personaRoom.leave()
     }
 
+    /** [sampleDerivedPeerId] joins as the id it read before the join, and the host sees that id. */
+    @Test
+    fun theSampleJoinsAsTheIdItReadFirst() = runTest {
+        val fabric = fabric()
+        val host = hosting(fabric.serverLoom, 86).host(Pattern("table"), admission = open)
+        val store = fakeKeyStore(87)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(11)), personas)
+        val factory = joining(fabric.clientLoom(PeerId("bob"), Random(1L)), store) { me }
+
+        val joined = sampleDerivedPeerId(factory, me, InMemoryTag("table"))
+        val admitted = host.roster.first { it.size == 1 }.single()
+
+        assertEquals(factory.derivedPeerId(me, InMemoryTag("table")), admitted.id)
+        joined.leave()
+        host.leave()
+    }
+
     /** The device derives nothing: the room presents the id its loom was given. */
     @Test
     fun theDeviceKeepsItsLoomsOwnId() = runTest {
