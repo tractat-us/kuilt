@@ -594,7 +594,7 @@ val verifyTimeoutShapeHostSleep by tasks.registering {
 // probe directory is.
 //
 // SCOPE THE INVOCATION to the guard under test. Task-level guards never pre-empt one another, but
-// they do all report: a probe module reds `verifyModuleTable` (it has no CLAUDE.md row) whatever
+// they do all report: a probe module reds `verifyModuleTable` (it has no AGENTS.md row) whatever
 // else you were proving, so `./gradlew build` hands back two reds of which one is noise.
 //
 // The complementary receipt needs no probe at all — REMOVE an `include`. Nothing pre-empts a module
@@ -4628,8 +4628,8 @@ val forbidKotlinAssert by tasks.registering {
 //     it is not nothing either: five `:kuilt-otel*` / `:kuilt-otel-logging` harnesses get their real
 //     threads that way. The line drawn here is that those spellings are explicit, local and named
 //     at the site, where `Dispatchers.Default` is ambient — and the rule this guard enforces, in
-//     `CLAUDE.md` and previously in `detekt-test.yml`, names the four `Dispatchers` members and
-//     `GlobalScope`. Widening it is a separate decision, not a bug fix.
+//     `.claude/rules/conventions/kotlin.md` and previously in `detekt-test.yml`, names the four
+//     `Dispatchers` members and `GlobalScope`. Widening it is a separate decision, not a bug fix.
 //   * `:spike` (a subproject only under `-PincludeSpike`), `build-logic/` (a separate included
 //     build) and `*.kts` are unscanned, as with every sibling guard.
 val forbidProductionDispatcherInTests by tasks.registering {
@@ -4757,8 +4757,8 @@ val forbidProductionDispatcherInTests by tasks.registering {
 //     those to catch one real site is a guard people learn to route around. Measured, not assumed:
 //     including them took the population from 1 to 15.
 // So a green here is evidence about explicit `Set`/`Map`-view draws, and nothing else. The rule the
-// guard backs is the prose one in `CLAUDE.md` — *a seeded generator must impose its own total order
-// on any collection it walks* — which is broader than what any lexical scan can see.
+// guard backs is the prose one in `.claude/rules/conventions/kotlin.md` — *a seeded generator must
+// impose its own total order on any collection it walks* — which is broader than what any lexical scan can see.
 //
 // ── NO BASELINE, and that is a measurement, not an omission ────────────────────────────────────
 // Run against `origin/main` at the time it was written, this reports exactly the two `chargers`
@@ -5271,8 +5271,9 @@ object CancellationSwallowingCatchScanner {
 //
 // `kotlinx.coroutines.CancellationException` IS an `IllegalStateException` on the JVM, so a narrow,
 // specific, apparently-safe `catch (e: IllegalStateException)` swallows a structured-concurrency
-// cancel exactly as a bare `runCatching` does. The catch looks nothing like the shapes `CLAUDE.md`
-// warns about, which is why eight of these passed review repeatedly.
+// cancel exactly as a bare `runCatching` does. The catch looks nothing like the shapes
+// `.claude/rules/conventions/kotlin.md` warns about, which is why eight of these passed review
+// repeatedly.
 //
 // THE MEASURED CONSEQUENCE, from #2535: an arm with an assertion in it throws an `AssertionError`
 // INSTEAD OF the `TimeoutCancellationException` the wedge harness watches for — so the whole hang
@@ -7960,7 +7961,7 @@ val forbidLintFrontendSkew by tasks.registering {
                     "symbol against an `androidMain` source — and confirm lint now REPORTS it. Until " +
                     "it does, the skew is not really gone and this guard should be pinned, not " +
                     "deleted.\n" +
-                    "    2. Re-read the Android Lint paragraph in `CLAUDE.md`'s build section. It " +
+                    "    2. Re-read the Android Lint paragraph in `.claude/rules/conventions/build.md`. It " +
                     "describes a partial gate; it would now be wrong, and it is the paragraph a " +
                     "reader trusts when deciding what a green `lint` proves.\n" +
                     "    3. Re-run a `--no-build-cache` module build and triage whatever lint has " +
@@ -7981,12 +7982,13 @@ val forbidLintFrontendSkew by tasks.registering {
     }
 }
 
-// Guard: notice when either premise of CLAUDE.md's `clean`-leads-the-gate MEASUREMENT moves (#2692).
+// Guard: notice when either premise of the `clean`-leads-the-gate MEASUREMENT moves (#2692).
 //
 // The #2471 / #2595 shape a third time, and this time the subject is not a tool's bundled frontend
-// but a measurement of this build's own behaviour. Point (4) of the pre-merge gate paragraph in
-// `AGENTS.md` says `clean` must LEAD the mandated command because `--rerun-tasks` does not clear
-// Kotlin's incremental-compilation state, and backs that with a sentinel experiment: plant a file in
+// but a measurement of this build's own behaviour. Point (4) of the pre-merge gate paragraph — kept
+// in `.claude/rules/conventions/build.md`, while the gate itself is in `AGENTS.md` — says `clean`
+// must LEAD the mandated command because `--rerun-tasks` does not clear Kotlin's
+// incremental-compilation state, and backs that with a sentinel experiment: plant a file in
 // every Kotlin IC directory, run one `:kuilt-core:build --rerun-tasks`, count survivors BY TASK
 // FAMILY. That paragraph is the command every contributor and agent runs before arming auto-merge,
 // and nothing re-runs the experiment.
@@ -8062,7 +8064,7 @@ object KotlinCatalogScanner {
 
 val forbidCleanGateMeasurementSkew by tasks.registering {
     group = "verification"
-    description = "Fails when a premise of AGENTS.md's `clean`-leads-the-gate measurement moves — the wasm IC flag or the Kotlin pin (#2692)."
+    description = "Fails when a premise of the `clean`-leads-the-gate measurement (.claude/rules/conventions/build.md) moves — the wasm IC flag or the Kotlin pin (#2692)."
     // See "Guard plumbing" above: the stamp is what makes UP-TO-DATE possible (#1827). The verdict
     // is a pure function of two committed files and one Gradle property, all declared as inputs.
     val propertiesFile = rootDir.resolve("gradle.properties")
@@ -8094,7 +8096,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                 "before compiling anything), and count survivors BY TASK FAMILY — confirming each " +
                 "surviving task actually shows `EXECUTED` in that run, since a task that did not " +
                 "run retains its state trivially and is not the finding.\n" +
-                "    2. Rewrite point (4) of the gate paragraph in `AGENTS.md` with the new " +
+                "    2. Rewrite point (4) of the gate paragraph in `.claude/rules/conventions/build.md` with the new " +
                 "population. No numbers are restated in this guard on purpose, so the paragraph is " +
                 "the single copy to keep true.\n" +
                 "    3. Decide whether `clean` can now be narrowed or must stay the sledgehammer. " +
@@ -8110,7 +8112,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                 "`gradle.properties` no longer declares `kotlin.incremental.wasm=false` (it now " +
                     "declares " +
                     (committedWasmIc?.let { "`kotlin.incremental.wasm=$it`" } ?: "no such property") +
-                    "), so point (4) of `AGENTS.md`'s pre-merge gate paragraph rests on a premise " +
+                    "), so point (4) of the pre-merge gate paragraph in `.claude/rules/conventions/build.md` rests on a premise " +
                     "that has moved.\n" +
                     "  THIS IS PROBABLY GOOD NEWS: #1914 tracks removing that line once a stable " +
                     "Kotlin carries the upstream ICE fix, and its removal is precisely the event " +
@@ -8127,7 +8129,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                     "Gradle property in this build is `$effective` — an override from " +
                     "`~/.gradle/gradle.properties`, a `-P` flag, or an `ORG_GRADLE_PROJECT_` " +
                     "environment variable.\n" +
-                    "  Point (4) of `AGENTS.md`'s pre-merge gate paragraph was measured with wasm " +
+                    "  Point (4) of the pre-merge gate paragraph in `.claude/rules/conventions/build.md` was measured with wasm " +
                     "incremental compilation OFF, so it does not describe the build running here, " +
                     "and a gate run under this override proves something other than what the " +
                     "paragraph says it proves.\n" +
@@ -8160,8 +8162,8 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
         }
         if (catalogKotlin != measuredKotlin) {
             error(
-                "This repo's Kotlin is $catalogKotlin, but point (4) of `AGENTS.md`'s pre-merge " +
-                    "gate paragraph records a sentinel measurement taken on $measuredKotlin, so the " +
+                "This repo's Kotlin is $catalogKotlin, but point (4) of the pre-merge " +
+                    "gate paragraph in `.claude/rules/conventions/build.md` records a sentinel measurement taken on $measuredKotlin, so the " +
                     "paragraph describes a build that is no longer this one.\n" +
                     "  ANY move counts, in EITHER direction — this is an exact match rather than a " +
                     "`>` because the claim is about which task families retained IC state at one " +
@@ -9631,7 +9633,7 @@ val verifySeamHarnessCoverage by tasks.registering {
  * ## Why it only runs under `CI` (or when invoked by name)
  *
  * A `--tests`-filtered local run prunes one target's results directory to the filtered class, which
- * is indistinguishable here from a silent drop — and `CLAUDE.md` recommends `--tests` for exactly
+ * is indistinguishable here from a silent drop — and `AGENTS.md` recommends `--tests` for exactly
  * the single-test loop. Rather than guess, it stands down unless `CI` is set or somebody asked for
  * it by name. A full local `CI=1 ./gradlew build` reproduces what CI checks.
  *

@@ -20,8 +20,8 @@ the warning carried no news. At 40 it sits above the slowest task the nightly ha
 fires with about half an hour of the `apple` job's 90 minutes to spare; the workflow says why.
 
 A `0m 00s` row is not evidence that a task was quick. Kotlin/Native on macOS can report
-`time="0.0"` for a run that provably did its work (AGENTS.md, on `-P`-gated probes), so only a
-large number here means anything.
+`time="0.0"` for a run that provably did its work (`.claude/rules/conventions/tests.md`, on `-P`-gated probes),
+so only a large number here means anything.
 
 It never fails the step. A missing or unreadable XML is skipped: the test task's own result is the
 verdict, and this is only the report.

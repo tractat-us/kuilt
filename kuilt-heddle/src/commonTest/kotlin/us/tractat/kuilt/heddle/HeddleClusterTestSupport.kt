@@ -79,7 +79,8 @@ internal fun GovernedHeddleNode.asSchedulingPeer(): SchedulingPeer =
  *
  * The waiting set is drawn from [drawFrom], every lane by default: a lane left out of it idles for
  * the whole run. The draw walks a [List] the caller built, so a seed takes the same trajectory on
- * every target (AGENTS.md, *A seeded generator must impose its own total order*).
+ * every target (`.claude/rules/conventions/kotlin.md`, *A seeded generator must impose its own total
+ * order*).
  */
 internal class MixedWeightRun(
     private val root: GroupId,
