@@ -84,6 +84,11 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyLoom")
  * convention's `selfId` knob is deliberately **absent** here rather than defaulted (#1430);
  * `NearbyLoomKnobsTest` pins the distinctness the omission rests on.
  *
+ * A weave whose [Rendezvous.selfId] names an id presents that one instead of minting (#3954). It is
+ * the id the handshake announces, so the far end admits the joiner, and stamps its frames, under the
+ * chosen id. Two weaves on one loom that choose the same id cannot both link: each end's
+ * [PeerIdentityRegistry] refuses a remote announcing its own id, and the handshake fails.
+ *
  * ## A host accepts for exactly as long as it advertises (#2811)
  * One coroutine owns both: it takes the first joiner whose handshake succeeds, and advertising stops
  * when it ends, by a link, by [NearbySeam.close] or by the radio's event stream failing. Nothing else
@@ -148,8 +153,8 @@ public class NearbyLoom(
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         try {
             when (rendezvous) {
-                is Rendezvous.New -> openSession(rendezvous.pattern)
-                is Rendezvous.Existing -> joinSession(rendezvous.tag)
+                is Rendezvous.New -> openSession(rendezvous.pattern, rendezvous.selfId ?: freshPeerId())
+                is Rendezvous.Existing -> joinSession(rendezvous.tag, rendezvous.selfId ?: freshPeerId())
             }
         } catch (minted: CancellationException) {
             currentCoroutineContext().ensureActive()
@@ -170,8 +175,7 @@ public class NearbyLoom(
      * The background scope is derived from the caller's coroutine context so it
      * inherits the test dispatcher and is cleaned up when the seam is closed.
      */
-    private suspend fun openSession(config: Pattern): Seam {
-        val peerId = freshPeerId()
+    private suspend fun openSession(config: Pattern, peerId: PeerId): Seam {
         val endpointPeers = mutableMapOf<String, PeerId>()
         // The weave's peer-identity authority (#1821), keyed by Nearby endpoint ID and shared with
         // the handshake that admits an id and the seam that evicts one, so both answer from the
@@ -324,8 +328,7 @@ public class NearbyLoom(
      * Subscribe to [NearbyApi.endpointFound] BEFORE calling [NearbyApi.startDiscovery]
      * to avoid the emit-before-subscribe race with the fake's [MutableSharedFlow].
      */
-    private suspend fun joinSession(advertisement: Tag): Seam {
-        val joinerPeerId = freshPeerId()
+    private suspend fun joinSession(advertisement: Tag, joinerPeerId: PeerId): Seam {
         val endpointPeers = mutableMapOf<String, PeerId>()
         // See openSession — one registry per weave, shared with the handshake and the seam.
         val registry = PeerIdentityRegistry<String>(joinerPeerId)
