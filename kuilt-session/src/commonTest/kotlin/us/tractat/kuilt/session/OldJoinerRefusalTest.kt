@@ -140,7 +140,7 @@ class OldJoinerRefusalTest {
         val waited = (testScheduler.currentTime - askedAt).milliseconds
 
         assertAll(
-            { assertNotNull(SeamRoomFactory.derivedPeerId(hostAs, Pattern(TABLE)), "rig: a persona host chooses an id") },
+            { assertNotNull(SeamRoomFactory.derivedPeerId(hostAs, Pattern(TABLE), fabric.serverLoom), "rig: a persona host chooses an id") },
             {
                 val reason = assertIs<AdmissionFailure.Rejected>(failed.reason, "refused, not timed out")
                 assertEquals(RejectCode.ProtocolMismatch, reason.code)
