@@ -880,7 +880,8 @@ public class PersonaStore private constructor(
     /**
      * Erases the key under [handle], with its head, from [keys]: the only way this store deletes a
      * key. Call it on a [pending] handle once the app has checked it holds nothing to keep. The key of
-     * a [mint] that threw is one, and the next mint then makes a new key instead of finishing it.
+     * a [mint] that threw and kept no plan is one, and the next mint then makes a new key instead of
+     * finishing it.
      *
      * It also takes the handle an [UnreadableMintKeyException] names, which [pending] leaves out when
      * that mint kept its plan: the way out when the key never reads back, since until then every
