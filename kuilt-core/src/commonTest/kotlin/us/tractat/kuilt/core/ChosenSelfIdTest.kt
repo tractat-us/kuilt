@@ -21,6 +21,14 @@ import kotlin.test.assertFailsWith
 class ChosenSelfIdTest {
 
     @Test
+    fun aBlankChosenIdIsNoRendezvous() {
+        assertAll(
+            { assertFailsWith<IllegalArgumentException> { Rendezvous.New(Pattern("room"), selfId = PeerId(" ")) } },
+            { assertFailsWith<IllegalArgumentException> { Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("")) } },
+        )
+    }
+
+    @Test
     fun aChosenIdAlreadyLiveOnTheMeshIsRefused() = runTest {
         val mesh = InMemoryLoom()
         mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("kp-a")))
