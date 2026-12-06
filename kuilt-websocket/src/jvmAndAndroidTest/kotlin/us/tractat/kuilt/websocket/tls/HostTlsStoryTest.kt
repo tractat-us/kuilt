@@ -24,10 +24,15 @@ class HostTlsStoryTest {
         // The pin travels out of band, beside the join code: 43 characters, URL-safe.
         val pin: String = authority.pin.encoded
 
-        // Next start, on a new network: load, re-sign for the new address, keep again.
+        // Next start, on a new network: load, and re-sign when the address changed or the leaf is
+        // within a month of its end. Keep it again after a re-sign.
         val loaded = HostTlsIdentity.decode(kept)
         val moved = HostNames(listOf("localhost", "alice.local"), listOf(InetAddress.getByName("10.0.0.7")))
-        val identity = if (loaded.names == moved) loaded else loaded.reissue(moved, LeafLifetime.Maximum, clock)
+        val identity = if (loaded.needsReissue(moved, clock, renewBefore = 30.days)) {
+            loaded.reissue(moved, LeafLifetime.Maximum, clock)
+        } else {
+            loaded
+        }
 
         // A peer holding only the pin trusts the re-signed leaf: same CA, same pin.
         val trust = caPinningTrustManager(CaPin.parse(pin), clock)

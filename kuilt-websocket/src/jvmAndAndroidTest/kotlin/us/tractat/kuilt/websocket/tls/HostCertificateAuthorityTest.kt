@@ -84,6 +84,30 @@ class HostCertificateAuthorityTest {
     }
 
     @Test
+    fun needsReissueOnANameChangeOrAnApproachingEnd() {
+        // The leaf lives 825 days from an hour before mintedAt.
+        val identity = lanIdentity()
+        val moved = HostNames(listOf("alice.local"), listOf(InetAddress.getByName("10.0.0.7")))
+        assertAll(
+            { assertEquals(false, identity.needsReissue(hostNames, mintClock, renewBefore = 30.days)) },
+            { assertEquals(false, identity.needsReissue(hostNames, clockAfter(790.days), renewBefore = 30.days)) },
+            { assertEquals(true, identity.needsReissue(hostNames, clockAfter(800.days), renewBefore = 30.days)) },
+            { assertEquals(true, identity.needsReissue(hostNames, clockAfter(900.days), renewBefore = 30.days)) },
+            { assertEquals(true, identity.needsReissue(moved, mintClock, renewBefore = 30.days)) },
+        )
+    }
+
+    @Test
+    fun aLeafEndsNoLaterThanItsCa() {
+        val authority = HostCertificateAuthority.mint("ten-day CA", PermittedNames.LocalNetwork, 10.days, mintClock)
+        val identity = authority.issue(hostNames, LeafLifetime.Maximum, mintClock)
+        assertAll(
+            { assertEquals(authority.certificate.notAfter, identity.leafCertificate.notAfter) },
+            { caPinningTrustManager(authority.pin, mintClock).checkServerTrusted(identity.certificateChain.toTypedArray(), "ECDHE_ECDSA") },
+        )
+    }
+
+    @Test
     fun issueRefusesNamesTheCaMayNotVouchFor() {
         val authority = lanAuthority()
         assertAll(
