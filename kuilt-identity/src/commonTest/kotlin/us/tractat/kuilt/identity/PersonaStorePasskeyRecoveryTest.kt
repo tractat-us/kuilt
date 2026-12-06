@@ -148,6 +148,32 @@ class PersonaStorePasskeyRecoveryTest {
         )
     }
 
+    /**
+     * A P-256 record is checked against the inception as a passkey's is: one the persona does not
+     * commit as a P-256 key is refused, and so is one that would replace a passkey's record of the
+     * same key, which would drop the rpId #4105's guard reads. The persona here commits the passkey's
+     * key both ways, so only the second check stands between the record and the guard.
+     */
+    @Test
+    fun aP256RecordIsCheckedAndNeverReplacesAPasskey() = runTest {
+        val store = open()
+        val passkey = FakePasskey(6, "a.example")
+        val method = scheme.generate().id
+        val sources = listOf(passkeySource(passkey, "a.example"), RecoveryKeySource { RecordedRecovery.P256(passkey.key) }, RecoveryKeySource { RecordedRecovery.P256(method) })
+        val p = store.mint(Random(8), sources)
+        val minted = store.recoveryMethods(p.id)
+        val stranger = assertFailsWith<IllegalArgumentException> { store.recordRecovery(p.id, RecordedRecovery.P256(scheme.generate().id)) }
+        val overPasskey = assertFailsWith<IllegalArgumentException> { store.recordRecovery(p.id, RecordedRecovery.P256(passkey.key)) }
+        store.recordRecovery(p.id, RecordedRecovery.P256(method))
+        assertAll(
+            { assertTrue(requireNotNull(store.graph(p.id)).namesARecoveryMethod(passkey.key), "the rig: the inception commits the passkey's key as a P-256 key too") },
+            { assertIs<RecordedRecovery.Passkey>(minted.single { it.method == passkey.key }, "the rig: the mint recorded it as a passkey") },
+            { assertTrue("commits no P-256" in stranger.message.orEmpty(), stranger.message) },
+            { assertTrue("passkey" in overPasskey.message.orEmpty(), overPasskey.message) },
+            { assertEquals(minted, store.recoveryMethods(p.id), "the index is as the mint left it; the control records again what it holds") },
+        )
+    }
+
     /** The first key is a device, never a recovery method, under either kind. Nothing is signed. */
     @Test
     fun theFirstKeyIsNeverAPasskeyMethod() = runTest {
