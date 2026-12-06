@@ -89,7 +89,7 @@ class HubRoomIdTest {
     fun aResumedHandleReachesARoomHostedAsAChosenIdBeforeTheHubSaysItAgain() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val loom = resumableClient { hub }
             val handle = loom.join(InMemoryTag(TABLE))
             handle.broadcast(byteArrayOf(1))
@@ -124,7 +124,7 @@ class HubRoomIdTest {
     fun theHubsNextWordReplacesACarriedRoomId() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val loom = resumableClient { hub }
             val handle = loom.join(InMemoryTag(TABLE))
             handle.broadcast(byteArrayOf(1))
@@ -157,7 +157,7 @@ class HubRoomIdTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val first = Hub(this)
             val second = Hub(this, selfId = OTHER_HUB)
-            val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             var dials = 0
             val loom = resumableClient { if (dials++ == 1) second else first }
             val handle = loom.join(InMemoryTag(TABLE))
