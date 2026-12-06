@@ -272,7 +272,8 @@ public class NearbyLoom(
      *
      * The `catch` is on the attempt, and it is why a failed attempt costs nothing else. `ensureActive`
      * first, so that this coroutine's real cancellation ends the loop while a cancellation a callee
-     * minted costs one attempt like anything else (`AGENTS.md`, exception discipline).
+     * minted costs one attempt like anything else (`.claude/rules/conventions/kotlin.md`,
+     * exception discipline).
      * [NearbyEventStreamLostException] is the one failure that is not one attempt's, and it passes.
      */
     private suspend fun CoroutineScope.acceptUntilLinked(

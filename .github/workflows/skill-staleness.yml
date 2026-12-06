@@ -19,7 +19,7 @@ name: skill-staleness
 #   conflate them:
 #
 #     canonical vs library   "does the skill describe what we ship today?"
-#                            → CLAUDE.md's same-PR rule, plus THIS job
+#                            → the same-PR rule in .claude/rules/conventions/docs-sync.md, plus THIS job
 #     vendored vs canonical  "is the consumer's copy current?"
 #                            → the consumer's own daily sync-PR workflow
 #
@@ -216,7 +216,7 @@ jobs:
           set -eu
           TITLE="kuilt-primitives skill is behind the library"
           LABEL="skill-stale"
-          BODY="Published \`src/commonMain\` last moved **${DAYS} days** after \`.claude/skills/kuilt-primitives/SKILL.md\` was last updated. The budget is 7 days (see CLAUDE.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
+          BODY="Published \`src/commonMain\` last moved **${DAYS} days** after \`.claude/skills/kuilt-primitives/SKILL.md\` was last updated. The budget is 7 days (see .claude/rules/conventions/kuilt-primitives.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
 
           Modules whose published source moved since the skill did:
 
@@ -454,7 +454,7 @@ jobs:
                 | grep -v '^$' | cut -d/ -f1 | sort -u | sed 's/^/- `:/;s/$/`/'
             )
 
-            BODY="\`$FAMILY\`'s published \`src/commonMain\` last moved **${DAYS} days** after the newest of \`$COOK\`, \`$RULE\` and \`$REF\` (or \`$REF_DIR/\`). The budget is ${MAX_DAYS} days (see CLAUDE.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
+            BODY="\`$FAMILY\`'s published \`src/commonMain\` last moved **${DAYS} days** after the newest of \`$COOK\`, \`$RULE\` and \`$REF\` (or \`$REF_DIR/\`). The budget is ${MAX_DAYS} days (see .claude/rules/conventions/kuilt-primitives.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
 
             Modules in this family whose published source moved since its docs did:
 

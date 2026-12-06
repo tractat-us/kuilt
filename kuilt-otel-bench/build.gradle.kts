@@ -10,7 +10,7 @@
 //     works the day someone needs a baseline row. It asserts no timing.
 //   * `*Benchmark` takes the measurements. Excluded from the test task unless
 //     `-Pkuilt.benchmark.tests=true` — a task-level gate, so an un-run benchmark is absent from the
-//     results XML rather than a green row (AGENTS.md on -P-gated probes). Run them with:
+//     results XML rather than a green row (.claude/rules/conventions/tests.md on -P-gated probes). Run them with:
 //       ./gradlew :kuilt-otel-bench:test -Pkuilt.benchmark.tests=true --tests '*Benchmark'
 //     Tables go to stdout and to build/reports/otel-bench/<arm>.md.
 

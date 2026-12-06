@@ -276,8 +276,8 @@ public abstract class DurableStoreConformanceSuite {
      * The properties it drives — [aReadThatFailsIsNotAnAbsence], [aWriteThatFailsThrowsAnException],
      * [aDeleteThatFailsThrowsAnException] — are about what a backend does when its medium fails, and
      * `InMemoryDurableStore`, the reference, has no medium: a map lookup cannot fail. That is the shape
-     * AGENTS.md warns about — a property the reference cannot reach is a property nobody writes — and it
-     * is how two backends shipped a read error that answered "no such key" (#3327) and a third shipped
+     * `.claude/rules/conventions/tests.md` warns about — a property the reference cannot reach is a
+     * property nobody writes — and it is how two backends shipped a read error that answered "no such key" (#3327) and a third shipped
      * failures that are not `Exception`s at all (#3143), with this suite green on all of them.
      *
      * A `faultMedium(): MediumFault?` returning `null` for "I cannot break this" would let a durable

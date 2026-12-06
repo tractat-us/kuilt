@@ -105,7 +105,7 @@ evidence.
   module you touched (`rootGuards` is the root source-scan guards, which no test task reaches), and
   add the `macosArm64Test` of any module whose `appleTest` implements what you changed. Never
   whole-project: the build cache never serves a Kotlin/Native test, so a fresh worktree re-runs
-  every module's Apple suite (AGENTS.md § *Build & test commands*). That gate never runs `:examples`,
+  every module's Apple suite (`.claude/rules/conventions/build.md`). That gate never runs `:examples`,
   a plain JVM module whose task is `test`: a consensus, session or cluster *behaviour* change adds
   `:examples:test`.
 
@@ -122,7 +122,7 @@ evidence.
   whose source you just changed shows `FROM-CACHE`, re-run as `./gradlew clean && ./gradlew build
   --rerun-tasks` (add `--no-build-cache` if it persists) and confirm tasks are `EXECUTED`.
   `--rerun-tasks` without the leading `clean` is not cache-disabled: it leaves Kotlin's incremental
-  state in place (#1913, receipts in AGENTS.md § *Build & test commands*).
+  state in place (#1913, receipts in `.claude/rules/conventions/build.md`).
 
 - **A task `UP-TO-DATE` right after you edited its sources is Gradle's file-system watcher missing
   the edit, not a result.** Edit, build and restore within seconds under a warm daemon (a mutation
