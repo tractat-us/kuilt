@@ -32,6 +32,7 @@ import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
@@ -468,6 +469,7 @@ class KtorDeviceProofTest {
  * 10.1). The layout is a `u16`-prefixed "kuilt/device-proof", version 1, then five `u16`-prefixed
  * fields: subject key, audience, resource, nonce, an empty channel binding; then the signature.
  */
+@OptIn(IdentityInternalApi::class)
 private suspend fun legacyV1DeviceProof(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): ByteArray {
     fun u16(size: Int) = byteArrayOf((size ushr 8).toByte(), size.toByte())
     val tag = "kuilt/device-proof".encodeToByteArray()
