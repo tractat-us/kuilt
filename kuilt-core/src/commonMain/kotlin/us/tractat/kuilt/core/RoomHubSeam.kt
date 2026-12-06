@@ -27,6 +27,26 @@ internal fun interface OutboundSender {
      * from it.
      */
     val maxPayloadBytes: Int? get() = null
+
+    /**
+     * What this spoke's link reads beyond a room's frames. [SpokeWire.Legacy], the default, is a
+     * spoke that has not said it reads a room's chosen id: a client older than protocol 16, or a
+     * hand-built sender in a test.
+     */
+    val wire: SpokeWire get() = SpokeWire.Legacy
+}
+
+/** What a hub can tell one spoke's link about a room, beyond the room's frames (protocol 16). */
+internal sealed interface SpokeWire {
+    /**
+     * A spoke that has not said it reads a room's chosen id, as no client older than 16 can. It
+     * would credit a room's frames to the id its link knows the hub by, so a hub hosting a room as a
+     * chosen id does not admit it.
+     */
+    data object Legacy : SpokeWire
+
+    /** A spoke that reads a room's chosen id: [announce] sends it the [HubControl.RoomId] for this room. */
+    class ReadsRoomIds(val announce: suspend (PeerId) -> Unit) : SpokeWire
 }
 
 /**
@@ -111,8 +131,20 @@ internal fun interface OutboundSender {
  * because [Seam.peers] requires the roster collapse to be published **before** the `Torn` latch, so
  * mid-close there is an instant at which the roster is collapsed and `state` is not yet terminal.
  *
+ * ## A room hosted as a chosen id (protocol 16)
+ *
+ * [selfId] can differ from [linkId], the id every spoke's link already knows the hub by: a
+ * [MuxServerLoom] hosts a room as the id its [Rendezvous] chose. A spoke's link names [linkId] on
+ * every frame, so before admitting a spoke such a hub tells it the room's id
+ * ([SpokeWire.ReadsRoomIds]), and the spoke's channel view presents the hub under it. A spoke that
+ * cannot read that ([SpokeWire.Legacy]) is refused, structurally and silently as an authorizer
+ * denial is, before the authorizer is asked: admitted, it would credit the room's frames to
+ * [linkId]. A hub whose [selfId] is [linkId] tells nobody anything and refuses nobody for it.
+ *
  * @param channelName the room name, matching the [NamedMux] channel tag clients use.
- * @param selfId this server peer's own [PeerId].
+ * @param selfId the peer id this room presents as.
+ * @param linkId the peer id the spokes' links know this hub by: the [MuxServerLoom]'s own. Equal to
+ *   [selfId] for a hub built through the public constructor.
  * @param authorizer required authorization policy — invoked on first frame from each
  *   connection. Use [RoomAuthorizer.AllowAll] for open-access rooms and in tests.
  * @param onClose internal-constructor only; not part of the public API. Told this hub on every [close],
@@ -124,16 +156,17 @@ internal fun interface OutboundSender {
 public class RoomHubSeam internal constructor(
     internal val channelName: String,
     override val selfId: PeerId,
+    private val linkId: PeerId,
     private val authorizer: RoomAuthorizer,
     private val onClose: (RoomHubSeam) -> Unit,
 ) : Seam, PrincipalRoster {
 
-    /** A hub no loom owns: closing it tells nobody. */
+    /** A hub no loom owns: closing it tells nobody. Its spokes' links know it by [selfId]. */
     public constructor(
         channelName: String,
         selfId: PeerId,
         authorizer: RoomAuthorizer,
-    ) : this(channelName, selfId, authorizer, onClose = {})
+    ) : this(channelName, selfId, linkId = selfId, authorizer, onClose = {})
 
     private val lock = reentrantLock()
 
@@ -244,6 +277,7 @@ public class RoomHubSeam internal constructor(
         if (state.value is SeamState.Torn) return
         val alreadyRegistered = lock.withLock { registered[connPeerId] === sender }
         if (!alreadyRegistered) {
+            if (selfId != linkId && !toldRoomId(sender)) return
             if (!authorizer.authorize(connPeerId, channelName)) return
             val admitted = lock.withLock {
                 // Re-check INSIDE the registration critical section: a close() may have collapsed the
@@ -303,6 +337,16 @@ public class RoomHubSeam internal constructor(
             if (!admitted) return
         }
         inboundSpool.deliver(frame)
+    }
+
+    /**
+     * Tell [sender]'s spoke this room's id before it is admitted, so its link carries the word ahead
+     * of every frame the room sends it. `false` for a spoke that cannot read it, or whose link
+     * refused the send: neither is admitted.
+     */
+    private suspend fun toldRoomId(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
+        SpokeWire.Legacy -> false
+        is SpokeWire.ReadsRoomIds -> runCatchingCancellable { wire.announce(selfId) }.isSuccess
     }
 
     /**
