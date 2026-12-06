@@ -208,6 +208,26 @@ public suspend fun flushWithinSample(timeout: Duration, queueDrained: Completabl
 
 Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, keep `Unsupported`. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
 
+## A Mac and an iPhone in one room
+
+**Intent:** a desktop JVM build on a Mac has to join the same nearby room as a phone, and you are about
+to keep Multipeer for the desktop alone, run a WebSocket relay just for it, or wrap the dylib by hand.
+**Primitive:** `appleNwLoom(serviceType, roomKey)` (`:kuilt-nw`). The Apple targets and the desktop JVM
+each have one, with the same parameters, so the wiring is the same on both; on the JVM it drives the
+bundled `libkuilt.dylib`. Pass the loom to `SeamRoomFactory.electLobby` and both builds run one host
+election:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#electOneLobbyOnDesktopAndPhone -->
+```kotlin
+val loom = appleNwLoom("_kuilt._tcp", roomCode)
+if (loom.availability() is FabricAvailability.Unavailable) return null
+return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode), priority = 0)
+```
+
+The room code is the TLS key, so a peer with another code never connects. The desktop loom is
+`darwin-aarch64` only: on another JVM it reports `Unavailable` and a weave on it throws, which is the
+cue to offer another fabric. Launch the JVM with `--enable-native-access=ALL-UNNAMED`.
+
 ## A cancelled dial
 
 **Intent:** you are opening a WebSocket with Ktor's `webSocketSession`, or you wrote a wrapper to stop

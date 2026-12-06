@@ -145,6 +145,12 @@ public class NwUnreachableException(message: String) : Exception(message)
  * browser on that binding, which are the first seam's. Only a consumer-authored [NwApi] can reach this, since
  * this module's own factories build one binding per loom.
  *
+ * ## An unavailable binding
+ * A loom whose binding reports [FabricAvailability.Unavailable] — the JVM's `appleNwLoom` anywhere but
+ * macOS-arm64 — refuses every weave with an [IllegalStateException] carrying the reason, before anything
+ * listens or browses. That is the same exception type as a second rendezvous above, so tell the two apart by
+ * [availability] before weaving rather than by the exception.
+ *
  * ## Scope
  * Background collectors (the seam's three loops + this loom's discovery/dial loop) run on
  * `CoroutineScope(currentCoroutineContext() + SupervisorJob())`, inheriting the caller's dispatcher
@@ -335,6 +341,10 @@ public class NwLoom(
         TransportCapability(roles = NW_ROLES, availability = api.availability())
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
+        // A binding that knows it cannot work here says so before anything listens: the JVM bridge off macOS
+        // (#4189). Without this a weave would listen for `weaveTimeout` and then blame an unreachable peer.
+        // `Loom.capability` names this shape: a loom that reports Unavailable is one whose weave throws.
+        (api.availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
         while (true) {
             val (session, started) = weaveMutex.withMutex {
                 val held = heldSessionAfterAnyClose()
