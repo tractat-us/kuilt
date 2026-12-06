@@ -41,16 +41,16 @@ The rest of the surface, by what you would ask it:
 - **Who goes next, and why not me?** `previewPicks` lists the next picks without
   making them, from a count per leaf or from each leaf's queue of job estimates;
   `explain` returns a `WaitExplanation`, and `waitLine(waiting, eligible)` plays
-  the pick once and gives each leaf that same answer, for a table of reasons;
-  `entitlement` is a leaf's
-  fair share of the slots as an exact `Rational`; `shareLine(waiting)` reads the
-  tree once and its `ShareLine.share` gives any group's share of the pool, the
-  root and every group above a lane included, and `ShareLine.lag` how far the
-  group stands from that share at its parent, in units of service, positive when
-  it is owed; `ShareLine.had` is what the group has had beside its competing
-  siblings, `ShareLine.committed` what it holds on its edge in units, and
-  `ShareLine.forgiven` the history the scheduler let it off, all read at its
-  parent and tied to `lag` by an exact identity a host can check from them alone.
+  the pick once and gives each leaf that same answer, for a table of reasons.
+  `entitlement` is a leaf's fair share of the slots as an exact `Rational`.
+  `shareLine(waiting)` reads the tree once. Its `ShareLine.share` gives any
+  group's share of the pool, the root and every group above a lane included, and
+  `ShareLine.lag` how far the group stands from that share at its parent, in
+  units of service, positive when it is owed. `ShareLine.had` is what the group
+  has had beside its competing siblings, `ShareLine.committed` what it holds on
+  its edge in units, and `ShareLine.forgiven` the history the scheduler let it
+  off. All three are read at its parent and tied to `lag` by an exact identity a
+  host can check from them alone.
   Each fraction reads on both bases, so a row compares like with like:
   `ShareLine.shareAmongSiblings` is what the group is owed beside its siblings, the
   basis `had` is on, and `ShareLine.hadOfPool` what it has had of the whole pool,
@@ -204,17 +204,18 @@ whole ledger inherits the three merge laws for free.
   count either one's mint twice.
 - `Lifecycle` — an edge's `PREPARED → ACTIVE → CLOSING → RETIRED` state, merged by
   taking the higher one so closure always dominates activation.
-- `LedgerConflict` — the surfaced integrity/topology faults, including
+- `LedgerConflict` — the surfaced integrity/topology faults. They include
   `DualActiveInbound` (a child with two active inbound generations),
   `ClosureViolation` (entitlement crossing a retired generation), `LineageCycle`
-  (inbound edges that loop instead of reaching a root), `OrphanedTransferPath`
+  (inbound edges that loop instead of reaching a root) and `OrphanedTransferPath`
   (a peer-to-peer hand-off the topology moved out from under, which conservation
-  is structurally blind to), `MultipleRoots` (supply minted at more than one root —
-  two bootstraps merged into one ledger), `ConservationViolation` (the global
-  backstop: more service charged than supply ever minted) and
-  `FrozenCarriedHandoff` (a hand-off frozen on a replaced generation, naming the
-  peer whose fence ack the blocked move is waiting on — the one report here that
-  names a peer as the *cause* rather than as a party to the fault).
+  is structurally blind to). They also include `MultipleRoots` (supply minted at
+  more than one root — two bootstraps merged into one ledger) and
+  `ConservationViolation` (the global backstop: more service charged than supply
+  ever minted). The last is `FrozenCarriedHandoff`, a hand-off frozen on a
+  replaced generation. It names the peer whose fence ack the blocked move is
+  waiting on, the one report here that names a peer as the *cause* rather than
+  as a party to the fault.
 - `Gauge` — an edge's replicated virtual-time seat: where a new child starts competing, written by
   the scheduler and merged by taking the larger reading, so no single peer's guess is frozen in.
   The position is kept in 128 bits (`ticksHigh`, `ticksLow`), exactly and never capped, so a
@@ -241,11 +242,11 @@ whole ledger inherits the three merge laws for free.
 - Questions to ask before proposing a change, rather than re-deriving the rule:
   `weightFitsTheBudget(weight)` (could this weight ever be activated) and
   `EntitlementLedger.activationFitsTheBudget(edge)` (would its siblings let it
-  through); `EntitlementLedger.liveInboundEdges(child)` (the `ACTIVE` or
+  through). `EntitlementLedger.liveInboundEdges(child)` (the `ACTIVE` or
   `CLOSING` edges feeding a child, at most one on a healthy ledger),
   `mintedRoots()` (the roots supply was minted at, one on a healthy ledger) and
   `hasForgotten()` (whether a `LocalHeddle` has folded retired edges away, which
-  a replicated ledger never does); and `FairShareAllocator.peakPositionFraction`
+  a replicated ledger never does). And `FairShareAllocator.peakPositionFraction`
   (how far a parent has climbed toward its position ceiling, a diagnostic).
 - `HeddleInternalApi` — an opt-in marker on the few declarations `:kuilt-heddle`'s control
   plane reads and no consumer should: the finals a replica declares on a fenced edge
@@ -290,11 +291,11 @@ parent's immediate children (their `EdgeSummary`, their advertised `Demand`, the
 `AttachmentRecord`, and the edge's virtual-time seat from its `Gauge`) and returns a single
 `Grant`, or `null` when nobody is both eligible and demanding.
 
-The rule is *earliest eligible virtual deadline first* (EEVDF): each child has a
-virtual time that advances as it is granted service (so a hoarder is charged the moment
-it is issued entitlement, not only when it spends); a child is *eligible* when it is not
-ahead of the weighted-mean of its siblings; among the eligible, the one whose next grant
-would finish soonest wins. A freshly created child starts level with its siblings — no
+The rule is *earliest eligible virtual deadline first* (EEVDF). Each child has a
+virtual time that advances as it is granted service, so a hoarder is charged the moment
+it is issued entitlement, not only when it spends. A child is *eligible* when it is not
+ahead of the weighted-mean of its siblings, and among the eligible, the one whose next
+grant would finish soonest wins. A freshly created child starts level with its siblings — no
 credit for the parent's whole past — and an idle child that wakes is clamped forward to
 the current front, so neither can bank an unfair head start (design §7, §10.5–6). Each
 child's progress is a whole number of sixteenths of a unit, and every comparison is integer
