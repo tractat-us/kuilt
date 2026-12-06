@@ -157,6 +157,11 @@ public suspend fun PersonaGraph.revoke(
 /**
  * [by] retires the persona: once merged, no key speaks for it again.
  *
+ * **Call [PersonaStore.retire], not this**, on a persona this device holds. This form only signs:
+ * merging what it returns keeps the retirement and erases the passes, but the hosts those passes
+ * came from are gone with them, so nothing can name the hosts to tell. The store reads them first
+ * and answers them in [RetirementOutcome.Retired.hostsToTell], beside the recovery methods to offer.
+ *
  * [Refused][PersonaWrite.Refused], with nothing signed, as [endorse] is, and whenever the inception
  * commits a recovery method: then only a recovery method retires the persona ([retireAsRecovery]),
  * so a stolen device cannot.
@@ -222,6 +227,9 @@ public suspend fun PersonaGraph.revokeAsRecovery(
 
 /**
  * The recovery method [by] retires the persona.
+ *
+ * **Call [PersonaStore.retireAsRecovery], not this**, for the reason [retire] gives: merging what
+ * this returns erases the passes the hosts to tell are read from.
  *
  * [Refused][PersonaWrite.Refused] when the persona is already retired or [by] is not a recovery
  * method the inception commits.

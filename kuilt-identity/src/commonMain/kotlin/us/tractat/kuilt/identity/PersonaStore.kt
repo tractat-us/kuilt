@@ -477,13 +477,22 @@ public class PersonaStore private constructor(
      *
      * An ephemeral persona is never retired: it is held in no store, and ends with its process.
      *
+     * **End the rooms acting as the persona first**, as [forget] says. A room that keeps a pass after
+     * the hosts are read and before the erase has that pass erased, and its host is missing from
+     * [hostsToTell][RetirementOutcome.Retired.hostsToTell]. #4177 tracks reading the hosts and erasing
+     * the passes as one step.
+     *
      * [Refused][RetirementOutcome.Refused], with nothing signed or erased, when the persona is retired
      * already, or [by] has no authority to retire it.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when this store cannot be written.
-     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, unchanged;
-     *   a throw from the erase comes after the retirement is kept, and the next [open] finishes the erase.
+     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, unchanged.
+     *   A throw from the erase comes after the retirement is kept, and the next [open] finishes the erase,
+     *   but **the hosts to tell are lost**: a second call is [Refused][RetirementOutcome.Refused], since the
+     *   persona is retired, and the erase leaves no pass to read them from. A crash after [by] signs and
+     *   before the retirement is kept ends the same way, since the next [open] merges [by]'s last
+     *   statement and then erases. #4177 tracks keeping them.
      * @sample us.tractat.kuilt.identity.sampleRetirePersona
      */
     public suspend fun retire(persona: PersonaId, by: PersonaDeviceKey): RetirementOutcome =
@@ -495,11 +504,12 @@ public class PersonaStore private constructor(
      * this way when it deletes the board, with the passkey it made at the start.
      *
      * [Refused][RetirementOutcome.Refused] when the persona is retired already or [by] is not one of
-     * its recovery methods.
+     * its recovery methods. End the rooms acting as the persona first, as [retire] says.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
-     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, as [retire] says.
+     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, unchanged.
+     *   A throw from the erase comes after the retirement is kept, and loses the hosts to tell, as [retire] says.
      */
     public suspend fun retireAsRecovery(persona: PersonaId, by: StatementSigner): RetirementOutcome =
         retiring(persona) { graph -> graph.retireAsRecovery(by) }
@@ -652,6 +662,8 @@ public class PersonaStore private constructor(
      * When the persona is retired after the merge, every pass naming it or one of its keys is erased
      * from the key store ([DeviceKeyStore.forgetGrants]), since a retirement voids them all. The erase follows the write
      * here, so a crash between the two leaves the passes until the next [open], which erases them.
+     * The erase does not say which hosts the passes came from: to retire a persona from this device,
+     * call [retire] or [retireAsRecovery], which read them first.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException when [scheme][KeyScheme] cannot run, or this store cannot be written.

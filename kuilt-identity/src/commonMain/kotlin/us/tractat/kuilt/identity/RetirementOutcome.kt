@@ -23,6 +23,11 @@ public sealed interface RetirementOutcome {
      *
      * Read once, at the call: [hostsToTell] names passes the retirement then erases, so nothing on
      * the device can answer it again. Keep it until each host has been told.
+     *
+     * **When the retirement is kept and the call then throws, there is no [Retired], and the hosts
+     * are lost**: the erase fails or the process dies, a second call is [Refused] because the persona
+     * is retired, and the next [PersonaStore.open] erases the passes they would be read from. #4177
+     * tracks keeping them across that.
      */
     public class Retired internal constructor(
         /** The retirement, as signed. Send it to the persona's other devices. */
