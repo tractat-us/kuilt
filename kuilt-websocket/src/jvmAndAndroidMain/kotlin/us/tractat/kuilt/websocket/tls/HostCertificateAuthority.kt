@@ -111,7 +111,8 @@ public class HostCertificateAuthority private constructor(
          * @param commonName the name a person sees when a browser or a phone asks them to trust it.
          * @param permittedNames the only names the CA may vouch for; [PermittedNames.LocalNetwork]
          *   is what a LAN host needs.
-         * @param lifetime how long the CA lives, at least a day. It outlives many leaves: when it
+         * @param lifetime how long the CA lives, at least a day and ending no later than
+         *   9999-12-31, the last date a certificate can carry. It outlives many leaves: when it
          *   expires every peer has to pin a new one.
          */
         public fun mint(
@@ -121,10 +122,13 @@ public class HostCertificateAuthority private constructor(
             clock: Clock,
         ): HostCertificateAuthority {
             require(lifetime >= 1.days) { "a certificate authority lives at least a day, got $lifetime" }
+            val notBefore = (clock.now() - CLOCK_SKEW_ALLOWANCE).truncatedToSeconds()
+            require(lifetime <= LATEST_NOT_AFTER - notBefore) {
+                "a certificate ends by $LATEST_NOT_AFTER, the last time X.509 can write; $lifetime from $notBefore is past it"
+            }
             val keyPair = newP256KeyPair()
             val subject = Certificates.name(commonName)
             val keyId = keyIdentifier(keyPair.public)
-            val notBefore = (clock.now() - CLOCK_SKEW_ALLOWANCE).truncatedToSeconds()
             val tbs = Certificates.tbs(
                 issuer = subject,
                 subject = subject,
@@ -152,6 +156,9 @@ public class HostCertificateAuthority private constructor(
 
         /** Peers' clocks drift; a leaf minted this second should not be "not yet valid" on a phone a minute behind. */
         private val CLOCK_SKEW_ALLOWANCE = 1.hours
+
+        /** RFC 5280's last expressible time: the end of a four-digit GeneralizedTime year. */
+        private val LATEST_NOT_AFTER = Instant.parse("9999-12-31T23:59:59Z")
 
         /** Fixed and dotless, so no verifier mistakes it for a host name to check against the constraints. */
         private const val LEAF_COMMON_NAME = "kuilt host"
@@ -220,13 +227,19 @@ public class HostTlsIdentity internal constructor(
             require(blocks.map { it.first } == listOf(Pem.CERTIFICATE, Pem.CERTIFICATE, Pem.PRIVATE_KEY, Pem.PRIVATE_KEY)) {
                 "a host TLS identity is a leaf certificate, a CA certificate, a leaf key and a CA key, got ${blocks.map { it.first }}"
             }
-            val (leaf, ca) = blocks.take(2).map { Certificates.parse(it.second) }
+            val (leaf, ca) = blocks.take(2).map { certificateOf(it.second) }
             val (leafKey, caKey) = blocks.drop(2).map { privateKeyOf(it.second) }
             val authority = HostCertificateAuthority.restore(ca, caKey)
             require(leaf.basicConstraints == -1) { "the kept leaf certificate is a certificate authority" }
             require(signedBy(leaf, ca.publicKey)) { "the kept leaf certificate was not signed by the kept CA" }
             require(keysMatch(leafKey, leaf.publicKey)) { "the kept leaf key does not match its certificate" }
             return HostTlsIdentity(authority, leaf, leafKey)
+        }
+
+        private fun certificateOf(der: ByteArray): X509Certificate = try {
+            Certificates.parse(der)
+        } catch (e: CertificateException) {
+            throw IllegalArgumentException("a kept certificate is not a DER X.509 certificate", e)
         }
 
         private fun privateKeyOf(pkcs8: ByteArray): PrivateKey = try {
@@ -362,19 +375,20 @@ private fun signedBy(certificate: X509Certificate, key: PublicKey): Boolean = tr
     false
 }
 
+/** Whether [privateKey] is [publicKey]'s: false, never a throw, for a key of another kind or curve. */
 private fun keysMatch(privateKey: PrivateKey, publicKey: PublicKey): Boolean {
     val challenge = ByteArray(32).also(SecureRandom()::nextBytes)
-    val signature = try {
-        Signature.getInstance("SHA256withECDSA").apply {
+    return try {
+        val signature = Signature.getInstance("SHA256withECDSA").apply {
             initSign(privateKey)
             update(challenge)
         }.sign()
+        Signature.getInstance("SHA256withECDSA").run {
+            initVerify(publicKey)
+            update(challenge)
+            verify(signature)
+        }
     } catch (_: java.security.GeneralSecurityException) {
-        return false
-    }
-    return Signature.getInstance("SHA256withECDSA").run {
-        initVerify(publicKey)
-        update(challenge)
-        verify(signature)
+        false
     }
 }

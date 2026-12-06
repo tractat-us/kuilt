@@ -70,10 +70,12 @@ internal object Der {
 
     /**
      * An X.509 `Time`: UTCTime through 2049 and GeneralizedTime from 2050, which is what RFC 5280
-     * §4.1.2.5 requires of a certificate. Whole seconds; the caller has already truncated.
+     * §4.1.2.5 requires of a certificate. Whole seconds; the caller has already truncated. A year
+     * past 9999 has no four-digit form and is refused.
      */
     fun time(date: Date): ByteArray {
         val year = utc("yyyy").format(date).toInt()
+        require(year <= 9999) { "X.509 time ends at 9999-12-31, got year $year" }
         return if (year < 2050) {
             tlv(UTC_TIME, utc("yyMMddHHmmss'Z'").format(date).encodeToByteArray())
         } else {
