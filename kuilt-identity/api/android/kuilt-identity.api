@@ -34,7 +34,6 @@ public final class us/tractat/kuilt/identity/AdmissionProof {
 
 public final class us/tractat/kuilt/identity/AdmissionProof$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/AdmissionProof;
-	public final fun sign-mz3NijM (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun signV2-m2SP9yw (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -122,7 +121,6 @@ public final class us/tractat/kuilt/identity/Challenge {
 
 public final class us/tractat/kuilt/identity/Challenge$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Challenge;
-	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun signV2 (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/identity/EchoedTarget;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
