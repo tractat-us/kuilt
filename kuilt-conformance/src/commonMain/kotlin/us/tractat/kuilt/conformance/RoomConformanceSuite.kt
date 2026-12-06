@@ -2325,20 +2325,23 @@ public abstract class RoomConformanceSuite {
      * room one as persona A and room two as persona B, and an unrelated device, acting as a persona of
      * its own, joins both. Every frame each of the three hands its fabric, through admission and one app
      * frame, is captured below the room's framing. No 8-byte run, at any offset, may appear in both A's
-     * frames and B's unless the unrelated device sent it too. A run all three send is the protocol's own
+     * frames and B's unless the unrelated device sent it, or most of its bytes, too. A run all three send is the protocol's own
      * framing; a run only A and B send is something of the device's that followed it into both personas:
      * a device id, a peer id, a key.
      *
      * The unrelated device acts as a persona because a room acting as its device sends none of the
      * persona statements' framing, so every constant a persona sends would read as shared: measured on
      * the reference, all 60 of 60 runs red that way. Framing is judged byte by byte ([SharedRuns]):
-     * a run that covers any byte the unrelated device also sends is framing, since two random ids that
-     * end in the same character make a run with the field name after them that no one else sends.
-     * Judged run by run, 8 of 60 runs red on such a straddle.
+     * a byte the unrelated device also sends, within a run of its own, is framing, and a shared run
+     * counts only when at least [SHARED_RUN_OWN_BYTES] of its bytes are not. Two random ids that end in
+     * the same character make a run with the field name after them that no one else sends; counting
+     * every such run, 16 of 60 clean runs red.
      *
-     * Eight bytes, because nothing that names a device is shorter: a persona's device id is 32 hex
-     * characters, a derived peer id 3 more than its base58, a key 33 bytes. Two random values agree on
-     * eight bytes by chance about once in 2^64 for raw bytes, and once in 58^8 for base58 text.
+     * The 8-byte window bounds what the row sees, not just how it slides. A shared value of 8 bytes or
+     * more is caught: a persona's device id is 32 hex characters, a derived peer id 3 more than its
+     * base58, a key 33 bytes, a salt 16. A shorter one is caught only beside framing and only from
+     * [SHARED_RUN_OWN_BYTES] bytes up; inside a field, between bytes that differ, no window holds it with
+     * shared bytes around it, so the row cannot see it. [SharedRuns] has the measurements.
      *
      * Before it compares, the row asserts its rig fired: each host admitted its persona as that persona,
      * each of the four joins delivered its app frame, and each capture holds frames. An empty capture

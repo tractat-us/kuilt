@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.StoredPersona
@@ -45,6 +46,12 @@ internal enum class TwoPersonaLink {
 
     /** Both personas join with one explicit peer id, which [SeamRoomFactory.join] sends as given. */
     SharedPeerId,
+
+    /**
+     * Both personas are minted from one seed, so both inceptions carry one 16-byte salt: what a mint
+     * reusing its randomness across personas would send.
+     */
+    SharedSalt,
 }
 
 /**
@@ -55,8 +62,8 @@ internal enum class TwoPersonaLink {
  * weaves through a loom that records every frame its seams send, so a capture is exactly what that
  * role handed the fabric.
  *
- * [planted] is the value [link] makes the two personas share, as it travels, for a control to look for
- * in the row's red; `null` for [TwoPersonaLink.None].
+ * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex), for a
+ * control to look for in the row's red; `null` for [TwoPersonaLink.None].
  */
 internal class ReferenceTwoPersonaRig(
     private val rig: TwoPersonaRig,
@@ -76,8 +83,10 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     val storeKey = StoreKey("rig.two-personas")
     val durable = InMemoryDurableStore()
     val minted = PersonaStore.open(durable, device, device.keyScheme, storeKey)
-    val mintedA = minted.mint(Random(300))
-    val mintedB = minted.mint(Random(301))
+    // Mint seeds are disjoint from every fakeKeyStore index: a store's persona keys are drawn from
+    // Random(index), so a mint seeded with one would share its salt with that store's first key.
+    val mintedA = minted.mint(Random(MINT_A))
+    val mintedB = minted.mint(Random(if (link == TwoPersonaLink.SharedSalt) MINT_A else MINT_B))
     val personas = when (link) {
         TwoPersonaLink.SharedDeviceId -> {
             val bytes = checkNotNull(durable.read(storeKey)) { "rig: the persona store wrote its personas" }
@@ -85,7 +94,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
             copy.write(storeKey, bytes.replacingOnce(mintedB.localDeviceId, mintedA.localDeviceId))
             PersonaStore.open(copy, device, device.keyScheme, storeKey)
         }
-        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId -> minted
+        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt -> minted
     }
     val personaA = personas.held(mintedA.id)
     val personaB = personas.held(mintedB.id)
@@ -93,7 +102,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
         TwoPersonaLink.SharedDeviceId -> check(personaA.localDeviceId == personaB.localDeviceId) {
             "rig: the rewritten store sends one device id for both personas: ${personaA.localDeviceId}, ${personaB.localDeviceId}"
         }
-        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId -> check(personaA.localDeviceId != personaB.localDeviceId) {
+        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt -> check(personaA.localDeviceId != personaB.localDeviceId) {
             "rig: the persona store gave A and B one device id, ${personaA.localDeviceId}"
         }
     }
@@ -108,7 +117,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     val sharedPeerId = PeerId("kp-one-id-for-two-personas")
     val other = fakeKeyStore(301)
     val otherPersonas = PersonaStore.open(InMemoryDurableStore(), other, other.keyScheme)
-    val otherActs = ActAs.Persona(otherPersonas.mint(Random(302)), otherPersonas)
+    val otherActs = ActAs.Persona(otherPersonas.mint(Random(MINT_UNRELATED)), otherPersonas)
     val rig = object : TwoPersonaRig {
         override val hostOne: RoomFactory = factory(loomOne, fakeKeyStore(310), ActAs.Device, "5b8e07c1a94f3d26")
         override val patternOne: Pattern = Pattern(ROOM_ONE)
@@ -133,6 +142,9 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
         TwoPersonaLink.None -> null
         TwoPersonaLink.SharedDeviceId -> personaA.localDeviceId
         TwoPersonaLink.SharedPeerId -> sharedPeerId.value
+        TwoPersonaLink.SharedSalt -> personas.salt(personaA.id).also { salt ->
+            check(salt == personas.salt(personaB.id)) { "rig: A and B were minted from one seed but carry two salts" }
+        }
     }
     return ReferenceTwoPersonaRig(rig, planted)
 }
@@ -150,6 +162,15 @@ private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
         return checkNotNull(rooms[name]) { "rig: no room named $name" }.weave(rendezvous)
     }
 }
+
+/** Mint seeds, disjoint from every `fakeKeyStore` index this rig uses (300, 301, 310, 311). */
+private const val MINT_A = 1300
+private const val MINT_B = 1301
+private const val MINT_UNRELATED = 1302
+
+/** [id]'s inception salt, as hex. */
+private fun PersonaStore.salt(id: PersonaId): String =
+    checkNotNull(graph(id)) { "rig: the store holds $id" }.statements.filterIsInstance<Inception>().single().salt.toHexString()
 
 private fun PersonaStore.held(id: PersonaId): StoredPersona = personas().single { it.id == id }
 
