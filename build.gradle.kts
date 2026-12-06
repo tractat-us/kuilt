@@ -8408,15 +8408,16 @@ val verifySkillDescriptionBudget by tasks.registering {
         }
 
         // Positive control, run on every execution: each arm must red on exactly its own shape,
-        // and the healthy arms must stay clear. The cap arms sit on the boundary, and the 1,025 arm
-        // is the case the old 1,536 cap passed. The supplementary-plane arm is one code point and
-        // two UTF-16 units, so a count by `length` would red it.
+        // and the healthy arms must stay clear. The cap arms sit on the spec's boundary, and the
+        // 1,025 arm is the case the old 1,536 cap passed. Their lengths are LITERALS, not derived
+        // from `cap`: fixtures built from `cap` move with it, so raising `cap` back to 1,536 kept
+        // this control green, which is how it was first written (#4211). The supplementary-plane
+        // arm is one code point and two UTF-16 units (U+1F9F5), so a count by `length` would red it.
         fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
-        val atCap = "a".repeat(cap)
         val controls = listOf(
-            "at the cap" to (failures("x", skill(atCap)) to null),
-            "one over the cap" to (failures("x", skill(atCap + "a")) to "x: `description:` is ${cap + 1} characters, 1 over"),
-            "at the cap, one supplementary code point" to (failures("x", skill("a".repeat(cap - 1) + "🧵")) to null),
+            "1,024 characters" to (failures("x", skill("a".repeat(1024))) to null),
+            "1,025 characters" to (failures("x", skill("a".repeat(1025))) to "x: `description:` is 1025 characters, 1 over"),
+            "1,024 code points, one supplementary" to (failures("x", skill("a".repeat(1023) + "🧵")) to null),
             "colon-space" to (failures("x", skill("Use it for: rejoin")) to "x: `description:` contains a colon-space"),
             "space-hash" to (failures("x", skill("Use it for #1")) to "x: `description:` contains a space-hash"),
             "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
