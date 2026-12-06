@@ -322,6 +322,7 @@ public final class us/tractat/kuilt/websocket/tls/HostTlsIdentity {
 	public final fun getLeafCertificate ()Ljava/security/cert/X509Certificate;
 	public final fun getLeafPrivateKey ()Ljava/security/PrivateKey;
 	public final fun getNames ()Lus/tractat/kuilt/websocket/tls/HostNames;
+	public final fun needsReissue-SxA4cEA (Lus/tractat/kuilt/websocket/tls/HostNames;Lkotlin/time/Clock;J)Z
 	public final fun reissue-9UzQJO8 (Lus/tractat/kuilt/websocket/tls/HostNames;ILkotlin/time/Clock;)Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;
 }
 

@@ -50,7 +50,8 @@ public class HostCertificateAuthority private constructor(
     public val pin: CaPin = CaPin.of(certificate.publicKey)
 
     /**
-     * Issue a leaf for [names] under a fresh ECDSA P-256 key.
+     * Issue a leaf for [names] under a fresh ECDSA P-256 key. It lives [lifetime], or until this CA
+     * ends if that comes first.
      *
      * The leaf is checked against this CA's own chain verification before it is returned, so a leaf
      * this returns is one a [caPinningTrustManager] holding [pin] accepts at [clock]'s now.
@@ -80,11 +81,13 @@ public class HostCertificateAuthority private constructor(
     /** Sign a leaf with no check that a peer would accept it — tests build the leaves peers must refuse. */
     internal fun signLeaf(publicKey: PublicKey, names: HostNames, lifetime: LeafLifetime, now: Instant): X509Certificate {
         val notBefore = (now - CLOCK_SKEW_ALLOWANCE).truncatedToSeconds()
+        // A leaf never outlives the CA that vouches for it.
+        val caNotAfter = Instant.fromEpochMilliseconds(certificate.notAfter.time)
         val tbs = Certificates.tbs(
             issuer = certificate.subjectX500Principal.encoded,
             subject = Certificates.name(LEAF_COMMON_NAME),
             notBefore = notBefore,
-            notAfter = notBefore + lifetime.days.days,
+            notAfter = minOf(notBefore + lifetime.days.days, caNotAfter),
             publicKey = publicKey,
             extensions = listOf(
                 Certificates.extension(BASIC_CONSTRAINTS, critical = true, Der.sequence()),
@@ -170,8 +173,9 @@ public class HostCertificateAuthority private constructor(
  *
  * This is what a host keeps across restarts. [encode] it to bytes and write them somewhere durable —
  * a `DurableStore` from `kuilt-store`, or a file only the host's user can read, since it holds both
- * private keys — and [decode] it on the next start. When the host's addresses change, [reissue] the
- * leaf: same key, same CA, so every peer that pinned [caPin] still trusts it.
+ * private keys — and [decode] it on the next start. When [needsReissue] says so — the host's
+ * addresses changed, or the leaf nears its end — [reissue] the leaf: same key, same CA, so every
+ * peer that pinned [caPin] still trusts it.
  *
  * @property authority the CA that signed the leaf.
  * @property leafCertificate the certificate the host presents.
@@ -188,8 +192,20 @@ public class HostTlsIdentity internal constructor(
     /** What a server sends on the handshake: the leaf, then the CA a pinning peer checks it against. */
     public val certificateChain: List<X509Certificate> = listOf(leafCertificate, authority.certificate)
 
-    /** The names the leaf answers to — compare against the host's current ones to decide whether to [reissue]. */
+    /** The names the leaf answers to. */
     public val names: HostNames = Certificates.namesOf(leafCertificate)
+
+    /**
+     * Whether to [reissue] before serving: the host is now called something other than the leaf's
+     * [names], or the leaf ends within [renewBefore] of [clock]'s now. Call it on every start, since
+     * [decode] does not look at dates and a host whose address never changes would otherwise serve
+     * an expired leaf.
+     *
+     * A leaf ends no later than its CA, so once the CA itself is within [renewBefore] of its end this
+     * stays true after every reissue: what the host needs then is a new CA, and its peers a new pin.
+     */
+    public fun needsReissue(names: HostNames, clock: Clock, renewBefore: Duration): Boolean =
+        names != this.names || Instant.fromEpochMilliseconds(leafCertificate.notAfter.time) - clock.now() <= renewBefore
 
     /**
      * Re-sign the leaf for [names], keeping its key and its CA.
@@ -218,7 +234,7 @@ public class HostTlsIdentity internal constructor(
          * It checks that the pieces belong together — the CA is a self-signed CA, the leaf is
          * signed by it, each key is its certificate's — so a mixed-up or corrupted file is refused
          * here rather than at a peer's handshake. It does not check dates: an expired leaf decodes,
-         * and the host [reissue]s it.
+         * and [needsReissue] then says to [reissue] it.
          *
          * @throws IllegalArgumentException when [bytes] are not a whole, consistent identity.
          */
