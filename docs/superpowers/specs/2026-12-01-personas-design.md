@@ -626,14 +626,17 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   **pass** to is kept while the pass may be presented: until the latest pass recorded for it has
   run out by the clock-skew allowance, on the clock the host judges passes by (#4159). A room
   issues every persona it admits a pass, so a pin that never lapsed would keep every persona a
-  room ever admitted. A persona holding a **standing revocation**, one that counts in its graph, or
+  room ever admitted, and a pass with no expiry (terms of `Duration.INFINITE`) pins its persona
+  forever. A persona holding a **standing revocation**, one that counts in its graph, or
   a standing **reveal** that kills an endorsement of its key (#4066), is kept for the cache's
   lifetime or until it retires (#4109, #4159): a device key does not expire and an open host asks
   for no pass, so an evicted revocation would let the revoked device back in on its stale
   statements. Under an open policy one member can mint persona after persona and revoke a device in
-  each, so every entry kept for a standing revocation or reveal and not retired, pass or no pass,
-  counts against a **revocation cap** (default 1,024). Each time their number reaches it from
-  below, the host logs one warning. Reaching it evicts nothing and refuses nothing: it is the host's
+  each, retire each, or join each on terms that never expire, so every entry the bound can never
+  evict counts against a **revocation cap** (default 1,024): a standing revocation or reveal, a
+  tombstone, and a pass with no expiry, whatever else it holds (#4109, #4159). Retiring a revoked
+  persona keeps it counted. Each time their number reaches the cap from below, the host logs one
+  warning. Reaching it evicts nothing and refuses nothing: it is the host's
   alarm that the cache is growing past honest use. (A bee host serves exactly one board and ends
   with it, so for bee retirement is local: it must work offline, telling no host.) The host records
   each persona it issued a pass to with that pass's `notAfter`, the latest one per persona, since
