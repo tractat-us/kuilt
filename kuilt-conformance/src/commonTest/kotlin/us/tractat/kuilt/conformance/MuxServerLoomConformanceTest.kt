@@ -264,8 +264,13 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
             val room = hosted[name] ?: f.serverLoom.host(Pattern(name))
 
             val clientId = rendezvous.selfId ?: CLIENT
-            val base = f.clientSeam(clientId, Random(99L)).also { clientBase = it }
-            val channel = NamedMux(base, scope.backgroundScope).channel(name)
+            // A MuxClientLoom over this one link, as a real client of the hub is: its mux reads the
+            // id a room hosted as a chosen id presents as, which a plain NamedMux does not.
+            val link = object : Loom {
+                override suspend fun weave(rendezvous: Rendezvous): Seam =
+                    f.clientSeam(clientId, Random(99L)).also { clientBase = it }
+            }
+            val channel = MuxClientLoom(link, rendezvous, scope.backgroundScope) { name }.weave(rendezvous)
             // A hub admits a connection on its FIRST frame for that room. Announce, then wait on
             // the hub's observable roster so `join()` returns a genuinely-admitted member.
             channel.broadcast(byteArrayOf())
