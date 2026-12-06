@@ -235,9 +235,12 @@ authenticator's mapping of a peer id to a link.
 ```kotlin
 sealed interface Rendezvous {
     val selfId: PeerId?                                       // this session's id; null = the loom's own
-    data class New(val pattern: Pattern, override val selfId: PeerId? = null) : Rendezvous  // host
+    data class New(val pattern: Pattern, val chosenId: ChosenHostId?) : Rendezvous     // host; selfId = chosenId?.id
     data class Existing(val tag: Tag, override val selfId: PeerId? = null) : Rendezvous     // join
 }
+
+// A host's chosen id names what a client too old to read it is told; there is no default.
+data class ChosenHostId(val id: PeerId, val oldClients: OldClients)   // OldClients = Refuse(payload) | TellNothing
 
 interface Loom {
     suspend fun weave(rendezvous: Rendezvous): Seam           // the ONE abstract method
