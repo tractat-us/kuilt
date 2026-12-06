@@ -76,7 +76,8 @@ public class PersonaHarness(
     public val newPersonaCache: () -> PersonaCache,
     /**
      * Two personas on one device, and what they send, for
-     * [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon] (personas Task 6.5). Not
+     * [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon] (personas Task 6.5) and
+     * [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect] (#4206). Not
      * defaulted: a harness that cannot capture its rooms' bytes declares
      * [TwoPersonaCapture.Unsupported] with an issue.
      */
@@ -92,7 +93,7 @@ public class PersonaHarness(
  */
 public sealed interface TwoPersonaCapture {
 
-    /** The harness can capture what its rooms send: the two-persona row runs on [rig]. */
+    /** The harness can capture what its rooms send: the two-persona rows run on [rig]. */
     public data class Supported(val rig: TwoPersonaRig) : TwoPersonaCapture
 
     /**
@@ -114,6 +115,12 @@ public sealed interface TwoPersonaCapture {
  * Each `sent` function returns every frame the rooms of that role have handed the fabric so far, in
  * order, as the bytes left the device: captured at the [us.tractat.kuilt.core.Seam] the loom wove,
  * below every framing the room adds, so a field the session or its multiplexer writes is in them.
+ * Frames a room sends after its link heals are in them too.
+ *
+ * It is also the rig behind [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect]
+ * (#4206), which drops and restores each role's links ([drop], [restore]), so every joiner room's loom
+ * must heal a dropped seam in place, as [us.tractat.kuilt.core.MuxClientLoom] does: a room whose
+ * re-weave cannot come back ends instead, and the row reds on its rig.
  */
 public interface TwoPersonaRig {
     /** The device hosting room one, acting as itself. The row calls [RoomFactory.host] on it once. */
