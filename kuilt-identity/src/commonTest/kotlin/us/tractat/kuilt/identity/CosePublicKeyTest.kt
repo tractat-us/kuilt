@@ -12,9 +12,29 @@ import kotlin.test.assertNull
  * [COSE] is the COSE_Key of [WebAuthnVectors.PASSKEY_POINT], the key that signed the WebAuthn vectors,
  * in the canonical CTAP2 order an authenticator writes (`1, 3, -1, -2, -3`). Its `y` was computed
  * outside kuilt, in Python, from the curve equation and the compressed point's parity.
+ *
+ * [CHROME_ATTESTATION] is real: the authenticator data Chrome's CDP virtual authenticator returned
+ * for a passkey made under `localhost` by `BrowserPasskeysVirtualAuthenticatorTest`, which prints it.
+ * [CHROME_KEY] and [CHROME_CREDENTIAL] were read out of it in Python, not by kuilt.
  */
 class CosePublicKeyTest {
     private val x = WebAuthnVectors.PASSKEY_POINT.substring(2)
+
+    /** A real attestation reads as its key and credential id; under another rpId, or without its attested-data flag, it does not. */
+    @Test
+    fun aRealAttestationReadsAsTheKeyItNames() {
+        val bytes = CHROME_ATTESTATION.hexToByteArray()
+        val read = assertNotNull(attestedCredentialOrNull(bytes, "localhost"))
+        val noAttestedData = bytes.copyOf().also { it[32] = 0x05 }
+        assertAll(
+            { assertEquals(DidKey.ofCompressedPoint(CHROME_KEY.hexToByteArray()), read.key) },
+            { assertEquals(CHROME_CREDENTIAL, read.credentialId.toHexString()) },
+            { assertNull(attestedCredentialOrNull(bytes, "board.example"), "another rpId's hash") },
+            { assertNull(attestedCredentialOrNull(noAttestedData, "localhost"), "no attested credential data flag") },
+            { assertNull(attestedCredentialOrNull(bytes + byteArrayOf(0), "localhost"), "a byte after the key with no extensions flag") },
+            { assertNull(attestedCredentialOrNull(bytes.copyOfRange(0, bytes.size - 1), "localhost"), "cut short") },
+        )
+    }
 
     private fun cose(
         kty: String = "0102",
@@ -71,6 +91,12 @@ class CosePublicKeyTest {
     }
 
     private companion object {
+        const val CHROME_ATTESTATION = "49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763450000000101020304050607080102030405060708" +
+            "0020ae2e70ff31585b76c7eb3fd5247659d3e317abba1f4acb1e45ab2cd4d4423f12" +
+            "a5010203262001215820d0c1bd941e8c50fa77e542fef2545f7bdafaab0c12f9fe04f3c7390d70560c70" +
+            "225820459a88f98f2a70f880ac98dbb836f2496fd65e9d8d5b9c02a71883025412a2ff"
+        const val CHROME_CREDENTIAL = "ae2e70ff31585b76c7eb3fd5247659d3e317abba1f4acb1e45ab2cd4d4423f12"
+        const val CHROME_KEY = "03d0c1bd941e8c50fa77e542fef2545f7bdafaab0c12f9fe04f3c7390d70560c70"
         const val Y = "84eef8171634f794156578a27e4c00c9a016006a7ad10e0596a4fb7cacba72f6"
         const val COSE = "a5010203262001215820ecbadd62f5f06a59b562fba48b2f935fc1028cea6c2ce0eff9c2f6bd8e76508a" +
             "22582084eef8171634f794156578a27e4c00c9a016006a7ad10e0596a4fb7cacba72f6"
