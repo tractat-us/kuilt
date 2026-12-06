@@ -104,13 +104,19 @@ public sealed interface TwoPersonaCapture {
 }
 
 /**
- * The rig behind [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon]: two rooms, each
- * hosted by a device of its own; one device holding two personas, [personaA] and [personaB]; and an
- * unrelated device that joins both rooms, the same device each time.
+ * The rig behind [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon]: two rooms, both
+ * hosted by one device; one device holding two personas, [personaA] and [personaB]; and an unrelated
+ * device that joins both rooms, the same device each time.
  *
  * [asPersonaA] and [asPersonaB] are **one device**: the same key store, the same persona store and
  * the same device id provider, which a room acting as a persona must never call. A rig that puts them
  * on two devices proves nothing about one device.
+ *
+ * [hostOne] and [hostTwo] are **one device** too, with one key, each room on a link of its own. One
+ * host is the stronger setting: it sees both personas, and the pass it hands A in room one is issued by
+ * the host B returns to, so nothing but the pass naming persona A keeps it out of B's Proof. On two
+ * hosts the issuer alone would keep it out, and the reconnect row could not tell a room that filters
+ * by persona from one that does not; it asserts the one-host setting before it compares.
  *
  * Each `sent` function returns every frame the rooms of that role have handed the fabric so far, in
  * order, as the bytes left the device: captured at the [us.tractat.kuilt.core.Seam] the loom wove,
@@ -132,7 +138,7 @@ public interface TwoPersonaRig {
     /** What a room joins to reach [patternOne]'s session. */
     public val joinOne: Tag
 
-    /** The device hosting room two, acting as itself. The row calls [RoomFactory.host] on it once. */
+    /** The device hosting room two, [hostOne]'s, acting as itself. The row calls [RoomFactory.host] on it once. */
     public val hostTwo: RoomFactory
 
     /** The session [hostTwo] opens; [joinTwo] reaches it. */

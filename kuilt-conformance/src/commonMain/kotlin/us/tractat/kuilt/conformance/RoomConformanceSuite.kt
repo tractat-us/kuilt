@@ -74,6 +74,7 @@ import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.GrantReach
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
@@ -89,6 +90,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -2385,12 +2387,21 @@ public abstract class RoomConformanceSuite {
      * sent, admission and return together, is then compared as the admission row compares it, so a span
      * B sends on the way back in that A sent at any point reds, whichever phase A sent it in.
      *
+     * Both hosts are one device and hand out passes good in any room of theirs
+     * ([twoPersonaAdmission]), so the pass A was handed in room one is one B could present in room two:
+     * its issuer is B's host and its reach covers B's room. The only thing that keeps it out of B's
+     * Proof is that it names persona A, which is what [us.tractat.kuilt.session.ActAs.Persona] promises.
+     * A room that let it through reds here on the bytes of A's pass, persona A's inception hash among
+     * them.
+     *
      * Before comparing, the row asserts its rig fired, the admission row's preconditions and these:
      * - each role's room healed its own link, so the return was its own reconnect;
      * - each role sent a Proof after its drop, and A's and B's each carried a pass, so the way back in
      *   presented passes and a leaked one would have had somewhere to go;
-     * - when B's link dropped, the device's store held a pass naming persona A or A's key, so B had A's
-     *   pass to hand when it presented its own.
+     * - when B's link dropped, the device's store held a pass naming persona A or A's key, issued by B's
+     *   host as itself and good in any of its rooms, so only the pass's subject stood between it and B's
+     *   Proof. A harness hosting the two rooms on two devices, or scoping passes to one room, fails here
+     *   rather than passing on a pass B could never have presented.
      */
     @Test
     public fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(): TestResult =
@@ -2403,6 +2414,7 @@ public abstract class RoomConformanceSuite {
                 val seated = seatTwoPersonas(h, rig, rooms)
                 val aKey = seated.seenOne.single { it.id == seated.a.selfId }.key
                 val bKey = seated.seenTwo.single { it.id == seated.b.selfId }.key
+                val hostTwoKey = seated.b.roster.value.singleOrNull { it.id == seated.hostTwo.selfId }?.key
                 val beforeA = rig.sentAsA().size
                 val beforeB = rig.sentAsB().size
                 val beforeC = rig.sentByUnrelated().size
@@ -2418,13 +2430,22 @@ public abstract class RoomConformanceSuite {
                 val backB = sentB.drop(beforeB).proofs()
                 val backC = sentC.drop(beforeC).proofs()
                 fun Grant.names(persona: PersonaId, key: DidKey) = subject == GrantSubject.Persona(persona) || subject == GrantSubject.Key(key)
-                val heldPasses = heldAtB.joinToString { "${it.subject}" }
+                // A pass of A's that B's host would take as its own, in B's room: only its subject keeps it out.
+                fun Grant.presentableToBsHost() = hostTwoKey != null && issuer == GrantAuthority.Key(hostTwoKey) && scope == GrantScope.AnyRoomOfIssuer
+                val heldPasses = heldAtB.joinToString { "${it.subject} from ${it.issuer} for ${it.scope}" }
                 assertAll(
                     *seated.rigFired(rig),
                     { assertTrue(rig.heals(TwoPersonaRole.PersonaA) >= 1, "rig: A's room healed its own link (heals ${rig.heals(TwoPersonaRole.PersonaA)})") },
                     { assertTrue(rig.heals(TwoPersonaRole.PersonaB) >= 1, "rig: B's room healed its own link (heals ${rig.heals(TwoPersonaRole.PersonaB)})") },
                     { assertTrue(rig.heals(TwoPersonaRole.Unrelated) >= 2, "rig: the unrelated device's rooms each healed their link (heals ${rig.heals(TwoPersonaRole.Unrelated)})") },
-                    { assertTrue(heldAtB.any { it.names(rig.personaA, aKey) }, "rig: the device's store held a pass naming persona A when B's link dropped; it held [$heldPasses]") },
+                    { assertNotNull(hostTwoKey, "rig: B's room sees its host's key") },
+                    {
+                        assertTrue(
+                            heldAtB.any { it.names(rig.personaA, aKey) && it.presentableToBsHost() },
+                            "rig: when B's link dropped, the device's store held a pass naming persona A, issued by B's host " +
+                                "(${hostTwoKey?.value}) and good in any of its rooms, so only its subject kept it from B; it held [$heldPasses]",
+                        )
+                    },
                     { assertTrue(heldAtB.any { it.names(rig.personaB, bKey) }, "rig: and one naming persona B, for B to present; it held [$heldPasses]") },
                     { assertTrue(backA.any { it.grants.isNotEmpty() }, "rig: A sent a Proof presenting a pass on its way back in (${backA.size} Proof(s): $backA)") },
                     { assertTrue(backB.any { it.grants.isNotEmpty() }, "rig: B sent a Proof presenting a pass on its way back in (${backB.size} Proof(s): $backB)") },
@@ -2464,8 +2485,8 @@ public abstract class RoomConformanceSuite {
      * room it opens is added to [rooms], for the row to leave.
      */
     private suspend fun seatTwoPersonas(h: PersonaHarness, rig: TwoPersonaRig, rooms: MutableList<Room>): TwoPersonaSeating {
-        val hostOne = rig.hostOne.host(rig.patternOne, memberName = "One", admission = h.openAdmission()).also { rooms += it }
-        val hostTwo = rig.hostTwo.host(rig.patternTwo, memberName = "Two", admission = h.openAdmission()).also { rooms += it }
+        val hostOne = rig.hostOne.host(rig.patternOne, memberName = "One", admission = h.twoPersonaAdmission()).also { rooms += it }
+        val hostTwo = rig.hostTwo.host(rig.patternTwo, memberName = "Two", admission = h.twoPersonaAdmission()).also { rooms += it }
         val a = rig.asPersonaA.join(rig.joinOne).also { rooms += it }
         val cOne = rig.unrelated.join(rig.joinOne).also { rooms += it }
         val b = rig.asPersonaB.join(rig.joinTwo).also { rooms += it }
@@ -3724,6 +3745,19 @@ public abstract class RoomConformanceSuite {
 
     /** [openAdmission] for the persona rows: its cache checks signatures in the scheme the harness's keys sign in. */
     private fun PersonaHarness.openAdmission(): HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), newPersonaCache())
+
+    /**
+     * The two-persona rows' host admission: everyone in, on a pass good in **any** room of the issuer
+     * ([GrantReach.AnyRoomOfIssuer]), so the pass a host hands A in room one is one B could present in
+     * room two. With both rooms hosted by one device, as [TwoPersonaRig] asks, the issuer and the room are
+     * then no barrier to B presenting A's pass, and the one thing keeping it out is that it names persona A
+     * (#4206).
+     */
+    private fun PersonaHarness.twoPersonaAdmission(): HostAdmission = HostAdmission(
+        AdmissionPolicy { AdmissionDecision.Admit(GrantTerms(1.hours, GrantReach.AnyRoomOfIssuer)) },
+        RevocationList.inMemory(),
+        newPersonaCache(),
+    )
 
     // ── Declared gaps ─────────────────────────────────────────────────────────
 

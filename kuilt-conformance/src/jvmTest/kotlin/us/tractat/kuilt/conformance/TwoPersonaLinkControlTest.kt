@@ -3,6 +3,7 @@ package us.tractat.kuilt.conformance
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -19,8 +20,9 @@ import kotlin.test.assertTrue
  * has both join with one explicit peer id, which the factory sends as given. [TwoPersonaLink.SharedSalt]
  * mints both from one seed, so both inceptions carry one 16-byte raw salt.
  * [TwoPersonaLink.PresentsTheOtherPersonasPass] has B's room present, on its way back in, the pass
- * naming persona A that the device's one key store holds. None plants a value of exactly
- * [SHARED_RUN_BYTES]: whether a value that short reds depends on its random neighbours.
+ * naming persona A that the device's one key store holds; its red names persona A's inception hash, the
+ * pass's subject. None plants a value of exactly [SHARED_RUN_BYTES]: whether a value that short reds
+ * depends on its random neighbours.
  *
  * `jvmTest` for [RoomConformanceGapDeclarationTest]'s reason: the suite's methods return `TestResult`,
  * which is `Unit` here but a `Promise` on wasm, where [assertFailsWith] would pass on a body that had
@@ -38,14 +40,17 @@ class TwoPersonaLinkControlTest {
     fun sharedSaltIsCaught() = assertCaught(TwoPersonaLink.SharedSalt) { twoPersonasOnOneDeviceSendNothingInCommon() }
 
     /**
-     * B presenting A's pass on its way back in reds the reconnect row, naming the pass's id. The leak
-     * starts only once B's link drops, so the admission row, which drops no link, passes on the same
-     * rig: that is the gap the reconnect row closes.
+     * B presenting A's pass on its way back in reds the reconnect row, naming what the pass names:
+     * persona A's inception hash. The leak arms when B's link drops, so every Proof B sends from then on
+     * must have carried A's pass; one that went out without it, for want of a pass in the store, is
+     * counted by the rig and fails here rather than vanishing into the room's send.
      */
     @Test
     fun otherPersonasPassOnTheWayBackInIsCaught() {
-        assertCaught(TwoPersonaLink.PresentsTheOtherPersonasPass) { twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() }
-        suiteOver(TwoPersonaLink.PresentsTheOtherPersonasPass) {}.twoPersonasOnOneDeviceSendNothingInCommon()
+        var built: ReferenceTwoPersonaRig? = null
+        assertCaught(TwoPersonaLink.PresentsTheOtherPersonasPass, { built = it }) { twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() }
+        val rig = checkNotNull(built) { "rig: the row built no rig" }
+        assertEquals(0, rig.leakMisses, "rig: every Proof B sent after its drop carried A's pass")
     }
 
     /** A link planted at admission reds the reconnect row too, which compares everything the admission row does. */
@@ -60,9 +65,13 @@ class TwoPersonaLinkControlTest {
             PersonaFixture.Supported(scope.referencePersonaHarness(TwoPersonaCapture.Supported(scope.referenceTwoPersonaRig(link).also(built))))
     }
 
-    private fun assertCaught(link: TwoPersonaLink, row: RoomConformanceSuite.() -> TestResult) {
+    private fun assertCaught(
+        link: TwoPersonaLink,
+        also: (ReferenceTwoPersonaRig) -> Unit = {},
+        row: RoomConformanceSuite.() -> TestResult,
+    ) {
         var built: ReferenceTwoPersonaRig? = null
-        val suite = suiteOver(link) { built = it }
+        val suite = suiteOver(link) { built = it; also(it) }
         val failure = assertFailsWith<AssertionError> { suite.row() }
         val planted = checkNotNull(checkNotNull(built) { "rig: the row built no rig" }.planted) { "rig: $link planted nothing" }
         val message = failure.message.orEmpty()

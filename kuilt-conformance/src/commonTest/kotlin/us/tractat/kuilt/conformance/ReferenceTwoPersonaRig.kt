@@ -78,8 +78,8 @@ internal enum class TwoPersonaLink {
 /**
  * The reference two-persona rig: [SeamRoomFactory]s on the test's clock, each room hosted over a
  * [MuxServerLoom] of its own and joined over [MuxClientLoom]s, so a joiner's link can drop and heal in
- * place, as the reference return harness's do (#4206). Room one is hosted by fake device 310 and room
- * two by 311. Fake device 300 mints personas A and B in one persona store and joins as each. Fake
+ * place, as the reference return harness's do (#4206). Fake device 310 hosts both rooms, with one key
+ * store, as [TwoPersonaRig] asks. Fake device 300 mints personas A and B in one persona store and joins as each. Fake
  * device 301 is the unrelated device: it mints a persona of its own and joins both rooms as it, so it
  * sends every constant a persona sends. Each role weaves through a loom that records every frame its
  * seams send, so a capture is exactly what that role handed the fabric.
@@ -91,12 +91,18 @@ internal enum class TwoPersonaLink {
  * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex, the
  * key a leaked pass names as hex), for a control to look for in the row's red; `null` for [TwoPersonaLink.None],
  * and for [TwoPersonaLink.PresentsTheOtherPersonasPass] until B's room has presented A's pass.
+ * [leakMisses] counts the Proofs that leak should have rewritten and could not, because the device's
+ * store held no pass naming persona A then: a Proof the rig sent as an honest room would. The leak
+ * runs inside the room's send, which logs and drops a throw, so a miss is counted rather than thrown.
  */
 internal class ReferenceTwoPersonaRig(
     private val rig: TwoPersonaRig,
     private val plantedNow: () -> String?,
+    private val missesNow: () -> Int,
 ) : TwoPersonaRig by rig {
     val planted: String? get() = plantedNow()
+
+    val leakMisses: Int get() = missesNow()
 }
 
 /** Builds the [ReferenceTwoPersonaRig], linking its personas by [link]. */
@@ -150,6 +156,9 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
             check(personaA.localDeviceId != personaB.localDeviceId) { "rig: the persona store gave A and B one device id, ${personaA.localDeviceId}" }
     }
 
+    // One host device for both rooms, each room on a server of its own: the pass it hands A in room one
+    // is then issued by the host B returns to, so only its subject keeps it from B (#4206).
+    val hostStore = fakeKeyStore(310, virtualClock)
     val sentA = Capture()
     val sentB = Capture()
     val sentC = Capture()
@@ -165,10 +174,10 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     val otherPersonas = PersonaStore.open(InMemoryDurableStore(), other, other.keyScheme)
     val otherActs = ActAs.Persona(otherPersonas.mint(Random(MINT_UNRELATED)), otherPersonas)
     val rig = object : TwoPersonaRig {
-        override val hostOne: RoomFactory = factory(serverOne, fakeKeyStore(310), ActAs.Device, "5b8e07c1a94f3d26")
+        override val hostOne: RoomFactory = factory(serverOne, hostStore, ActAs.Device, HOST_DEVICE_ID)
         override val patternOne: Pattern = Pattern(ROOM_ONE)
         override val joinOne: Tag = InMemoryTag(ROOM_ONE)
-        override val hostTwo: RoomFactory = factory(serverTwo, fakeKeyStore(311), ActAs.Device, "e46a1f9c02d7b835")
+        override val hostTwo: RoomFactory = factory(serverTwo, hostStore, ActAs.Device, HOST_DEVICE_ID)
         override val patternTwo: Pattern = Pattern(ROOM_TWO)
         override val joinTwo: Tag = InMemoryTag(ROOM_TWO)
         override val asPersonaA: RoomFactory = if (link == TwoPersonaLink.SharedPeerId) asA.joiningAs(sharedPeerId) else asA
@@ -209,7 +218,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
             check(salt == personas.salt(personaB.id)) { "rig: A and B were minted from one seed but carry two salts" }
         }
     }
-    return ReferenceTwoPersonaRig(rig) { planted ?: leak?.presented() }
+    return ReferenceTwoPersonaRig(rig, plantedNow = { planted ?: leak?.presented() }, missesNow = { leak?.misses() ?: 0 })
 }
 
 private const val ROOM_ONE = "two-personas-one"
@@ -223,7 +232,10 @@ private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
     }
 }
 
-/** Mint seeds, disjoint from every `fakeKeyStore` index this rig uses (300, 301, 310, 311). */
+/** The host device's id, which its rooms, acting as the device, send. */
+private const val HOST_DEVICE_ID = "5b8e07c1a94f3d26"
+
+/** Mint seeds, disjoint from every `fakeKeyStore` index this rig uses (300, 301, 310). */
 private const val MINT_A = 1300
 private const val MINT_B = 1301
 private const val MINT_UNRELATED = 1302
@@ -285,11 +297,14 @@ private fun sessionNameOf(rendezvous: Rendezvous): String = when (rendezvous) {
 /**
  * The leak [TwoPersonaLink.PresentsTheOtherPersonasPass] plants: once [arm]ed, every Proof a seam of
  * [over] sends also carries each pass [store] holds naming [personaA] or its key on this device. It
- * rewrites nothing before then, so B's first admission is what an honest room sends.
+ * rewrites nothing before then, so B's first admission is what an honest room sends. A Proof it should
+ * rewrite while the store holds no such pass goes out as it is and is counted ([misses]): the rewrite
+ * runs inside the room's send, which would log and drop a throw.
  */
 private class OtherPersonasPass(private val store: DeviceKeyStore, private val personaA: StoredPersona, private val personaHash: ByteArray) {
     private val armed = atomic(false)
     private val leaked = atomic<String?>(null)
+    private val missed = atomic(0)
 
     fun arm() {
         armed.value = true
@@ -300,6 +315,9 @@ private class OtherPersonasPass(private val store: DeviceKeyStore, private val p
      * less its first byte. `null` before a Proof carried one.
      */
     fun presented(): String? = leaked.value
+
+    /** How many Proofs went out unrewritten after [arm], for want of a pass naming persona A. */
+    fun misses(): Int = missed.value
 
     fun over(loom: Loom): Loom = object : Loom by loom {
         // Delegation forwards `host` and `join` to [loom]'s own, which would weave past this override.
@@ -328,7 +346,10 @@ private class OtherPersonasPass(private val store: DeviceKeyStore, private val p
         val proof = AdmitMessage.decode(payload) as? AdmitMessage.Proof ?: return payload
         val named = setOf(GrantSubject.Persona(personaA.id), GrantSubject.Key(personaA.key.id))
         val passes = store.grants().filter { it.subject in named }
-        check(passes.isNotEmpty()) { "rig: the device's store held no pass naming persona A when B's room came back in" }
+        if (passes.isEmpty()) {
+            missed.incrementAndGet()
+            return payload
+        }
         // What A's pass carries that only A sends otherwise is its subject: persona A's inception hash,
         // or A's key on this device. Its id and signature are no use as a marker, since a host renews
         // the pass at A's own return, so the one B presents is not the one A did. A key's first byte is
