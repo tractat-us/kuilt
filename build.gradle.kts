@@ -6497,6 +6497,34 @@ object LockBodyScanner {
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*Mutex(?![A-Za-z0-9_])""",
         )
 
+    // The types whose `afterRelease` runs its effect once the outermost hold lets go: the only receivers
+    // whose `afterRelease { … }` body is deferred. A type joins here when it declares one (#4165).
+    private val afterReleaseInit =
+        Regex(
+            """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
+                """(?:ReplicatorLock|ControlLock)\s*\(""",
+        )
+    private val afterReleaseTyped =
+        Regex(
+            """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
+                """(?:ReplicatorLock|ControlLock)(?![A-Za-z0-9_])""",
+        )
+
+    /** A `fun` declared in this file, by its name: `launchAfterRelease` is deferred only where it is one. */
+    private val funDecl = Regex("""(?<![A-Za-z0-9_.:])fun\b([^(\n]*)\(""")
+
+    /** What a file declares that decides whether a `…AfterRelease { … }` body is deferred. */
+    private class Deferral(val afterReleaseHolders: Set<String>, val localFuns: Set<String>)
+
+    private fun deferralOf(code: String) = Deferral(
+        afterReleaseHolders = (afterReleaseInit.findAll(code) + afterReleaseTyped.findAll(code))
+            .map { it.groupValues[1] }
+            .toSet(),
+        localFuns = funDecl.findAll(code)
+            .mapNotNull { trailingIdentifier.find(it.groupValues[1])?.groupValues?.get(1) }
+            .toSet(),
+    )
+
     /** `receiver.method {` — the shape every `withLock` call site takes, whatever the alias. */
     private val trailingLambdaCall =
         Regex("""(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*\{""")
@@ -6520,16 +6548,11 @@ object LockBodyScanner {
      * cold-flow builders (run on collection). A SAM constructor is handled separately, by the
      * capitalised-identifier test — it is stored and invoked by its consumer.
      *
-     * Matched by bare name, whatever the receiver, like every entry here: a `foo.afterRelease { … }`
-     * on some other type, whose body did run under the lock, would be masked too. Only
-     * `ReplicatorLock` declares `afterRelease` and only `Quilter` declares `launchAfterRelease`
-     * today; a second declaration of either name is the point to make this receiver-aware.
+     * Matched by bare name, whatever the receiver. The two after-release names are not here, because
+     * a bare name is not enough for them: see [isDeferredOpener].
      */
     private val deferring = setOf(
         "launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy",
-        // `Quilter`'s: a coroutine created under its lock and started after release, and an effect run
-        // after release (#4128). Neither body runs in the critical section.
-        "launchAfterRelease", "afterRelease",
     )
 
     /**
@@ -6561,10 +6584,11 @@ object LockBodyScanner {
         val localSuspend = suspendFunDecl.findAll(code)
             .mapNotNull { trailingIdentifier.find(it.groupValues[1])?.groupValues?.get(1) }
             .toSet()
+        val deferral = deferralOf(code)
         val out = mutableListOf<Violation>()
-        for ((brace, holder) in lockRegions(code, threadBound)) {
+        for ((brace, holder) in lockRegions(code, threadBound, deferral)) {
             val end = matchingBrace(code, brace) ?: continue
-            val body = maskDeferredLambdas(code, brace + 1, end)
+            val body = maskDeferredLambdas(code, brace + 1, end, deferral)
             val lockLine = code.take(brace).count { it == '\n' } + 1
             fun record(at: Int, call: String) {
                 out += Violation(
@@ -6619,10 +6643,12 @@ object LockBodyScanner {
             .toSet()
 
     /** Index of the `{` opening each thread-bound critical section, paired with how it was acquired. */
-    private fun lockRegions(code: String, threadBound: Set<String>): List<Pair<Int, String>> {
+    private fun lockRegions(code: String, threadBound: Set<String>, deferral: Deferral): List<Pair<Int, String>> {
         val out = mutableListOf<Pair<Int, String>>()
         trailingLambdaCall.findAll(code)
             .filter { it.groupValues[1] in threadBound }
+            // An after-release lock's `afterRelease { … }` is the one member whose body is not a section.
+            .filterNot { it.groupValues[2] == "afterRelease" && it.groupValues[1] in deferral.afterReleaseHolders }
             .forEach { out += (it.range.last) to "${it.groupValues[1]}.${it.groupValues[2]}" }
         // `synchronized(x) { … }`: step over the balanced argument list to reach the body's `{`.
         for (m in synchronizedCall.findAll(code)) {
@@ -6645,11 +6671,11 @@ object LockBodyScanner {
      * runs outside the critical section, and counting it would grandfather the very files this guard
      * protects — see the object's KDoc.
      */
-    private fun maskDeferredLambdas(code: String, from: Int, end: Int): String {
+    private fun maskDeferredLambdas(code: String, from: Int, end: Int, deferral: Deferral): String {
         val body = StringBuilder(code.substring(from, end))
         var i = from
         while (i < end) {
-            if (code[i] == '{' && isDeferredOpener(code, i)) {
+            if (code[i] == '{' && isDeferredOpener(code, i, deferral)) {
                 val close = matchingBrace(code, i) ?: break
                 for (k in i..minOf(close, end - 1)) {
                     if (code[k] != '\n') body[k - from] = ' '
@@ -6668,8 +6694,15 @@ object LockBodyScanner {
      * `scope.launch(start = CoroutineStart.LAZY) { … }` resolves to `launch`. Anything unrecognised is
      * treated as running INLINE, which is the conservative direction: `if`/`when`/`else`/`try` and
      * `forEach`/`let`/`getOrPut` all land there and keep their contents in scope.
+     *
+     * The two after-release names are decided by receiver, since a bare name would mask a body that
+     * runs under the lock on any other type that declares one. `x.afterRelease { … }` is deferred only
+     * when this file declares `x` as a `ReplicatorLock` or a `ControlLock`, the two types whose
+     * `afterRelease` runs its effect after the outermost release (#4128, #4165).
+     * `launchAfterRelease { … }` is deferred only unqualified, in a file that declares that `fun`:
+     * `Quilter`'s. A third type with either member joins `afterReleaseInit`/`afterReleaseTyped`.
      */
-    private fun isDeferredOpener(code: String, brace: Int): Boolean {
+    private fun isDeferredOpener(code: String, brace: Int, deferral: Deferral): Boolean {
         var i = brace - 1
         while (i >= 0 && code[i].isWhitespace()) i--
         if (i >= 0 && code[i] == ')') {
@@ -6682,8 +6715,21 @@ object LockBodyScanner {
             i--
             while (i >= 0 && code[i].isWhitespace()) i--
         }
-        val name = trailingIdentifier.find(code.take(i + 1))?.groupValues?.get(1) ?: return false
-        return name in deferring || name.first().isUpperCase()
+        val owner = trailingIdentifier.find(code.take(i + 1)) ?: return false
+        val name = owner.groupValues[1]
+        var j = owner.range.first - 1
+        while (j >= 0 && code[j].isWhitespace()) j--
+        val receiver = if (j >= 0 && code[j] == '.') {
+            trailingIdentifier.find(code.take(j))?.groupValues?.get(1)
+        } else {
+            null
+        }
+        val qualified = j >= 0 && code[j] == '.'
+        return when (name) {
+            "afterRelease" -> receiver in deferral.afterReleaseHolders
+            "launchAfterRelease" -> !qualified && name in deferral.localFuns
+            else -> name in deferring || name.first().isUpperCase()
+        }
     }
 
     /** Index OF the `}` matching the `{` at [open], or null if unbalanced. */
@@ -6829,7 +6875,8 @@ object LockBodyControls {
     /**
      * `Quilter`'s wrapper (#4128): its body call is `section`, which no `with…Lock` pattern names, so
      * only the wrapper's type marks it thread-bound. A suspend call in the section must fire, and one
-     * in a coroutine it creates to start after release must not.
+     * in a coroutine it creates to start after release must not. That holds because the file declares
+     * `launchAfterRelease`, as `Quilter` does (#4165).
      */
     private val wrapper = """
         class Quilter(private val seam: Seam) {
@@ -6838,6 +6885,26 @@ object LockBodyControls {
             suspend fun bad() = lock.section {
                 seam.broadcast(frame)
                 launchAfterRelease { seam.sendTo(peer, frame) }
+            }
+
+            private fun launchAfterRelease(block: suspend () -> Unit): Job = TODO()
+        }
+    """.trimIndent()
+
+    /**
+     * `afterRelease` is deferred by RECEIVER (#4165): `ControlLock`'s body runs after release and must
+     * be silent; the same name on a receiver this file does not declare as an after-release lock runs
+     * under the lock and must fire, and so must a QUALIFIED `launchAfterRelease`. Both fired nowhere
+     * while the mask matched the bare names.
+     */
+    private val afterReleaseReceiver = """
+        class HeddleControlPlane(private val seam: Seam, private val other: Effects) {
+            private val lock = ControlLock()
+
+            fun apply() = lock.withLock {
+                lock.afterRelease { seam.sendTo(peer, frame) }
+                other.afterRelease { seam.broadcast(frame) }
+                other.launchAfterRelease { delay(5) }
             }
         }
     """.trimIndent()
@@ -6879,6 +6946,12 @@ object LockBodyControls {
         expect("aliased (NearbySeam's inverted alias: only the atomicfu one fires)", aliased, 1, listOf(".send("))
         expect("synchronized (JVM monitor, inline forEach)", synchronized, 1, listOf(".emit("))
         expect("wrapper (ReplicatorLock's section; a send started after release)", wrapper, 1, listOf(".broadcast("))
+        expect(
+            "afterReleaseReceiver (ControlLock's afterRelease is deferred; another type's, and a qualified launchAfterRelease, are not)",
+            afterReleaseReceiver,
+            2,
+            listOf(".broadcast(", "delay("),
+        )
         // The same wrapper source again, through the task's own file pre-filter rather than straight
         // into the scanner: the arm above stays green when the pre-filter stops naming the wrapper,
         // which is the exact way `Quilter.kt` once fell out of the scan (#4128).
