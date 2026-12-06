@@ -23,7 +23,7 @@ class ChosenSelfIdTest {
     @Test
     fun aBlankChosenIdIsNoRendezvous() {
         assertAll(
-            { assertFailsWith<IllegalArgumentException> { Rendezvous.New(Pattern("room"), selfId = PeerId(" ")) } },
+            { assertFailsWith<IllegalArgumentException> { Rendezvous.New(Pattern("room"), ChosenHostId(PeerId(" "), ChosenHostId.OldClients.TellNothing)) } },
             { assertFailsWith<IllegalArgumentException> { Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("")) } },
         )
     }
@@ -31,7 +31,7 @@ class ChosenSelfIdTest {
     @Test
     fun aChosenIdAlreadyLiveOnTheMeshIsRefused() = runTest {
         val mesh = InMemoryLoom()
-        mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("kp-a")))
+        mesh.weave(Rendezvous.New(Pattern("room"), ChosenHostId(PeerId("kp-a"), ChosenHostId.OldClients.TellNothing)))
 
         assertFailsWith<IllegalStateException> {
             mesh.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-a")))
@@ -41,7 +41,7 @@ class ChosenSelfIdTest {
     @Test
     fun aMintedOrdinalSkipsAnIdAlreadyChosen() = runTest {
         val mesh = InMemoryLoom()
-        val chosen = mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("peer-2")))
+        val chosen = mesh.weave(Rendezvous.New(Pattern("room"), ChosenHostId(PeerId("peer-2"), ChosenHostId.OldClients.TellNothing)))
         val first = mesh.join(InMemoryTag("room"))
         val second = mesh.join(InMemoryTag("room"))
 
@@ -125,7 +125,7 @@ class ChosenSelfIdTest {
         val desired = MutableStateFlow(listOf(PlyId("a") to first as Loom))
         val composite = CompositeLoom(desired, UnconfinedTestDispatcher(testScheduler))
 
-        val seam = composite.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("kp-x")))
+        val seam = composite.weave(Rendezvous.New(Pattern("room"), ChosenHostId(PeerId("kp-x"), ChosenHostId.OldClients.TellNothing)))
         desired.value = listOf(PlyId("a") to first, PlyId("b") to late)
         late.peers.first { it.isNotEmpty() }
 

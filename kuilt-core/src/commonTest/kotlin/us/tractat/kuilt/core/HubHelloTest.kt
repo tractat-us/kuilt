@@ -56,7 +56,7 @@ class HubHelloTest {
             dispatcher = dispatcher,
             random = Random(13L),
         )
-        val table = scope.async { loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN)) }
+        val table = scope.async { loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing))) }
         val lobby = scope.async { loom.weave(Rendezvous.New(Pattern(LOBBY))) }
 
         /** A client's raw link to this hub, its server end passed through [serverEnd] first. */

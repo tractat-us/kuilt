@@ -89,6 +89,12 @@ import kotlin.time.Duration.Companion.seconds
  * as a chosen id refuses a client that has not said it reads one: a client older than 16, or a
  * plain [NamedMux]. A room hosted as this loom's own id admits those exactly as before 16.
  *
+ * Whoever chooses the id also chooses what such a client is told ([ChosenHostId.oldClients]). On
+ * [ChosenHostId.OldClients.Refuse] the room sends it the refusal's bytes, once per link, on that
+ * room's channel only, once every other check has passed; it never closes the link, which carries
+ * the client's other rooms. On [ChosenHostId.OldClients.TellNothing] it says nothing, and the client
+ * waits out its own deadline.
+ *
  * A client says it reads one in a HELLO, its link's first frame, and the hub answers that HELLO with
  * its own, once, before reading the link's next frame. The hub never sends one unprompted, so a link
  * whose client says nothing carries exactly the frames it carried before 16. A HELLO anywhere but
@@ -415,9 +421,9 @@ public class MuxServerLoom(
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     /**
-     * Hosts [Rendezvous.New]'s room as [Rendezvous.selfId], or as this loom's [selfId] when it
-     * chooses none. A room hosted as a chosen id admits only a client at protocol 16 or later; see
-     * [RoomHubSeam].
+     * Hosts [Rendezvous.New]'s room as its [Rendezvous.New.chosenId], or as this loom's [selfId] when
+     * it chooses none. A room hosted as a chosen id admits only a client at protocol 16 or later, and
+     * sends an older one the chosen id's [ChosenHostId.oldClients] refusal; see [RoomHubSeam].
      *
      * @throws IllegalArgumentException if the session name does not encode to 1..255 UTF-8 bytes, the
      *   names a [NamedMux] channel can carry. An empty name is the hub link's own control frames'.
@@ -425,7 +431,12 @@ public class MuxServerLoom(
      *   idempotent per room, and one room cannot present two ids.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-        is Rendezvous.New -> roomFor(rendezvous.pattern.sessionName, rendezvous.selfId ?: selfId)
+        is Rendezvous.New -> roomFor(
+            channelName = rendezvous.pattern.sessionName,
+            roomId = rendezvous.chosenId?.id ?: selfId,
+            // A room hosted as this loom's own id refuses no client, so it has nothing to tell one.
+            oldClients = rendezvous.chosenId?.oldClients ?: ChosenHostId.OldClients.TellNothing,
+        )
         is Rendezvous.Existing -> throw UnsupportedOperationException(
             "MuxServerLoom is a server-only Loom — use a client-side Loom to join",
         )
@@ -436,14 +447,16 @@ public class MuxServerLoom(
      * request and again on the first request after it closes. Connections register lazily — as
      * each demuxed frame for [channelName] arrives, [readLoop] pushes it into this room, which
      * admits the peer on its first frame.
+     *
+     * A repeat host of an open room keeps the room's first [oldClients].
      */
-    private fun roomFor(channelName: String, roomId: PeerId): RoomHubSeam {
+    private fun roomFor(channelName: String, roomId: PeerId, oldClients: ChosenHostId.OldClients): RoomHubSeam {
         // Built before anything else, so a name or id the room could never tell a client fails here,
         // at host, rather than as a silent refusal of every client later.
         val word = HubControl.RoomId(channelName, roomId)
         return lock.withLock {
             val room = rooms.getOrPut(channelName) {
-                RoomHubSeam(roomId = word, linkId = selfId, authorizer = authorizer, onClose = ::forget)
+                RoomHubSeam(roomId = word, linkId = selfId, oldClients = oldClients, authorizer = authorizer, onClose = ::forget)
             }
             check(room.selfId == roomId) {
                 "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +

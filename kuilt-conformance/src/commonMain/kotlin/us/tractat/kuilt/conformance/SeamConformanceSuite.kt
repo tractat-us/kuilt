@@ -26,6 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryTag
@@ -3461,7 +3462,7 @@ public abstract class SeamConformanceSuite {
     internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
         val gap = chosenSelfIdGap()
         scope.wovenPair(
-            Rendezvous.New(Pattern("host"), selfId = CHOSEN_HOST_ID),
+            Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing)),
             Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
         ) { host, joiner ->
             if (gap != null) {

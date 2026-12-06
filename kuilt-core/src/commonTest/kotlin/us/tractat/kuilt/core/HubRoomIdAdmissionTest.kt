@@ -46,8 +46,11 @@ class HubRoomIdAdmissionTest {
             }
     }
 
-    private fun room(id: PeerId, authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll) =
-        RoomHubSeam(HubControl.RoomId(TABLE, id), linkId = SERVER, authorizer = authorizer, onClose = {})
+    private fun room(
+        id: PeerId,
+        authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll,
+        oldClients: ChosenHostId.OldClients = ChosenHostId.OldClients.TellNothing,
+    ) = RoomHubSeam(HubControl.RoomId(TABLE, id), linkId = SERVER, oldClients = oldClients, authorizer = authorizer, onClose = {})
 
     private fun frame(from: PeerId) = Swatch(byteArrayOf(1), sender = from)
 

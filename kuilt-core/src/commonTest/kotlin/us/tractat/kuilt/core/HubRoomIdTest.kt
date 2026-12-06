@@ -182,7 +182,7 @@ class HubRoomIdTest {
     fun aRoomHostedAsAChosenIdIsPresentedUnderItAtTheClient() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val client = hub.client(ADA, seed = 1L).channel(TABLE)
 
             client.broadcast(byteArrayOf(9))
@@ -213,7 +213,7 @@ class HubRoomIdTest {
     fun aClientThatCannotReadARoomsIdIsRefusedOnlyByARoomHostedAsOne() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
             val legacy = hub.link(ADA, seed = 2L)
             val plain = NamedMux(hub.link(BOB, seed = 5L), backgroundScope)
@@ -240,7 +240,7 @@ class HubRoomIdTest {
     fun aRoomsIdIsNotToldToAClientItsAuthorizerRefuses() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this, authorizer = { _, room -> room != TABLE })
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
             val link = hub.link(ADA, seed = 4L)
 
@@ -288,7 +288,7 @@ class HubRoomIdTest {
     fun aRoomHostedAgainAsTheServersOwnIdIsPresentedUnderItAgain() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val client = hub.client(ADA, seed = 6L).channel(TABLE)
             client.broadcast(byteArrayOf(1))
             within("the chosen-id room to admit the client") { chosenRoom.peers.first { ADA in it } }
@@ -313,10 +313,10 @@ class HubRoomIdTest {
     fun aRoomOpenAsOneIdCannotBeHostedAsAnother() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
 
             assertFailsWith<IllegalStateException> { hub.loom.weave(Rendezvous.New(Pattern(TABLE))) }
-            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
 
             assertEquals(CHOSEN, again.selfId, "hosting it as the same id is still idempotent")
         }
@@ -334,7 +334,7 @@ class HubRoomIdTest {
 
             // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
             assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""))) }
-            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), selfId = CHOSEN)) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing))) }
             assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(tooLong))) }
             assertEquals(SERVER, hub.loom.weave(Rendezvous.New(Pattern(TABLE))).selfId, "control: a valid name is hosted")
         }
