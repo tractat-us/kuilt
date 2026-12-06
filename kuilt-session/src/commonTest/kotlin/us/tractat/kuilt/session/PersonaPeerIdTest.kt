@@ -78,11 +78,11 @@ class PersonaPeerIdTest {
         val before = personasOn(store, medium)
         val minted = before.mint(Random(1))
         val tag = InMemoryTag("table-7")
-        val first = joining(InMemoryLoom(), store) { ActAs.Device }.derivedPeerId(ActAs.Persona(minted, before), tag)
+        val first = SeamRoomFactory.derivedPeerId(ActAs.Persona(minted, before), tag)
 
         val after = personasOn(store, medium)
         val reread = after.personas().single { it.id == minted.id }
-        val second = joining(InMemoryLoom(), store) { ActAs.Device }.derivedPeerId(ActAs.Persona(reread, after), tag)
+        val second = SeamRoomFactory.derivedPeerId(ActAs.Persona(reread, after), tag)
 
         assertAll(
             { assertTrue(assertNotNull(first).value.startsWith("kp-"), "a persona derives a kp- id, got $first") },
@@ -109,8 +109,8 @@ class PersonaPeerIdTest {
         val ids = host.roster.first { it.size == 2 }.associate { it.persona to it.id }
 
         assertAll(
-            { assertEquals(factory.derivedPeerId(work, tag), ids[work.persona.id], "the work persona's id, at the host") },
-            { assertEquals(factory.derivedPeerId(home, tag), ids[home.persona.id], "the home persona's id, at the host") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(work, tag), ids[work.persona.id], "the work persona's id, at the host") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(home, tag), ids[home.persona.id], "the home persona's id, at the host") },
             { assertNotEquals(ids[work.persona.id], ids[home.persona.id], "two personas, two ids") },
         )
         asHome.leave()
@@ -138,8 +138,8 @@ class PersonaPeerIdTest {
         assertAll(
             { assertEquals(me.persona.id, atWork.persona, "rig: admitted to the first room as the persona") },
             { assertEquals(me.persona.id, atHome.persona, "rig: admitted to the second room as the persona") },
-            { assertEquals(factory.derivedPeerId(me, InMemoryTag("work")), atWork.id) },
-            { assertEquals(factory.derivedPeerId(me, InMemoryTag("home")), atHome.id) },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, InMemoryTag("work")), atWork.id) },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, InMemoryTag("home")), atHome.id) },
             { assertNotEquals(atWork.id, atHome.id, "one persona, two rooms, two ids") },
         )
         inHome.leave()
@@ -191,7 +191,7 @@ class PersonaPeerIdTest {
         val joined = sampleDerivedPeerId(factory, me, InMemoryTag("table"))
         val admitted = host.roster.first { it.size == 1 }.single()
 
-        assertEquals(factory.derivedPeerId(me, InMemoryTag("table")), admitted.id)
+        assertEquals(SeamRoomFactory.derivedPeerId(me, InMemoryTag("table")), admitted.id)
         joined.leave()
         host.leave()
     }
@@ -207,7 +207,7 @@ class PersonaPeerIdTest {
         val admitted = host.roster.first { it.size == 1 }.single()
 
         assertAll(
-            { assertNull(factory.derivedPeerId(ActAs.Device, InMemoryTag("table")), "the device derives no id") },
+            { assertNull(SeamRoomFactory.derivedPeerId(ActAs.Device, InMemoryTag("table")), "the device derives no id") },
             { assertEquals(PeerId("bob"), joined.selfId, "the room presents the loom's own id") },
             { assertEquals(PeerId("bob"), admitted.id, "and its host sees it") },
         )
@@ -226,7 +226,7 @@ class PersonaPeerIdTest {
         val factory = joining(fabric.clientLoom(PeerId("bob"), Random(1L)), store) { me }
         val tag = InMemoryTag("table")
 
-        val known = assertNotNull(factory.derivedPeerId(me, tag), "a persona derives an id before any weave")
+        val known = assertNotNull(SeamRoomFactory.derivedPeerId(me, tag), "a persona derives an id before any weave")
         val joined = factory.join(tag, memberName = "Bob")
         val admitted = host.roster.first { it.size == 1 }.single()
 
@@ -255,8 +255,8 @@ class PersonaPeerIdTest {
         val lobby = lobbyFactory.electLobby(Pattern("lobby"), priority = 0)
 
         assertAll(
-            { assertEquals(hostFactory.derivedPeerId(me, Pattern("table")), hosted.selfId, "a host presents the derived id") },
-            { assertEquals(lobbyFactory.derivedPeerId(me, Pattern("lobby")), lobby.selfId, "a lobby presents the derived id") },
+            { assertEquals(SeamHostRoomFactory.derivedPeerId(me, Pattern("table")), hosted.selfId, "a host presents the derived id") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, Pattern("lobby")), lobby.selfId, "a lobby presents the derived id") },
             { assertTrue(hosted.selfId.value.startsWith("kp-"), "rig: the id is derived, not the loom's") },
         )
         lobby.leave()
@@ -300,7 +300,7 @@ class PersonaPeerIdTest {
         assertAll(
             {
                 assertEquals(
-                    listOf(factory.derivedPeerId(work, InMemoryTag("work")), factory.derivedPeerId(home, InMemoryTag("home"))),
+                    listOf(SeamRoomFactory.derivedPeerId(work, InMemoryTag("work")), SeamRoomFactory.derivedPeerId(home, InMemoryTag("home"))),
                     bases.map { it.first },
                     "one base per persona, each woven as its persona's id",
                 )
@@ -354,7 +354,7 @@ class PersonaPeerIdTest {
         assertAll(
             { assertEquals(keyed, woven.first(), "the link is woven as the caller's keyed id") },
             { assertTrue(woven.first()?.value?.endsWith("/tab-1") == true, "with the caller's label") },
-            { assertEquals(factory.derivedPeerId(me, InMemoryTag("plain")), woven.last(), "control: with no explicit id, the link is woven as the derived one") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, InMemoryTag("plain")), woven.last(), "control: with no explicit id, the link is woven as the derived one") },
         )
         inPlain.leave()
         inKeyed.leave()
@@ -391,7 +391,7 @@ class PersonaPeerIdTest {
         }
         val factory = SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { me }, deviceId = { "the-phone" }, heartbeatConfig = fast)
         val tag = InMemoryTag("table")
-        val derived = factory.derivedPeerId(me, tag)
+        val derived = SeamRoomFactory.derivedPeerId(me, tag)
 
         val joined = factory.join(tag, memberName = "Bob")
         host.roster.first { it.size == 1 }

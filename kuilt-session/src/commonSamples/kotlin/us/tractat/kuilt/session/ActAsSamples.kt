@@ -78,10 +78,14 @@ public suspend fun sampleEphemeralRoom(
  * device derives nothing: `derivedPeerId` returns `null`, and the room keeps the loom's own id.
  */
 public suspend fun sampleDerivedPeerId(factory: SeamRoomFactory, persona: ActAs.Persona, tag: Tag): Room {
-    val peerId = checkNotNull(factory.derivedPeerId(persona, tag)) { "a persona always derives an id" }
+    val peerId = checkNotNull(SeamRoomFactory.derivedPeerId(persona, tag)) { "a persona always derives an id" }
     println("joining ${tag.sessionName} as $peerId")
     // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
     val room = factory.join(tag, memberName = "Ada")
-    check(room.selfId == peerId)
+    if (room.selfId != peerId) {
+        // A fabric that shows its own id instead, as Multipeer does: leave, so no room is left behind.
+        room.leave()
+        error("${tag.sessionName} presents ${room.selfId}, not $peerId")
+    }
     return room
 }
