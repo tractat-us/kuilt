@@ -25,13 +25,29 @@ public sealed interface Rendezvous {
     public data class New(
         public val pattern: Pattern,
         override val selfId: PeerId? = null,
-    ) : Rendezvous
+    ) : Rendezvous {
+        init {
+            requireUsableSelfId(selfId)
+        }
+    }
 
     /** Join an existing session by its advertisement. */
     public data class Existing(
         public val tag: Tag,
         override val selfId: PeerId? = null,
-    ) : Rendezvous
+    ) : Rendezvous {
+        init {
+            requireUsableSelfId(selfId)
+        }
+    }
+}
+
+/**
+ * A chosen id is a non-blank one. Refused here, on the type, so no loom meets a blank id it must
+ * then either present (a peer with no name) or decline (which the contract gives it no way to do).
+ */
+private fun requireUsableSelfId(selfId: PeerId?) {
+    require(selfId == null || selfId.value.isNotBlank()) { "a chosen peer id must not be blank" }
 }
 
 /**
