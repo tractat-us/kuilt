@@ -11,9 +11,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -176,19 +174,52 @@ public class HeddleNode internal constructor(
      */
     public val partitionEvents: Flow<PartitionEvent> get() = _partitionEvents.asSharedFlow()
 
-    private val _unreachable = MutableStateFlow<Set<ReplicaId>>(emptySet())
+    /**
+     * Who is unreachable as the node holds it, versioned: changed only under [lock], and published
+     * to [unreachable] once [lock] lets go ([NodeLock]; #4165).
+     */
+    private var unreachableNow = Versioned(0L, emptySet<ReplicaId>())
+
+    /** What [unreachable] shows: written only by [lock]'s publication, keeping the higher version. */
+    private val unreachablePublished = MutableStateFlow(unreachableNow)
+
+    private val unreachableView: StateFlow<Set<ReplicaId>> = VersionedValue(unreachablePublished)
 
     /**
-     * Peers currently flagged unresponsive or lost by the liveness detectors. Updated under the node's
-     * lock, so a collector an update resumes inline runs holding it, until #4165.
+     * Peers currently flagged unresponsive or lost by the liveness detectors. Published once the
+     * node's lock lets go, so a collector an update resumes inline runs holding no lock of the node's
+     * (#4165).
      */
-    public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
+    public val unreachable: StateFlow<Set<ReplicaId>> get() = unreachableView
+
+    /** Whether a hold of the node's lock wrote the ledger since the last publication took it. Under [lock]. */
+    private var ledgerWritten = false
+
+    /** Has the next publication of [lock] publish the ledger. Fails outside [lock]. */
+    private fun markLedgerWritten() {
+        lock.checkHeld()
+        ledgerWritten = true
+    }
+
+    /** Moves who is unreachable to [next], published once [lock] lets go. Fails outside [lock]. */
+    private fun moveUnreachable(next: Set<ReplicaId>) {
+        lock.checkHeld()
+        unreachableNow = unreachableNow.moveTo(next)
+    }
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
     private val lock = NodeLock(
-        publish = {
-            beforeLedgerPublishForTest?.invoke()
-            ledgerReplicator.publish()
+        snapshot = {
+            val wrote = ledgerWritten
+            ledgerWritten = false
+            NodePublication(ledgerWritten = wrote, unreachable = unreachableNow)
+        },
+        publish = { publication ->
+            if (publication.ledgerWritten) {
+                beforeLedgerPublishForTest?.invoke()
+                ledgerReplicator.publish()
+            }
+            unreachablePublished.publishNewer(publication.unreachable)
         },
     )
 
@@ -441,17 +472,22 @@ public class HeddleNode internal constructor(
      * reaches the Quilter. Applied under the node lock, keeping lock ordering uniform with
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
      *
-     * The control plane calls this holding its control lock, so the write publishes, and resumes the
-     * ledger's collectors, inside that lock: the one place a ledger write publishes under a lock,
-     * until #4165.
+     * The control plane writes holding its control lock, so [ControlLedgerSink.write] publishes
+     * nothing ([NodeLock.withLockDeferred]), and [ControlLedgerSink.publish], which the control plane
+     * calls once it has let its lock go, publishes the write (#4165). So the ledger's collectors run
+     * with no lock held here too.
      */
-    internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
-        lock.withLock {
+    internal fun asControlSink(): ControlLedgerSink = object : ControlLedgerSink {
+        override fun write(patch: Patch<EntitlementLedger>) = lock.withLockDeferred {
             ledgerReplicator.mutate(patch)
             // An Activate published here may be exactly the live inbound generation a buffered
             // charge was waiting for (§6.2 step 2.1), so retry them while the lock is already held.
             flushBufferedCharges()
         }
+
+        // Marked written whatever the writes left: another thread's hold may have taken the mark
+        // and not yet published, and this call must not return before its writes show.
+        override fun publish() = lock.withLock { markLedgerWritten() }
     }
 
     /**
@@ -473,8 +509,12 @@ public class HeddleNode internal constructor(
      */
     internal fun asBarrierSink(): ControlBarrierSink = ControlBarrierSink { edge -> quiesceLocally(edge) }
 
-    /** [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. */
-    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLock {
+    /**
+     * [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. The
+     * control plane calls it holding its lock, so a charge it re-homes publishes nothing here: the
+     * control plane's [ControlLedgerSink.publish] publishes it once the apply lets go (#4165).
+     */
+    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLockDeferred {
         quiescedEdges += edge
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
@@ -827,11 +867,9 @@ public class HeddleNode internal constructor(
      *
      * **No reservation is made under a writer's lock.** A write to the ledger, this node's own or a
      * merge from another peer, is published only once it has let go of the node's lock and the
-     * replicator's (#4128), so a collector of [ledger] that it resumes, and every wake that collector
-     * sends, runs with no lock of this node's held, on any dispatcher. Except in a governed node,
-     * whose control plane writes the ledger holding its control lock and so publishes inside that
-     * lock until #4165: there a collector, and on an unconfined dispatcher a waiter it wakes, runs
-     * holding the control lock, though never the node's or the replicator's. A woken waiter also yields
+     * replicator's (#4128), and a governed node's control-plane write only once it has let go of the
+     * control lock too (#4165). So a collector of [ledger] that a write resumes, and every wake that
+     * collector sends, runs with no lock held, on any dispatcher. A woken waiter also yields
      * before it reserves, so on a dispatcher that dispatches, or an immediate one such as
      * `Dispatchers.Main.immediate`, it never runs inside another call either. On
      * `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can: a waiter, or a fresh call from a
@@ -1116,7 +1154,7 @@ public class HeddleNode internal constructor(
     /**
      * Retry every buffered charge, keeping the ones that still have nowhere to re-home to. Always
      * called under [lock], from [complete], [quiesceLocally], [reconcileOwn] and the control sink's
-     * publish: the moments at which a live inbound generation can newly exist for a buffered charge,
+     * write: the moments at which a live inbound generation can newly exist for a buffered charge,
      * or a strand's finals are about to be read.
      */
     private fun flushBufferedCharges() {
@@ -1218,8 +1256,9 @@ public class HeddleNode internal constructor(
      * [lock] and then the replicator's lock, and publishes nothing there: it marks [lock] dirty, and
      * [lock] publishes once its outermost hold lets go ([NodeLock]; #4128). So a collector of the
      * ledger that a write resumes runs with neither lock held, on any dispatcher, and a new writer
-     * cannot publish under [lock], since it has no other way in. Except in a governed node, whose
-     * ledger publishes inside the control lock until #4165: [asControlSink] writes holding it.
+     * cannot publish under [lock], since it has no other way in. A governed node's control plane
+     * writes holding its own lock too, so its writes publish once that lock lets go ([asControlSink];
+     * #4165).
      */
     private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
         val state: StateFlow<EntitlementLedger> get() = quilter.state
@@ -1237,19 +1276,18 @@ public class HeddleNode internal constructor(
         val current: EntitlementLedger get() = quilter.current
 
         fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock {
-            lock.wrote()
+            markLedgerWritten()
             quilter.writeWithoutPublishing { quilter.mutate { patch } }
         }
 
         fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean = lock.withLock {
-            lock.wrote()
+            markLedgerWritten()
             quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
         }
 
         /**
-         * Publishes what this node wrote, and starts the sends it left. With neither the node's lock
-         * nor the replicator's held: [NodeLock]. A governed node's control plane still holds its own
-         * here, until #4165.
+         * Publishes what this node wrote, and starts the sends it left. With no lock held: neither the
+         * node's nor the replicator's ([NodeLock]), nor a governed node's control lock (#4165).
          */
         fun publish(): Unit = quilter.publish()
     }
@@ -1264,7 +1302,7 @@ public class HeddleNode internal constructor(
     private fun roster(): Set<ReplicaId> {
         val rs = peersFlow.value.mapTo(HashSet()) { ReplicaId(it.value) }
         rs += self
-        rs += _unreachable.value
+        rs += unreachable.value
         return rs
     }
 
@@ -1333,8 +1371,8 @@ public class HeddleNode internal constructor(
             detectors[peer] = fresh
             lostPeers -= replica
             // In the same section as the registration, so a detector's event is judged against
-            // a state that already includes this clear (#3672).
-            _unreachable.update { it - replica }
+            // a state that already includes this clear (#3672). Published once the lock lets go.
+            moveUnreachable(unreachableNow.value - replica)
             fresh
         }
         detector.start(scopeRef)
@@ -1392,12 +1430,15 @@ public class HeddleNode internal constructor(
             // Remember the terminal transition: only a Lost peer is eligible for enrollment-driven
             // re-monitoring, and its detector can never report anything again.
             if (event is PartitionEvent.PeerLost) lostPeers += r
-            _unreachable.update { current ->
+            val current = unreachableNow.value
+            // Published once the lock lets go, before this returns, so the event is announced after
+            // [unreachable] shows it (#3672).
+            moveUnreachable(
                 when (event) {
                     is PartitionEvent.PeerRecovered -> current - r
                     is PartitionEvent.PeerUnresponsive, is PartitionEvent.PeerLost -> current + r
-                }
-            }
+                },
+            )
             true
         }
         afterLivenessDecisionForTest?.invoke(event)
@@ -1480,3 +1521,6 @@ public class HeddleNode internal constructor(
         scopeJob?.invokeOnCompletion { wakeEveryWaiter() }
     }
 }
+
+/** What a [HeddleNode]'s lock publishes as its outermost hold lets go ([NodeLock]). */
+private class NodePublication(val ledgerWritten: Boolean, val unreachable: Versioned<Set<ReplicaId>>)

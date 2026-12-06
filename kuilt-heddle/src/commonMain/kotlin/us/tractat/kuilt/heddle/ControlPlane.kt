@@ -2,8 +2,6 @@ package us.tractat.kuilt.heddle
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -290,10 +288,24 @@ public sealed interface ControlConflict {
  * Publication is one-directional: the accept/refuse **decision** is made upstream against the
  * control plane's own log-pure projection, never against whatever the Quilter has gossip-merged. A
  * rejected act is never published, so it never enters any Quilter and never gossips out.
+ *
+ * Two halves, because the control plane writes holding its lock and nothing a consumer wrote may run
+ * under it (#4165): [write] changes the ledger and resumes nobody, and [publish] shows the ledger's
+ * collectors what changed, with no lock held, after every apply.
  */
-internal fun interface ControlLedgerSink {
-    /** Publish an approved control patch into the data-plane replicated ledger. */
-    fun publish(patch: Patch<EntitlementLedger>)
+internal interface ControlLedgerSink {
+    /**
+     * Write an approved control patch into the data-plane replicated ledger. Called under the control
+     * lock, so it publishes nothing: a collector it resumed would run under that lock.
+     */
+    fun write(patch: Patch<EntitlementLedger>)
+
+    /**
+     * Publish what this apply wrote: [write]'s patches, and the charges [ControlBarrierSink.quiesce]
+     * re-homed, which reach the same ledger. Called after every apply, with no lock held, before the
+     * apply's other effects, so a caller its completion resumes reads what its act wrote.
+     */
+    fun publish()
 }
 
 /**
@@ -445,7 +457,7 @@ internal class HeddleControlPlane(
     private val incarnation: String,
     nextIndex: Long = 1L,
 ) {
-    private val lock = reentrantLock()
+    private val lock = ControlLock()
 
     /** The log-pure control-state projection — mutated ONLY by [applyEntry], in index order. */
     private var projection: EntitlementLedger = initial
@@ -532,6 +544,9 @@ internal class HeddleControlPlane(
 
     /** Why this peer's write gate is closed, or `null` when it is open (see the class KDoc). */
     val writeGateClosedBecause: GateClosed.Reason? get() = closedBecause.value
+
+    /** Whether this thread is inside the control lock: a test's witness. */
+    fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
 
     /** The log-order control state as applied so far — test/inspection support (never the Quilter). */
     fun projectionSnapshot(): EntitlementLedger = lock.withLock { projection }
@@ -700,7 +715,9 @@ internal class HeddleControlPlane(
     private fun completePending(envelope: ControlEnvelope, outcome: ControlOutcome, fromThisRun: Boolean) {
         val waiting = pending[envelope.requestKey] ?: return
         val ours = fromThisRun && waiting.command == envelope.command
-        waiting.deferred.complete(if (ours) Resolution.Decided(outcome) else Resolution.KeyHeldBy(outcome.index))
+        val resolution = if (ours) Resolution.Decided(outcome) else Resolution.KeyHeldBy(outcome.index)
+        // After release: the call resumes inline on a dispatcher that does not dispatch.
+        lock.afterRelease { waiting.deferred.complete(resolution) }
     }
 
     /**
@@ -730,6 +747,9 @@ internal class HeddleControlPlane(
             }
         }
         lock.withLock {
+            // First, so it runs first once the lock is let go: whatever the effects queued after it
+            // resume reads the ledger this apply wrote.
+            lock.afterRelease(sink::publish)
             when (decoded) {
                 is ControlEntry.Unreadable -> latch(entry.index, decoded.version)
                 is ControlEntry.Act -> applyAct(decoded.envelope, entry.index, raft.mayHaveProposed(entry))
@@ -747,7 +767,8 @@ internal class HeddleControlPlane(
         val reason = GateClosed.Reason.UnreadableControlEntry(index, version)
         closedBecause.value = reason
         val outcome = ControlOutcome.Indeterminate(reason)
-        pending.values.forEach { it.deferred.complete(Resolution.Decided(outcome)) }
+        val waiting = pending.values.map { it.deferred }
+        lock.afterRelease { waiting.forEach { it.complete(Resolution.Decided(outcome)) } }
     }
 
     /** Apply one readable act. Called under [lock]. */
@@ -925,7 +946,7 @@ internal class HeddleControlPlane(
                     // Publish the lifecycle→RETIRED bump enriched with the proposer's carried drain witness,
                     // so a laggard that gets RETIRED before the draining deltas doesn't false-fire ClosureViolation.
                     val published = command.witness?.let { patch.delta.piece(it) } ?: patch.delta
-                    sink.publish(Patch(published))
+                    sink.write(Patch(published))
                     ControlOutcome.Applied(index)
                 }
             }
@@ -952,20 +973,25 @@ internal class HeddleControlPlane(
                     fence = fence.quiesced(command.edge, index)
                     // Step 2, on EVERY applied Quiesce — idempotent ones included. A restarted peer
                     // replays the log, re-runs the barrier, and re-acks; that re-ack is what raises a
-                    // final recovered by anti-entropy after the crash (§6.5 residual 2). Same lock
-                    // order as `sink.publish`: control lock, then node lock, never the reverse.
+                    // final recovered by anti-entropy after the crash (§6.5 residual 2). Under the
+                    // control lock, then the node's, never the reverse; what it re-homes is published
+                    // by `sink.publish` once the apply lets go.
                     val finals = barrier.quiesce(command.edge)
                     // Proposing suspends, so it cannot happen inside the apply loop. The ack rides its
                     // own act; a peer that fails to get it committed simply leaves the fence open,
-                    // which refuses the Reconcile — the safe direction.
-                    scope.launch {
-                        val outcome = runCatchingCancellable {
-                            submit(ControlCommand.QuiesceAck(command.edge, self, finals))
-                        }
-                        outcome.onFailure { e ->
-                            logger.warn(e) {
-                                "[heddle:${self.value}] failed to submit QuiesceAck for ${command.edge.value} — " +
-                                    "the fence stays open and any Reconcile for that edge is refused until it lands"
+                    // which refuses the Reconcile — the safe direction. Launched once the apply lets go
+                    // of the lock, so on a dispatcher that does not dispatch it starts holding none.
+                    val edge = command.edge
+                    lock.afterRelease {
+                        scope.launch {
+                            val outcome = runCatchingCancellable {
+                                submit(ControlCommand.QuiesceAck(edge, self, finals))
+                            }
+                            outcome.onFailure { e ->
+                                logger.warn(e) {
+                                    "[heddle:${self.value}] failed to submit QuiesceAck for ${edge.value} — " +
+                                        "the fence stays open and any Reconcile for that edge is refused until it lands"
+                                }
                             }
                         }
                     }
@@ -1007,8 +1033,10 @@ internal class HeddleControlPlane(
                 roster.enroll(command.replica)?.let { roster = it }
                 // Fired even when the fold did not change: a peer that restarts is ALREADY enrolled,
                 // and its re-enroll is precisely the act that must re-attach its detector (#1652).
-                // Same lock order as `sink.publish` — control lock, then node lock, never the reverse.
-                membership.enrolled(command.replica)
+                // After release, so the node attaches the detector, and moves `unreachable`, with no
+                // lock held; before the completion, so the enroll's caller resumes to it done.
+                val enrolled = command.replica
+                lock.afterRelease { membership.enrolled(enrolled) }
                 ControlOutcome.Applied(index)
             }
 
@@ -1115,7 +1143,7 @@ internal class HeddleControlPlane(
                 // future retire gates keep working); the derived counters go to the data-plane sink,
                 // and to the fence's own relocation accumulator so the NEXT move sees them.
                 fence = fence.relocated(move.patch)
-                sink.publish(Patch(move.patch))
+                sink.write(Patch(move.patch))
                 ControlOutcome.Applied(index)
             }
         }
@@ -1124,7 +1152,7 @@ internal class HeddleControlPlane(
     /** Apply an approved patch to the log-pure projection and publish it for data-plane replication. */
     private fun apply(patch: Patch<EntitlementLedger>) {
         projection = projection.piece(patch.delta)
-        sink.publish(patch)
+        sink.write(patch)
     }
 
     /** A local call awaiting its act's outcome, with the [command] it proposed so a different entry under its key is caught. */

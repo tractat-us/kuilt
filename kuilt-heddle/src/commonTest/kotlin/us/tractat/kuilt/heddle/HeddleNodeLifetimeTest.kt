@@ -39,7 +39,7 @@ class HeddleNodeLifetimeTest {
 
     /** Give `e1` an issuance of [issued] from a replica that returned all of it, through [peer]'s merged ledger. */
     private fun rigIssuance(h: StaticCluster, peer: Int, issued: Long) {
-        h.peers[peer].node.asControlSink().publish(
+        h.peers[peer].node.asControlSink().writeAndPublish(
             Patch(
                 EntitlementLedger.of(
                     issued = mapOf(e1 to GCounter.of(FAR to issued)),

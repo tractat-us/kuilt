@@ -3,8 +3,6 @@
 package us.tractat.kuilt.warp
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -414,7 +412,7 @@ public class WarpNode(
     )
 
     // --- Shared mutable state (guarded by lock) ---
-    private val lock = reentrantLock()
+    private val lock = WarpLock()
 
     /**
      * Monotonic per-replica publish clock for this peer's capability slot. Guarded by [lock].
@@ -631,7 +629,7 @@ public class WarpNode(
                     Cbor.decodeFromByteArray(capabilitySerializer, swatch.toByteArray())
                 }.getOrNull() ?: return@collect
                 lock.withLock { capabilityTracker.received(update) }
-                claimOwned(queueQuilter.state.value.keys, CoordinationKind.Free)
+                claimOwned(queueQuilter.current.keys, CoordinationKind.Free)
             }
         }
 
@@ -684,7 +682,7 @@ public class WarpNode(
     public fun enqueue(taskId: TaskId, descriptor: TaskDescriptor) {
         lock.withLock {
             val ts = ++timestampCounter
-            queueQuilter.mutate { queue ->
+            lock.mutate(queueQuilter) { queue ->
                 queue.put(
                     replica = replica,
                     key = taskId,
@@ -749,7 +747,7 @@ public class WarpNode(
             u
         }
         // Re-evaluate ownership immediately: our own updated view may make us the eligible owner.
-        claimOwned(queueQuilter.state.value.keys, CoordinationKind.Free)
+        claimOwned(queueQuilter.current.keys, CoordinationKind.Free)
         ownScope.launch {
             runCatchingCancellable {
                 capabilitySeam.broadcast(Cbor.encodeToByteArray(capabilitySerializer, update))
@@ -821,8 +819,9 @@ public class WarpNode(
                 // the atomicity #2077 needs, now held by the idiom rather than by this call site.
                 // The [WarpNode] lock stays as well: it is the established outer lock at every
                 // mutation site in this file, and holding it changes nothing about the ordering.
+                // [WarpLock.mutate] publishes the write once that lock is let go (#4165).
                 lock.withLock {
-                    coordQueueQuilter.mutate { queue -> queue.add(replica, taskId) }
+                    lock.mutate(coordQueueQuilter) { queue -> queue.add(replica, taskId) }
                 }
             }
         }
@@ -904,6 +903,9 @@ public class WarpNode(
      */
     public val results: Results<TaskId, OpResult>
         get() = Results.from(resultsQuilter.state.value)
+
+    /** Whether this thread is inside the node's lock: a test's witness. */
+    internal fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
 
     /**
      * The [TaskId]s currently holding an entry in the intent register, as seen by this peer.
@@ -1105,8 +1107,8 @@ public class WarpNode(
             ring = RosterSnapshot(rosterPeers - partitionedPeers).toTaskRing()
             lastRingChangeAt = clock()
         }
-        claimOwned(queueQuilter.state.value.keys, CoordinationKind.Free)
-        claimOwned(coordQueueQuilter.state.value.elements, CoordinationKind.Coordinated)
+        claimOwned(queueQuilter.current.keys, CoordinationKind.Free)
+        claimOwned(coordQueueQuilter.current.elements, CoordinationKind.Coordinated)
     }
 
     private fun claimOwned(taskIds: Collection<TaskId>, kind: CoordinationKind) {
@@ -1151,7 +1153,7 @@ public class WarpNode(
      * Caller holds [lock].
      */
     private fun effectiveOwner(taskId: TaskId): PeerId? {
-        val descriptor = queueQuilter.state.value[taskId]?.value
+        val descriptor = queueQuilter.current[taskId]?.value
         descriptor?.pinnedOwner?.let { return it }
         val affinity = descriptor?.affinity ?: Affinity.Anywhere
         if (affinity == Affinity.Anywhere) return ring.owner(taskId)
@@ -1216,9 +1218,9 @@ public class WarpNode(
      * Caller holds [lock].
      */
     private fun isBindingClaimant(taskId: TaskId): Boolean {
-        val pinned = queueQuilter.state.value[taskId]?.value?.pinnedOwner
+        val pinned = queueQuilter.current[taskId]?.value?.pinnedOwner
         if (pinned != null && pinned != selfId) return false
-        return selfId in (intentQuilter.state.value[taskId]?.elements ?: emptySet())
+        return selfId in (intentQuilter.current[taskId]?.elements ?: emptySet())
     }
 
     /**
@@ -1244,12 +1246,12 @@ public class WarpNode(
         // through that peer's own announcement, so nothing is uniquely carried by the sender's
         // merged set. See the #2086 note on [removeFromQueue] for the one race where that differs.
         lock.withLock {
-            intentQuilter.mutate { intents -> intents.put(replica, taskId, GSet.of(selfId)) }
+            lock.mutate(intentQuilter) { intents -> intents.put(replica, taskId, GSet.of(selfId)) }
         }
 
         val mustSettle = lock.withLock {
             val sinceChange = clock() - lastRingChangeAt
-            val competing = (intentQuilter.state.value[taskId]?.elements ?: emptySet()).any { it != selfId }
+            val competing = (intentQuilter.current[taskId]?.elements ?: emptySet()).any { it != selfId }
             sinceChange < strategy.settleWindow || competing
         }
 
@@ -1302,7 +1304,7 @@ public class WarpNode(
      */
     private fun winner(taskId: TaskId): PeerId? {
         // Caller holds [lock].
-        val claimants = intentQuilter.state.value[taskId]?.elements ?: emptySet()
+        val claimants = intentQuilter.current[taskId]?.elements ?: emptySet()
         val effectiveRoster = rosterPeers - partitionedPeers
         return claimants.intersect(effectiveRoster).minByOrNull { it.value }
     }
@@ -1372,7 +1374,7 @@ public class WarpNode(
      *   hanging forever holding the claim or permanently failing the task on every peer.
      */
     private suspend fun executeViaRegistry(taskId: TaskId): ByteArray? {
-        val descriptor = queueQuilter.state.value[taskId]?.value ?: run {
+        val descriptor = queueQuilter.current[taskId]?.value ?: run {
             logger.debug { "WarpNode($selfId): no descriptor for $taskId — unclaiming (CRDT replication race; anti-entropy will retry)" }
             lock.withLock { claimed.remove(taskId) }
             return null
@@ -1591,7 +1593,7 @@ public class WarpNode(
         // Quick gate before paying for a quorum round: skip entries whose task has already
         // been executed here or is no longer queued. Re-checked under the lock after the fence.
         val worthFencing = lock.withLock {
-            taskId in coordQueueQuilter.state.value.elements && taskId !in coordinatedApplied
+            taskId in coordQueueQuilter.current.elements && taskId !in coordinatedApplied
         }
         if (!worthFencing) return
 
@@ -1605,8 +1607,8 @@ public class WarpNode(
                 return@launch
             }
             val shouldExecute = lock.withLock {
-                val run = taskId in coordQueueQuilter.state.value.elements &&
-                    resultsQuilter.state.value[taskId] == null &&
+                val run = taskId in coordQueueQuilter.current.elements &&
+                    resultsQuilter.current[taskId] == null &&
                     coordinatedApplied.add(taskId)
                 // Applied now, so the re-drive's coordinatedApplied gate covers it from here on.
                 if (run) proposedAsLeader.remove(taskId)
@@ -1658,9 +1660,9 @@ public class WarpNode(
             val fence = runCatchingCancellable { raft.readIndex() }
             if (fence.isFailure) return@launch
             val stranded = lock.withLock {
-                coordQueueQuilter.state.value.elements.filter { taskId ->
+                coordQueueQuilter.current.elements.filter { taskId ->
                     taskId !in coordinatedApplied &&
-                        resultsQuilter.state.value[taskId] == null &&
+                        resultsQuilter.current[taskId] == null &&
                         proposedAsLeader[taskId] != leaderTenure
                 }
             }
@@ -1704,19 +1706,20 @@ public class WarpNode(
         // silently drops one entry (the entry whose dot the other's context already witnesses).
         // Bug: concurrent result recordings were losing results non-deterministically.
         //
-        // [Quilter.mutate] is that critical section — it reads `state.value`, runs the transform
+        // [Quilter.mutate] is that critical section — it reads its state, runs the transform
         // and applies the patch under the replicator's own lock. The [WarpNode] lock stays around
         // it because [_duplicates] and [timestampCounter] are this node's state, not the
-        // Quilter's, and they must move with the write.
+        // Quilter's, and they must move with the write. The duplicate check reads `current`, since
+        // another thread's result can be written under this lock and not yet published (#4165).
         lock.withLock {
             // A non-null existing entry means a peer (or this node in the dual-leader window)
             // already recorded a result for this task. The LWW ORMap backstop absorbs this
             // duplicate; the counter tracks how often the backstop fires.
-            if (resultsQuilter.state.value[taskId] != null) {
+            if (resultsQuilter.current[taskId] != null) {
                 _duplicates = _duplicates.piece(_duplicates.inc(replica).delta)
             }
             val ts = ++timestampCounter
-            resultsQuilter.mutate { board ->
+            lock.mutate(resultsQuilter) { board ->
                 board.put(
                     replica = replica,
                     key = taskId,
@@ -1744,15 +1747,15 @@ public class WarpNode(
         lock.withLock {
             when (kind) {
                 CoordinationKind.Free -> {
-                    queueQuilter.mutate { queue -> queue.remove(taskId) }
-                    intentQuilter.mutate { intents -> intents.remove(taskId) }
+                    lock.mutate(queueQuilter) { queue -> queue.remove(taskId) }
+                    lock.mutate(intentQuilter) { intents -> intents.remove(taskId) }
                 }
                 CoordinationKind.Coordinated -> {
-                    coordQueueQuilter.mutate { queue -> queue.remove(taskId) }
+                    lock.mutate(coordQueueQuilter) { queue -> queue.remove(taskId) }
                     // Coordinated tasks no longer write intent entries (#873), but reclaim any
                     // stray entry a peer running a pre-#873 build may have replicated to us —
                     // the lattice identity when the key is absent.
-                    intentQuilter.mutate { intents -> intents.remove(taskId) }
+                    lock.mutate(intentQuilter) { intents -> intents.remove(taskId) }
                 }
             }
         }

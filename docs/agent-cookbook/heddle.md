@@ -1912,9 +1912,9 @@ internal suspend fun HeddleNode.sampleAwaitReserveWithin(leaf: GroupId, patience
 - **No reservation is made under a writer's lock.** A write to the ledger, the node's own or a
   merge from a peer, is published only once it has let go of the node's lock and the replicator's
   (#4128). So a `ledger` collector it resumes, every wake that collector sends, and a fresh call
-  made from that collector all run with no lock held, on any dispatcher. Except in a governed node,
-  until #4165: its control plane writes the ledger holding its control lock, so those run inside
-  that lock, though never under the node's or the replicator's. A woken waiter also yields
+  made from that collector all run with no lock held, on any dispatcher. A governed node's control
+  plane is no exception: it publishes its ledger writes once its control lock is let go too. A woken
+  waiter also yields
   before it reserves, so on a dispatcher that dispatches, or an immediate one such as
   `Dispatchers.Main.immediate`, it never runs inside the `schedule` or `complete` that woke it. On
   `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can, after that call has let go of its

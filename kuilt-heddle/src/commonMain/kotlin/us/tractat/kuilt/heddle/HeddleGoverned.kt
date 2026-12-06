@@ -353,6 +353,10 @@ public class GovernedHeddleNode internal constructor(
     /** How many callers wait in [awaitReserve] on this node: a test's witness. */
     internal val waitersForTest: Int get() = node.waitersForTest
 
+    /** Which of the control lock, the node's and the replicator's this thread holds, as `control=… node=… replicator=…`: a test's witness. */
+    internal val locksHeldForTest: String
+        get() = "control=${control.isLockHeldByThisThreadForTest()} ${node.locksHeldForTest}"
+
     /** The write gate as a waiter's try reads it: shut for good, waiting for this run's enroll, or open. */
     private fun readGate(): GateReading = when (val reason = control.writeGateClosedBecause) {
         null -> GateReading.Open
