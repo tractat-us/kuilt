@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -19,6 +21,7 @@ import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.store.DurableStore
@@ -33,6 +36,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A room acting as a persona presents a peer id derived from the persona's key and the room it dials
@@ -356,5 +360,58 @@ class PersonaPeerIdTest {
         inKeyed.leave()
         plainRoom.leave()
         keyedRoom.leave()
+    }
+
+    /**
+     * A persona joiner that loses its link resumes into the room as the id it joined as. The join keeps
+     * the rendezvous it wove, chosen id and all, and weaves it again on the resume. Re-woven by its tag
+     * alone, the room would ask [MuxClientLoom] for a channel under no chosen id: a new handle on
+     * another base, which cannot heal the room's seam, so the window would end in
+     * [MembershipEvent.HostLost].
+     */
+    @Test
+    fun aPersonaJoinerResumesAsItsOwnId() = runTest {
+        val fast = HeartbeatConfig(interval = 100.milliseconds, timeout = 200.milliseconds, reconnectWindow = 500.milliseconds)
+        val fabric = fabric()
+        val host = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(88), actAs = { ActAs.Device }, heartbeatConfig = fast)
+            .host(Pattern("table"), admission = open)
+        val store = fakeKeyStore(89)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(12)), personas)
+        val bases = mutableListOf<PeerId?>()
+        val base = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam =
+                fabric.clientSeam(rendezvous.selfId ?: PeerId("bob"), Random(bases.size.toLong())).also { bases += rendezvous.selfId }
+        }
+        val loom = MuxClientLoom(base, Rendezvous.New(Pattern("bob")), backgroundScope) { rv ->
+            when (rv) {
+                is Rendezvous.New -> rv.pattern.sessionName
+                is Rendezvous.Existing -> rv.tag.sessionName
+            }
+        }
+        val factory = SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { me }, deviceId = { "the-phone" }, heartbeatConfig = fast)
+        val tag = InMemoryTag("table")
+        val derived = factory.derivedPeerId(me, tag)
+
+        val joined = factory.join(tag, memberName = "Bob")
+        host.roster.first { it.size == 1 }
+        val resumed = async { joined.events.filterIsInstance<MembershipEvent.Resumed>().first() }
+        val hostLost = async { joined.events.filterIsInstance<MembershipEvent.HostLost>().first() }
+
+        loom.closeBase()
+        repeat(4) { testScheduler.advanceTimeBy(100L) }
+        testScheduler.runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(derived, derived), bases, "rig: the base was woven twice, both times as the derived id") },
+            { assertTrue(resumed.isCompleted, "the joiner resumes within the window") },
+            { assertEquals(false, hostLost.isCompleted, "the window does not end in HostLost") },
+            { assertEquals(derived, joined.selfId, "the room still presents the derived id") },
+            { assertEquals(listOf(derived), host.roster.value.map { it.id }, "and the host still seats it under that id") },
+        )
+        resumed.cancel()
+        hostLost.cancel()
+        joined.leave()
+        host.leave()
     }
 }
