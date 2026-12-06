@@ -2218,7 +2218,7 @@ internal class SeamRoom(
                             runCatchingCancellable { seam.sendTo(sender, rejectBytes) }
                         }
                     } else if (KeyAdmission.challengeForm(msg, roomKey) == null) {
-                        // A v11 Hello's target is echoed inside the signed challenge (F4, personas
+                        // A Hello's target is echoed inside the signed challenge (F4, personas
                         // Task 5.2), and a target with no UTF-8 or more than 65 534 bytes of it cannot
                         // be. No room key is that long, so it names no room this host serves.
                         logger.debug { "Rejecting Hello from $sender: room-mismatch (a target this host cannot echo)" }
@@ -4250,11 +4250,7 @@ internal class SeamRoom(
      */
     private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long): GrantVerdict? =
         try {
-            val verdict = trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
-            // [GrantTrust] reads the cutoff of the pass's own subject; a key pass to a member admitted
-            // as a persona is also void from that persona's cutoff on ([memberCutoff]).
-            val keySubject = (grant.subject as? GrantSubject.Key)?.key
-            if (verdict == GrantVerdict.Valid && keySubject != null && !grant.stillGood(memberCutoff(keySubject, null), now)) GrantVerdict.Revoked else verdict
+            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -4557,8 +4553,8 @@ internal class SeamRoom(
     /**
      * **Joiner only.** Whether [welcome] from [sender] may go on to [handleWelcome]: always, except the
      * direct `Welcome` naming this joiner, which must pass [KeyAdmission.checkWelcome] against the
-     * challenge from [sender] this joiner answered (personas Task 5.3). After a version-2 challenge
-     * that means a signature by the challenge key over the exchange (ProVerif finding F3), checked
+     * challenge from [sender] this joiner answered (personas Task 5.3). That means a signature by the
+     * challenge key over the exchange (ProVerif finding F3), checked
      * before any host statement is read, and, from a host acting as a persona, statements that hold
      * that key valid for it now. The persona it proved is kept for the host's roster entry.
      *

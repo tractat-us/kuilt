@@ -11,6 +11,10 @@ package us.tractat.kuilt.session.admit
  * **The version is the single source of truth** — never a magic number scattered across call
  * sites. A joiner stamps [CURRENT]; the host gates on [isSupported].
  *
+ * Each section below describes its version as it was when that version was [CURRENT]. A line there
+ * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
+ * was true of its own time; since version 17 this build admits 17 alone.
+ *
  * ## Version 2 — the star relay (#1994), and why `null` is no longer tolerated
  *
  * Version 2 relays frames between spokes of a star fabric. Version 1 does not, so a v1 peer
@@ -270,7 +274,7 @@ package us.tractat.kuilt.session.admit
  * A hub link drops version 1 too: a device dialling a hub or a WebSocket upgrade as itself signs a
  * version-2 `DeviceProof` with an empty persona, and a server refuses a version-1 one as malformed.
  * Like every bump, 17 meets no older joiner: a v16 host refuses a Hello declaring 17 with
- * [RejectCode.ProtocolMismatch]. A server from version 14 on reads the version-2 device proof a v17
+ * [RejectCode.ProtocolMismatch]. A server from version 10 on reads the version-2 device proof a v17
  * device signs as itself; an older one reads only version 1, and refuses it as malformed.
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
