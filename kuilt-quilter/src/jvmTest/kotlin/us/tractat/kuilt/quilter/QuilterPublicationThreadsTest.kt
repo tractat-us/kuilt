@@ -57,7 +57,9 @@ class QuilterPublicationThreadsTest {
             val oracle = Oracle().also { it.watch(q) }
             val parked = CountDownLatch(1)
             val resume = CountDownLatch(1)
-            lateinit var threadA: Thread
+            // Built before the hook goes in: the hook runs on every publication from any thread, so
+            // it must never read a thread that does not exist yet.
+            val threadA = Thread { q.mutate { it.inc(q.replica, 1L) } }.apply { isDaemon = true; name = "writer-a" }
             q.beforePublishForTest {
                 if (Thread.currentThread() === threadA) {
                     parked.countDown()
@@ -67,7 +69,6 @@ class QuilterPublicationThreadsTest {
             // A section of the replicator's own lands here, on a pool thread, as its peers collector's
             // first one did on main's red (#4161): the hook runs on every publication, not just the test's.
             runBlocking { scope.launch { q.publish() }.join() }
-            threadA = Thread { q.mutate { it.inc(q.replica, 1L) } }.apply { isDaemon = true; name = "writer-a" }
             threadA.start()
             assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "a parked between release and publish")
             q.mutate { it.inc(q.replica, 1L) }
@@ -109,7 +110,7 @@ class QuilterPublicationThreadsTest {
             val oracle = Oracle().also { it.watch(q) }
             val parked = CountDownLatch(1)
             val resume = CountDownLatch(1)
-            lateinit var threadB: Thread
+            val threadB = Thread { q.publish() }.apply { isDaemon = true; name = "section-b" }
             var publishedWhenBParked = -1L
             q.beforePublishForTest {
                 if (Thread.currentThread() === threadB) {
@@ -119,7 +120,6 @@ class QuilterPublicationThreadsTest {
                 }
             }
             q.writeWithoutPublishing { q.mutate { it.inc(q.replica, 1L) } }
-            threadB = Thread { q.publish() }.apply { isDaemon = true; name = "section-b" }
             threadB.start()
             assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "b took the snapshot and parked before publishing it")
             q.publish()
