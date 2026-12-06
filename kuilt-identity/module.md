@@ -195,14 +195,15 @@ never writes it; caching a persona once the app admits it is the app's call.
 
 Sam plays chess at the club on Tuesdays and with her family on Sundays. At the club she wants to be
 "Sam at the chess club" on her phone, her tablet and her laptop alike. At home she is just Mum.
-A persona is one of those faces: a name a person shows to
-rooms, the same on every device that holds it, with no account, no sign-up and no server. A device
-can hold several, each with keys and a device id of its own.
+A persona is one of those faces: a name a person shows to rooms, the same on every device that holds
+it, with no account, no sign-up and no server. A device can hold several, each with keys and a device
+id of its own.
 
 ### Making one
 
 `PersonaStore` is where a device keeps its personas, one store per device, over a `DurableStore` and
-the device's `DeviceKeyStore`. `mint` makes a persona whose first key lives on this device. Each
+the device's `DeviceKeyStore`. `mint` makes a persona, from a secure random source, whose first key
+lives on this device. Each
 persona this device holds is a `StoredPersona`: its `PersonaId`, the key this device speaks for it
 with, and the device id it sends when it acts as that persona, random and never shared with another
 persona.
@@ -254,13 +255,14 @@ return held
 
 A `Trusted` device may add and remove others; an `Ordinary` one, such as a shared tablet at the club,
 acts in rooms as the persona and changes nothing about it. A lost device is removed with `revoke`
-from any trusted device the persona has left, and every device that hears it stops counting that key.
+from any trusted device the persona has left, or by a recovery method, and every device that hears
+it stops counting that key.
 
 ### A persona for one room only
 
 Some rooms should leave nothing behind: a one-off whiteboard, a demo, a guest who wants no history.
-An `EphemeralPersona` is a persona held in memory alone. Nothing is written anywhere, nothing links
-two of them, and when the app closes nobody can speak for it again.
+An `EphemeralPersona` is a persona held in memory alone. Nothing is written anywhere, two of them
+name nothing of each other, and when the app closes nobody can speak for it again.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/EphemeralPersonaSamples.kt#sampleEphemeralPersona -->
 ```kotlin
@@ -276,7 +278,8 @@ return guest
 ### Getting it back: recovery methods and passkeys
 
 A persona whose every device is lost would be lost with them, so a mint can name **recovery
-methods**: keys that sit outside every device and may later add a new one or retire the persona. A
+methods**: keys kept apart from the persona's devices, which may later add a new device or retire
+the persona. A
 method is a P-256 key, such as one derived from a phrase the person wrote down, or a passkey. Each
 `RecoveryKeySource` passed to `mint` gives one, the persona commits to it, and the store records it
 in the same write (`recoveryMethods`).
@@ -285,8 +288,9 @@ In a browser, a passkey is "protect this board with Touch ID". Ask `BrowserPassk
 first: a passkey's signature counts only from the page `https://<rpId>`, so a board served on a LAN
 address, on `localhost` or over plain `http` cannot hold one, and the answer, a
 `PasskeyAvailability`, says which. Pass `BrowserPasskeys.recoveryKeySource` to the mint, and later
-rebuild the passkey from the record to sign with it. These two are wasmJs only, so this snippet is
-compiled with the browser tests rather than run:
+rebuild the passkey from the record to sign with it. `BrowserPasskeys` and `BrowserPasskey` are
+wasmJs only, and a real passkey needs a person's touch, so this snippet is compiled with the browser
+tests rather than run:
 
 <!-- verbatim from kuilt-identity/src/wasmJsTest/kotlin/us/tractat/kuilt/identity/BrowserPasskeysSamples.kt#sampleProtectABoardWithAPasskey -->
 ```kotlin
