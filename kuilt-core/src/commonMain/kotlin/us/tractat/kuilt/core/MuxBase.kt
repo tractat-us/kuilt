@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -9,9 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The per-channel framing strategy: how one channel view wraps outbound payloads and
@@ -37,12 +39,34 @@ internal interface ChannelFraming {
 
     /** True iff [swatch] is framed for this channel. */
     fun belongsTo(swatch: Swatch): Boolean
+
+    /**
+     * The id this channel's far side says it presents as here, when [swatch] is that word, or
+     * `null` for every other frame. Only a hub link's channels read such a word ([HubControl.RoomId],
+     * through [HubLinkFraming]). Every other framing answers `null` always, so no peer on a mesh can
+     * rename itself on a channel by sending one.
+     */
+    fun presentedAs(swatch: Swatch): PeerId? = null
 }
 
 /** Maps a channel key [K] to the [ChannelFraming] used by that channel's view. */
-internal fun interface MuxFraming<K> {
+internal interface MuxFraming<K> {
     fun forKey(key: K): ChannelFraming
+
+    /**
+     * Frames the mux puts on its base, once, before its first channel frame: what this end reads,
+     * said to whoever reads the link ([HubControl.Hello]). Empty for every framing but a hub
+     * link's. Encoded afresh on each call, so no two sends share an array a base might keep.
+     *
+     * Sent and never answered for: the mux does not wait for anything back. A send cancelled after
+     * its bytes left but before it is marked sent goes out again with the next channel send, which a
+     * hub reads as a late [HubControl.Hello] and ignores.
+     */
+    fun preamble(): List<ByteArray> = emptyList()
 }
+
+/** A hub link's far side, [farSide] by its base id, presenting as [id] on one channel. */
+private data class Presented(val farSide: PeerId, val id: PeerId)
 
 /**
  * The shared multiplexer core behind [MuxSeam] (byte-keyed) and [NamedMux] (name-keyed).
@@ -72,6 +96,24 @@ internal class MuxBase<K>(
 
     private val lock = reentrantLock()
     private val channels = mutableMapOf<K, Seam>()
+
+    /**
+     * Whether [MuxFraming.preamble] is on the base. Set only once every preamble frame is sent, under
+     * [preambleLock], so a send that finds it unset waits for the one sending it rather than racing
+     * past: a link carries the preamble ahead of every channel frame or not at all.
+     */
+    private val preambleSent = atomic(framing.preamble().isEmpty())
+    private val preambleLock = Mutex()
+
+    /** Put [MuxFraming.preamble] on the base if it is not there yet. Called before every channel send. */
+    private suspend fun sendPreamble() {
+        if (preambleSent.value) return
+        preambleLock.withLock {
+            if (preambleSent.value) return
+            framing.preamble().forEach { delegate.broadcast(it) }
+            preambleSent.value = true
+        }
+    }
 
     /**
      * Returns the [Seam] view for [key], creating it on first request. Idempotent and
@@ -146,11 +188,27 @@ internal class MuxBase<K>(
         private val gate = SeamStateGate(delegate.state.value)
         private val _peers = MutableStateFlow(delegate.peers.value)
 
+        /**
+         * Who the base's one far side presents as on this channel ([ChannelFraming.presentedAs]).
+         * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
+         * target. Guarded by [viewLock], and read only through [livePresented]. `null` for good on
+         * every channel but a hub link's, whose framing alone reads the word.
+         */
+        private var presented: Presented? = null
+
         init {
             // Subscribe before channel() returns: a first send can receive an immediate reply.
+            //
+            // One collector reads both this channel's frames and the word on who its far side
+            // presents as, so the word is applied before any frame the far side sent after it.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                sharedIncoming.filter { swatch -> framing.belongsTo(swatch) }.collect { swatch ->
-                    spool.deliver(framing.strip(swatch))
+                sharedIncoming.collect { swatch ->
+                    val presentedAs = framing.presentedAs(swatch)
+                    if (presentedAs != null) {
+                        swatch.sender?.let { present(it, presentedAs) }
+                    } else if (framing.belongsTo(swatch)) {
+                        spool.deliver(relabel(framing.strip(swatch)))
+                    }
                 }
                 spool.close()
             }
@@ -191,7 +249,64 @@ internal class MuxBase<K>(
 
         /** Mirror the base's roster, but never resurrect one this view has already collapsed. */
         private fun mirrorPeers(next: Set<PeerId>) = viewLock.withLock {
-            if (!torn) _peers.value = next
+            if (!torn) _peers.value = presentedRoster(next, livePresented())
+        }
+
+        /** [roster] with the far side listed as the id it presents as here, if it presents as one. */
+        private fun presentedRoster(roster: Set<PeerId>, word: Presented?): Set<PeerId> =
+            if (word == null) roster else roster.mapTo(mutableSetOf()) { if (it == word.farSide) word.id else it }
+
+        /**
+         * The base's one far side, or `null` when it has none or several. A hub link has exactly one,
+         * the hub, and a word is honoured only over such a base (#3954, ruling 3): over a mesh, any
+         * peer could rename itself on a channel.
+         */
+        private fun soleFarSide(roster: Set<PeerId>): PeerId? =
+            roster.singleOrNull { it != delegate.selfId }
+
+        /**
+         * [presented], or `null` once the base's roster no longer supports it, dropped for good then:
+         * its far side has left, or the base has gained a second far side, which is how an id the
+         * word named joining the base shows. A word is checked against the base as it stood when it
+         * arrived, and a later roster can undo it, so every read checks it again. Caller holds
+         * [viewLock].
+         *
+         * Read against the base's live roster rather than a value a pump carries, because the check
+         * only ever drops the word, and the freshest roster drops it whenever an older one would.
+         */
+        private fun livePresented(): Presented? {
+            val word = presented ?: return null
+            if (soleFarSide(delegate.peers.value) != word.farSide) presented = null
+            return presented
+        }
+
+        /**
+         * Take [basePeer]'s word that it presents as [id] on this channel, and re-mirror the roster.
+         *
+         * Honoured only from the base's sole far side; over a base with none or several it is
+         * dropped. A word replaces whatever the far side presented as before. Naming its own id is how
+         * it says it presents as itself again. A word naming this view's own id is refused, and the
+         * far side is then listed under its own id: a peer may choose the id it presents, as it may
+         * choose the id it dials as, but not take this end's. With one far side, no other id on the
+         * base can be taken.
+         */
+        private fun present(basePeer: PeerId, id: PeerId) = viewLock.withLock {
+            val roster = delegate.peers.value
+            if (soleFarSide(roster) != basePeer) return@withLock
+            presented = if (id == delegate.selfId || id == basePeer) null else Presented(basePeer, id)
+            if (!torn) _peers.value = presentedRoster(roster, presented)
+        }
+
+        /** [swatch], credited to the id its sender presents as on this channel. */
+        private fun relabel(swatch: Swatch): Swatch {
+            val sender = swatch.sender ?: return swatch
+            val word = viewLock.withLock { livePresented() }?.takeIf { it.farSide == sender } ?: return swatch
+            return swatch.copy(sender = word.id)
+        }
+
+        /** The base peer behind [peer], which is [peer] itself unless the far side presents as it. */
+        private fun basePeerOf(peer: PeerId): PeerId = viewLock.withLock {
+            livePresented()?.takeIf { it.id == peer }?.farSide ?: peer
         }
 
         /**
@@ -315,6 +430,7 @@ internal class MuxBase<K>(
         override suspend fun broadcast(payload: ByteArray) {
             checkLive()
             try {
+                sendPreamble()
                 delegate.broadcast(framing.wrap(payload))
             } finally {
                 latchIfBaseTorn()
@@ -324,7 +440,8 @@ internal class MuxBase<K>(
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             checkLive()
             try {
-                delegate.sendTo(peer, framing.wrap(payload))
+                sendPreamble()
+                delegate.sendTo(basePeerOf(peer), framing.wrap(payload))
             } finally {
                 latchIfBaseTorn()
             }

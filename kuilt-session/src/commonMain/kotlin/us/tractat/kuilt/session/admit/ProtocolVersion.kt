@@ -228,6 +228,30 @@ package us.tractat.kuilt.session.admit
  * `GraphTimeout` (4408). A dialer reads it as "back off and dial again", where 4403 said its persona
  * failed. Like version 14 it gates nothing on a hub link. A v14 joiner is still admitted.
  *
+ * ## Version 16 — a hub room presents its chosen id (#3954)
+ *
+ * Again nothing a room's joiner sends or reads changes. A hub link gains control frames, mux frames
+ * with an empty channel name. Each end of a hub link sends one HELLO, `00 01` and a capability
+ * bitset, `00 01 01` at 16: a `MuxClientLoom`'s mux sends its own before its first room frame and
+ * never waits for an answer, and a `MuxServerLoom` answers a HELLO that is a link's first frame once,
+ * before any other frame it sends there. Bit 0 says the client reads a room's chosen id, and the hub
+ * then tells it the id each room presents as before admitting it, so the client presents the hub
+ * under that id rather than under the server's own. A peer older than 16 drops a control frame
+ * unread, and the hub sends none to a client that sent no HELLO, so a room hosted as the server's
+ * own id works with an older client byte for byte as before.
+ *
+ * Later hub features grow the same way: a new capability bit, and a new control type if the feature
+ * needs bytes, sent only to a peer whose HELLO set the bit. Unknown bits, trailing bytes and unknown
+ * types are ignored, never refused, so a v17 peer and a v16 one read each other's HELLO.
+ *
+ * **A client older than 16 is refused by a room hosted as a chosen id.** It cannot say it reads the
+ * room's id, so the hub does not admit it rather than let it credit the room's frames to the wrong id.
+ * The refusal is silent, as an authorizer's is, so an older `SeamRoom` joiner of such a room waits
+ * out its admit deadline, until a later slice of the personas epic sends it a typed refusal on the
+ * room's channel. It is not a link close: the client's other rooms on the same link stay live. That
+ * is a hub-link refusal, not an admission one: like versions 14 and 15, 16 gates nothing at
+ * admission, and an older joiner of any room it reaches is still admitted.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -239,13 +263,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 15
+    public const val CURRENT: Int = 16
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 15
+    public const val MAX_SUPPORTED: Int = 16
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

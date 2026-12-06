@@ -1,0 +1,244 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package us.tractat.kuilt.core
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import us.tractat.kuilt.test.fabric.connectionPair
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A [MuxServerLoom] room hosted as a chosen id, and the clients it does and does not admit
+ * (protocol 16, #3954). The wire's byte layouts are pinned in [HubRoomIdWireCompatTest]; what a hub
+ * room tells one spoke, and when, in [HubRoomIdAdmissionTest]; what a client's mux takes from it, in
+ * [HubLinkMuxTest].
+ *
+ * Every wait is bounded on the test's virtual clock ([within]), so a client that never takes the
+ * room's id fails by the name of what it waited for rather than wedging to the backstop.
+ */
+class HubRoomIdTest {
+
+    private class Hub(private val scope: TestScope, authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll) {
+        val dispatcher = requireNotNull(scope.coroutineContext[ContinuationInterceptor])
+        val source = InMemoryConnectionSource()
+        val loom = MuxServerLoom(
+            source = source,
+            scope = scope.backgroundScope,
+            selfId = SERVER,
+            authorizer = authorizer,
+            dispatcher = dispatcher,
+            random = Random(13L),
+        )
+
+        /** A client's raw link to this hub: no mux, so it sends exactly the bytes a test hands it. */
+        suspend fun link(client: PeerId, seed: Long): Seam {
+            val (serverEnd, clientEnd) = connectionPair()
+            source.offer(serverEnd)
+            return hubMesh(client, listOf(clientEnd), dispatcher, Random(seed))
+        }
+
+        /** A 16 client's mux over its link: the one [MuxClientLoom] builds. */
+        suspend fun client(client: PeerId, seed: Long): NamedMux =
+            NamedMux(link(client, seed), scope.backgroundScope, HubLinkFraming)
+    }
+
+    @Test
+    fun aRoomHostedAsAChosenIdIsPresentedUnderItAtTheClient() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val client = hub.client(ADA, seed = 1L).channel(TABLE)
+
+            client.broadcast(byteArrayOf(9))
+            within("the room to admit the client") { room.peers.first { ADA in it } }
+            within("the client to list the room's id") { client.peers.first { CHOSEN in it } }
+            val atClient = async { client.incoming.first() }
+            room.broadcast(byteArrayOf(1))
+            val fromHub = within("the room's broadcast at the client") { atClient.await() }
+            val atHub = async { room.incoming.first { it.toByteArray().contentEquals(byteArrayOf(2)) } }
+            client.sendTo(CHOSEN, byteArrayOf(2))
+            val fromClient = within("the client's send to the room's id at the hub") { atHub.await() }
+
+            assertAll(
+                { assertEquals(CHOSEN, room.selfId, "the hub presents the id its rendezvous chose") },
+                { assertEquals(setOf(ADA, CHOSEN), client.peers.value, "the client lists the room's id, not the server's") },
+                { assertEquals(CHOSEN, fromHub.sender, "the client credits the hub's broadcast to the room's id") },
+                { assertEquals(ADA, fromClient.sender, "a send to the room's id reaches the hub, from the client") },
+            )
+        }
+
+    /**
+     * A client that never says it reads a room's id is refused by a room hosted as a chosen id: a raw
+     * link, as no client older than 16 can say it, and a plain [NamedMux], the mux of a mesh, which
+     * does not. The same links join a room hosted as the server's own id, so the refusal is the
+     * chosen id's and not a dead link's.
+     */
+    @Test
+    fun aClientThatCannotReadARoomsIdIsRefusedOnlyByARoomHostedAsOne() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+            val legacy = hub.link(ADA, seed = 2L)
+            val plain = NamedMux(hub.link(BOB, seed = 5L), backgroundScope)
+
+            legacy.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
+            legacy.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
+            plain.channel(TABLE).broadcast(byteArrayOf(1))
+            plain.channel(LOBBY).broadcast(byteArrayOf(1))
+            within("the server's own room to admit both") { ownRoom.peers.first { ADA in it && BOB in it } }
+
+            assertAll(
+                { assertEquals(setOf(SERVER, ADA, BOB), ownRoom.peers.value, "the server's own room admits both, as before 16") },
+                { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the chosen-id room refuses both") },
+            )
+        }
+
+    /**
+     * A room's chosen id is told only to a client its authorizer admits. The client here says it
+     * reads room ids, is refused by the chosen-id room's authorizer, then joins the server's own
+     * room. Every frame its link carries up to the own room's first is read: the own room's id is
+     * among them, and the refused room's is not.
+     */
+    @Test
+    fun aRoomsIdIsNotToldToAClientItsAuthorizerRefuses() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this, authorizer = { _, room -> room != TABLE })
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+            val link = hub.link(ADA, seed = 4L)
+
+            link.broadcast(HELLO_16)
+            link.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
+            link.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
+            within("the server's own room to admit it") { ownRoom.peers.first { ADA in it } }
+            val words = async { controlWordsUntilARoomFrame(link) }
+            ownRoom.broadcast(byteArrayOf(2))
+            val told = within("the own room's frame at the client") { words.await() }
+
+            assertAll(
+                { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the authorizer refused it") },
+                { assertEquals(listOf(HubControl.RoomId(LOBBY, SERVER)), told, "only the room it joined told it an id") },
+            )
+        }
+
+    /** A client that does not read room ids is told nothing by a room hosted as the server's own id. */
+    @Test
+    fun aRoomHostedAsTheServersOwnIdSendsALegacyClientNoControlFrame() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE)))
+            val legacy = hub.link(ADA, seed = 3L)
+
+            legacy.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf()))
+            within("the room to admit it") { room.peers.first { ADA in it } }
+            val atClient = async { legacy.incoming.first() }
+            room.broadcast(byteArrayOf(1, 2))
+
+            assertEquals(
+                NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1, 2)).toList(),
+                within("the room's frame at the client") { atClient.await() }.toByteArray().toList(),
+                "the first frame the link carries is the room's own, as before 16",
+            )
+        }
+
+    /**
+     * A room closed while hosted as a chosen id and hosted again under the server's own id is
+     * presented under the server's id again. The second room tells the client its id too, which
+     * undoes the first room's word on the same link; without it the client would go on crediting
+     * the server's frames to an id no room holds.
+     */
+    @Test
+    fun aRoomHostedAgainAsTheServersOwnIdIsPresentedUnderItAgain() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val client = hub.client(ADA, seed = 6L).channel(TABLE)
+            client.broadcast(byteArrayOf(1))
+            within("the chosen-id room to admit the client") { chosenRoom.peers.first { ADA in it } }
+            within("the client to list the chosen id") { client.peers.first { CHOSEN in it } }
+
+            chosenRoom.close()
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE)))
+            client.broadcast(byteArrayOf(2))
+            within("the server's own room to admit the client") { ownRoom.peers.first { ADA in it } }
+            within("the client to list the server's id again") { client.peers.first { SERVER in it } }
+            val atClient = async { client.incoming.first() }
+            ownRoom.broadcast(byteArrayOf(3))
+            val fromHub = within("the own room's broadcast at the client") { atClient.await() }
+
+            assertAll(
+                { assertEquals(setOf(ADA, SERVER), client.peers.value, "the chosen id is gone from the client's roster") },
+                { assertEquals(SERVER, fromHub.sender, "the client credits the room's frame to the server's id") },
+            )
+        }
+
+    @Test
+    fun aRoomOpenAsOneIdCannotBeHostedAsAnother() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+
+            assertFailsWith<IllegalStateException> { hub.loom.weave(Rendezvous.New(Pattern(TABLE))) }
+            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+
+            assertEquals(CHOSEN, again.selfId, "hosting it as the same id is still idempotent")
+        }
+
+    /**
+     * An empty session name is the hub link's control frames' own, and no [NamedMux] channel can
+     * carry it or one past 255 bytes, so neither can be hosted. Refused at host, for a room hosted as
+     * the server's own id as for one hosted as a chosen id; a valid name is the control.
+     */
+    @Test
+    fun aRoomNoClientCouldReachCannotBeHosted() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val tooLong = "r".repeat(NamedFrame.MAX_NAME_BYTES + 1)
+
+            // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""))) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), selfId = CHOSEN)) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(tooLong))) }
+            assertEquals(SERVER, hub.loom.weave(Rendezvous.New(Pattern(TABLE))).selfId, "control: a valid name is hosted")
+        }
+
+    private suspend fun <T> within(what: String, block: suspend () -> T): T =
+        withTimeoutOrNull(WAIT) { block() } ?: fail("waited $WAIT of virtual time for $what")
+
+    /** The [HubControl.RoomId]s [link] receives, in order, up to its first frame that is not a control frame. */
+    private suspend fun controlWordsUntilARoomFrame(link: Seam): List<HubControl.RoomId> {
+        val words = mutableListOf<HubControl.RoomId>()
+        link.incoming.first { frame ->
+            (HubControl.decode(frame) as? HubControl.RoomId)?.let { words += it }
+            !HubControl.isControl(frame)
+        }
+        return words
+    }
+
+    private companion object {
+        /** A 16 client's HELLO, hand-encoded: `00 01 01`, the empty name, type 1, bit 0. */
+        val HELLO_16 = byteArrayOf(0x00, 0x01, 0x01)
+        val WAIT = 5.seconds
+        val SERVER = PeerId("server")
+        val CHOSEN = PeerId("kp-room-7")
+        val ADA = PeerId("ada")
+        val BOB = PeerId("bob")
+        const val TABLE = "table-7"
+        const val LOBBY = "lobby"
+    }
+}
