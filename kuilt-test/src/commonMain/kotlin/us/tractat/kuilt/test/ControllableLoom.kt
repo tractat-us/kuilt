@@ -138,6 +138,9 @@ public class ControllableLoom(
     // ── Private helpers ───────────────────────────────────────────────────────
 
     private fun newSeam(id: PeerId): ControllableSeam {
+        check(id !in seams) {
+            "ControllableLoom already has a live seam as ${id.value}; two seams on one loom need two ids"
+        }
         val seam = ControllableSeam(id, this, policy)
         seams[id] = seam
         _peers.update { it + id }
@@ -150,7 +153,13 @@ public class ControllableLoom(
             is Rendezvous.Existing -> PeerId(rendezvous.tag.sessionName.ifBlank { freshId() })
         }
 
-    private fun freshId(): String = "peer-${++counter}"
+    /** The next `peer-N` no live seam holds, so a chosen `peer-2` is never minted twice. */
+    private fun freshId(): String {
+        do {
+            counter++
+        } while (PeerId("peer-$counter") in seams)
+        return "peer-$counter"
+    }
 
     private fun recipientsFor(sender: PeerId, recipient: PeerId?): List<PeerId> =
         if (recipient == null) seams.keys.filter { it != sender } else listOf(recipient)
