@@ -73,4 +73,91 @@ public class PersonaHarness(
      * this harness's keys sign in: a cache in another scheme would refuse every statement it is shown.
      */
     public val newPersonaCache: () -> PersonaCache,
+    /**
+     * Two personas on one device, and what they send, for
+     * [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon] (personas Task 6.5). Not
+     * defaulted: a harness that cannot capture its rooms' bytes declares
+     * [TwoPersonaCapture.Unsupported] with an issue.
+     */
+    public val twoPersonas: TwoPersonaCapture,
 )
+
+/**
+ * Whether a harness can show what two personas on one device put on the wire — and, when it cannot,
+ * **where that is written down** (personas Task 6.5).
+ *
+ * Two arms, as [PersonaFixture] has, for the same reason. A harness that hands the suite only a
+ * [RoomFactory] cannot see the bytes below it, so it declares the gap rather than passing on nothing.
+ */
+public sealed interface TwoPersonaCapture {
+
+    /** The harness can capture what its rooms send: the two-persona row runs on [rig]. */
+    public data class Supported(val rig: TwoPersonaRig) : TwoPersonaCapture
+
+    /**
+     * The harness cannot capture its rooms' bytes, so whether two personas on one device send anything
+     * in common is **unproven** on it. [trackingUrl] as [PersonaFixture.Unsupported]'s.
+     */
+    public data class Unsupported(val trackingUrl: String) : TwoPersonaCapture
+}
+
+/**
+ * The rig behind [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon]: two rooms, each
+ * hosted by a device of its own; one device holding two personas, [personaA] and [personaB]; and an
+ * unrelated device that joins both rooms, the same device each time.
+ *
+ * [asPersonaA] and [asPersonaB] are **one device**: the same key store, the same persona store and
+ * the same device id provider, which a room acting as a persona must never call. A rig that puts them
+ * on two devices proves nothing about one device.
+ *
+ * Each `sent` function returns every frame the rooms of that role have handed the fabric so far, in
+ * order, as the bytes left the device: captured at the [us.tractat.kuilt.core.Seam] the loom wove,
+ * below every framing the room adds, so a field the session or its multiplexer writes is in them.
+ */
+public interface TwoPersonaRig {
+    /** The device hosting room one, acting as itself. The row calls [RoomFactory.host] on it once. */
+    public val hostOne: RoomFactory
+
+    /** The session [hostOne] opens; [joinOne] reaches it. */
+    public val patternOne: Pattern
+
+    /** What a room joins to reach [patternOne]'s session. */
+    public val joinOne: Tag
+
+    /** The device hosting room two, acting as itself. The row calls [RoomFactory.host] on it once. */
+    public val hostTwo: RoomFactory
+
+    /** The session [hostTwo] opens; [joinTwo] reaches it. */
+    public val patternTwo: Pattern
+
+    /** What a room joins to reach [patternTwo]'s session. */
+    public val joinTwo: Tag
+
+    /** The shared device, acting as [personaA]. The row joins room one through it. */
+    public val asPersonaA: RoomFactory
+
+    /** The persona [asPersonaA]'s rooms act as. */
+    public val personaA: PersonaId
+
+    /** The shared device, acting as [personaB]. The row joins room two through it. */
+    public val asPersonaB: RoomFactory
+
+    /** The persona [asPersonaB]'s rooms act as; never [personaA]. */
+    public val personaB: PersonaId
+
+    /**
+     * The unrelated device, acting as a persona of its own: the same persona in both rooms. The row
+     * joins both rooms through it. A persona, not the device as itself, since what it sends is what the
+     * row counts as framing, and a room acting as its device sends none of a persona's.
+     */
+    public val unrelated: RoomFactory
+
+    /** Every frame [asPersonaA]'s rooms have sent so far, as it left the device. */
+    public fun sentAsA(): List<ByteArray>
+
+    /** Every frame [asPersonaB]'s rooms have sent so far, as it left the device. */
+    public fun sentAsB(): List<ByteArray>
+
+    /** Every frame [unrelated]'s rooms have sent so far, in either room, as it left the device. */
+    public fun sentByUnrelated(): List<ByteArray>
+}

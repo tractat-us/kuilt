@@ -2318,6 +2318,94 @@ public abstract class RoomConformanceSuite {
             }
         }
 
+    // ── (4·) two personas on one device send nothing in common (personas Task 6.5) ──
+
+    /**
+     * Two personas on one device send nothing that links them (personas Task 6.5). The device joins
+     * room one as persona A and room two as persona B, and an unrelated device, acting as a persona of
+     * its own, joins both. Every frame each of the three hands its fabric, through admission and one app
+     * frame, is captured below the room's framing. No 8-byte run, at any offset, may appear in both A's
+     * frames and B's unless the unrelated device sent it too. A run all three send is the protocol's own
+     * framing; a run only A and B send is something of the device's that followed it into both personas:
+     * a device id, a peer id, a key.
+     *
+     * The unrelated device acts as a persona because a room acting as its device sends none of the
+     * persona statements' framing, so every constant a persona sends would read as shared: measured on
+     * the reference, all 60 of 60 runs red that way. Framing is judged byte by byte ([SharedRuns]):
+     * a run that covers any byte the unrelated device also sends is framing, since two random ids that
+     * end in the same character make a run with the field name after them that no one else sends.
+     * Judged run by run, 8 of 60 runs red on such a straddle.
+     *
+     * Eight bytes, because nothing that names a device is shorter: a persona's device id is 32 hex
+     * characters, a derived peer id 3 more than its base58, a key 33 bytes. Two random values agree on
+     * eight bytes by chance about once in 2^64 for raw bytes, and once in 58^8 for base58 text.
+     *
+     * Before it compares, the row asserts its rig fired: each host admitted its persona as that persona,
+     * each of the four joins delivered its app frame, and each capture holds frames. An empty capture
+     * shares nothing, so without that the row would pass on a rig that captured nothing. A red names
+     * each shared span, as hex and as text, with where it sits in A's frames and B's.
+     *
+     * Every member sends the same app frame, so the app's own bytes are shared by all three and never
+     * red: the row is about what the room adds, not what an app chooses to say.
+     */
+    @Test
+    public fun twoPersonasOnOneDeviceSendNothingInCommon(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val obligation = "two personas on one device send nothing in common"
+            val h = personaHarnessOrDeclaredGap(obligation) ?: return@runTest
+            val rig = h.twoPersonas.rigOrDeclaredGap(obligation) ?: return@runTest
+            val rooms = mutableListOf<Room>()
+            try {
+                val hostOne = rig.hostOne.host(rig.patternOne, memberName = "One", admission = h.openAdmission()).also { rooms += it }
+                val hostTwo = rig.hostTwo.host(rig.patternTwo, memberName = "Two", admission = h.openAdmission()).also { rooms += it }
+                val a = rig.asPersonaA.join(rig.joinOne).also { rooms += it }
+                val cOne = rig.unrelated.join(rig.joinOne).also { rooms += it }
+                val b = rig.asPersonaB.join(rig.joinTwo).also { rooms += it }
+                val cTwo = rig.unrelated.join(rig.joinTwo).also { rooms += it }
+                val seenOne = hostOne.awaitRoster("room one admits A and the unrelated device") { r -> r.any { it.id == a.selfId } && r.any { it.id == cOne.selfId } }
+                val seenTwo = hostTwo.awaitRoster("room two admits B and the unrelated device") { r -> r.any { it.id == b.selfId } && r.any { it.id == cTwo.selfId } }
+                val delivered = listOf(hostOne to a, hostOne to cOne, hostTwo to b, hostTwo to cTwo).map { (host, member) ->
+                    member.broadcast(TWO_PERSONA_APP_FRAME)
+                    host.awaitHeld(member.selfId, 1, "the app frame of ${member.selfId}").single().payload
+                }
+                val sentA = rig.sentAsA()
+                val sentB = rig.sentAsB()
+                val sentC = rig.sentByUnrelated()
+                assertAll(
+                    { assertTrue(rig.personaA != rig.personaB, "rig: the two personas are two, got ${rig.personaA.value} twice") },
+                    { assertEquals(rig.personaA, seenOne.single { it.id == a.selfId }.persona, "rig: room one admitted A as persona A") },
+                    { assertEquals(rig.personaB, seenTwo.single { it.id == b.selfId }.persona, "rig: room two admitted B as persona B") },
+                    { assertNotNull(seenOne.single { it.id == cOne.selfId }.persona, "rig: the unrelated device acts as a persona of its own") },
+                    { assertTrue(delivered.all { it.contentEquals(TWO_PERSONA_APP_FRAME) }, "rig: every member's app frame reached its host") },
+                    { assertTrue(sentA.isNotEmpty() && sentB.isNotEmpty() && sentC.isNotEmpty(), "rig: every role's capture holds frames: ${captureSizes(sentA, sentB, sentC)}") },
+                )
+                val shared = SharedRuns.of(sentA, sentB, sentC)
+                assertTrue(
+                    shared.spans.isEmpty(),
+                    "two personas on one device sent ${shared.spans.size} span(s) in common that the unrelated device never sent " +
+                        "(${captureSizes(sentA, sentB, sentC)}; ${shared.counts()}):\n" + shared.spans.joinToString("\n"),
+                )
+            } finally {
+                rooms.asReversed().forEach { it.leave() }
+            }
+        }
+
+    /** The two-persona rig, or `null` after asserting the harness's declared gap names an issue (personas Task 6.5). */
+    private fun TwoPersonaCapture.rigOrDeclaredGap(obligation: String): TwoPersonaRig? =
+        when (this) {
+            is TwoPersonaCapture.Supported -> rig
+            is TwoPersonaCapture.Unsupported -> {
+                assertTrue(
+                    trackingUrl.isNotBlank(),
+                    "RoomConformanceSuite: \"$obligation\" is unproven on this harness, and an unproven " +
+                        "obligation must be tracked — TwoPersonaCapture.Unsupported was declared with a blank " +
+                        "trackingUrl. Point it at the issue that would have to close for this harness to " +
+                        "return TwoPersonaCapture.Supported, or return Supported and prove the obligation.",
+                )
+                null
+            }
+        }
+
     /**
      * A device of a persona that another of its devices revoked is refused by a host once any device
      * has carried the revocation there, even though its own statements leave the revocation out
