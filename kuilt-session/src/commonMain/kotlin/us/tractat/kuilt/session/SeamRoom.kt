@@ -282,8 +282,48 @@ public class SeamRoomFactory(
      * @throws IllegalArgumentException when that id is empty or cannot be signed into a proof (see
      *   [SeamRoomFactory]), before the loom is touched.
      */
-    override suspend fun join(tag: Tag, memberName: String?): Room =
-        rooms.join(tag, memberName, joiningDevice(actAs()))
+    override suspend fun join(tag: Tag, memberName: String?): Room = join(tag, memberName, peerId = null)
+
+    /**
+     * As [join], presenting [peerId] in the room when it is given, and otherwise the id
+     * [derivedPeerId] gives for [tag] and the [ActAs] this join reads: a persona's or an ephemeral
+     * persona's own id for this room, or, acting as the device, the loom's own.
+     *
+     * An explicit id always wins, whoever the room acts as. It is how a caller presents an id the
+     * derivation cannot make, such as the keyed id a keyed hub admits. The id reaches the loom as
+     * [Rendezvous.selfId], on this weave and on every re-weave a resume makes.
+     *
+     * @throws IllegalArgumentException as [join], before the loom is touched, and when a name [tag]
+     *   carries is too long to derive over (see [derivedPeerId]).
+     */
+    public suspend fun join(tag: Tag, memberName: String?, peerId: PeerId?): Room {
+        val acting = actAs()
+        val chosen = peerId ?: PeerIdDerivation.of(acting, tag)
+        return rooms.join(tag, memberName, joiningDevice(acting), chosen)
+    }
+
+    /**
+     * The peer id a room this factory joins through [tag] presents while acting as [actAs], when no
+     * explicit id is passed to [join]: known before the join, so a caller can configure with it.
+     *
+     * A persona, or an ephemeral persona, derives its own id from its key on this device and from
+     * [tag]: the same on every run, different in every room, and different for every persona. It
+     * starts `kp-`. [ActAs.Device] derives nothing, and this returns `null`: the room presents the id
+     * the app gave its loom, as [Rendezvous.selfId] means `null`.
+     *
+     * Only the fields [Tag] declares are read: its session name, its peer key and its room key. Two
+     * tags that agree on those give one id, whatever else differs between them.
+     *
+     * @throws IllegalArgumentException when one of those names is longer than 65 535 bytes of UTF-8.
+     */
+    public fun derivedPeerId(actAs: ActAs, tag: Tag): PeerId? = PeerIdDerivation.of(actAs, tag)
+
+    /**
+     * The peer id a room this factory hosts with [pattern], or an election lobby it weaves with it,
+     * presents while acting as [actAs]: as the [Tag] form, over the pattern's session name and room
+     * key. [Pattern.maxPeers] does not enter it.
+     */
+    public fun derivedPeerId(actAs: ActAs, pattern: Pattern): PeerId? = PeerIdDerivation.of(actAs, pattern)
 
     /**
      * Adopt an **already-woven** [seam] into a [Room] with an explicit [role] — no re-weave.
@@ -369,7 +409,8 @@ public class SeamRoomFactory(
     public suspend fun electLobby(pattern: Pattern, priority: Int): ElectionLobby {
         require(priority >= 0) { "electLobby: an election priority is never negative, got $priority" }
         val acting = actAs()
-        val seam = loom.weave(Rendezvous.New(pattern))
+        // Woven as the id this device presents whichever role the election gives it.
+        val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern)))
         return SeamElectionLobby(
             seam = seam,
             factory = this,
@@ -526,6 +567,9 @@ public class SeamHostRoomFactory(
     override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
         rooms.host(pattern, memberName, roomId, admission)
 
+    /** As [SeamRoomFactory.derivedPeerId]: the peer id a room this factory hosts with [pattern] presents. */
+    public fun derivedPeerId(actAs: ActAs, pattern: Pattern): PeerId? = PeerIdDerivation.of(actAs, pattern)
+
     public companion object {
         /**
          * Production convenience constructor that wires [kotlin.time.Clock.System.now()] as the
@@ -589,9 +633,11 @@ private class SeamRooms(
 
     suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room {
         KeyAdmission.requireSignable(roomId = roomId)
-        val device = RoomDevice.of(deviceKeyStore, actAs())
+        val acting = actAs()
+        val chosen = PeerIdDerivation.of(acting, pattern)
+        val device = RoomDevice.of(deviceKeyStore, acting)
         KeyAdmission.requirePersonaScheme(admission, device.scheme)
-        val seam = loom.host(pattern)
+        val seam = loom.weave(Rendezvous.New(pattern, chosen))
         val resolvedRoomId = roomId ?: mintRoomId(seam)
         return SeamRoom(
             seam = seam,
@@ -620,9 +666,13 @@ private class SeamRooms(
     /** Reads the key [actAs] names; a store that cannot produce one throws here, to the caller. */
     suspend fun device(actAs: ActAs): RoomDevice = RoomDevice.of(deviceKeyStore, actAs)
 
-    /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
-    suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice): Room {
-        val seam = loom.join(tag)
+    /**
+     * [joining] was read and checked by [SeamRoomFactory.joiningDevice]. [selfId] is the id the room
+     * presents, or `null` for the loom's own.
+     */
+    suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice, selfId: PeerId?): Room {
+        val rendezvous = Rendezvous.Existing(tag, selfId)
+        val seam = loom.weave(rendezvous)
         return SeamRoom(
             seam = seam,
             role = SessionRole.Joiner,
@@ -642,10 +692,11 @@ private class SeamRooms(
             // means the transport already bound the room; the host admits permissively.
             roomKey = tag.roomKey,
             memberInboxCapacity = memberInboxCapacity,
-            // Re-weave the same tag on tear. For a resumable [Loom] (e.g. [MuxClientLoom])
-            // this heals the same [seam] handle onto a fresh base; for a non-resumable Loom
-            // it is a no-op with respect to auto-resume (see the `reweave` KDoc contract).
-            reweave = { loom.join(tag) },
+            // Re-weave the same tag, as the same id, on tear. For a resumable [Loom] (e.g.
+            // [MuxClientLoom]) this heals the same [seam] handle onto a fresh base; for a
+            // non-resumable Loom it is a no-op with respect to auto-resume (see the `reweave` KDoc
+            // contract).
+            reweave = { loom.weave(rendezvous) },
         ).also { room -> room.start() }
     }
 
@@ -1133,7 +1184,8 @@ internal class SeamRoom(
      * [seam]), so the re-wove seam is closed and the room falls to [MembershipEvent.HostLost].
      *
      * Null (the default) only for hosts and for joiners constructed directly without resume support.
-     * **[SeamRoomFactory.join] always supplies a `reweave`** (`{ loom.join(tag) }`) regardless of
+     * **[SeamRoomFactory.join] always supplies a `reweave`** (the join's own rendezvous, woven again,
+     * so the room presents the same id) regardless of
      * whether the loom is resumable, so for factory-created joiners the same-instance-heal check —
      * not `reweave == null` — is what decides resumable vs. non-resumable at tear time.
      */
