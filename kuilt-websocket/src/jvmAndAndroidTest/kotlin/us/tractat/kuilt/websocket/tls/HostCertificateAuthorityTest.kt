@@ -2,6 +2,7 @@ package us.tractat.kuilt.websocket.tls
 
 import us.tractat.kuilt.test.assertAll
 import java.net.InetAddress
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.interfaces.ECPublicKey
@@ -13,6 +14,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 class HostCertificateAuthorityTest {
 
@@ -128,7 +131,8 @@ class HostCertificateAuthorityTest {
 
     @Test
     fun decodeRefusesPiecesThatDoNotBelongTogether() {
-        val one = Pem.decode(lanIdentity().encode().decodeToString())
+        val oneIdentity = lanIdentity()
+        val one = Pem.decode(oneIdentity.encode().decodeToString())
         val other = Pem.decode(lanIdentity().encode().decodeToString())
         fun encoded(blocks: List<Pair<String, ByteArray>>) =
             blocks.joinToString("") { (label, der) -> Pem.encode(label, der) }.encodeToByteArray()
@@ -140,6 +144,20 @@ class HostCertificateAuthorityTest {
             { assertFailsWith<IllegalArgumentException> { HostTlsIdentity.decode(encoded(listOf(other[0], one[1], one[2], one[3]))) } },
             { assertFailsWith<IllegalArgumentException> { HostTlsIdentity.decode(encoded(listOf(one[1], one[0], one[2], one[3]))) } },
             { assertFailsWith<IllegalArgumentException> { HostTlsIdentity.decode(encoded(one.take(3))) } },
+            // Valid base64 that is not a certificate.
+            {
+                assertFailsWith<IllegalArgumentException> {
+                    HostTlsIdentity.decode(encoded(listOf(Pem.CERTIFICATE to byteArrayOf(1, 2, 3), one[1], one[2], one[3])))
+                }
+            },
+            // A leaf the kept CA really signed, but over an RSA key: the EC leaf key cannot be its own.
+            {
+                val rsa = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                val rsaLeaf = oneIdentity.authority.signLeaf(rsa.public, hostNames, LeafLifetime(30), mintedAt)
+                assertFailsWith<IllegalArgumentException> {
+                    HostTlsIdentity.decode(encoded(listOf(Pem.CERTIFICATE to rsaLeaf.encoded, one[1], one[2], one[3])))
+                }
+            },
         )
     }
 
@@ -167,6 +185,19 @@ class HostCertificateAuthorityTest {
             { assertFailsWith<IllegalArgumentException> { IpRange.parse("192.168.1.0/16") } },
             { assertFailsWith<IllegalArgumentException> { IpRange.parse("10.0.0.0/33") } },
             { assertFailsWith<IllegalArgumentException> { IpRange.parse("example.com/8") } },
+            // Address-shaped but not addresses: refused as input, never handed to a resolver.
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("999.1.1.1/8") } },
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("zz::/8") } },
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("1.2.3/8") } },
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("1::2::3/128") } },
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("1:2:3:4:5:6:7:8:9/128") } },
+            { assertFailsWith<IllegalArgumentException> { IpRange.parse("10.0.0.0/+8") } },
+            { assertEquals("10.0.0.0/8", IpRange.parse("10.0.0.0/8").toString()) },
+            { assertEquals("2001:db8:0:0:0:0:0:0/32", IpRange.parse("2001:db8::/32").toString()) },
+            { assertEquals("0:0:0:0:0:0:0:1/128", IpRange.parse("::1/128").toString()) },
+            { assertEquals("0:0:0:0:0:0:0:0/0", IpRange.parse("::/0").toString()) },
+            { assertEquals("1:2:3:4:5:6:7:8/128", IpRange.parse("1:2:3:4:5:6:7:8/128").toString()) },
+            { assertEquals("64:ff9b:0:0:0:0:a00:7/128", IpRange.parse("64:ff9b::10.0.0.7/128").toString()) },
             { assertEquals("ALICE.local".lowercase(), HostNames(listOf("ALICE.local"), emptyList()).dnsNames.single()) },
         )
     }
@@ -179,6 +210,55 @@ class HostCertificateAuthorityTest {
         assertFailsWith<CertificateException> {
             caPinningTrustManager(lanAuthority().pin, mintClock).checkServerTrusted(identity.certificateChain.toTypedArray(), "ECDHE_ECDSA")
         }
+    }
+
+    @Test
+    fun aCaPermittingOnlyAddressesVouchesForNoDnsName() {
+        val ipOnly = HostCertificateAuthority.mint("ip-only CA", PermittedNames(emptyList(), listOf(IpRange.parse("10.0.0.0/8"))), 3650.days, mintClock)
+        val inRange = InetAddress.getByName("10.0.0.7")
+        assertAll(
+            // Control: the form it permits still issues.
+            { ipOnly.issue(HostNames(emptyList(), listOf(inRange)), LeafLifetime(30), mintClock) },
+            { assertFailsWith<IllegalArgumentException> { ipOnly.issue(HostNames(listOf("bank.example.com"), emptyList()), LeafLifetime(30), mintClock) } },
+            { assertFailsWith<IllegalArgumentException> { ipOnly.issue(HostNames(listOf("bank.example.com"), listOf(inRange)), LeafLifetime(30), mintClock) } },
+        )
+    }
+
+    @Test
+    fun aCaPermittingOnlyDnsNamesVouchesForNoAddress() {
+        val dnsOnly = HostCertificateAuthority.mint("dns-only CA", PermittedNames(listOf("local"), emptyList()), 3650.days, mintClock)
+        assertAll(
+            // Control: the form it permits still issues.
+            { dnsOnly.issue(HostNames(listOf("alice.local"), emptyList()), LeafLifetime(30), mintClock) },
+            { assertFailsWith<IllegalArgumentException> { dnsOnly.issue(HostNames(emptyList(), listOf(InetAddress.getByName("8.8.8.8"))), LeafLifetime(30), mintClock) } },
+            { assertFailsWith<IllegalArgumentException> { dnsOnly.issue(HostNames(emptyList(), listOf(InetAddress.getByName("2001:db8::1"))), LeafLifetime(30), mintClock) } },
+        )
+    }
+
+    @Test
+    fun mintRefusesALifetimeEndingPastTheYear9999() {
+        assertFailsWith<IllegalArgumentException> {
+            HostCertificateAuthority.mint("forever CA", PermittedNames.LocalNetwork, (20_000 * 365).days, mintClock)
+        }
+    }
+
+    @Test
+    fun aCaEndingAfter2049WritesGeneralizedTime() {
+        // UTCTime has a two-digit year, so an end past 2049 written as UTCTime would read back a
+        // century early. Reading back the exact instant proves the GeneralizedTime branch ran.
+        val lifetime = (30 * 365).days
+        val ca = HostCertificateAuthority.mint("30-year CA", PermittedNames.LocalNetwork, lifetime, mintClock)
+        assertAll(
+            { assertEquals((mintedAt - 1.hours + lifetime).toEpochMilliseconds(), ca.certificate.notAfter.time) },
+            { assertTrue(ca.certificate.notAfter.time > Instant.parse("2050-01-01T00:00:00Z").toEpochMilliseconds()) },
+            { ca.issue(hostNames, LeafLifetime.Maximum, mintClock) },
+        )
+    }
+
+    @Test
+    fun oidEncodesAFirstSubidentifierPastSevenBits() {
+        // X.690's own example: {2 999 3} is 88 37 03.
+        assertContentEquals(byteArrayOf(0x06, 0x03, 0x88.toByte(), 0x37, 0x03), Der.oid("2.999.3"))
     }
 
     /** The last 20 bytes of an SKI or AKI extension value are the key identifier itself. */

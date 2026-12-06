@@ -108,6 +108,35 @@ class CaPinningTrustManagerTest {
     }
 
     @Test
+    fun rejectsANameOfAFormTheCaPermitsNothingOf() {
+        val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val ipOnly = HostCertificateAuthority.mint("ip-only CA", PermittedNames(emptyList(), listOf(IpRange.parse("10.0.0.0/8"))), 3650.days, mintClock)
+        val dnsOnly = HostCertificateAuthority.mint("dns-only CA", PermittedNames(listOf("local"), emptyList()), 3650.days, mintClock)
+        fun chainFor(authority: HostCertificateAuthority, names: HostNames) =
+            listOf(authority.signLeaf(key.public, names, LeafLifetime(30), mintedAt), authority.certificate)
+        assertAll(
+            // Controls: each CA's own form, on the same unchecked signing path, is accepted.
+            { verify(ipOnly.pin, chainFor(ipOnly, HostNames(emptyList(), listOf(InetAddress.getByName("10.0.0.7"))))) },
+            { verify(dnsOnly.pin, chainFor(dnsOnly, HostNames(listOf("alice.local"), emptyList()))) },
+            {
+                assertFailsWith<CertificateException> {
+                    verify(ipOnly.pin, chainFor(ipOnly, HostNames(listOf("bank.example.com"), emptyList())))
+                }
+            },
+            {
+                assertFailsWith<CertificateException> {
+                    verify(dnsOnly.pin, chainFor(dnsOnly, HostNames(emptyList(), listOf(InetAddress.getByName("8.8.8.8")))))
+                }
+            },
+            {
+                assertFailsWith<CertificateException> {
+                    verify(dnsOnly.pin, chainFor(dnsOnly, HostNames(emptyList(), listOf(InetAddress.getByName("2001:db8::1")))))
+                }
+            },
+        )
+    }
+
+    @Test
     fun rejectsTheCaCertificatePresentedAsTheServersOwn() {
         val authority = lanAuthority()
         assertFailsWith<CertificateException> {
