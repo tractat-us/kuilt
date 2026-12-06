@@ -40,6 +40,7 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -87,8 +88,8 @@ internal enum class TwoPersonaLink {
  * of the unrelated device's into each. [TwoPersonaRig.drop] closes a role's links and holds them down,
  * [TwoPersonaRig.restore] lets them back, and the room's own re-weave heals them.
  *
- * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex, a
- * pass's id as hex), for a control to look for in the row's red; `null` for [TwoPersonaLink.None],
+ * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex, the
+ * key a leaked pass names as hex), for a control to look for in the row's red; `null` for [TwoPersonaLink.None],
  * and for [TwoPersonaLink.PresentsTheOtherPersonasPass] until B's room has presented A's pass.
  */
 internal class ReferenceTwoPersonaRig(
@@ -101,7 +102,13 @@ internal class ReferenceTwoPersonaRig(
 /** Builds the [ReferenceTwoPersonaRig], linking its personas by [link]. */
 internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = TwoPersonaLink.None): ReferenceTwoPersonaRig {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-    val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "runTest supplies a dispatcher" }
+    // The stores that keep passes judge them on the test's clock: on the system clock, a pass dated near
+    // 0 reads as long run out, so keeping one drops every other (fakeKeyStore's KDoc), and A's pass
+    // was gone from the device's store by the time B came back in.
+    val virtualClock = object : Clock {
+        override fun now(): Instant = clock()
+    }
+    val dispatcher =requireNotNull(coroutineContext[ContinuationInterceptor]) { "runTest supplies a dispatcher" }
     // One server per room, each its own host's: rooms on one flat loom would cross-admit their members.
     val sourceOne = InMemoryConnectionSource()
     val sourceTwo = InMemoryConnectionSource()
@@ -116,7 +123,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     fun factory(loom: Loom, store: DeviceKeyStore, actAs: ActAs, deviceId: String) =
         SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { actAs }, deviceId = { deviceId }, heartbeatConfig = REFERENCE_JOINER_HEARTBEAT)
 
-    val device = fakeKeyStore(300)
+    val device = fakeKeyStore(300, virtualClock)
     val storeKey = StoreKey("rig.two-personas")
     val durable = InMemoryDurableStore()
     val minted = PersonaStore.open(durable, device, device.keyScheme, storeKey)
@@ -150,11 +157,11 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     val deviceAsItself = "d2f1c9a07e3b4c58"
     val asA = factory(CapturingLoom(linkA.loom, sentA), device, ActAs.Persona(personaA, personas), deviceAsItself)
     // The leak sits above the capture, so what it adds is captured as B's room sent it.
-    val leak = if (link == TwoPersonaLink.PresentsTheOtherPersonasPass) OtherPersonasPass(device, personaA) else null
+    val leak = if (link == TwoPersonaLink.PresentsTheOtherPersonasPass) OtherPersonasPass(device, personaA, personas.inceptionHash(personaA.id)) else null
     val loomB: Loom = CapturingLoom(linkB.loom, sentB).let { captured -> leak?.over(captured) ?: captured }
     val asB = factory(loomB, device, ActAs.Persona(personaB, personas), deviceAsItself)
     val sharedPeerId = PeerId("kp-one-id-for-two-personas")
-    val other = fakeKeyStore(301)
+    val other = fakeKeyStore(301, virtualClock)
     val otherPersonas = PersonaStore.open(InMemoryDurableStore(), other, other.keyScheme)
     val otherActs = ActAs.Persona(otherPersonas.mint(Random(MINT_UNRELATED)), otherPersonas)
     val rig = object : TwoPersonaRig {
@@ -226,6 +233,9 @@ private const val SERVER_ONE_SEED = 1310
 private const val SERVER_TWO_SEED = 1311
 private const val LINK_SEED_BASE = 1320
 
+/** A compressed key point's size: its sign byte, then 32 bytes of x. */
+private const val KEY_POINT_BYTES = 33
+
 /**
  * One device's link into one room: a [MuxClientLoom] over a base that dials the room's server afresh
  * on each weave, under the id the room chose. [drop] closes the base and holds it down, so every
@@ -277,7 +287,7 @@ private fun sessionNameOf(rendezvous: Rendezvous): String = when (rendezvous) {
  * [over] sends also carries each pass [store] holds naming [personaA] or its key on this device. It
  * rewrites nothing before then, so B's first admission is what an honest room sends.
  */
-private class OtherPersonasPass(private val store: DeviceKeyStore, private val personaA: StoredPersona) {
+private class OtherPersonasPass(private val store: DeviceKeyStore, private val personaA: StoredPersona, private val personaHash: ByteArray) {
     private val armed = atomic(false)
     private val leaked = atomic<String?>(null)
 
@@ -285,7 +295,10 @@ private class OtherPersonasPass(private val store: DeviceKeyStore, private val p
         armed.value = true
     }
 
-    /** The id, as hex, of the first of A's passes a Proof carried; `null` before one did. */
+    /**
+     * What the first of A's passes a Proof carried names, as hex: persona A's inception hash, or A's key
+     * less its first byte. `null` before a Proof carried one.
+     */
     fun presented(): String? = leaked.value
 
     fun over(loom: Loom): Loom = object : Loom by loom {
@@ -316,7 +329,15 @@ private class OtherPersonasPass(private val store: DeviceKeyStore, private val p
         val named = setOf(GrantSubject.Persona(personaA.id), GrantSubject.Key(personaA.key.id))
         val passes = store.grants().filter { it.subject in named }
         check(passes.isNotEmpty()) { "rig: the device's store held no pass naming persona A when B's room came back in" }
-        leaked.compareAndSet(null, passes.first().id.toHexString())
+        // What A's pass carries that only A sends otherwise is its subject: persona A's inception hash,
+        // or A's key on this device. Its id and signature are no use as a marker, since a host renews
+        // the pass at A's own return, so the one B presents is not the one A did. A key's first byte is
+        // its point's sign, which the unrelated device's key may share, so its marker is the 32 after.
+        val marker = when (val subject = passes.first().subject) {
+            is GrantSubject.Persona -> personaHash.toHexString()
+            is GrantSubject.Key -> subject.key.compressedPoint().copyOfRange(1, KEY_POINT_BYTES).toHexString()
+        }
+        leaked.compareAndSet(null, marker)
         return AdmitMessage.encode(AdmitMessage.Proof(proof.statement, proof.grants + passes.map(Grant::wire), proof.personaStatements))
     }
 }
@@ -324,6 +345,10 @@ private class OtherPersonasPass(private val store: DeviceKeyStore, private val p
 /** [id]'s inception salt, as hex. */
 private fun PersonaStore.salt(id: PersonaId): String =
     checkNotNull(graph(id)) { "rig: the store holds $id" }.statements.filterIsInstance<Inception>().single().salt.toHexString()
+
+/** The hash of [id]'s inception, which [id] spells and a pass naming the persona carries. */
+private fun PersonaStore.inceptionHash(id: PersonaId): ByteArray =
+    checkNotNull(graph(id)) { "rig: the store holds $id" }.statements.filterIsInstance<Inception>().single().hash.bytes
 
 private fun PersonaStore.held(id: PersonaId): StoredPersona = personas().single { it.id == id }
 
