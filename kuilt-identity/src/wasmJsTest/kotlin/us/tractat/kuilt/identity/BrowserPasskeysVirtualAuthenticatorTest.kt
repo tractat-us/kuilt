@@ -2,7 +2,6 @@
 
 package us.tractat.kuilt.identity
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -31,8 +30,9 @@ import kotlin.test.assertTrue
 class BrowserPasskeysVirtualAuthenticatorTest {
     @Test
     fun aRealAuthenticatorsPasskeySignsUnderItsAttestedKey() = runTest {
-        // The rig: without the virtual authenticator, nothing below measures anything.
-        assertTrue(platformAuthenticatorAvailable(), "the browser reports the virtual authenticator")
+        // The rig: without the virtual authenticator, nothing below measures anything, and the create
+        // would wait for a person. The launcher marks every frame with the id of the one it added.
+        assertTrue(virtualAuthenticatorId().orEmpty().isNotEmpty(), "the launcher added a virtual authenticator")
 
         val rpId = "localhost"
         val created = NavigatorWebAuthn.create(rpId, "Ada", Random(1).nextBytes(16), Random(2).nextBytes(32))
@@ -59,20 +59,5 @@ class BrowserPasskeysVirtualAuthenticatorTest {
     }
 }
 
-private suspend fun platformAuthenticatorAvailable(): Boolean {
-    val answer = CompletableDeferred<Boolean>()
-    isUserVerifyingPlatformAuthenticatorAvailable { answer.complete(it) }
-    return answer.await()
-}
-
-@JsFun(
-    """
-    (onAnswer) => {
-        try {
-            if (typeof PublicKeyCredential === 'undefined') { onAnswer(false); return; }
-            PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((a) => onAnswer(!!a), () => onAnswer(false));
-        } catch (e) { onAnswer(false); }
-    }
-    """,
-)
-private external fun isUserVerifyingPlatformAuthenticatorAvailable(onAnswer: (Boolean) -> Unit)
+@JsFun("() => (typeof globalThis.kuiltVirtualAuthenticator === 'string' ? globalThis.kuiltVirtualAuthenticator : null)")
+private external fun virtualAuthenticatorId(): String?

@@ -5,7 +5,8 @@
 //
 // The authenticator is added over the Chrome DevTools Protocol (WebAuthn.addVirtualAuthenticator)
 // before the page loads Karma, with presence and verification answered automatically, so no prompt
-// waits on a person. The test's first assertion is that the browser reports it (the rig fired).
+// waits on a person. Its id is set on every frame as `kuiltVirtualAuthenticator`, and the test's first
+// assertion is that it is there (the rig fired).
 //
 // Playwright drives the system's Google Chrome (`channel: "chrome"`), which the GitHub macOS and
 // Linux images carry, rather than a Chromium build only a download would fetch. Its `launch` keeps the
@@ -36,6 +37,10 @@ function ChromeWithPasskey(baseBrowserDecorator, logger) {
                     },
                 });
                 log.info(`virtual authenticator ${authenticatorId}`);
+                // The test's rig check reads this, in every frame Karma opens. The browser's own
+                // isUserVerifyingPlatformAuthenticatorAvailable cannot be it: Chrome on a Mac answers
+                // true with no virtual authenticator, and the create then waits for a person.
+                await page.addInitScript((id) => { globalThis.kuiltVirtualAuthenticator = id; }, authenticatorId);
                 await page.goto(url);
             })
             .catch((error) => {
