@@ -59,10 +59,9 @@ public fun appleNwLoom(
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
 ): NwLoom = NwLoom(
-    // Pass selfId to BOTH: the loom keys its pre-dial self-filter on it, and RealNwApi advertises it in
-    // the Bonjour TXT record as the discovered NwEndpoint.id — the two MUST agree for self-filtering to
-    // fire under Rendezvous.New's shared service name (Option A, #1502).
-    api = RealNwApi(NwPsk.derive(roomKey, serviceType), selfId = selfId),
+    // RealNwApi takes the TXT record's id from the name the loom advertises, which is the id the session
+    // presents (ADR-005), so the two agree by construction, a chosen id included (Option A #1502, #3954).
+    api = RealNwApi(NwPsk.derive(roomKey, serviceType)),
     serviceType = serviceType,
     selfId = selfId,
     policy = policy,

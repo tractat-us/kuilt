@@ -124,8 +124,6 @@ import platform.darwin.dispatch_data_t
 import platform.darwin.dispatch_queue_create
 import platform.darwin.dispatch_time
 import us.tractat.kuilt.core.FabricAvailability
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.nw.cinterop.kuilt_nw_connection_receive
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.RealNwApi")
@@ -258,13 +256,17 @@ internal data class NwConnectionFailure(
 internal class RealNwApi(
     private val pskMaterial: NwPskMaterial,
     private val loopback: NwLoopbackConfig? = null,
-    // This peer's stable identity, published in the Bonjour TXT record so a browser recovers it as the
-    // discovered [NwEndpoint.id] (Option A, #1502). Defaults to a fresh UUID (matching NwLoom.selfId) —
-    // the meaningful P2P path (appleNwLoom) MUST pass the loom's own selfId so the advertised TXT id and
-    // the loom's pre-dial self-filter agree; loopback/bridge paths never advertise over Bonjour, so their
-    // default id is inert.
-    private val selfId: PeerId = freshPeerId(),
 ) : NwApi {
+
+    /**
+     * The service name the latest [startListening] asked to advertise, or `null` before the first. `NwLoom`
+     * advertises the peer id its session presents as that name (ADR-005), so this is the peer id this api
+     * publishes in its TXT record, and the `self=` its log lines carry.
+     *
+     * It is taken per listen rather than fixed at construction because the id belongs to the session, not
+     * the device: a loom weaving a session as a chosen id (#3954) must not publish its own id beside it.
+     */
+    private val advertising = atomic<String?>(null)
 
     private val queue = dispatch_queue_create("us.tractat.kuilt.nw", null)
 
@@ -790,6 +792,7 @@ internal class RealNwApi(
         // the bump silences a superseded listener's still-queued FAILED, and the Starting reset stops a
         // watcher reading the PREVIOUS attempt's terminal Failed as this attempt's verdict (without it a
         // retry loop would see a stale Failed the instant it looked, and spin).
+        advertising.value = serviceName
         val generation = lock.withLock {
             listenGeneration += 1
             _listenerState.value = NwListenerState.Starting
@@ -802,13 +805,14 @@ internal class RealNwApi(
         nw_listener_set_queue(newListener, queue)
         if (loopback == null) {
             val descriptor = nw_advertise_descriptor_create_bonjour_service(serviceName, serviceType, null)
-            // Publish this peer's stable [selfId] in the Bonjour TXT record so a browser recovers it as the
-            // discovered [NwEndpoint.id] (Option A, #1502) — a per-peer identity that survives mDNS
-            // renaming the instance name on a collision, which the name itself does not. This mattered most
-            // when Rendezvous.New made every peer advertise the SAME serviceName; ADR-005 (#2416) gives each
-            // peer its own name, and the TXT id remains the identity channel either way. A null descriptor
-            // (create failed) simply advertises nothing here.
-            if (descriptor != null) advertisePeerIdInTxt(descriptor)
+            // Publish this peer's id in the Bonjour TXT record so a browser recovers it as the discovered
+            // [NwEndpoint.id] (Option A, #1502) — a per-peer identity that survives mDNS renaming the
+            // instance name on a collision, which the name itself does not. The id IS the requested
+            // serviceName: ADR-005 (#2416) has `NwLoom` advertise its session's peer id as the name, so the
+            // record repeats the name as it was asked for, before any rename. Taken from the listen rather
+            // than the device so a session woven as a chosen id (#3954) publishes that id alone. A null
+            // descriptor (create failed) simply advertises nothing here.
+            if (descriptor != null) advertisePeerIdInTxt(descriptor, peerId = serviceName)
             nw_listener_set_advertise_descriptor(newListener, descriptor)
             // #2420: the ONLY signal that says what this device is really called on the network. Per
             // `listener.h` the handler fires for listeners that set an advertise descriptor, once per
@@ -941,7 +945,7 @@ internal class RealNwApi(
         val renamed = added && effective != null && effective != requested
         val body = "requested=$requested advertised=${effective ?: "?"} added=$added renamed=$renamed " +
             "generation=$generation current=$current at=${apiMonotonicMillis()}ms " +
-            "self=${selfId.value} serviceType=$serviceType"
+            "self=${advertising.value} serviceType=$serviceType"
         if (renamed) {
             log.warn {
                 "nw.api.advertised-name $body — mDNS RENAMED this device's advertisement to resolve a " +
@@ -1248,7 +1252,7 @@ internal class RealNwApi(
         log.info {
             "nw.api.retain-start id=${id.value} dir=${if (endpoint == null) "inbound" else "outbound"} " +
                 "dialled=${endpoint?.id ?: "<inbound>"} name=${endpoint?.serviceName ?: "-"} " +
-                "resolved=${endpoint?.identityResolved} self=${selfId.value}"
+                "resolved=${endpoint?.identityResolved} self=${advertising.value}"
         }
         nw_connection_set_queue(connection, queue)
         // Thread the second block param — the nw_error_t — into onState (previously dropped as `_`), so a
@@ -1609,7 +1613,7 @@ internal class RealNwApi(
         // self-filter CAN fire, and the on-device telemetry store keeps only INFO+. Log the identities
         // (not a count) so a hardware capture says which branch was taken (#1660 root 1).
         log.info {
-            "nw.api.browse-result name=$name txt=${txtPeerId ?: "ABSENT"} → id=$id self=${selfId.value}"
+            "nw.api.browse-result name=$name txt=${txtPeerId ?: "ABSENT"} → id=$id self=${advertising.value}"
         }
         lock.withLock { endpointsById[id] = ep } // keyed on the stable id we put in NwEndpoint.id
         // identityResolved says which branch the id came from (#1709). It is NOT "did this advertiser
@@ -1633,15 +1637,15 @@ internal class RealNwApi(
     }
 
     /**
-     * Attach this peer's stable [selfId] to [descriptor] as a Bonjour TXT-record key (Option A, #1502),
+     * Attach [peerId] to [descriptor] as a Bonjour TXT-record key (Option A, #1502),
      * so a browser recovers it via [readPeerIdFromTxt] as the discovered [NwEndpoint.id]. Uses the modern
      * `nw_txt_record` object API: create an empty dictionary, set [TXT_KEY_PEER_ID] to the id's UTF-8
      * bytes, then bind the record object onto the advertise descriptor. A failed dictionary create simply
      * advertises no TXT (the browser falls back to the service name — the documented backstop).
      */
-    private fun advertisePeerIdInTxt(descriptor: nw_advertise_descriptor_t) {
+    private fun advertisePeerIdInTxt(descriptor: nw_advertise_descriptor_t, peerId: String) {
         val txt = nw_txt_record_create_dictionary() ?: return
-        val idBytes = selfId.value.encodeToByteArray()
+        val idBytes = peerId.encodeToByteArray()
         idBytes.usePinned { pinned ->
             nw_txt_record_set_key(txt, TXT_KEY_PEER_ID, pinned.addressOf(0).reinterpret(), idBytes.size.convert())
         }
