@@ -277,8 +277,13 @@ public class RoomHubSeam internal constructor(
         if (state.value is SeamState.Torn) return
         val alreadyRegistered = lock.withLock { registered[connPeerId] === sender }
         if (!alreadyRegistered) {
-            if (selfId != linkId && !toldRoomId(sender)) return
+            // A spoke that cannot read the room's id is refused before the authorizer is asked, and
+            // one that can is told the id only after the authorizer admits it: a room's chosen id is
+            // not told to a client the room would not have.
+            val presentsChosenId = selfId != linkId
+            if (presentsChosenId && sender.wire == SpokeWire.Legacy) return
             if (!authorizer.authorize(connPeerId, channelName)) return
+            if (presentsChosenId && !toldRoomId(sender)) return
             val admitted = lock.withLock {
                 // Re-check INSIDE the registration critical section: a close() may have collapsed the
                 // roster while we were suspended in the authorizer above. Registering here would
@@ -343,6 +348,10 @@ public class RoomHubSeam internal constructor(
      * Tell [sender]'s spoke this room's id before it is admitted, so its link carries the word ahead
      * of every frame the room sends it. `false` for a spoke that cannot read it, or whose link
      * refused the send: neither is admitted.
+     *
+     * A refused send is a link already tearing, which the loom deregisters, so swallowing it here
+     * costs only the registration it was for. `runCatchingCancellable` rethrows this coroutine's own
+     * cancellation, and a link's send is not one that mints one.
      */
     private suspend fun toldRoomId(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
         SpokeWire.Legacy -> false
