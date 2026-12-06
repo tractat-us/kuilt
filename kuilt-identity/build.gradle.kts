@@ -314,7 +314,7 @@ tasks.named("check") { dependsOn("compileDebugAndroidTestKotlinAndroid") }
 // extends, which the two device conformance classes inherit: #3863 added four to the first and the nightly went red
 // on 24. A row an assumption skipped still counts, and the verify names every skipped row, so a
 // device that could not reach a rig says so. A run filtered to one class reds here by design.
-val expectedDeviceTestRows = 40
+val expectedDeviceTestRows = 45
 
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     val results = layout.buildDirectory.dir("outputs/androidTest-results/connected/debug")
