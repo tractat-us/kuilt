@@ -194,6 +194,56 @@ class PersonaCachePassLapseTest {
         )
     }
 
+    /**
+     * The bytes a cache holding one pass, good until `T0 + HOUR`, and no entry writes: magic, version,
+     * one pass (its hash, then its 8-byte notAfter from offset 40), no entries.
+     */
+    private suspend fun onePassBytes(): ByteArray {
+        val store = InMemoryDurableStore()
+        PersonaCache.open(store, bound = 2, scheme).recordPassIssuedTo(incept(1).persona, notAfter = T0 + HOUR)
+        return assertNotNull(store.read(PersonaCache.DEFAULT_STORE_KEY), "the rig: the pass was written")
+    }
+
+    private suspend fun opensAs(bytes: ByteArray): Result<PersonaCache> {
+        val store = InMemoryDurableStore()
+        store.write(PersonaCache.DEFAULT_STORE_KEY, bytes)
+        return try {
+            Result.success(PersonaCache.open(store, bound = 2, scheme))
+        } catch (refused: IllegalStateException) {
+            Result.failure(refused)
+        }
+    }
+
+    /** A version this build does not know, here `0x03`, is refused, never read as a version it does. */
+    @Test
+    fun anUnknownLayoutVersionIsRefused() = runTest {
+        val bytes = onePassBytes()
+        val unknown = bytes.copyOf().also { it[3] = 0x03 }
+        val opened = opensAs(bytes)
+        val refused = opensAs(unknown)
+        assertAll(
+            { assertEquals(0x02.toByte(), bytes[3], "the rig: this build writes version 2") },
+            { assertTrue(opened.isSuccess, "the control: the bytes as written open") },
+            { assertNull(PersonaCacheLayout.decode(unknown), "version 3 does not decode") },
+            { assertTrue(refused.exceptionOrNull()?.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open it: $refused") },
+        )
+    }
+
+    /** A version-2 cache cut off inside a pass's notAfter is refused, never read as a shorter cache. */
+    @Test
+    fun aVersionTwoCacheCutInsideANotAfterIsRefused() = runTest {
+        val bytes = onePassBytes()
+        val cut = bytes.copyOf(44)
+        val opened = opensAs(bytes)
+        val refused = opensAs(cut)
+        assertAll(
+            { assertEquals(3 + 1 + 4 + StatementHash.SIZE + 8 + 4, bytes.size, "the rig: one pass and no entries, so offset 44 is inside the notAfter") },
+            { assertTrue(opened.isSuccess, "the control: the whole bytes open") },
+            { assertNull(PersonaCacheLayout.decode(cut), "the cut bytes do not decode") },
+            { assertTrue(refused.exceptionOrNull()?.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open them: $refused") },
+        )
+    }
+
     /** The version-1 layout, as the encoder before #4159 wrote it: one issued id and [entries], inception first. */
     private fun versionOne(issued: Inception, entries: List<List<PersonaStatement>>): ByteArray {
         fun u32(v: Int) = ByteArray(4) { (v ushr (8 * (3 - it))).toByte() }

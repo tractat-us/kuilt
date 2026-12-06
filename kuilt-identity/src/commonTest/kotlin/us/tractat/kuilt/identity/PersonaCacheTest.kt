@@ -270,10 +270,10 @@ class PersonaCacheTest {
     }
 
     /**
-     * The entries kept only for their revocations count against the revocation cap. Reaching it warns
-     * once; going past it does not warn again; falling below it, here by two personas retiring, and
-     * reaching it again warns again. Nothing is evicted or refused for it: every revocation is still
-     * held after a flood that evicts others.
+     * The entries kept for their revocations count against the cap. Reaching it warns once; going past
+     * it does not warn again, and nor does two of them retiring and a fourth arriving, since a
+     * tombstone is counted as surely as the revocation was (#4159). Nothing is evicted or refused for
+     * it: every revocation is still held after a flood that evicts others.
      */
     @Test
     fun revocationCapWarnsOncePerCrossingAndKeepsEveryRevocation() = runTest {
@@ -306,9 +306,9 @@ class PersonaCacheTest {
             { assertEquals(listOf(0, 1, 1), alerts, "reaching the cap warns once, and going past it does not warn again") },
             { assertTrue(floodEvicted && cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
             { assertEquals(listOf<Boolean?>(false, false, false), stillHeld, "every revocation is still held past the cap") },
-            { assertTrue(revoked.take(2).all { (h, _) -> cache.isRetired(h.persona) }, "the rig: two of them retired, so one is left below the cap") },
-            { assertEquals(1, afterRetiring, "falling below the cap does not warn") },
-            { assertEquals(2, cache.revocationCapAlerts, "reaching it again does") },
+            { assertTrue(revoked.take(2).all { (h, _) -> cache.isRetired(h.persona) }, "the rig: two of them retired") },
+            { assertEquals(1, afterRetiring, "retiring them does not take them out of the count") },
+            { assertEquals(1, cache.revocationCapAlerts, "so a fourth only goes further past the cap, and does not warn again") },
         )
     }
 
@@ -373,15 +373,86 @@ class PersonaCacheTest {
         val other = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
         cache.merge(other.persona, other.all, presenterAdmitted = true, now = 0)
-        cache.recordPassIssuedTo(other.persona, Grant.NO_EXPIRY)
+        cache.recordPassIssuedTo(other.persona, notAfter = HOUR)
         val alertsWithPassAlone = cache.revocationCapAlerts
         cache.merge(issued.persona, issued.all, presenterAdmitted = true, now = 0)
-        cache.recordPassIssuedTo(issued.persona, Grant.NO_EXPIRY)
+        cache.recordPassIssuedTo(issued.persona, notAfter = HOUR)
         cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false, now = 0)
         assertAll(
             { assertEquals(false, cache.graph(issued.persona)?.isValid(b.id), "the rig: the pass holder's revocation stands") },
-            { assertEquals(0, alertsWithPassAlone, "the control: a pass alone is not counted") },
+            { assertEquals(0, alertsWithPassAlone, "the control: a pass that expires is not counted") },
             { assertEquals(1, cache.revocationCapAlerts, "a pass holder's revocation reaches a cap of one") },
+        )
+    }
+
+    /**
+     * #4159's review: under an open policy a member can be admitted as X and then show X's retirement,
+     * which leaves a tombstone the bound never evicts. Two joins buy one permanent entry, so the
+     * tombstone counts against the cap. The control, the same persona admitted and not retired, does
+     * not.
+     */
+    @Test
+    fun aTombstoneCountsAgainstTheCap() = runTest {
+        val h = history(first = 1)
+        val retirement = retire(h.persona, o, device(o, h.ob))
+        val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        val alertsBefore = cache.revocationCapAlerts
+        cache.merge(h.persona, listOf(retirement), presenterAdmitted = true, now = 0)
+        assertAll(
+            { assertTrue(cache.isRetired(h.persona), "the rig: the persona retired") },
+            { assertEquals(0, alertsBefore, "the control: admitted and not retired, it is not counted") },
+            { assertEquals(1, cache.revocationCapAlerts, "its tombstone reaches a cap of one") },
+        )
+    }
+
+    /**
+     * Revoking a device and then retiring used to move an entry out of the count, from "pinned by a
+     * revocation" to an uncounted tombstone. It stays counted. P revokes B and retires; Q revokes B.
+     * Both are counted, so a cap of two warns. The control: the same two caches with P only
+     * admitted, where Q alone is one below the cap.
+     */
+    @Test
+    fun aRevokedPersonaThatRetiresStaysCounted() = runTest {
+        suspend fun run(pRevokesAndRetires: Boolean): PersonaCache {
+            val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 2)
+            val p = history(first = 1)
+            cache.merge(p.persona, p.all, presenterAdmitted = true, now = 0)
+            if (pRevokesAndRetires) {
+                val rev = revokeB(p, first = 1)
+                cache.merge(p.persona, listOf(rev), presenterAdmitted = false, now = 0)
+                cache.merge(p.persona, listOf(retire(p.persona, o, device(o, rev))), presenterAdmitted = false, now = 0)
+            }
+            val q = history(first = 5)
+            cache.merge(q.persona, q.all, presenterAdmitted = true, now = 0)
+            cache.merge(q.persona, listOf(revokeB(q, first = 5)), presenterAdmitted = false, now = 0)
+            return cache
+        }
+        val retired = run(pRevokesAndRetires = true)
+        val control = run(pRevokesAndRetires = false)
+        val p = history(first = 1).persona
+        assertAll(
+            { assertTrue(retired.isRetired(p), "the rig: P revoked and then retired") },
+            { assertEquals(1, retired.revocationCapAlerts, "P's tombstone and Q's revocation reach a cap of two") },
+            { assertEquals(0, control.revocationCapAlerts, "the control: with P only admitted, Q alone does not") },
+        )
+    }
+
+    /**
+     * A pass with no expiry pins its persona forever, so it counts against the cap; a pass that
+     * expires lapses on its own and does not.
+     */
+    @Test
+    fun aPassWithNoExpiryCountsAgainstTheCap() = runTest {
+        val h = history(first = 1)
+        val forever = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        val expiring = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        for (cache in listOf(forever, expiring)) cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        forever.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY)
+        expiring.recordPassIssuedTo(h.persona, notAfter = HOUR)
+        assertAll(
+            { assertEquals(1, forever.revocationCapAlerts, "a pass with no expiry reaches a cap of one") },
+            { assertEquals(0, expiring.revocationCapAlerts, "the control: a pass that expires does not") },
         )
     }
 
@@ -641,5 +712,9 @@ class PersonaCacheTest {
         }
 
         override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    private companion object {
+        const val HOUR = 3_600_000L
     }
 }
