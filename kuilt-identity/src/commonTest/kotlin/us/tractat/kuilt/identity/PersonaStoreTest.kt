@@ -722,6 +722,46 @@ class PersonaStoreTest {
     }
 
     /**
+     * What a [PersonaStore.retire] whose erase throws does today, and what it loses. The retirement is
+     * kept before the erase, so the call throws with no [RetirementOutcome.Retired] and its hosts to
+     * tell; a second call is refused, since the persona is retired; and the next [PersonaStore.open]
+     * erases the passes the hosts would be read from. Nothing on the device can name them again.
+     * #4177 tracks keeping them; when it lands, this test changes with it.
+     */
+    @Test
+    fun retireWhoseEraseThrowsLosesTheHostsToTell() = runTest {
+        val failing = FailsNextForgetGrants(keys)
+        val store = open(keys = failing)
+        val retiring = store.mintOne(1)
+        val other = store.mintOne(2)
+        val passes = keepPassesNaming(retiring, other)
+        failing.failNext = true
+        val crash = try {
+            store.retire(retiring.id, retiring.key)
+            null
+        } catch (e: IllegalStateException) {
+            currentCoroutineContext().ensureActive()
+            e
+        }
+        val afterCrash = keys.grants().toSet()
+        val retiredAfterCrash = assertNotNull(store.graph(retiring.id)).isRetired
+
+        val again = store.retire(retiring.id, retiring.key)
+        val reopened = open(keys = failing)
+        val afterReopen = keys.grants().toSet()
+
+        assertAll(
+            { assertEquals(FailsNextForgetGrants.MESSAGE, crash?.message, "rig: the erase inside retire failed, so retire threw") },
+            { assertEquals(passes.all, afterCrash, "rig: so every pass was still held") },
+            { assertTrue(afterCrash.any { it.subject == GrantSubject.Persona(retiring.id) }, "rig: a host had let the persona in, so there was a host to tell") },
+            { assertTrue(retiredAfterCrash, "the retirement was kept before the erase threw") },
+            { assertIs<RetirementOutcome.Refused>(again, "a second retire is refused, so it cannot answer the hosts") },
+            { assertTrue(assertNotNull(reopened.graph(retiring.id)).isRetired, "the reopen still holds the persona retired") },
+            { assertEquals(passes.notNaming, afterReopen, "and erases its passes, the only record of the hosts") },
+        )
+    }
+
+    /**
      * Passes in [keys] naming [persona], as subject and as issuer, by its id and by its keys (this
      * device's, and [sibling] when given), and three naming neither.
      */

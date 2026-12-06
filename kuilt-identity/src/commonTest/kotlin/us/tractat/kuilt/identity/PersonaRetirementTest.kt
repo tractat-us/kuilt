@@ -136,8 +136,10 @@ class PersonaRetirementTest {
     /**
      * The hosts to tell are the issuers of every pass the persona holds, each once: a pass to the
      * persona, a pass to its key on this device, one to a sibling key it endorsed, and a persona host's
-     * pass. A host whose only passes name the device or another persona is not among them. They are
-     * read before the retirement erases the passes, which the last arm checks it did.
+     * pass. A host whose only passes name the device or another persona is not among them, and nor is
+     * the persona itself where it issued a pass this device holds, in its name or by its key: a pass the
+     * persona issued is not one it holds. They are read before the retirement erases the passes, which
+     * the last arm checks it did.
      */
     @Test
     fun hostsToTellAreEveryIssuerOfAHeldPass() = runTest {
@@ -150,6 +152,7 @@ class PersonaRetirementTest {
         val b = scheme.generate()
         val c = scheme.generate()
         val d = scheme.generate()
+        val e = scheme.generate()
         val bAsPersona = GrantAuthority.Persona(open(keys = keysOver(), durable = InMemoryDurableStore()).mint(Random(9)).id, b.id)
         val held = listOf(
             pass(a, GrantAuthority.Key(a.id), GrantSubject.Persona(p.id)),
@@ -158,7 +161,10 @@ class PersonaRetirementTest {
             pass(c, GrantAuthority.Key(c.id), GrantSubject.Key(sibling)),
             pass(d, GrantAuthority.Key(d.id), GrantSubject.Key(keys.deviceKey().id)),
             pass(d, GrantAuthority.Key(d.id), GrantSubject.Persona(other.id)),
+            pass(e, GrantAuthority.Persona(p.id, e.id), GrantSubject.Key(keys.deviceKey().id)),
+            pass(p.key, GrantAuthority.Key(p.key.id), GrantSubject.Key(keys.deviceKey().id)),
         )
+        val issuedByThePersona = setOf(GrantAuthority.Persona(p.id, e.id), GrantAuthority.Key(p.key.id))
         held.forEach { keys.keepGrant(it) }
         val before = keys.grants().toSet()
 
@@ -169,6 +175,8 @@ class PersonaRetirementTest {
             { assertEquals(held.toSet(), before, "rig: every pass is held") },
             { assertEquals(setOf(GrantAuthority.Key(a.id), bAsPersona, GrantAuthority.Key(c.id)), outcome.hostsToTell.toSet(), "every issuer of a pass the persona holds") },
             { assertEquals(3, outcome.hostsToTell.size, "each once") },
+            { assertTrue(outcome.hostsToTell.none { it in issuedByThePersona }, "and not the persona, for a pass it issued") },
+            { assertTrue(issuedByThePersona.all { issuer -> before.any { it.issuer == issuer } }, "rig: the device holds a pass the persona issued, by name and by key") },
             { assertTrue(after.none { it.issuer in outcome.hostsToTell }, "rig: the retirement erased those passes, so they were read first") },
         )
     }
