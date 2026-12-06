@@ -2,6 +2,7 @@ package us.tractat.kuilt.core
 
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * A client [Loom] that weaves **one** base fabric and serves many logical sessions as
@@ -43,7 +45,17 @@ import kotlinx.coroutines.sync.withLock
  *
  * So two identities never share a link. That is the point rather than the cost: a device joining
  * one room as two personas, or two rooms as one persona each, must not show the far side one
- * socket carrying both, or the ids it chose to keep apart are joined at the transport.
+ * socket carrying both, or the ids it chose to keep apart are joined at the transport. A persona's
+ * peer id is derived per room, so for personas this means **one socket per room**: the sharing this
+ * loom exists for applies only to the sessions woven as one identity.
+ *
+ * A chosen identity's base lives as long as its channels: closing the last channel woven as that
+ * identity closes its base, so a room left leaves no socket behind. The identity a weave gets when
+ * it chooses none, [baseRendezvous]'s own, keeps its base until [closeBase], as it always has.
+ *
+ * Over a hosting base ([baseRendezvous] a [Rendezvous.New]), each chosen identity **hosts its own
+ * session** on [base]. A base loom that holds one hosted session at a time, as `InMemoryLoom` does,
+ * then refuses the second identity's weave.
  *
  * Each returned channel is a **stable, resumable handle**: weaving the same name twice returns
  * the same [Seam], and closing it ([Seam.close]) tears down only that channel — the base stays
@@ -98,7 +110,7 @@ public class MuxClientLoom(
         val key = Handle(identity = rendezvous.selfId ?: baseRendezvous.selfId, name = nameOf(rendezvous))
         return lock.withLock {
             val mux = ensureGeneration(key.identity)
-            handles.getOrPut(key) { ResumableChannel(key.name) }.also { it.repointTo(mux.channel(key.name)) }
+            handles.getOrPut(key) { ResumableChannel(key) }.also { it.repointTo(mux.channel(key.name)) }
         }
     }
 
@@ -126,6 +138,20 @@ public class MuxClientLoom(
      */
     public suspend fun closeBase(reason: CloseReason = CloseReason.Normal): Unit =
         lock.withLock { generations.values.forEach { it.closeBase(reason) } }
+
+    /**
+     * Let go of [handle] once its channel has closed. When it was the last channel woven as a chosen
+     * identity, that identity's base closes and its generation is forgotten, so the next weave as it
+     * weaves a fresh base. The default identity's base is the caller's to close ([closeBase]).
+     */
+    private suspend fun release(key: Handle, handle: ResumableChannel) {
+        if (key.identity == baseRendezvous.selfId) return
+        val emptied = lock.withLock {
+            if (handles[key] === handle) handles.remove(key)
+            if (handles.keys.any { it.identity == key.identity }) null else generations.remove(key.identity)
+        }
+        emptied?.closeBase(CloseReason.Normal)
+    }
 
     /**
      * Returns [identity]'s live generation, re-weaving its base if absent or torn. Caller holds
@@ -167,7 +193,12 @@ public class MuxClientLoom(
      * intentionally *not* made following: its "completes on `Torn`" termination is load-bearing for
      * downstream `onCompletion` cleanup (a following `incoming` would break it).
      */
-    private inner class ResumableChannel(private val name: String) : Seam {
+    private inner class ResumableChannel(private val key: Handle) : Seam {
+        private val name: String get() = key.name
+
+        /** Flipped by the first [close], so the handle is let go of once. */
+        private val released = atomic(false)
+
         /** The current generation's channel, published so [state]/[peers] follow every re-point. */
         private val delegate = MutableStateFlow<Seam?>(null)
         private val frozenSelfId = atomic<PeerId?>(null)
@@ -269,6 +300,16 @@ public class MuxClientLoom(
             current().sendTo(peer, payload)
         }
 
-        override suspend fun close(reason: CloseReason): Unit = current().close(reason)
+        override suspend fun close(reason: CloseReason) {
+            try {
+                current().close(reason)
+            } finally {
+                // Shielded, and in a finally: a close that throws or is cancelled must still let the
+                // base go, or the socket outlives its rooms.
+                if (released.compareAndSet(expect = false, update = true)) {
+                    withContext(NonCancellable) { release(key, this@ResumableChannel) }
+                }
+            }
+        }
     }
 }

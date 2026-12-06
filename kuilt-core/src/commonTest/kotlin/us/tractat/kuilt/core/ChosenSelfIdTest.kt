@@ -82,6 +82,43 @@ class ChosenSelfIdTest {
     }
 
     @Test
+    fun closingAnIdentitysLastChannelClosesItsBase() = runTest(UnconfinedTestDispatcher()) {
+        val mesh = InMemoryLoom()
+        val server = mesh.host(Pattern("server"))
+        val client = MuxClientLoom(
+            base = mesh,
+            baseRendezvous = Rendezvous.Existing(InMemoryTag("base")),
+            scope = backgroundScope,
+            nameOf = { rendezvous ->
+                when (rendezvous) {
+                    is Rendezvous.New -> rendezvous.pattern.sessionName
+                    is Rendezvous.Existing -> rendezvous.tag.sessionName
+                }
+            },
+        )
+        client.weave(Rendezvous.Existing(InMemoryTag("room-1"), selfId = PeerId("kp-a")))
+        val bInRoom1 = client.weave(Rendezvous.Existing(InMemoryTag("room-1"), selfId = PeerId("kp-b")))
+        val bInRoom2 = client.weave(Rendezvous.Existing(InMemoryTag("room-2"), selfId = PeerId("kp-b")))
+        val rig = mesh.peers.value
+
+        bInRoom1.close()
+        val afterOne = mesh.peers.value
+        bInRoom2.close()
+
+        assertAll(
+            { assertEquals(setOf(server.selfId, PeerId("kp-a"), PeerId("kp-b")), rig, "rig: both bases are up") },
+            { assertEquals(rig, afterOne, "kp-b still has a channel open, so its base stays") },
+            {
+                assertEquals(
+                    setOf(server.selfId, PeerId("kp-a")),
+                    mesh.peers.value,
+                    "closing kp-b's last channel closes kp-b's base and leaves kp-a's",
+                )
+            },
+        )
+    }
+
+    @Test
     fun aPlyAttachedAfterTheWeaveIsWovenAsTheDerivedId() = runTest {
         val first = InMemoryLoom()
         val late = InMemoryLoom()
