@@ -145,6 +145,37 @@ class KtorHubLinkLoomTest {
         }
 
     /**
+     * A persona dial whose rendezvous chooses another label under the persona's key (#3954) is on the
+     * keyed hub as the chosen id, and still as the persona with its key: the chosen id rides the
+     * dial's proof and graph frame. A dial that announced the chosen id without them would reach
+     * this hub unproven, and the roster wait would time out.
+     */
+    @Test
+    fun aPersonaDialUnderAChosenLabelIsOnTheKeyedHubAsThePersona() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hub = rig.personaHub(this)
+            try {
+                val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val chosen = KeyedPeerId(persona.persona.key.id, "chosen").peerId
+                val advertisement = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "spoke")
+                val spoke = withTimeout(TIMEOUT) { loom.weave(Rendezvous.Existing(advertisement, selfId = chosen)) }
+                val roster = hub.awaitOnRoster(setOf(chosen))
+                assertAll(
+                    { assertEquals(chosen, spoke.selfId, "the spoke presents the chosen id") },
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id)), roster[chosen]) },
+                    { assertFalse(KeyedPeerId(persona.persona.key.id, LABEL).peerId in roster, "the dial's own id is not on the roster") },
+                    { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "the persona's pass let it in") },
+                )
+            } finally {
+                hub.close()
+            }
+        }
+
+    /**
      * One loom, two personas: each dial is its own link, under its own key's id, with its own
      * principal. The weft reads which persona to dial as at each weave, so switching persona builds no
      * new loom, and neither link names the device's own key.

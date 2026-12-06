@@ -29,6 +29,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -231,6 +232,33 @@ class DeviceProofDialerPersonaTest {
             { assertEquals(KeyedPeerId(ephemeral.key.id, LABEL).peerId, dial.peerId) },
             { assertEquals(expected.statements.map { it.wire.toList() }, wires.map { it.toList() }, "the frame is its inception's proof") },
             { assertNull(dial.dialContext.queryParams[DeviceProofDialer.PASS_QUERY_PARAM], "no pass is presented") },
+        )
+    }
+
+    /**
+     * A dial announcing a chosen id (`Rendezvous.selfId`, #3954) is the same dial under another id:
+     * the same [HubDialContext.dialContext], which carries the persona's proof and pass, and the same
+     * graph frame. Only the peer id changes. A dial that rebuilt its context, or dropped the frame,
+     * would reach the hub as the chosen id with nothing proving it.
+     */
+    @Test
+    fun announcingAChosenIdKeepsTheProofAndTheGraphFrame(): TestResult = runTest {
+        val store = fakeKeyStore(DEVICE)
+        val persona = persona(store)
+        store.keepGrant(pass(GrantSubject.Persona(persona.persona.id), issuedAt = 10))
+        val dial = DeviceProofDialer(store, host.id, ROOM, someNonce).hubDialContext(BOARD_URL, persona, LABEL)
+        val chosen = KeyedPeerId(persona.persona.key.id, "chosen").peerId
+
+        val announced = dial.announcing(chosen)
+
+        assertAll(
+            { assertNotEquals(dial.peerId, chosen, "rig: the chosen id is not the dial's own") },
+            { assertNotNull(dial.firstFrame, "rig: a persona dial sends a graph frame") },
+            { assertEquals(persona.persona.key.id, proofIn(dial).subject, "rig: the dial carries the persona's proof") },
+            { assertEquals(chosen, announced.peerId, "the dial announces the chosen id") },
+            { assertSame(dial.dialContext, announced.dialContext, "with the same context, proof and pass and all") },
+            { assertContentEquals(dial.firstFrame, announced.firstFrame, "and the same graph frame") },
+            { assertTrue(announced.sendsPersonaGraph) },
         )
     }
 
