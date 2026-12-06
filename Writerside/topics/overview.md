@@ -39,6 +39,9 @@ should get its own seat back, with nothing to tap.
 [Recognising Devices](identity.md) gives each device a key that never leaves
 it. A device that proves it still holds the key gets its seat back.
 
+A person can also play under more than one name, from every device they own.
+[Personas](identity-personas.md) keep those names apart, with no sign-up.
+
 ## Find out what happened
 
 When an app goes wrong on a phone with no signal, you still need the story.
