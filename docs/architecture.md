@@ -278,7 +278,10 @@ the type system won't catch:
   seam presents it, and the far side lists it and reads frames from it. One
   loom can so weave each session as its own identity, as personas need (#3954).
   The fabrics move onto it one slice at a time, and
-  `SeamConformanceSuite.chosenSelfIdGap` names those still waiting.
+  `SeamConformanceSuite.chosenSelfIdGap` names those still waiting. A
+  `MuxServerLoom`'s rooms share one link per client, so from protocol 16
+  the hub tells each client a room's chosen id on that link before admitting
+  it, and refuses a client too old to read it into such a room.
 - **`incoming` is single-collection.** One `Flow<Swatch>` carries *all* peers'
   frames, in send order, delivered to **one** collector. Collect it once per
   `Seam`. If multiple consumers need it, wrap it with `shareIn`/`MutableSharedFlow`
