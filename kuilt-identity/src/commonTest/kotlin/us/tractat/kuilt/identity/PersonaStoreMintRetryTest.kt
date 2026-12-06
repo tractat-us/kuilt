@@ -65,16 +65,31 @@ class PersonaStoreMintRetryTest {
         return key.compressedPoint().toHexString() in bytes.toHexString()
     }
 
-    /** A mint with [method] as its one recovery method, cut short after its plan's write and before its key signed. */
-    private suspend fun planOnAnUnsignedKey(method: RecordedRecovery): PersonaKeyHandle {
+    /**
+     * A mint with [method] as its one recovery method, cut short after its plan's write and before its
+     * key signed: the key's handle, and the store the mint threw on, which still holds the plan.
+     */
+    private suspend fun planOnAnUnsignedKey(method: RecordedRecovery): Pair<PersonaKeyHandle, PersonaStore> {
         val failing = FailingSign(keys, medium)
         failing.before = true
         val before = handles().toSet()
-        assertFailsWith<IllegalStateException> { open(failing).mint(Random(1), listOf(RecoveryKeySource { method })) }
+        val store = open(failing)
+        assertFailsWith<IllegalStateException> { store.mint(Random(1), listOf(RecoveryKeySource { method })) }
         val made = handles().single { it !in before }
         assertNull(keys.personaKey(made)?.lastSigned(), "the rig: the key never signed")
         assertEquals(listOf(made), keptPlans().filter { it == made }, "the rig: its plan is kept")
-        return made
+        return made to store
+    }
+
+    /** Has the key under [handle] sign an endorsement about [persona], straight through the key store. */
+    private suspend fun signEndorsementWith(handle: PersonaKeyHandle, persona: PersonaId) {
+        val key = keys.personaKey(handle) ?: fail("no key under $handle")
+        val sealing = PersonaSealingKey(scheme.generate().id.compressedPoint())
+        val endorsed = recoveryKey()
+        key.signNext(
+            compose = { seq, prev -> Endorsement.layout(persona, CausalFields.Device(Dot(key.id.replica, seq), prev, emptyList()), endorsed, sealing, DeviceRank.Trusted) },
+            wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) },
+        )
     }
 
     private fun source(key: DidKey) = RecoveryKeySource { RecordedRecovery.P256(key) }
@@ -507,7 +522,7 @@ class PersonaStoreMintRetryTest {
     @Test
     fun aPlannedKeyThatNeverReadsBackIsReclaimedByTheHandleTheRefusalNames() = runTest {
         val method = recoveryKey()
-        val planned = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(3)))
+        val (planned) = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(3)))
         medium.damage(planned)
         val store = open()
         val refused = assertFailsWith<UnreadableMintKeyException> { store.mint(Random(2)) }
@@ -533,17 +548,25 @@ class PersonaStoreMintRetryTest {
     /**
      * A planned key that signed something other than its inception will never be finished by a mint,
      * so the mint that finds it drops its plan, and the key is listed as pending for the app's check.
+     * No public call has a planned key sign anything but its inception, so the rig signs an
+     * endorsement about a persona this device does not hold through the key directly: the open leaves
+     * such a key unbound, with its plan.
      */
     @Test
     fun aPlannedKeyThatSignedSomethingElseLosesItsPlanAndIsPending() = runTest {
-        val planned = planOnAnUnsignedKey(RecordedRecovery.P256(recoveryKey()))
-        val key = keys.personaKey(planned) ?: fail("no key")
-        key.signNext(compose = { _, _ -> byteArrayOf(1, 2, 3) }, wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) })
+        val (planned) = planOnAnUnsignedKey(RecordedRecovery.P256(recoveryKey()))
+        val elsewhere = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium(), scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) }, scheme)
+            .mint(Random(7)).id
+        signEndorsementWith(planned, elsewhere)
         val store = open()
+        val plansBefore = keptPlans()
+        val pendingBefore = store.pending()
         val minted = store.mint(Random(2))
         val plansAfter = keptPlans()
         val pendingAfter = store.pending()
         assertAll(
+            { assertEquals(listOf(planned), plansBefore, "the rig: the open kept the plan") },
+            { assertEquals(emptyList(), pendingBefore, "the rig: so the key was not pending yet") },
             { assertNotEquals(planned, minted.key.handle, "the rig: the mint could not finish it") },
             { assertEquals(emptyList(), plansAfter, "its plan is dropped") },
             { assertEquals(listOf(planned), pendingAfter, "and the key is pending") },
@@ -555,7 +578,7 @@ class PersonaStoreMintRetryTest {
     fun forgetPersonasDropsEveryPlan() = runTest {
         val held = open().mint(Random(9))
         val method = recoveryKey()
-        val planned = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(4)))
+        val (planned) = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(4)))
         val namedBefore = bytesName(method)
         open().forgetPersonas()
         val plansAfter = keptPlans()
@@ -575,29 +598,22 @@ class PersonaStoreMintRetryTest {
     /**
      * [PersonaStore.forget] of a persona drops the plan on an unbound key whose last statement is
      * about that persona, with the key. No public call leaves a planned key signing for a held
-     * persona, so the rig signs an endorsement through the key directly.
+     * persona, so the rig signs an endorsement through the key directly, and forgets on the store the
+     * mint threw on: a reopen would bind the key to the persona and drop the plan before the forget.
      */
     @Test
     fun forgetOfAPersonaDropsThePlanOfAKeyThatSignedForIt() = runTest {
         val held = open().mint(Random(9))
         val method = recoveryKey()
-        val planned = planOnAnUnsignedKey(RecordedRecovery.P256(method))
-        val key = keys.personaKey(planned) ?: fail("no key")
-        val sealing = PersonaSealingKey(scheme.generate().id.compressedPoint())
-        key.signNext(
-            compose = { seq, prev ->
-                Endorsement.layout(held.id, CausalFields.Device(Dot(key.id.replica, seq), prev, emptyList()), recoveryKey(), sealing, DeviceRank.Trusted)
-            },
-            wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) },
-        )
-        val store = open()
+        val (planned, store) = planOnAnUnsignedKey(RecordedRecovery.P256(method))
+        signEndorsementWith(planned, held.id)
         val plansBefore = keptPlans()
         store.forget(held.id)
         val plansAfter = keptPlans()
         val namedAfter = bytesName(method)
         val handlesAfter = handles()
         assertAll(
-            { assertEquals(listOf(planned), plansBefore, "the rig: the open kept the plan, the key unbound") },
+            { assertEquals(listOf(planned), plansBefore, "the rig: the plan is kept, the key unbound") },
             { assertEquals(emptyList(), plansAfter, "the forget dropped the plan") },
             { assertFalse(namedAfter, "the plan's method is gone from the bytes") },
             { assertFalse(planned in handlesAfter, "the key that signed for the persona is erased") },
