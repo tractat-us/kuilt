@@ -34,8 +34,9 @@ name: apple-nightly
 #   Android emulator (#3842). It is here for the schedule and the alert below, not for a Mac: it
 #   runs on ubuntu-latest, takes none of the five macOS slots, and is free on this public repo.
 #
-#   `persona-model-check` is the other: :kuilt-identity's persona model checker rows that take
-#   too long for a PR's `jvmTest` (#4022). Also ubuntu-latest, here for the schedule and the alert.
+#   `persona-model-check` and `persona-store-lincheck` are the others: :kuilt-identity's persona
+#   model checker rows (#4022) and PersonaStore's Lincheck classes at their deep budget (#4096), all
+#   too slow for a PR's `jvmTest`. Also ubuntu-latest, here for the schedule and the alert.
 #
 #   The same reasoning makes this lane the home for the `:spike` compile (#1796):
 #   :spike is Apple-only and depends on the cinterop-bearing :kuilt-nw, so it needs
@@ -69,7 +70,8 @@ on:
         default: false
       persona_model_check_only:
         description: >-
-          Run only the persona model checker's nightly rows (#4022), skipping every other job.
+          Run only the persona jobs: the model checker's nightly rows (#4022) and PersonaStore's deep
+          Lincheck classes (#4096), skipping every other job.
         type: boolean
         default: false
 
@@ -763,6 +765,77 @@ jobs:
             kuilt-identity/build/reports/tests/personaModelCheckDeep/
             kuilt-identity/build/test-results/personaModelCheckDeep/
 
+  # ── persona-store-lincheck ───────────────────────────────────────────────
+  # PersonaStore's Lincheck classes at PersonaStoreLincheckHarness.DEEP (#4096), through
+  # `personaStoreLincheckDeep`, which exists only under -Ppersona.modelcheck.deep=true. `jvmTest` runs
+  # the same classes at DEFAULT, which misses a regression of #4069 (the mint's forget epoch): Lincheck
+  # first breaks an invariant at invocation 79 to 228, and DEFAULT stops at 5 a scenario. Only this
+  # job runs far enough to see it, and the two whole-device forget races of #4085.
+  #
+  # One leg per class. A 16-core Mac took about 25 min for each of the two big classes and 51 min for
+  # the task (#4096), one class after another, and CI has run 2 to 4.4 times slower than that Mac
+  # (#4073): 100 to 225 min as one job, against GitHub's 360-min cap. Split, the worst leg is about
+  # 110 min. A class in no leg would run nowhere, so each leg counts the deep classes in the source
+  # against the legs; a leg whose class is gone fails on "no matching tests".
+  #
+  # Gradle's own limit (`persona.modelcheck.minutes`) is under the job's, so a slow class fails the
+  # task and its report still uploads, instead of the job ending `cancelled` with nothing.
+  persona-store-lincheck:
+    if: ${{ !inputs.update_abi && !inputs.webkit_only && !inputs.android_keystore_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        class:
+          - PersonaStoreLincheckDeepTest
+          - PersonaStoreWholeDeviceLincheckDeepTest
+          - PersonaStoreForgetRaceLincheckDeepTest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Every deep Lincheck class has a leg
+        env:
+          LEGS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          CLASSES=$(grep -rhoE '^class [A-Za-z0-9]+LincheckDeepTest' kuilt-identity/src/jvmTest | sort -u)
+          echo "$CLASSES"
+          if [ "$(wc -l <<<"$CLASSES" | tr -d ' ')" -ne "$LEGS" ]; then
+            echo "::error::kuilt-identity has these deep Lincheck classes but this job has $LEGS legs. Give each class its own matrix entry."
+            exit 1
+          fi
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25.0.5+100000002.0.LTS'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: ${{ matrix.class }} at the deep budget (#4096)
+        run: >-
+          ./gradlew :kuilt-identity:personaStoreLincheckDeep --max-workers=2
+          -Ppersona.modelcheck.deep=true
+          -Ppersona.modelcheck.minutes=135
+          --tests "us.tractat.kuilt.identity.${{ matrix.class }}"
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-persona-store-lincheck-${{ matrix.class }}
+          path: |
+            kuilt-identity/build/reports/tests/personaStoreLincheckDeep/
+            kuilt-identity/build/test-results/personaStoreLincheckDeep/
+
   # Backstop: this lane is out of band and gates nothing, so a red run is
   # silent (that's how #1299 stayed red for a week unnoticed). Mirror of
   # publish.yml's alert: open (or refresh) ONE tracking issue per breakage.
@@ -777,7 +850,7 @@ jobs:
   # `always()` so the implicit `success()` does not gate it. The cost: a human cancelling a scheduled
   # run also raises the issue, which is cheap to close and far rarer than a timeout.
   alert:
-    needs: [apple, apple-extras, abi, webkit, android-keystore, persona-model-check]
+    needs: [apple, apple-extras, abi, webkit, android-keystore, persona-model-check, persona-store-lincheck]
     if: >-
       ${{ always() && github.event_name == 'schedule'
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
@@ -801,6 +874,7 @@ jobs:
           WEBKIT_RESULT: ${{ needs.webkit.result }}
           ANDROID_KEYSTORE_RESULT: ${{ needs.android-keystore.result }}
           PERSONA_RESULT: ${{ needs.persona-model-check.result }}
+          LINCHECK_RESULT: ${{ needs.persona-store-lincheck.result }}
         run: |
           set -eu
           TITLE="apple-nightly failing on main"
@@ -809,7 +883,7 @@ jobs:
 
           - Failing run: ${RUN_URL}
           - Commit: ${COMMIT_SHA}
-          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}, android-keystore=${ANDROID_KEYSTORE_RESULT}, persona-model-check=${PERSONA_RESULT}
+          - Jobs: apple=${APPLE_RESULT}, apple-extras=${EXTRAS_RESULT}, abi=${ABI_RESULT}, webkit=${WEBKIT_RESULT}, android-keystore=${ANDROID_KEYSTORE_RESULT}, persona-model-check=${PERSONA_RESULT}, persona-store-lincheck=${LINCHECK_RESULT}
 
           A \`cancelled\` job on a scheduled run almost always hit its \`timeout-minutes\`, so its tests never finished: no verdict, not a pass.
 
@@ -823,12 +897,14 @@ jobs:
 
           A red \`android-keystore\` job means \`:kuilt-identity\`'s Android Keystore store failed its device suite against a real Keystore, on an API 34 \`google_apis\` emulator (#3842), the only run that does; or the suite skipped a row, which on that image means a rig lost its root. Its reports are in the \`test-reports-android-keystore\` artifact.
 
-          A red \`persona-model-check\` job means a row of \`:kuilt-identity\`'s \`PersonaModelCheckerNightlyTest\` failed (#4022): the persona model checker's enumerator stopped reaching a feature or a property's precondition, or the ten-rule engine's verdict at \`DEFAULT_BOUND\` changed. No PR runs these rows. Its reports are in the \`test-reports-persona-model-check\` artifact."
+          A red \`persona-model-check\` job means a row of \`:kuilt-identity\`'s \`PersonaModelCheckerNightlyTest\` failed (#4022): the persona model checker's enumerator stopped reaching a feature or a property's precondition, or the ten-rule engine's verdict at \`DEFAULT_BOUND\` changed. No PR runs these rows. Its reports are in the \`test-reports-persona-model-check\` artifact.
+
+          A red \`persona-store-lincheck\` job means a \`PersonaStore\` Lincheck class failed at its deep budget (#4096): an interleaving broke a store invariant, such as a mint binding a key a whole-device forget erased (#4069), or a race test of #4085 stopped finding its race. No PR runs that budget. Each leg's reports are in a \`test-reports-persona-store-lincheck-<class>\` artifact."
 
           # Best-effort label create (idempotent). Title-based search below doesn't
           # depend on it, so a failure here is tolerated.
           gh label create "$LABEL" --color B60205 \
-            --description "apple-nightly.yml is failing on main; Apple K/N, ABI, WebKit, Android Keystore or persona model checker regressions invisible" 2>/dev/null || true
+            --description "apple-nightly.yml is failing on main; Apple K/N, ABI, WebKit, Android Keystore, persona model checker or PersonaStore Lincheck regressions invisible" 2>/dev/null || true
 
           # Find an existing OPEN issue by exact title (title-based idempotency —
           # no label dependency). Comment on it if present; otherwise open one.
