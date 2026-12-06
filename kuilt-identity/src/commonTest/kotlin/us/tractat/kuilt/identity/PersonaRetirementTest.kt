@@ -149,7 +149,7 @@ class PersonaRetirementTest {
         val b = scheme.generate()
         val c = scheme.generate()
         val d = scheme.generate()
-        val bAsPersona = GrantAuthority.Persona(PersonaId.of(scheme.generate().id.value.encodeToByteArray()), b.id)
+        val bAsPersona = GrantAuthority.Persona(open(keys = keysOver(), durable = InMemoryDurableStore()).mint(Random(9)).id, b.id)
         val held = listOf(
             pass(a, GrantAuthority.Key(a.id), GrantSubject.Persona(p.id)),
             pass(a, GrantAuthority.Key(a.id), GrantSubject.Key(p.key.id), GrantScope.Room("board")),

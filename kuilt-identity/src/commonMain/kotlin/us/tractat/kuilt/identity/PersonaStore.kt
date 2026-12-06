@@ -463,6 +463,67 @@ public class PersonaStore private constructor(
         keptWrite(persona) { graph, index -> graph.endorseAsRecovery(by, key, sealingKey, rank, index) }
 
     /**
+     * [by], one of this device's keys for [persona], retires it: no key speaks for the persona again,
+     * here or on any host that hears it, and every pass it holds or issued is void. For a persona whose
+     * inception commits no recovery method; one that commits one is retired by a recovery method only
+     * ([retireAsRecovery]), so a stolen device cannot, and this is [Refused][RetirementOutcome.Refused].
+     *
+     * Done on this device alone, with no host reachable: the retirement is signed, kept here as
+     * [merge] keeps one, and the passes naming the persona or one of its keys are erased from the key
+     * store. The persona stays held, retired, so a room acting as it still shows hosts the retirement;
+     * [forget] it afterwards to keep only its [tombstone]. The [Retired][RetirementOutcome.Retired]
+     * answer names the hosts to tell, read from the passes before they are erased, and the recovery
+     * methods nothing else on this device needs.
+     *
+     * An ephemeral persona is never retired: it is held in no store, and ends with its process.
+     *
+     * [Refused][RetirementOutcome.Refused], with nothing signed or erased, when the persona is retired
+     * already, or [by] has no authority to retire it.
+     *
+     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when this store cannot be written.
+     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, unchanged;
+     *   a throw from the erase comes after the retirement is kept, and the next [open] finishes the erase.
+     * @sample us.tractat.kuilt.identity.sampleRetirePersona
+     */
+    public suspend fun retire(persona: PersonaId, by: PersonaDeviceKey): RetirementOutcome =
+        retiring(persona) { graph -> graph.retire(by) }
+
+    /**
+     * The recovery method [by] retires [persona], as [retire] does for a device: the only way to retire
+     * a persona whose inception commits a recovery method. A bee board's owner retires its persona
+     * this way when it deletes the board, with the passkey it made at the start.
+     *
+     * [Refused][RetirementOutcome.Refused] when the persona is retired already or [by] is not one of
+     * its recovery methods.
+     *
+     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
+     * @throws Exception whatever [DeviceKeyStore.grants] or [DeviceKeyStore.forgetGrants] throws, as [retire] says.
+     */
+    public suspend fun retireAsRecovery(persona: PersonaId, by: StatementSigner): RetirementOutcome =
+        retiring(persona) { graph -> graph.retireAsRecovery(by) }
+
+    /**
+     * Signs [persona]'s retirement with [write] and keeps it, answering what the app does next. The
+     * hosts to tell and the recovery methods to offer are read first: keeping the retirement erases
+     * the passes the hosts are read from.
+     */
+    private suspend fun retiring(persona: PersonaId, write: suspend (PersonaGraph) -> PersonaWrite<Retirement>): RetirementOutcome {
+        val before = state.value
+        val entry = requireNotNull(before.held(persona)) { "this device does not hold persona ${persona.value}" }
+        val toOffer = recoveryMethodsServingOnly(persona)
+        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysOf(persona))
+        return when (val written = write(entry.graph)) {
+            is PersonaWrite.Refused -> RetirementOutcome.Refused(written.reason)
+            is PersonaWrite.Written -> {
+                val merged = merge(persona, listOf(written.statement))
+                RetirementOutcome.Retired(written.statement, merged.graph.tombstone(scheme), hostsToTell, toOffer)
+            }
+        }
+    }
+
+    /**
      * Runs [write] on [persona]'s graph and recovery index, read together from one snapshot, and
      * keeps what it signs through [merge]. No lock is held while [write] signs, since signing calls
      * the key store.
@@ -899,6 +960,8 @@ public class PersonaStore private constructor(
         suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = keys.personaKey(handle)
 
         suspend fun personaKeyHandles(): List<PersonaKeyHandle> = keys.personaKeyHandles()
+
+        suspend fun grants(): List<Grant> = keys.grants()
 
         suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>) {
             this.keys.forgetGrants(persona, keys)

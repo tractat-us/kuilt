@@ -46,6 +46,20 @@ class PersonaStoreSamplesRunTest {
     }
 
     @Test
+    fun retirePersonaSampleRuns() = runTest {
+        val durable = InMemoryDurableStore()
+        val keys = InMemoryDeviceKeyStore()
+        val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+        val retired = sampleRetirePersona(personas, Random(3957), DeviceKey.generate().asStatementSigner())
+        val reopened = PersonaStore.open(durable, keys, KeyScheme.P256)
+        assertAll(
+            { assertEquals(emptyList(), retired.hostsToTell, "no host had let the board's persona in") },
+            { assertEquals(emptyList(), reopened.personas()) },
+            { assertEquals(true, reopened.tombstone(retired.tombstone.persona)?.isRetired, "the tombstone survives a reopen") },
+        )
+    }
+
+    @Test
     fun retryMintSampleRuns() = runTest {
         val durable = OneFailedWrite()
         val keys = InMemoryDeviceKeyStore()
