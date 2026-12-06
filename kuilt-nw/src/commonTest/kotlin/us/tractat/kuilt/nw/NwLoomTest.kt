@@ -222,7 +222,7 @@ class NwLoomTest {
      * `serviceName` an id-less filter can never recognise self: the loom dialled its own endpoint dozens
      * of times per session, caught only post-connect by the `NwSeam` guard — the AWDL-only symptom of
      * #1502. ADR-005 (#2416) has since made the advertised name per-peer as well, so both clauses of the
-     * filter now agree here; the id clause is still the one that carries a divergent TXT id (#2419), and
+     * filter now agree here; the id clause is still the one that carries a divergent TXT id, and
      * this test keeps it honest.
      *
      * The harness models the TXT PeerId ([FakeNwApi] `peerId` → the emitted endpoint id), so this
@@ -267,8 +267,9 @@ class NwLoomTest {
     /**
      * Regression for the JVM↔native-bridge divergence (#1539) the #1660-root-1 review caught: the
      * advertised TXT [NwEndpoint.id] and the [NwLoom.selfId] the filter compares against can be DISTINCT
-     * UUIDs. On the bridge the loom defaults its `selfId` while the dylib's `RealNwApi` defaults its OWN,
-     * so under [Rendezvous.Existing] self's own advertisement arrives as
+     * UUIDs. On the bridge before #3954 the loom defaulted its `selfId` while the dylib's `RealNwApi`
+     * published its OWN, and an older bridge build still does, so under [Rendezvous.Existing] self's own
+     * advertisement arrives as
      * `(id = dylib-selfId, serviceName = loom-selfId)`. An id-ONLY self-filter misses it — reintroducing
      * the #1502 self-dial on the bridge — because `id != loom-selfId`. The self-filter must therefore
      * also match on `serviceName == selfId` (a safe backstop: under Existing the loom advertises
@@ -284,7 +285,7 @@ class NwLoomTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("loom-self-1539")
         // The advertiser (bridge dylib) publishes a TXT PeerId that is NOT the loom's selfId — the two
-        // default to independent UUIDs across the JNI ABI until #1539 threads one through. Under Existing
+        // defaulted to independent UUIDs across the JNI ABI before #3954, and still do on an older build. Under Existing
         // the loom still advertises serviceName = selfId.value, so the emitted self-endpoint is
         // (id = "dylib-self-divergent", serviceName = "loom-self-1539").
         val api = FakeNwApi(radio, deviceId = "solo", serviceName = "solo", peerId = "dylib-self-divergent")

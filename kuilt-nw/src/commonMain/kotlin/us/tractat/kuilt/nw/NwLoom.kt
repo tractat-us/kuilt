@@ -97,8 +97,9 @@ public class NwUnreachableException(message: String) : Exception(message)
  * Since ADR-005 (#2416) the advertised name IS `selfId.value`, so the backstop id equals the resolved
  * TXT id and the pre-dial self-filter already fires on an unresolved *self* sighting. That makes this
  * deferral near-redundant on both arms; it is retained deliberately (its retirement is its own PR, so a
- * revert-check can isolate either half) and still covers a sighting whose id and serviceName diverge —
- * the JVM bridge, where loom and dylib default independent UUIDs (#2419).
+ * revert-check can isolate either half) and still covers a sighting whose id and serviceName diverge.
+ * No current build advertises one: the JVM bridge did while its dylib published a UUID of its own in the
+ * TXT record, until #3954 had `RealNwApi` publish the name it advertises; an older bridge peer still may.
  *
  * ## UUID self-identity (#1405)
  * [selfId] defaults to a fresh random UUID via [freshPeerId], so two devices never mint the same
@@ -620,8 +621,8 @@ public class NwLoom(
          * Both rendezvous arms now advertise `selfId.value`, so no two peers collide on a name and the
          * unresolved backstop id is already this peer's own `PeerId` — the self-filter fires without TXT
          * and the coin flip has nothing to flip over. This grace therefore no longer guards the #1660
-         * root-1 self-dial on either arm; what remains is the liveness bound above, plus the JVM bridge's
-         * id/serviceName divergence (#2419). Retiring it is its own change.
+         * root-1 self-dial on either arm; what remains is the liveness bound above, plus an older JVM
+         * bridge peer's id/serviceName divergence (see the class KDoc). Retiring it is its own change.
          */
         internal val IDENTITY_GRACE: Duration = 750.milliseconds
 
@@ -1009,7 +1010,7 @@ private class RedialCoordinator(
      *
      * Since ADR-005 (#2416) an unresolved sighting under [advertisedServiceName] carries `id ==
      * selfId.value` and is caught by the self-filter first, so this map is normally empty; it still
-     * holds the case where a sighting's id and serviceName diverge (the JVM bridge, #2419).
+     * holds the case where a sighting's id and serviceName diverge (an older JVM bridge peer).
      */
     private val deferrals = mutableMapOf<String, Job>()
 
@@ -1088,10 +1089,11 @@ private class RedialCoordinator(
         // NwSeam self-connection guard (#1466) remains the post-connect backstop.
         //
         // The filter stays an OR of id AND serviceName against selfId, because the two can still DIVERGE
-        // when the advertiser and the loom don't share one selfId. On the JVM↔native bridge the loom
-        // defaults its selfId while the dylib's RealNwApi defaults its OWN (a distinct UUID) — until the
-        // bridge threads a single selfId across the ABI (#2419), self's own advertisement arrives as
-        // (id = dylib-selfId, serviceName = loom-selfId). An id-only filter would miss it and reintroduce
+        // when the advertiser and the loom don't share one selfId. Until #3954 the JVM↔native bridge was
+        // that case: the loom defaulted its selfId while the dylib's RealNwApi published its OWN (a distinct
+        // UUID) in the TXT record, so self's own advertisement arrived as (id = dylib-selfId,
+        // serviceName = loom-selfId). RealNwApi now publishes the name it advertises, so a current build
+        // agrees on both; an older bridge build still diverges. An id-only filter would miss it and reintroduce
         // the #1502 self-dial — on BOTH arms now, since New advertises serviceName = loom-selfId too, which
         // is precisely why ADR-005 also closes the bridge's New-path self-dial. The serviceName clause is a
         // safe backstop: a real peer never advertises OUR selfId as its serviceName.
@@ -1109,7 +1111,7 @@ private class RedialCoordinator(
         // is what reintroduced the #1660 root-1 self-dial for as long as TXT took to resolve. Hold it,
         // bounded, instead. Since ADR-005 (#2416) `advertisedServiceName` is selfId.value on BOTH arms, so
         // this cannot fire for a REMOTE peer on either — a match means the self-filter above already
-        // returned — and it is reached only where id and serviceName diverge (the JVM bridge, #2419).
+        // returned — and it is reached only where id and serviceName diverge (an older JVM bridge peer).
         if (!endpoint.identityResolved && endpoint.serviceName == advertisedServiceName) {
             deferUntilIdentityResolves(endpoint)
             return
@@ -1145,9 +1147,10 @@ private class RedialCoordinator(
      * ## The one suppression, and why it is sound rather than a heuristic
      * A sighting whose serviceName is literally `selfId.value` is skipped. That is not a guess: it is the
      * premise the production self-filter above already rests on — *"a real peer never advertises OUR
-     * selfId as its serviceName"* — and the only thing that produces that shape is the JVM bridge, where
-     * loom and dylib each default an independent UUID so our own advertisement returns as
-     * `(id = dylib-selfId, serviceName = loom-selfId)` and would report itself as a rival owner (#2419).
+     * selfId as its serviceName"* — and the only thing that produced that shape was the JVM bridge before
+     * #3954, where loom and dylib each defaulted an independent UUID so our own advertisement returned as
+     * `(id = dylib-selfId, serviceName = loom-selfId)` and would report itself as a rival owner. A current
+     * `RealNwApi` publishes the name it advertises, so only an older bridge build still produces it.
      * It costs nothing this line exists for: the #2416 collision that remains is two older-build peers on
      * a *shared session name*, which is not `selfId.value`, so it still fires; and a collision between two
      * remote peers never matches.

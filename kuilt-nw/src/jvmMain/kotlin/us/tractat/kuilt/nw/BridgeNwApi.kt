@@ -198,11 +198,10 @@ public class BridgeNwApi internal constructor(
             // NwSeam's dialled-mismatch settle rule, where this default is a known false positive that
             // line carries in its own message rather than suppressing.
             //
-            // Two things are outstanding, and #2419 tracks both: widening this callback signature to
-            // marshal `identityResolved`, and threading the loom's own selfId across the ABI at all —
-            // today the bridge defaults its selfId while the dylib's RealNwApi defaults a distinct one,
-            // so the endpoint-id space and the PeerId space diverge here as they do not on the Apple
-            // path. (This deferral is the ONLY #1539 citation in this file that was wrong; the others
+            // Outstanding under #2419: widening this callback signature to marshal `identityResolved`. The
+            // id half no longer needs the ABI: since #3954 the dylib's RealNwApi publishes the name the
+            // loom advertises, which is the loom's own id, so the endpoint-id space and the PeerId space
+            // agree here as they do on the Apple path. (This deferral is the ONLY #1539 citation in this file that was wrong; the others
             // are provenance for the drop-tolerant lifecycle state, which is what #1539 actually was.)
             endpointFoundStaging.trySend(NwEndpoint(id = endpointId, serviceName = serviceName))
         }
