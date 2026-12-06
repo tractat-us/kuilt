@@ -34,6 +34,9 @@ class InMemoryLoomConformanceTest : SeamConformanceSuite() {
     private val loom = InMemoryLoom()
     override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
+    /** The reference presents a chosen id: its registry is keyed by whatever id the weave names. */
+    override fun chosenSelfIdGap(): String? = null
+
     override fun flushFixture(): FlushFixture = FlushFixture.CannotHold(
         "the reference has no queue: InMemoryLoom puts a frame in the recipient's spool before sendTo " +
             "returns, so there is no accepted-but-not-left state to hold. IdentifiedConformanceTest holds one.",

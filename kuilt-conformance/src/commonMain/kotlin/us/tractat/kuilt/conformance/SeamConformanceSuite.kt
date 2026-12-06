@@ -34,6 +34,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -248,6 +249,26 @@ public abstract class SeamConformanceSuite {
 
     /** The advertisement the joiner uses. Defaults to the in-memory tag. */
     public open fun joinTag(): Tag = InMemoryTag("joiner")
+
+    /**
+     * The advertisement the joiner uses to reach a host woven as [hostId], for
+     * [chosenSelfIdIsHonouredAtBothEnds]. Defaults to [joinTag].
+     *
+     * Override it where the advertisement names the host's id, as a WebSocket advertisement's
+     * server peer id or a Bonjour service name does: the host there presents [hostId], so a tag
+     * still naming the loom's own id would send the joiner to nobody.
+     */
+    public open fun joinTag(hostId: PeerId): Tag = joinTag()
+
+    /**
+     * Whether this harness's looms honour a [Rendezvous.selfId] the caller chooses, and if not, the
+     * URL tracking the gap. `null` means they do, and [chosenSelfIdIsHonouredAtBothEnds] runs.
+     *
+     * The default is the gap on #3954, which adds the chosen id to [Rendezvous] and moves the
+     * fabrics onto it a few at a time. It is the migration's scaffolding, not a place a fabric may
+     * rest: the rendezvous contract gives a loom no way to decline the id it was given.
+     */
+    public open fun chosenSelfIdGap(): String? = CapabilityGaps.CHOSEN_SELF_ID
 
     /**
      * How many frames this harness's **own join path** has already delivered into the HOST's
@@ -527,11 +548,18 @@ public abstract class SeamConformanceSuite {
      */
     protected suspend fun TestScope.connectedPair(
         block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
+    ): Unit = wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), block)
+
+    /** [connectedPair], weaving the host as [hostRendezvous] and the joiner as [joinerRendezvous]. */
+    private suspend fun TestScope.wovenPair(
+        hostRendezvous: Rendezvous,
+        joinerRendezvous: Rendezvous,
+        block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
     ) {
         val (hostLoom, joinerLoom) = newLoomPair(this)
         coroutineScope {
-            val hostDeferred = async { hostLoom.host(Pattern("host")) }
-            val joinerDeferred = async { joinerLoom.join(joinTag()) }
+            val hostDeferred = async { hostLoom.weave(hostRendezvous) }
+            val joinerDeferred = async { joinerLoom.weave(joinerRendezvous) }
             val host = hostDeferred.await()
             val joiner = joinerDeferred.await()
             // Continuous contract monitor (#1490): a LIVE seam must include its own selfId in its roster
@@ -3409,6 +3437,61 @@ public abstract class SeamConformanceSuite {
             )
         }
 
+    // ── (21) a peer id chosen through the rendezvous is the one the far side sees ──
+    //
+    // `Rendezvous.selfId` lets one loom weave each session as its own identity (#3954): a device
+    // joining one room as two personas must not show the same peer id in both. The near end's
+    // `selfId` alone proves little, since a loom can echo the value it was handed and put its own on
+    // the wire. So the far end is the witness: each side must list the other's CHOSEN id in its
+    // roster and attribute the other's broadcast to it.
+    //
+    // Honest limit, as in [broadcastFromHostDeliversToJoinedPeer]: the awaits are unbounded, so a
+    // loom that keeps its own id on the wire wedges to `runTest`'s backstop rather than failing a
+    // named assertion. The selfId arms are checked first, and fail by name.
+
+    internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
+        if (chosenSelfIdGap() != null) return
+        scope.wovenPair(
+            Rendezvous.New(Pattern("host"), selfId = CHOSEN_HOST_ID),
+            Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
+        ) { host, joiner ->
+            assertAll(
+                { assertEquals(CHOSEN_HOST_ID, host.selfId, "the host must present the id its rendezvous chose") },
+                { assertEquals(CHOSEN_JOINER_ID, joiner.selfId, "the joiner must present the id its rendezvous chose") },
+            )
+            host.peers.first { CHOSEN_JOINER_ID in it }
+            joiner.peers.first { CHOSEN_HOST_ID in it }
+
+            val atJoiner = async { joiner.incoming.take(1).toList() }
+            host.broadcast(byteArrayOf(1))
+            val joinerFrames = atJoiner.await()
+            val atHost = async { host.incoming.drop(joinHandshakeFramesAtHost()).take(1).toList() }
+            joiner.broadcast(byteArrayOf(2))
+            val hostFrames = atHost.await()
+
+            assertAll(
+                {
+                    assertEquals(
+                        CHOSEN_HOST_ID,
+                        joinerFrames.firstOrNull()?.sender,
+                        "the joiner must see the host's broadcast as sent by the host's chosen id",
+                    )
+                },
+                {
+                    assertEquals(
+                        CHOSEN_JOINER_ID,
+                        hostFrames.firstOrNull()?.sender,
+                        "the host must see the joiner's broadcast as sent by the joiner's chosen id",
+                    )
+                },
+            )
+        }
+    }
+
+    @Test
+    public fun chosenSelfIdIsHonouredAtBothEnds(): TestResult =
+        runTest { runChosenSelfIdIsHonoured(this) }
+
     // ── (20) an unpublished payload budget must be declared, not silently absent ──
     //
     // The accountability analog of [midSessionDeathObligationIsTrackedWhenUnproven], and the reason
@@ -3438,6 +3521,10 @@ public abstract class SeamConformanceSuite {
         }
 
     private companion object {
+        /** The ids [runChosenSelfIdIsHonoured] chooses: neither is any loom's own default. */
+        val CHOSEN_HOST_ID = PeerId("kp-chosen-host")
+        val CHOSEN_JOINER_ID = PeerId("kp-chosen-joiner")
+
         /** Non-uniform fill for the at-budget payload, so a truncation cannot pass as a zero-fill. */
         const val PAYLOAD_FILL_MODULUS = 251
 
