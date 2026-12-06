@@ -735,9 +735,9 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
 - **Ephemeral personas (Decided 18)** use an in-memory key and graph, and are a distinct type, so
   pairing, endorsement, and passes the persona would issue or keep durably refuse them by type. An
   ephemeral joiner still receives and holds a host's pass in memory, since a room gives newcomers
-  one. Where the browser has no `SubtleCrypto` (a LAN page over plain HTTP, the most natural "set up
-  a whiteboard and go"), the key is a software P-256 key; non-extractability means nothing for a
-  key that is never stored. A page reload ends the persona: a reload is a new stranger. Two browser tabs each mint their own, so in a
+  one. A browser persona needs a secure context, an ephemeral one included: a page served over plain
+  HTTP has no `SubtleCrypto`, so it can make no persona, and a board on a LAN is served over HTTPS
+  (#4205, which ruled out a software-key fallback). A page reload ends the persona: a reload is a new stranger. Two browser tabs each mint their own, so in a
   one-off room two tabs are two strangers, unlike a stored persona, which every tab of an origin
   shares.
 - **Forgetting (#3863)** gains a per-persona form that drops the persona's keys and graph and
