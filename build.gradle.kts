@@ -8750,9 +8750,13 @@ val verifySkillReferences by tasks.registering {
 
 val verifyModuleTable by tasks.registering {
     group = "verification"
-    description = "Fails if a :kuilt-* module has no row in AGENTS.md's module table (#2257)."
+    description = "Fails if a :kuilt-* module has no row in AGENTS.md's module table or docs/modules.md (#2257)."
     val agentsMd = rootDir.resolve("AGENTS.md")
     inputs.file(agentsMd).withPropertyName("agentsMd")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The full-row inventory is held to the same module set: a second, unguarded table drifts silently.
+    val modulesMd = rootDir.resolve("docs/modules.md")
+    inputs.file(modulesMd).withPropertyName("modulesMd")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // The other half of the verdict is the module SET, which lives in `settings.gradle.kts` and is
     // not a file this task reads. Declared as a property because without it, adding a module would
@@ -8787,14 +8791,36 @@ val verifyModuleTable by tasks.registering {
         val section = lines.subList(start, end)
         // Fenced blocks are illustration, not table. See the fence note above for the false green
         // this closes.
-        var fenced = false
-        val listed = section.mapNotNull { line ->
-            when {
-                line.trimStart().startsWith("```") -> { fenced = !fenced; null }
-                fenced -> null
-                else -> rowName.find(line)?.groupValues?.get(1)
-            }
-        }.toSet()
+        fun rowsOutsideFences(source: List<String>): Set<String> {
+            var inFence = false
+            return source.mapNotNull { line ->
+                when {
+                    line.trimStart().startsWith("```") -> { inFence = !inFence; null }
+                    inFence -> null
+                    else -> rowName.find(line)?.groupValues?.get(1)
+                }
+            }.toSet()
+        }
+        val listed = rowsOutsideFences(section)
+        // docs/modules.md carries the full rows; every row in it is a module row, so the whole
+        // file is scanned, with the same fence-skipping.
+        val listedInDocs = rowsOutsideFences(modulesMd.readLines())
+        val docsPhantom = (listedInDocs - modulePaths.toSet()).sorted()
+        if (docsPhantom.isNotEmpty()) {
+            error(
+                "docs/modules.md has a row for module(s) that are not in this build:\n  " +
+                    docsPhantom.joinToString("\n  ") +
+                    "\n  Delete the row, or fix the name if the module was renamed.",
+            )
+        }
+        val docsMissing = modulePaths.filterNot { it in listedInDocs }
+        if (docsMissing.isNotEmpty()) {
+            error(
+                "Module(s) are in `settings.gradle.kts` but have no row in docs/modules.md:\n  " +
+                    docsMissing.joinToString("\n  ") +
+                    "\n  THE FIX is one full row there, beside the one-line row in AGENTS.md.",
+            )
+        }
 
         val phantom = (listed - modulePaths.toSet()).sorted()
         if (phantom.isNotEmpty()) {
@@ -8825,7 +8851,7 @@ val verifyModuleTable by tasks.registering {
         }
         val out = stamp.get().asFile
         out.parentFile.mkdirs()
-        out.writeText("ok — ${modulePaths.size} module(s) checked against AGENTS.md's table\n")
+        out.writeText("ok — ${modulePaths.size} module(s) checked against AGENTS.md's table and docs/modules.md\n")
     }
 }
 
