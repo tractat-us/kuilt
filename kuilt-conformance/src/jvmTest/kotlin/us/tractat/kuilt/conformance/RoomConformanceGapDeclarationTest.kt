@@ -10,10 +10,11 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
- * Runs [RoomConformanceSuite]'s five fault-injection-gated obligations, its twenty-six return rows and its two persona rows, against a harness that
+ * Runs [RoomConformanceSuite]'s five fault-injection-gated obligations, its twenty-six return rows and its three persona rows, against a harness that
  * declares [RoomConformanceSuite.FaultInjection.Unsupported] — **the first time in this suite's
  * life that its skip path has been executed at all** (#2306).
  *
@@ -29,7 +30,7 @@ import kotlin.time.Instant
  *  - a **blank** tracking URL fails every gated obligation — this is the one runtime hole the sealed
  *    fixture leaves, since `Unsupported("")` is the only way left to write a declaration that
  *    declares nothing;
- *  - a **real** tracking URL lets all thirty-three skip cleanly, which is the survivability check above.
+ *  - a **real** tracking URL lets all thirty-four skip cleanly, which is the survivability check above.
  *
  * ## Why `jvmTest` and not `commonTest`
  *
@@ -166,17 +167,45 @@ class RoomConformanceGapDeclarationTest {
         assertAll(
             { assertFailsWith<AssertionError> { suite.everyMemberSeesMemberPersona() } },
             { assertFailsWith<AssertionError> { suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() } },
+            { assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommon() } },
         )
+    }
+
+    /**
+     * A persona rig the harness supports, whose two-persona capture is a declared gap: the shape of a
+     * harness that can make a room act as a persona but cannot see the bytes below its rooms. A blank
+     * URL fails the two-persona row on the declaration itself; a real one lets it skip cleanly.
+     */
+    private fun captureUnsupported(trackingUrl: String): RoomConformanceSuite =
+        object : RoomConformanceSuite() {
+            override fun newReturnHarness(scope: TestScope): ReturnFixture = ReturnFixture.Unsupported(tracked)
+
+            override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture =
+                PersonaFixture.Supported(scope.referencePersonaHarness(TwoPersonaCapture.Unsupported(trackingUrl)))
+        }
+
+    @Test
+    fun blankTrackingUrlFailsTheTwoPersonaRowUnderASupportedPersonaRig() {
+        val failure = assertFailsWith<AssertionError> { captureUnsupported("").twoPersonasOnOneDeviceSendNothingInCommon() }
+        assertTrue(
+            "TwoPersonaCapture.Unsupported was declared with a blank trackingUrl" in failure.message.orEmpty(),
+            "expected the blank declaration to be what failed, got: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun aDeclaredTwoPersonaGapSkipsUnderASupportedPersonaRig() {
+        captureUnsupported(tracked).twoPersonasOnOneDeviceSendNothingInCommon()
     }
 
     // ── A declared gap skips cleanly — the survivability half ──
 
     /**
-     * All thirty-three gated obligations skip without throwing, without hanging and without leaking a
+     * All thirty-four gated obligations skip without throwing, without hanging and without leaking a
      * coroutine, so a harness that genuinely cannot partition its links can still subclass this
-     * suite. Deliberately **one** test over all thirty-three rather than thirty-three: what is under assertion is
+     * suite. Deliberately **one** test over all thirty-four rather than thirty-four: what is under assertion is
      * that the declared-gap path is survivable as a whole, and a per-obligation split would report
-     * thirty-three identical greens for one property.
+     * thirty-four identical greens for one property.
      *
      * Note what this cannot do: it cannot tell a harness that *truly* cannot fault-inject from one
      * that could and declared otherwise. Nothing at this layer can — the declaration is a claim
@@ -219,6 +248,7 @@ class RoomConformanceGapDeclarationTest {
         suite.anotherKeyUnderTheIdGainsNothingFromALostRenewal()
         suite.everyMemberSeesMemberPersona()
         suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation()
+        suite.twoPersonasOnOneDeviceSendNothingInCommon()
     }
 
     // ── The forging hooks inside a supported return rig (#3710) ──
