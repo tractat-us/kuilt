@@ -395,6 +395,7 @@ class PersonaPeerIdTest {
 
         val joined = factory.join(tag, memberName = "Bob")
         host.roster.first { it.size == 1 }
+        joined.roomId.first { it != null }
         val resumed = async { joined.events.filterIsInstance<MembershipEvent.Resumed>().first() }
         val hostLost = async { joined.events.filterIsInstance<MembershipEvent.HostLost>().first() }
 
