@@ -2,15 +2,14 @@ package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
 import platform.Security.errSecInteractionNotAllowed
+import platform.Security.errSecItemNotFound
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -89,33 +88,33 @@ class KeychainPersonaKeyStoreTest {
     }
 
     /**
-     * [DeviceKeyStore.forget] erases the device key's item and its grants and leaves every persona key
-     * and its head, as the macOS file store does.
+     * [DeviceKeyStore.forget] leaves no item in the app's service: the device key's item and every
+     * persona key's item go, read straight from the Keychain rather than through the store's listing.
+     * Another app's service is not touched. The shared contract
+     * (`DeviceKeyStoreConformanceSuite.forgetErasesEveryPersonaKeyAndHead`) says the same through the
+     * store; this pins where the Keychain items are.
      */
     @Test
-    fun forgettingTheDeviceKeyLeavesThePersonaKeys() = runTest {
+    fun forgettingTheDeviceKeyDeletesEveryItemInItsService() = runTest {
         val keychain = FakeKeychain()
         val appId = freshAppId()
+        val service = KEYCHAIN_SERVICE_PREFIX + appId
+        val otherService = KEYCHAIN_SERVICE_PREFIX + freshAppId()
         val support = freshDirectory("kuilt-keychain-persona")
         val store = keychainDeviceKeyStore(appId, support, keychain) {}
-        val device = store.deviceKey()
+        store.deviceKey()
         val key = store.newPersonaKey()
-        val signed = key.signNext({ seq, _ -> personaLayout(seq) }, { layout, signature -> layout + signature.value })
+        key.signNext({ seq, _ -> personaLayout(seq) }, { layout, signature -> layout + signature.value })
+        keychain.plant(otherService, KEYCHAIN_ACCOUNT, byteArrayOf(1))
+        val heldBefore = keychain.accounts(service).accounts
 
         store.forget()
-        val reopened = keychainDeviceKeyStore(appId, support, keychain) {}
-        val deviceItem = keychain.held(KEYCHAIN_SERVICE_PREFIX + appId, KEYCHAIN_ACCOUNT)
-        val listed = reopened.personaKeyHandles()
-        val back = reopened.personaKey(key.handle)
-        val backHead = back?.lastSigned()
-        val newDevice = reopened.deviceKey()
+        val heldAfter = keychain.accounts(service)
 
         assertAll(
-            { assertNull(deviceItem, "the device key is erased") },
-            { assertEquals(listOf(key.handle), listed, "the persona key is still listed") },
-            { assertEquals(key.id, back?.id, "and is the same key") },
-            { assertContentEquals(signed.layout + signed.signature.value, backHead, "with its head") },
-            { assertNotEquals(device.id, newDevice.id, "precondition: the device key really was forgotten") },
+            { assertEquals(listOf(KEYCHAIN_ACCOUNT, key.handle.value).sorted(), heldBefore, "precondition: the device key and the persona key are items") },
+            { assertEquals(errSecItemNotFound, heldAfter.status, "no item is left in the service: ${heldAfter.accounts}") },
+            { assertNotNull(keychain.held(otherService, KEYCHAIN_ACCOUNT), "another app's item is not touched") },
         )
     }
 
