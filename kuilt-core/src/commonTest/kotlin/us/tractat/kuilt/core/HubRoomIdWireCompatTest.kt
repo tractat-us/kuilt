@@ -43,7 +43,8 @@ class HubRoomIdWireCompatTest {
     @Test
     fun `no channel a build before 16 can open claims a control frame`() {
         val controls = listOf(
-            HubControl.encode(HubControl.ReadsRoomIds),
+            HubControl.encode(HubControl.Hello.THIS_BUILD),
+            HubControl.encode(HubControl.Hello(emptySet())),
             HubControl.encode(HubControl.RoomId("table-7", PeerId("kp-x"))),
         ).map { Swatch(it) }
         // The names an older client could have opened: any 1..255-byte name, here the edges and
@@ -64,7 +65,8 @@ class HubRoomIdWireCompatTest {
     @Test
     fun `the control frame bytes are fixed`() {
         assertAll(
-            { assertEquals("0001", HubControl.encode(HubControl.ReadsRoomIds).hex()) },
+            { assertEquals("000101", HubControl.encode(HubControl.Hello.THIS_BUILD).hex(), "both ends' HELLO at 16") },
+            { assertEquals("0001", HubControl.encode(HubControl.Hello(emptySet())).hex(), "a HELLO that claims nothing") },
             {
                 assertEquals(
                     "0002" + "07" + "7461626c652d37" + "00000004" + "6b702d78",
@@ -78,17 +80,60 @@ class HubRoomIdWireCompatTest {
     fun `a control frame round-trips`() {
         val roomId = HubControl.RoomId("table-7", PeerId("kp-x"))
         assertAll(
-            { assertEquals(HubControl.ReadsRoomIds, HubControl.decode(Swatch(HubControl.encode(HubControl.ReadsRoomIds)))) },
+            { assertEquals(HubControl.Hello.THIS_BUILD, HubControl.decode(Swatch(HubControl.encode(HubControl.Hello.THIS_BUILD)))) },
+            { assertEquals(HubControl.Hello(emptySet()), HubControl.decode(Swatch(HubControl.encode(HubControl.Hello(emptySet()))))) },
             { assertEquals(roomId, HubControl.decode(Swatch(HubControl.encode(roomId)))) },
         )
     }
 
-    /** A later build may add a type, or bytes after the type that this one does not read. */
+    /** A later build may add a type, which this one skips. */
     @Test
-    fun `an unknown type is skipped and a reserved tail is ignored`() {
+    fun `an unknown type decodes to nothing`() {
         assertAll(
-            { assertNull(HubControl.decode(Swatch("00ff".hexToBytes()))) },
-            { assertEquals(HubControl.ReadsRoomIds, HubControl.decode(Swatch("0001abcd".hexToBytes()))) },
+            *listOf("00ff", "007f", "007faabb", "0081", "0081ccdd", "0003").map { hex ->
+                { assertNull(HubControl.decode(Swatch(hex.hexToBytes())), hex) }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * Decoding a HELLO never refuses: a later build's bits this one does not know are dropped, bytes
+     * past the ones this build reads are ignored, and a byte a short body does not carry reads as zero.
+     * Every case here is hand-encoded, so none of it rests on this build's encoder.
+     */
+    @Test
+    fun `a hello from a later build is read for the bits this one knows`() {
+        val readsRoomIds = HubControl.Hello(setOf(HubCapability.ROOM_IDS))
+        val claimsNothing = HubControl.Hello(emptySet())
+        val cases = mapOf(
+            "v17: unknown bits in the first byte and two more bytes" to ("0001ffff07" to readsRoomIds),
+            "an unknown bit alone" to ("000102" to claimsNothing),
+            "bit 0 and a reserved tail" to ("000101abcd" to readsRoomIds),
+            "a missing body byte reads as zero" to ("0001" to claimsNothing),
+            "a zero byte" to ("000100" to claimsNothing),
+        )
+        assertAll(
+            *cases.map { (case, expected) ->
+                { assertEquals(expected.second, HubControl.decode(Swatch(expected.first.hexToBytes())), case) }
+            }.toTypedArray(),
+        )
+    }
+
+    /** A 64 KiB body, as a later build might send with many capabilities, is read for bit 0 alone. */
+    @Test
+    fun `a hello with a 64 KiB body is read for the bits this build knows`() {
+        val body = ByteArray(64 * 1024) { 0xFF.toByte() }
+        val frame = byteArrayOf(0x00, 0x01) + body
+        assertEquals(HubControl.Hello(setOf(HubCapability.ROOM_IDS)), HubControl.decode(Swatch(frame)))
+    }
+
+    /** A truncated control frame, the empty name with no type, decodes to nothing. */
+    @Test
+    fun `a control frame with no type decodes to nothing`() {
+        val frame = Swatch("00".hexToBytes())
+        assertAll(
+            { assertTrue(HubControl.isControl(frame), "rig: it is a control frame") },
+            { assertNull(HubControl.decode(frame)) },
         )
     }
 

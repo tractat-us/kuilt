@@ -122,7 +122,7 @@ class HubRoomIdTest {
             val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
             val link = hub.link(ADA, seed = 4L)
 
-            link.broadcast(HubControl.encode(HubControl.ReadsRoomIds))
+            link.broadcast(HELLO_16)
             link.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
             link.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
             within("the server's own room to admit it") { ownRoom.peers.first { ADA in it } }
@@ -231,6 +231,8 @@ class HubRoomIdTest {
     }
 
     private companion object {
+        /** A 16 client's HELLO, hand-encoded: `00 01 01`, the empty name, type 1, bit 0. */
+        val HELLO_16 = byteArrayOf(0x00, 0x01, 0x01)
         val WAIT = 5.seconds
         val SERVER = PeerId("server")
         val CHOSEN = PeerId("kp-room-7")

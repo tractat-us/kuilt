@@ -33,29 +33,57 @@ class HubLinkMuxTest {
     private fun TestScope.hubLinkMux(base: Seam) = NamedMux(base, backgroundScope, HubLinkFraming)
 
     /**
-     * A peer may present as an id it chooses, as it may dial as one, but not as an id that is already
-     * somebody's on the base. The lobby is the control: the same peer presenting as a fresh id there
-     * is taken.
+     * A hub link has exactly one far side, so a word is honoured only over a base with one. Over a
+     * base with several, a mesh, Mallory's word for the lobby is ignored, as is a HELLO, and the mux
+     * answers neither. The control is the same word over a base whose one far side is Mallory.
      */
     @Test
-    fun aPeerCannotPresentAsAnotherPeersId() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val base = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, BOB, MALLORY))
+    fun aWordOverABaseWithSeveralFarSidesIsIgnored() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, BOB, MALLORY))
+        val lobby = hubLinkMux(mesh).channel(LOBBY)
+        val link = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, MALLORY))
+        val control = hubLinkMux(link).channel(LOBBY)
+
+        listOf(mesh, link).forEach { base ->
+            base.deliver(MALLORY, HELLO_16.toByteArray())
+            base.deliver(MALLORY, HubControl.encode(HubControl.RoomId(LOBBY, CHOSEN)))
+            base.deliver(MALLORY, NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)))
+        }
+        val atLobby = within("Mallory's frame over the mesh") { lobby.incoming.first() }
+        val atControl = within("Mallory's frame over the link") { control.incoming.first() }
+
+        assertAll(
+            { assertEquals(MALLORY, atLobby.sender, "over a mesh the frame stays Mallory's") },
+            { assertEquals(setOf(ADA, BOB, MALLORY), lobby.peers.value, "and the roster names her") },
+            { assertEquals(0, mesh.broadcasts.size + mesh.directed.size, "nothing is sent back over the mesh") },
+            { assertEquals(CHOSEN, atControl.sender, "control: over one far side the word is taken") },
+            { assertEquals(setOf(ADA, CHOSEN), control.peers.value) },
+        )
+    }
+
+    /**
+     * The far side may present as an id it chooses, as it may dial as one, but not as this end's.
+     * The lobby is the control: the same far side presenting as a fresh id there is taken.
+     */
+    @Test
+    fun theFarSideCannotPresentAsThisEndsId() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val base = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, HUB))
         val mux = hubLinkMux(base)
         val table = mux.channel(TABLE)
         val lobby = mux.channel(LOBBY)
 
-        base.deliver(MALLORY, HubControl.encode(HubControl.RoomId(TABLE, BOB)))
-        base.deliver(MALLORY, NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
-        base.deliver(MALLORY, HubControl.encode(HubControl.RoomId(LOBBY, CHOSEN)))
-        base.deliver(MALLORY, NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)))
-        val atTable = within("Mallory's table frame") { table.incoming.first() }
-        val atLobby = within("Mallory's lobby frame") { lobby.incoming.first() }
+        base.deliver(HUB, HubControl.encode(HubControl.RoomId(TABLE, ADA)))
+        base.deliver(HUB, NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)))
+        base.deliver(HUB, HubControl.encode(HubControl.RoomId(LOBBY, CHOSEN)))
+        base.deliver(HUB, NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)))
+        val atTable = within("the hub's table frame") { table.incoming.first() }
+        val atLobby = within("the hub's lobby frame") { lobby.incoming.first() }
 
         assertAll(
-            { assertEquals(MALLORY, atTable.sender, "the table frame stays Mallory's") },
-            { assertEquals(setOf(ADA, BOB, MALLORY), table.peers.value) },
+            { assertEquals(HUB, atTable.sender, "the table frame stays the hub's") },
+            { assertEquals(setOf(ADA, HUB), table.peers.value) },
             { assertEquals(CHOSEN, atLobby.sender, "control: a fresh id is taken") },
-            { assertEquals(setOf(ADA, BOB, CHOSEN), lobby.peers.value) },
+            { assertEquals(setOf(ADA, CHOSEN), lobby.peers.value) },
         )
     }
 
@@ -91,6 +119,7 @@ class HubLinkMuxTest {
      * A word naming an id nobody holds is taken, and dropped when a peer with that id joins the base:
      * from then on the id is that peer's, in the roster and as a send target, and the peer that named
      * it is itself again. Checked once, on arrival, the word would hand the newcomer's traffic to it.
+     * The newcomer gives the base a second far side, so the one-far-side rule is what drops it.
      */
     @Test
     fun aWordIsDroppedWhenItsIdJoinsTheBase() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -140,7 +169,7 @@ class HubLinkMuxTest {
 
     /** The preamble goes out once, ahead of the first channel frame, whichever channel sends first. */
     @Test
-    fun theMuxSaysItReadsRoomIdsOnceBeforeItsFirstFrame() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun theMuxSendsItsHelloOnceBeforeItsFirstFrame() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val base = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, BOB))
         val mux = hubLinkMux(base)
 
@@ -237,7 +266,10 @@ class HubLinkMuxTest {
 
     private companion object {
         val WAIT = 5.seconds
-        val PREAMBLE: List<Byte> = HubControl.encode(HubControl.ReadsRoomIds).toList()
+        /** A 16 client's HELLO, hand-encoded: `00 01 01`, the empty name, type 1, bit 0. */
+        val HELLO_16: List<Byte> = listOf(0x00, 0x01, 0x01)
+        val PREAMBLE: List<Byte> = HELLO_16
+        val HUB = PeerId("server")
         val CHOSEN = PeerId("kp-room-7")
         val ADA = PeerId("ada")
         val BOB = PeerId("bob")
