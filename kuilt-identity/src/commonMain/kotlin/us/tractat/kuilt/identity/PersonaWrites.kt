@@ -26,6 +26,11 @@ public fun interface RecoveryKeySource {
  * What a write to a persona did: [Written], a statement signed and ready to merge and send, or
  * [Refused], a statement that was never signed because it would not count or would cut the writer
  * off. A refusal spends nothing: the key's next statement takes the seq this one would have.
+ *
+ * A [PersonaStore]'s recovery writes also refuse a statement that was signed and then did not
+ * count when merged (a passkey's signature from the wrong page): nothing of it is kept, and a
+ * recovery method keeps no counter to spend. The graph-level forms cannot tell, since only a merge
+ * judges a signature: a [Written] statement of theirs that does not count is one [merge] refuses.
  */
 public sealed interface PersonaWrite<out S : PersonaStatement> {
     /**
@@ -36,7 +41,7 @@ public sealed interface PersonaWrite<out S : PersonaStatement> {
         override fun toString(): String = "Written($statement)"
     }
 
-    /** Nothing was signed, for [reason], which says what to do differently. */
+    /** Nothing that counts was signed, and nothing was kept, for [reason], which says what to do differently. */
     public class Refused(public val reason: String) : PersonaWrite<Nothing> {
         override fun toString(): String = "Refused($reason)"
     }
@@ -229,7 +234,9 @@ public suspend fun PersonaGraph.endorseAsRecovery(
  * first key. A recovery method has no chain to cut, so [keep] is signed as given.
  *
  * [Refused][PersonaWrite.Refused] as [endorseAsRecovery] is, and when [keep] names a key [by]'s
- * context never mentions.
+ * context never mentions. [Written][PersonaWrite.Written] means signed, not counted: check that
+ * [merge] did not put the statement in [PersonaMerge.refused], as a passkey's signature from the
+ * wrong page would be.
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */
@@ -252,7 +259,8 @@ public suspend fun PersonaGraph.revokeAsRecovery(
  * this returns erases the passes the hosts to tell are read from.
  *
  * [Refused][PersonaWrite.Refused] when the persona is already retired or [by] is not a recovery
- * method the inception commits.
+ * method the inception commits. Unlike the store's form, a [Written][PersonaWrite.Written]
+ * retirement here may still not count once merged.
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */

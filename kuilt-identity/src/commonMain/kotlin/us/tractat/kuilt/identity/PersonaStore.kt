@@ -478,7 +478,9 @@ public class PersonaStore private constructor(
     /**
      * The recovery method [by] endorses [key] at [rank] in [persona] as this device holds it: how a
      * person who lost every device adds a new one. Guarded and kept as [endorse] is, and refused as
-     * well when [by] is not a recovery method the persona commits.
+     * well when [by] is not a recovery method the persona commits, and when the statement [by] signed
+     * does not count once merged: a passkey's signature from a page other than `https://<rpId>`
+     * opens its commitment and still counts for nothing. Such a statement is not kept.
      *
      * Nothing keeps a recovery-signed statement but this store, so when keeping it throws, call this
      * again.
@@ -487,7 +489,7 @@ public class PersonaStore private constructor(
      * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
      */
     public suspend fun endorseAsRecovery(persona: PersonaId, by: StatementSigner, key: DidKey, sealingKey: PersonaSealingKey, rank: DeviceRank): PersonaWrite<Endorsement> =
-        keptWrite(persona) { graph, index -> graph.endorseAsRecovery(by, key, sealingKey, rank, index) }
+        keptRecoveryWrite(persona, by) { graph, index -> graph.endorseAsRecovery(by, key, sealingKey, rank, index) }
 
     /**
      * [by], one of this device's keys for [persona], retires it: no key speaks for the persona again,
@@ -510,7 +512,8 @@ public class PersonaStore private constructor(
      * the passes as one step.
      *
      * [Refused][RetirementOutcome.Refused], with nothing signed or erased, when the persona is retired
-     * already, or [by] has no authority to retire it.
+     * already, or [by] has no authority to retire it. Refused too, with nothing erased, if the
+     * retirement it signed does not retire the persona once merged.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when this store cannot be written.
@@ -530,8 +533,10 @@ public class PersonaStore private constructor(
      * a persona whose inception commits a recovery method. A bee board's owner retires its persona
      * this way when it deletes the board, with the passkey it made at the start.
      *
-     * [Refused][RetirementOutcome.Refused] when the persona is retired already or [by] is not one of
-     * its recovery methods. End the rooms acting as the persona first, as [retire] says.
+     * [Refused][RetirementOutcome.Refused] when the persona is retired already, [by] is not one of
+     * its recovery methods, or the retirement [by] signed does not retire it once merged, as
+     * [endorseAsRecovery] says; nothing is kept or erased then. End the rooms acting as the persona
+     * first, as [retire] says.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
@@ -555,10 +560,36 @@ public class PersonaStore private constructor(
             is PersonaWrite.Refused -> RetirementOutcome.Refused(written.reason)
             is PersonaWrite.Written -> {
                 val merged = merge(persona, listOf(written.statement))
-                RetirementOutcome.Retired(written.statement, merged.graph.tombstone(scheme), hostsToTell, toOffer)
+                if (merged.graph.isRetired) {
+                    RetirementOutcome.Retired(written.statement, merged.graph.tombstone(scheme), hostsToTell, toOffer)
+                } else {
+                    RetirementOutcome.Refused(notCounted(written.statement.proposer))
+                }
             }
         }
     }
+
+    /**
+     * [keptWrite] for a recovery method [by]: [Refused][PersonaWrite.Refused] when the statement it
+     * signed does not count once merged, which a signature that opens the persona's commitment can
+     * still fail to (a passkey's assertion from an origin other than `https://<rpId>`). The merge
+     * keeps nothing of such a statement, and a recovery method keeps no counter, so nothing is spent.
+     */
+    private suspend fun <S : PersonaScopedStatement> keptRecoveryWrite(
+        persona: PersonaId,
+        by: StatementSigner,
+        write: suspend (PersonaGraph, List<RecordedRecovery>) -> PersonaWrite<S>,
+    ): PersonaWrite<S> {
+        val entry = requireNotNull(state.value.held(persona)) { "this device does not hold persona ${persona.value}" }
+        val result = write(entry.graph, entry.recovery)
+        if (result !is PersonaWrite.Written) return result
+        val merged = merge(persona, listOf(result.statement))
+        return if (result.statement.hash in merged.graph.counted) result else PersonaWrite.Refused(notCounted(by.key))
+    }
+
+    private fun notCounted(by: DidKey): String =
+        "the statement ${by.value} signed does not count in this persona, so nothing was kept: a passkey's signature counts " +
+            "only from the page https://<rpId>, and any signature must verify"
 
     /**
      * Runs [write] on [persona]'s graph and recovery index, read together from one snapshot, and
