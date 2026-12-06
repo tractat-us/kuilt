@@ -407,13 +407,17 @@ public class PersonaStore private constructor(
      * refuses to endorse it ([endorse], #4105). A passkey recorded on another device only is guarded
      * here only once a statement it signed shows its rpId.
      *
-     * A passkey's rpId is checked against the persona's inception, which this device holds with its
-     * salt: the record is refused unless the persona commits a passkey over its key under exactly that
-     * rpId. A [RecordedRecovery.P256] method is not checked. The record stays on this device: no
-     * statement names it, since a key shared between two personas' inceptions would link them (spec
-     * Decided 26). It goes with the persona when it is forgotten.
+     * Each record is checked against the persona's inception, which this device holds with its salt.
+     * A passkey's is refused unless the persona commits a passkey over its key under exactly that
+     * rpId; a [RecordedRecovery.P256] method's unless the persona commits its key as a P-256 key. A
+     * P-256 record never replaces a passkey's record of the same key either, since that would drop the
+     * rpId the guard reads. The record stays on this device: no statement names it, since a key
+     * shared between two personas' inceptions would link them (spec Decided 26). It goes with the
+     * persona when it is forgotten.
      *
-     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws IllegalArgumentException when this device does not hold [persona], when the persona
+     *   commits no P-256 recovery method over a [RecordedRecovery.P256]'s key, or when that key is
+     *   recorded as a passkey already.
      * @throws PasskeyNotCommittedException when the persona commits no passkey over the key under its rpId.
      * @throws IllegalStateException when this store cannot be written.
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
@@ -422,8 +426,18 @@ public class PersonaStore private constructor(
         val method = recorded.method
         change { current ->
             val entry = requireNotNull(current.held(persona)) { "this device does not hold persona ${persona.value}" }
-            if (recorded is RecordedRecovery.Passkey && !entry.graph.committedAsPasskey(method, setOf(recorded.rpId))) {
-                throw PasskeyNotCommittedException(persona, method, recorded.rpId)
+            when (recorded) {
+                is RecordedRecovery.Passkey -> if (!entry.graph.committedAsPasskey(method, setOf(recorded.rpId))) {
+                    throw PasskeyNotCommittedException(persona, method, recorded.rpId)
+                }
+                is RecordedRecovery.P256 -> {
+                    require(entry.graph.namesARecoveryMethod(method)) {
+                        "persona ${persona.value} commits no P-256 recovery method over ${method.value}"
+                    }
+                    require(entry.recovery.none { it.method == method && it is RecordedRecovery.Passkey }) {
+                        "${method.value} is recorded as a passkey for persona ${persona.value}; a P-256 record would drop its rpId"
+                    }
+                }
             }
             if (recorded in entry.recovery) return@change current to Unit
             val recovery = (entry.recovery.filter { it.method != method } + recorded).sortedBy { it.method.value }
