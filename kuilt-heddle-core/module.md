@@ -212,8 +212,8 @@ whole ledger inherits the three merge laws for free.
   is structurally blind to). They also include `MultipleRoots` (supply minted at
   more than one root — two bootstraps merged into one ledger) and
   `ConservationViolation` (the global backstop: more service charged than supply
-  ever minted). The last is `FrozenCarriedHandoff`, a hand-off frozen on a
-  replaced generation. It names the peer whose fence ack the blocked move is
+  ever minted), and `FrozenCarriedHandoff`, a hand-off frozen on a replaced
+  generation. It names the peer whose fence ack the blocked move is
   waiting on, the one report here that names a peer as the *cause* rather than
   as a party to the fault.
 - `Gauge` — an edge's replicated virtual-time seat: where a new child starts competing, written by
