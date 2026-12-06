@@ -79,7 +79,7 @@ class PersonaProofSizeTest {
         // A fresh persona committing two recovery methods: the inception carries both commitments.
         val guarded = keys.newPersonaKey()
         val methods = listOf(recoveryMethod(), recoveryMethod())
-        shapes += measure("fresh, 2 recovery methods", incept(guarded, methods.map { m -> RecoveryKeySource { m.key } }, Random(2)), guarded.id)
+        shapes += measure("fresh, 2 recovery methods", incept(guarded, methods.map { m -> RecoveryKeySource { RecordedRecovery.P256(m.key) } }, Random(2)), guarded.id)
 
         // Five devices as a star: the first key endorses the other four, and the last added proves.
         val hub = keys.newPersonaKey()
@@ -106,7 +106,7 @@ class PersonaProofSizeTest {
         // The recovery method replaces 50 lost phones: it endorses each new one and revokes the one before.
         val recovery = recoveryMethod()
         var phone = keys.newPersonaKey()
-        var replaced = incept(phone, listOf(RecoveryKeySource { recovery.key }), Random(5))
+        var replaced = incept(phone, listOf(RecoveryKeySource { RecordedRecovery.P256(recovery.key) }), Random(5))
         repeat(LOST_PHONES) {
             val next = keys.newPersonaKey()
             replaced = replaced.with(replaced.endorseAsRecovery(recovery, next.id, next.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList()))

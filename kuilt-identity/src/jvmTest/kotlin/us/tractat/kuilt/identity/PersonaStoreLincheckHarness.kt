@@ -77,7 +77,7 @@ abstract class PersonaStoreLincheckHarness {
     private val durable = InMemoryDurableStore()
     private val history = History()
     private val prompts = AtomicInteger()
-    private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RECOVERY }
+    private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RecordedRecovery.P256(RECOVERY) }
     private val cancelledPrompt = RecoveryKeySource { prompts.incrementAndGet(); throw IllegalStateException(PROMPT_CANCELLED) }
     private val probe = Tally.probe()
 

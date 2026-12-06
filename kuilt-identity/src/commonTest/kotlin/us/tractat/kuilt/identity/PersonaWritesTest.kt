@@ -31,7 +31,7 @@ class PersonaWritesTest {
     private val recoveryMethod = fakeDeviceKey(50).asStatementSigner()
 
     private suspend fun incept(first: PersonaDeviceKey, withRecovery: Boolean = false): PersonaGraph =
-        incept(first, if (withRecovery) listOf(RecoveryKeySource { recoveryMethod.key }) else emptyList(), Random(7), scheme)
+        incept(first, if (withRecovery) listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryMethod.key) }) else emptyList(), Random(7), scheme)
 
     private fun <S : PersonaStatement> written(write: PersonaWrite<S>): S =
         (write as? PersonaWrite.Written)?.statement ?: fail("expected a written statement, got $write")
@@ -66,7 +66,7 @@ class PersonaWritesTest {
     @Test
     fun inceptRefusesACommitmentToItsOwnFirstKey() = runTest {
         val o = keys.newPersonaKey()
-        assertFailsWith<IllegalArgumentException> { incept(o, listOf(RecoveryKeySource { o.id }), Random(7), scheme) }
+        assertFailsWith<IllegalArgumentException> { incept(o, listOf(RecoveryKeySource { RecordedRecovery.P256(o.id) }), Random(7), scheme) }
         val head = o.lastSigned()
         val control = incept(o)
         assertAll(

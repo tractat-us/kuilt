@@ -62,7 +62,7 @@ class PersonaStoreForgetFileTest {
         val store = open()
         val a = store.mint(Random(1))
         val b = store.mint(Random(2))
-        store.recordRecovery(a.id, DeviceKey.generate().id, rpId = null)
+        store.recordRecovery(a.id, RecordedRecovery.P256(DeviceKey.generate().id))
         leftoverFor(a.key.handle)
         val needles = listOf(a, b).flatMap { p ->
             val graph = store.graph(p.id) ?: error("no graph")

@@ -52,7 +52,7 @@ class PersonaStoreMintRetryTest {
 
     private suspend fun recoveryKey(): DidKey = scheme.generate().id
 
-    private fun source(key: DidKey) = RecoveryKeySource { key }
+    private fun source(key: DidKey) = RecoveryKeySource { RecordedRecovery.P256(key) }
 
     /** The positive control: the mutant that never records an unfinished mint turns this red. */
     @Test
@@ -528,13 +528,13 @@ class PersonaStoreMintRetryTest {
             gate.complete(Unit)
         }
 
-        override suspend fun keyFor(salt: ByteArray): DidKey {
+        override suspend fun methodFor(salt: ByteArray): RecordedRecovery {
             if (armed) {
                 armed = false
                 waited = true
                 gate.await()
             }
-            return key
+            return RecordedRecovery.P256(key)
         }
     }
 

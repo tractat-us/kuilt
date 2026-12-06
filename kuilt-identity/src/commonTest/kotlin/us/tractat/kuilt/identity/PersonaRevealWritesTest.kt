@@ -62,7 +62,7 @@ class PersonaRevealWritesTest {
     private fun refusedAsPasskey(w: PersonaWrite<*>) = (w as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey")
 
     /** O's index entry for K's passkey, as `PersonaStore.recordRecovery` keeps it: K's key under [rpId]. */
-    private fun indexOf(r: Rig, rpId: String?): List<RecordedRecovery> = listOf(RecordedRecovery(r.k.id, credentialId = null, rpId = rpId))
+    private fun indexOf(r: Rig, rpId: String?): List<RecordedRecovery> = listOf(if (rpId == null) RecordedRecovery.P256(r.k.id) else RecordedRecovery.Passkey(r.k.id, rpId, null))
 
     /**
      * The guard (#4105, ruled on #4066 and #4105): the writer refuses to endorse a key the persona

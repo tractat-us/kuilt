@@ -60,13 +60,36 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(2, record.generation) },
             { assertEquals(listOf(HANDLE_1), record.former.map { it.value }) },
             { assertTrue(record.forgetting) },
-            { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
-            { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
-            { assertEquals(listOf(null, null), record.recovery.map { it.rpId }, "version 2 keeps no rpId") },
-            { assertEquals(listOf(false, true), record.recovery.map { it.missingRpId }, "so its passkey, the method with a credential id, reads back flagged") },
+            {
+                assertEquals(
+                    listOf(RecordedRecovery.P256(DidKey.ofCompressedPoint(M1_POINT.hexToByteArray()))),
+                    record.recovery,
+                    "version 2 keeps no rpId, so its passkey, the method with a credential id, is skipped, and only it",
+                )
+            },
             { assertEquals(listOf(B_ID), decoded.tombstones.map { it.persona.value }) },
             { assertEquals(2, decoded.tombstones.single().statements.size) },
-            { assertContentEquals(forgetting(V3, rpId = null).hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 3") },
+            {
+                val again = PersonaStoreLayout.encode(decoded.records, decoded.tombstones)
+                assertEquals(record.recovery, PersonaStoreLayout.decode(again)?.records?.single()?.recovery, "written back as version 3, without it")
+                assertFalse("c0ffee" in again.toHexString(), "its credential id is gone")
+            },
+        )
+    }
+
+    /**
+     * Version 3 as earlier builds wrote it, a passkey's credential id and no rpId (#4155): that method,
+     * and only it, is skipped, so the store still opens and every other record reads back. No
+     * [RecordedRecovery] holds a passkey without its rpId (#3958).
+     */
+    @Test
+    fun aVersion3PasskeyWithoutItsRpIdIsSkipped() {
+        val decoded = assertNotNull(PersonaStoreLayout.decode(forgetting(V3, rpId = null).hexToByteArray()), "the store still opens")
+        val record = decoded.records.single()
+        assertAll(
+            { assertEquals(listOf(M1_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }, "the passkey is skipped") },
+            { assertTrue(record.recovery.single() is RecordedRecovery.P256, "and the P-256 method beside it is kept") },
+            { assertEquals(listOf(B_ID), decoded.tombstones.map { it.persona.value }, "as is everything after it") },
         )
     }
 
@@ -78,9 +101,9 @@ class PersonaStoreLayoutGoldenTest {
         val record = decoded.records.single()
         assertAll(
             { assertEquals(listOf(M1_POINT, M2_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }) },
-            { assertEquals(listOf(null, "c0ffee"), record.recovery.map { it.credentialId?.toHexString() }) },
-            { assertEquals(listOf(null, "a.example"), record.recovery.map { it.rpId }) },
-            { assertEquals(listOf(false, false), record.recovery.map { it.missingRpId }, "control: a passkey with its rpId is not flagged") },
+            { assertEquals(listOf(null, "c0ffee"), record.recovery.map { (it as? RecordedRecovery.Passkey)?.credentialId?.toHexString() }) },
+            { assertEquals(listOf(null, "a.example"), record.recovery.map { (it as? RecordedRecovery.Passkey)?.rpId }) },
+            { assertTrue(record.recovery.first() is RecordedRecovery.P256, "control: the method with neither field is P-256") },
             { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
             { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
         )
