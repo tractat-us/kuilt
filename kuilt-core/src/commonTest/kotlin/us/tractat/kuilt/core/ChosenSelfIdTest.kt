@@ -1,0 +1,92 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package us.tractat.kuilt.core
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.composite.CompositeLoom
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/**
+ * What a [Rendezvous.selfId] does inside `:kuilt-core`'s own looms, past what
+ * `SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds` can see: that suite weaves one host and
+ * one joiner, so it cannot tell "one base per identity" from "the first id wins", and never
+ * attaches a ply after the weave (#3954).
+ */
+class ChosenSelfIdTest {
+
+    @Test
+    fun aChosenIdAlreadyLiveOnTheMeshIsRefused() = runTest {
+        val mesh = InMemoryLoom()
+        mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("kp-a")))
+
+        assertFailsWith<IllegalStateException> {
+            mesh.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-a")))
+        }
+    }
+
+    @Test
+    fun aMintedOrdinalSkipsAnIdAlreadyChosen() = runTest {
+        val mesh = InMemoryLoom()
+        val chosen = mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("peer-1")))
+        val minted = mesh.join(InMemoryTag("room"))
+
+        assertAll(
+            { assertEquals(PeerId("peer-1"), chosen.selfId) },
+            { assertEquals(PeerId("peer-2"), minted.selfId, "the counter must not mint an id already live") },
+        )
+    }
+
+    @Test
+    fun aMuxClientLoomWeavesOneBasePerIdentity() = runTest(UnconfinedTestDispatcher()) {
+        val mesh = InMemoryLoom()
+        val server = mesh.host(Pattern("server"))
+        val client = MuxClientLoom(
+            base = mesh,
+            baseRendezvous = Rendezvous.Existing(InMemoryTag("base")),
+            scope = backgroundScope,
+            nameOf = { "room" },
+        )
+
+        val asA = client.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-a")))
+        val asB = client.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-b")))
+        val asAAgain = client.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-a")))
+
+        assertAll(
+            { assertEquals(PeerId("kp-a"), asA.selfId) },
+            { assertEquals(PeerId("kp-b"), asB.selfId, "a second identity must not ride the first one's base") },
+            { assertEquals(asA, asAAgain, "a second weave as one identity returns that identity's handle") },
+            {
+                assertEquals(
+                    setOf(server.selfId, PeerId("kp-a"), PeerId("kp-b")),
+                    mesh.peers.value,
+                    "each identity is its own base on the mesh, and there is one each",
+                )
+            },
+        )
+    }
+
+    @Test
+    fun aPlyAttachedAfterTheWeaveIsWovenAsTheDerivedId() = runTest {
+        val first = InMemoryLoom()
+        val late = InMemoryLoom()
+        val desired = MutableStateFlow(listOf(PlyId("a") to first as Loom))
+        val composite = CompositeLoom(desired, UnconfinedTestDispatcher(testScheduler))
+
+        val seam = composite.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("kp-x")))
+        desired.value = listOf(PlyId("a") to first, PlyId("b") to late)
+        late.peers.first { it.isNotEmpty() }
+
+        assertAll(
+            { assertEquals(PeerId("kp-x"), seam.selfId) },
+            { assertEquals(setOf(PeerId("kp-x.a")), first.peers.value, "the initial ply weaves as <id>.<ply>") },
+            { assertEquals(setOf(PeerId("kp-x.b")), late.peers.value, "a ply attached later weaves as <id>.<ply> too") },
+        )
+        seam.close()
+    }
+}
