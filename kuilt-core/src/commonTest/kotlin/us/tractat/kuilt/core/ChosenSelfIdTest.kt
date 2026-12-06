@@ -81,6 +81,57 @@ class ChosenSelfIdTest {
         )
     }
 
+    /**
+     * A hosting base woven as a chosen identity tells old clients nothing: a base is a link, never a
+     * hub room (#3954, 5b). A weave choosing no id weaves the base rendezvous as it stands.
+     */
+    @Test
+    fun aHostingMuxBaseWovenAsAChosenIdTellsOldClientsNothing() = runTest(UnconfinedTestDispatcher()) {
+        val base = RecordingLoom()
+        val client = MuxClientLoom(
+            base = base,
+            baseRendezvous = Rendezvous.New(Pattern("base")),
+            scope = backgroundScope,
+            nameOf = { "room" },
+        )
+
+        client.weave(Rendezvous.Existing(InMemoryTag("room")))
+        client.weave(Rendezvous.Existing(InMemoryTag("room"), selfId = PeerId("kp-a")))
+
+        assertEquals(
+            listOf<Rendezvous>(
+                Rendezvous.New(Pattern("base")),
+                Rendezvous.New(Pattern("base"), ChosenHostId(PeerId("kp-a"), ChosenHostId.OldClients.TellNothing)),
+            ),
+            base.woven,
+        )
+    }
+
+    /** A composite's plies are woven as ids derived from the host's, each keeping its word to old clients. */
+    @Test
+    fun aPlyKeepsTheHostsWordToOldClients() = runTest {
+        val ply = RecordingLoom()
+        val composite = CompositeLoom(MutableStateFlow(listOf(PlyId("a") to ply as Loom)), UnconfinedTestDispatcher(testScheduler))
+        val refuse = ChosenHostId.OldClients.Refuse(byteArrayOf(1, 2, 3))
+
+        composite.weave(Rendezvous.New(Pattern("room"), ChosenHostId(PeerId("kp-x"), refuse)))
+
+        assertEquals(
+            listOf<Rendezvous>(Rendezvous.New(Pattern("room"), ChosenHostId(PeerId("kp-x.a"), refuse))),
+            ply.woven,
+        )
+    }
+
+    /** A loom that records every rendezvous it weaves, then weaves it on a fresh in-memory mesh of its own. */
+    private class RecordingLoom : Loom {
+        val woven = mutableListOf<Rendezvous>()
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            woven += rendezvous
+            return InMemoryLoom().weave(rendezvous)
+        }
+    }
+
     @Test
     fun closingAnIdentitysLastChannelClosesItsBase() = runTest(UnconfinedTestDispatcher()) {
         val mesh = InMemoryLoom()
