@@ -206,6 +206,12 @@ val seam = client.join(
 The client and server arrive at the same membership view with no in-band
 handshake because the advertisement carries the server's `PeerId`.
 
+A `KtorRoomHost` whose rooms act as a persona presents that persona's own peer
+id, derived from its key and the host's pattern, rather than its `serverPeerId`.
+Advertise `host.advertisedPeerId(actAs)`, which is the derived id for a persona
+and `serverPeerId` for the device: a client told any other id is refused at
+admission, because it signs the id it was told into its proof.
+
 ### Per-dial credentials
 
 Suppose your server wants a fresh, single-use auth ticket on every connection.

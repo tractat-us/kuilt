@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -22,6 +23,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
@@ -37,13 +39,12 @@ import kotlin.time.Instant
 /**
  * A joiner resumes into a room its hub hosts as a chosen id, within the reconnect window (#4179).
  *
- * The room is a host [SeamRoom] over a seam [InMemoryRoomFabric]'s server wove with
- * [Rendezvous.New]'s `selfId`, so it presents as [CHOSEN] rather than as the server's own id. The
- * factory cannot host a room that way yet (#3954 slice 5), so the host room is built over that seam
- * directly. The joiner rooms over a [MuxClientLoom] whose base is one of the fabric's client links,
- * and [MuxClientLoom.closeBase] is the socket dropping.
+ * The room is hosted through [SeamHostRoomFactory] by a persona over [InMemoryRoomFabric]'s server,
+ * so it presents as the persona's derived peer id rather than as the server's own id. The joiner
+ * rooms over a [MuxClientLoom] whose base is one of the fabric's client links, and
+ * [MuxClientLoom.closeBase] is the socket dropping.
  *
- * Before the fix the fresh link's channel knew nothing of [CHOSEN]: the joiner's resume waited for
+ * Before the fix the fresh link's channel knew nothing of the chosen id: the joiner's resume waited for
  * the host to be addressable before its re-Hello, the hub re-tells a room's id only in answer to a
  * frame, and nothing sent one, so every attempt timed out and the window ended in
  * [MembershipEvent.HostLost].
@@ -63,18 +64,24 @@ class ChosenIdRoomResumeTest {
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher)
 
-            val hostSeam = fabric.serverLoom.weave(Rendezvous.New(Pattern(ROOM), selfId = CHOSEN))
-            val hostRoom = SeamRoom(
-                seam = hostSeam,
-                role = SessionRole.Host,
-                memberName = ROOM,
-                scope = backgroundScope,
-                clock = clock,
-                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
+            val hostStore = fakeKeyStore(0)
+            val personas = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme)
+            val hostAs = ActAs.Persona(personas.mint(Random(7)), personas)
+            val hosts = SeamHostRoomFactory(
+                fabric.serverLoom,
+                backgroundScope,
+                clock,
+                hostStore,
+                actAs = { hostAs },
                 heartbeatConfig = fastConfig,
+            )
+            val chosen = requireNotNull(SeamHostRoomFactory.derivedPeerId(hostAs, Pattern(ROOM))) { "a persona host derives its id" }
+            val hostRoom = hosts.host(
+                Pattern(ROOM),
+                memberName = ROOM,
                 roomId = RoomId("room-1"),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
-            ).also { it.start() }
+            )
 
             var seed = 1L
             val base = object : Loom {
@@ -101,7 +108,7 @@ class ChosenIdRoomResumeTest {
             ).also { it.start() }
 
             within("the joiner to be admitted") { joinerRoom.roomId.first { it != null } }
-            assertTrue(CHOSEN in joinerSeam.peers.value, "precondition: the joiner reaches the room as its chosen id")
+            assertTrue(chosen in joinerSeam.peers.value, "precondition: the joiner reaches the room as its chosen id")
 
             val joinerResumed = async { joinerRoom.events.filterIsInstance<MembershipEvent.Resumed>().first() }
             val hostResumed = async { hostRoom.events.filterIsInstance<MembershipEvent.Resumed>().first() }
@@ -115,7 +122,7 @@ class ChosenIdRoomResumeTest {
                 { assertTrue(joinerResumed.isCompleted, "the joiner resumes within the window") },
                 { assertTrue(hostResumed.isCompleted, "the host resumes the joiner within the window") },
                 { assertEquals(false, joinerHostLost.isCompleted, "the window does not end in HostLost") },
-                { assertTrue(CHOSEN in joinerSeam.peers.value, "the joiner still lists the room as its chosen id") },
+                { assertTrue(chosen in joinerSeam.peers.value, "the joiner still lists the room as its chosen id") },
             )
             joinerResumed.cancel()
             hostResumed.cancel()
@@ -127,7 +134,6 @@ class ChosenIdRoomResumeTest {
 
     private companion object {
         const val ROOM = "table-7"
-        val CHOSEN = PeerId("kp-room-7")
         val CLIENT = PeerId("client")
         val WAIT = 300.milliseconds
     }

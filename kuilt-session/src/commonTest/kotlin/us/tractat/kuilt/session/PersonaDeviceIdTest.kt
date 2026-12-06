@@ -117,9 +117,10 @@ class PersonaDeviceIdTest {
             { assertEquals(homeMe.localDeviceId, atHome.identity.deviceId) },
             { assertNotEquals(atWork.identity.deviceId, atHome.identity.deviceId, "two personas, two ids") },
             { assertEquals(0, id.reads, "neither join called the provider") },
-            // The peer id still links them: both Hellos carry it as their sessionId. Task 6.3 (#3954)
-            // derives a peer id per persona and room, and flips this to assertNotEquals.
-            { assertEquals(atWork.identity.sessionId, atHome.identity.sessionId, "today one peer id under both personas") },
+            // Each Hello carries its room's peer id as its sessionId, and a persona's is derived per
+            // persona and room (Task 6.3), so the peer id does not link them either.
+            { assertNotEquals(atWork.identity.sessionId, atHome.identity.sessionId, "two personas, two peer ids") },
+            { assertNotEquals(atWork.id, atHome.id) },
         )
         inHome.leave()
         inWork.leave()

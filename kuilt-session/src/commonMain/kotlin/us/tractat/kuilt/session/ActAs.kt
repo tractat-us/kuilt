@@ -27,7 +27,7 @@ import us.tractat.kuilt.identity.StoredPersona
 public sealed interface ActAs {
     /**
      * This device as itself, with the key its `DeviceKeyStore` holds: the behaviour every room had
-     * before personas existed.
+     * before personas existed. Its rooms present the peer id the app gave its loom, never a derived one.
      */
     public data object Device : ActAs
 
@@ -60,9 +60,12 @@ public sealed interface ActAs {
      * The room sends the persona's own device id, [StoredPersona.localDeviceId], in its `Hello` and
      * proof, never the factory's `deviceId`, whose provider it does not call. Each persona's id is
      * random and kept only in [personas], so a host cannot link two personas on this device, or a
-     * persona to the device as itself, by their device id. The peer id still links them: every
-     * `Hello` carries it as its `sessionId`, and one peer id under two personas ties them together
-     * until a peer id is derived per persona and room (#3954).
+     * persona to the device as itself, by their device id. Nor by the peer id every `Hello` carries
+     * as its `sessionId`: unless the caller passes one, a room acting as a persona presents an id
+     * derived from the persona's key on this device and the room it dials, so each persona has its own
+     * in each room ([SeamRoomFactory.derivedPeerId]). Every fabric presents that id except Multipeer,
+     * which shows its own whatever the room asks for (#4187). An explicit id the caller passes to
+     * [SeamRoomFactory.join] is sent as given, and links whatever it is shared between.
      */
     public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
         init {
@@ -87,6 +90,9 @@ public sealed interface ActAs {
      * its one key rather than in its name, and keeps nothing of itself in its persona cache. A host that
      * admits it may still keep it there: a durable host's cache pins every persona it issues a pass to
      * until that pass runs out, and keeps it after while its bound has room.
+     *
+     * Its rooms present a peer id derived from its key and the room dialled, as a stored persona's do,
+     * so it keeps one id in a room across reconnects within the process.
      *
      * One persona may act in several rooms, which a host can then link as one; mint one per room for
      * rooms that should not be linked. The factory still needs a `DeviceKeyStore`, for its key
