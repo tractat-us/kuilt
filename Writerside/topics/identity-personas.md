@@ -99,11 +99,13 @@ room. Under each name it shows something different:
 So two rooms comparing notes see two strangers. A host that admits Maya as
 *Wild Card* learns nothing that names *M. Ortiz*.
 
-<!-- TODO(#3955): cite the test once merged -->
 A conformance test, `twoPersonasOnOneDeviceSendNothingInCommon`, holds kuilt
 to that. One device joins one room as one persona and a second room as
-another, and an unrelated device joins both. Whatever the two personas send
-in common, the stranger must send too.
+another. An unrelated device, which also acts as a persona of its own, joins
+both rooms. Each of them sends the same app message, and the test records
+every byte each one puts on the wire. Any stretch of bytes the two personas
+share that the unrelated device did not also send is a thread a stranger could
+pull, and it fails the test.
 
 ## Where to go next {id="next"}
 
