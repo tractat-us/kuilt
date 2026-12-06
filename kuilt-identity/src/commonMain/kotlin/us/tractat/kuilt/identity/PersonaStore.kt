@@ -45,52 +45,78 @@ public class StoredPersona internal constructor(
 }
 
 /**
- * A recovery method this device recorded for a persona ([PersonaStore.recordRecovery]): its key, the
- * WebAuthn credential id a passkey method needs to be asked for again or `null`, and a passkey's
- * relying party id, its [rpId], or `null` for a method that is not a passkey.
+ * A persona's recovery method: what a [RecoveryKeySource] gives an inception to commit to, and what
+ * this device keeps of it ([PersonaStore.recoveryMethods]). A [P256] key, or a [Passkey] with the
+ * relying party id its commitment covers.
  *
- * The persona writer reads the [rpId] to refuse an endorsement of a passkey's key
+ * The persona writer reads a passkey's [Passkey.rpId] to refuse an endorsement of its key
  * ([PersonaStore.endorse]): a passkey's commitment covers its rpId, so without it a device cannot
- * tell that a key is one the persona committed as a passkey (#4105). A record that has a credential
- * id and no rpId is [missingRpId].
+ * tell that a key is one the persona committed as a passkey (#4105). So a passkey is never kept
+ * without its rpId. The type has no such state, and a record an earlier build kept that way (a
+ * credential id and no rpId) is not read back at all: record the passkey again with its rpId.
  *
- * Two are equal when their methods, credential ids and rpIds are.
+ * Two are equal when their arms and every part are.
  *
  * @sample us.tractat.kuilt.identity.sampleForgetPersona
  */
-public class RecordedRecovery internal constructor(
+public sealed class RecordedRecovery {
     /** The recovery method's key. */
-    public val method: DidKey,
-    credentialId: ByteArray?,
-    /** The passkey's relying party id, as its commitment covers it, or `null` for a method that is not a passkey. */
-    public val rpId: String?,
-) {
-    private val credential: ByteArray? = credentialId?.copyOf()
+    public abstract val method: DidKey
 
-    init {
-        // What a passkey commitment covers: 1 to 255 bytes of well-formed UTF-8.
-        if (rpId != null) CommittedKey(method, SignatureKind.WebAuthn, rpId)
+    /** The key, kind and rpId the persona's inception commits to, blinded under its salt. */
+    internal abstract fun committedKey(): CommittedKey
+
+    /** A P-256 key, such as one derived from a phrase the person wrote down. It has no relying party. */
+    public class P256(override val method: DidKey) : RecordedRecovery() {
+        override fun committedKey(): CommittedKey = CommittedKey(method, SignatureKind.P256, rpId = "")
+
+        override fun equals(other: Any?): Boolean = other is P256 && method == other.method
+
+        override fun hashCode(): Int = method.hashCode()
+
+        override fun toString(): String = "RecordedRecovery.P256(${method.value})"
     }
 
-    /** A copy of the method's WebAuthn credential id, or `null` for a method that has none. */
-    public val credentialId: ByteArray? get() = credential?.copyOf()
-
     /**
-     * Whether this is a passkey recorded without its rpId: it has a credential id, which only a
-     * passkey has, and no [rpId]. The writer's guard cannot see such a passkey until a statement it
-     * signs shows its rpId, so an endorsement of its key signs. A store written before version 3
-     * of its layout reads every passkey back this way; record each again with its rpId
-     * ([PersonaStore.recordRecovery]).
+     * A passkey: its key, the relying party id [rpId] it is bound to, and the WebAuthn [credentialId]
+     * a browser is asked for it by, or `null` for a passkey recorded by its rpId alone.
+     *
+     * @throws IllegalArgumentException when [rpId] is not 1 to [CommittedKey.MAX_RP_ID_SIZE] bytes of
+     *   well-formed UTF-8, or [credentialId] is empty or longer than [MAX_CREDENTIAL_ID] bytes.
      */
-    public val missingRpId: Boolean get() = credential != null && rpId == null
+    public class Passkey(
+        override val method: DidKey,
+        /** The passkey's relying party id, as its commitment covers it: `example.com`, say. */
+        public val rpId: String,
+        credentialId: ByteArray?,
+    ) : RecordedRecovery() {
+        private val credential: ByteArray? = credentialId?.copyOf()
 
-    override fun equals(other: Any?): Boolean =
-        other is RecordedRecovery && method == other.method && credential.contentEquals(other.credential) && rpId == other.rpId
+        init {
+            require(credential == null || credential.size in 1..MAX_CREDENTIAL_ID) {
+                "a credential id is 1 to $MAX_CREDENTIAL_ID bytes, not ${credential?.size}"
+            }
+            // What a passkey commitment covers: 1 to 255 bytes of well-formed UTF-8.
+            committedKey()
+        }
 
-    override fun hashCode(): Int = (31 * method.hashCode() + credential.contentHashCode()) * 31 + rpId.hashCode()
+        /** A copy of the passkey's WebAuthn credential id, or `null` when none was recorded. */
+        public val credentialId: ByteArray? get() = credential?.copyOf()
 
-    override fun toString(): String =
-        "RecordedRecovery(${method.value}, credential ${credential?.size ?: "none"}, rpId ${rpId?.let { "\"$it\"" } ?: "none"})"
+        override fun committedKey(): CommittedKey = CommittedKey(method, SignatureKind.WebAuthn, rpId)
+
+        override fun equals(other: Any?): Boolean =
+            other is Passkey && method == other.method && rpId == other.rpId && credential.contentEquals(other.credential)
+
+        override fun hashCode(): Int = (31 * method.hashCode() + rpId.hashCode()) * 31 + credential.contentHashCode()
+
+        override fun toString(): String = "RecordedRecovery.Passkey(${method.value}, \"$rpId\", credential ${credential?.size ?: "none"})"
+    }
+
+    public companion object {
+        /** The longest credential id a passkey keeps: WebAuthn's own bound. */
+        public const val MAX_CREDENTIAL_ID: Int = 1023
+    }
 }
 
 /**
@@ -295,13 +321,14 @@ public class PersonaStore private constructor(
             logger.warn { "persona key ${handle.value} of a mint that threw signed something other than an inception; it stays pending" }
             return null
         }
-        if (!commitsTo(inception, recovery)) throw UnfinishedMintException(handle, inception.persona)
+        val methods = methodsCommittedBy(inception, recovery) ?: throw UnfinishedMintException(handle, inception.persona)
         val graph = PersonaGraph.of(inception, scheme)
             ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
         return change<StoredPersona?> { current ->
             erases.checkNoForgetSince(epoch, MINT)
             val entry = current.entries[graph.persona]
-                ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList()).let { current.with(it, key) to it.stored(key) }
+                ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList(), recovery = methods)
+                    .let { current.with(it, key) to it.stored(key) }
             current to finished(entry, current)
         }
     }
@@ -322,10 +349,11 @@ public class PersonaStore private constructor(
 
     /** [incept] on [key], and the persona written here: a mint's last two steps. */
     private suspend fun inceptOn(key: PersonaDeviceKey, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
-        val graph = incept(key, recovery, random, scheme)
+        val incepted = inceptWithMethods(key, recovery, random, scheme)
         return change { current ->
             erases.checkNoForgetSince(epoch, MINT)
-            val entry = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
+            // The methods go in with the inception, so no passkey this persona commits is ever held unrecorded.
+            val entry = Entry(incepted.graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = incepted.methods)
             current.with(entry, key) to entry.stored(key)
         }
     }
@@ -342,13 +370,14 @@ public class PersonaStore private constructor(
     }
 
     /**
-     * Whether [inception] commits to exactly the methods [recovery] gives under its salt, as [incept]
-     * derives them: the retry of the call that signed it.
+     * The methods [recovery] gives under [inception]'s salt, as [incept] records them, when the
+     * inception commits to exactly those: the retry of the call that signed it. `null` otherwise.
      */
-    private suspend fun commitsTo(inception: Inception, recovery: List<RecoveryKeySource>): Boolean {
+    private suspend fun methodsCommittedBy(inception: Inception, recovery: List<RecoveryKeySource>): List<RecordedRecovery>? {
         val salt = inception.salt
-        val asked = recovery.map { source -> Commitment.of(source.keyFor(salt.copyOf()), salt) }.distinct().sorted()
-        return asked == inception.recoveryCommitments
+        val methods = recovery.map { source -> source.methodFor(salt.copyOf()) }
+        val asked = methods.map { Commitment.of(it.committedKey(), salt) }.distinct().sorted()
+        return if (asked == inception.recoveryCommitments) methods.asIndex() else null
     }
 
     /** Every persona this device holds whose current key reads back, in id order. */
@@ -367,37 +396,35 @@ public class PersonaStore private constructor(
     public fun tombstone(persona: PersonaId): PersonaGraph? = state.value.tombstones[persona]
 
     /**
-     * Notes that the recovery method [method] serves [persona]: a passkey under the relying party
-     * [rpId], or a method that is not a passkey when [rpId] is `null`, with the WebAuthn
-     * [credentialId] a passkey method needs to be asked for again. Recording a method again replaces
-     * its rpId and credential id.
+     * Notes that [recorded], a recovery method, serves [persona]. Recording a method again replaces
+     * what was kept for its key.
      *
-     * Record a passkey's [rpId] whenever the persona commits one. It is how the writer on this device
-     * knows a key is the passkey's, and refuses to endorse it ([endorse], #4105). A passkey recorded
-     * without one, or on another device only, is guarded here only once a statement it signed shows
-     * its rpId. A record with a credential id and no rpId is [RecordedRecovery.missingRpId].
+     * [mint] records every method its sources give, in the same write as the inception, so a minted
+     * persona needs no call here. Call it for a persona this device holds some other way ([adopt],
+     * [open] from another build) or for a method made after the mint.
      *
-     * An [rpId] is checked against the persona's inception, which this device holds with its salt:
-     * the record is refused unless the persona commits a passkey over [method] under exactly that
-     * rpId. A method recorded with no rpId is not checked. The record stays on this device: no
+     * A [RecordedRecovery.Passkey] is how the writer on this device knows a key is the passkey's, and
+     * refuses to endorse it ([endorse], #4105). A passkey recorded on another device only is guarded
+     * here only once a statement it signed shows its rpId.
+     *
+     * A passkey's rpId is checked against the persona's inception, which this device holds with its
+     * salt: the record is refused unless the persona commits a passkey over its key under exactly that
+     * rpId. A [RecordedRecovery.P256] method is not checked. The record stays on this device: no
      * statement names it, since a key shared between two personas' inceptions would link them (spec
      * Decided 26). It goes with the persona when it is forgotten.
      *
-     * @throws IllegalArgumentException when this device does not hold [persona], [rpId] is not 1 to
-     *   255 bytes of well-formed UTF-8 (as [CommittedKey] holds it), or [credentialId] is empty or
-     *   longer than 1023 bytes.
-     * @throws PasskeyNotCommittedException when the persona commits no passkey over [method] under [rpId].
+     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws PasskeyNotCommittedException when the persona commits no passkey over the key under its rpId.
      * @throws IllegalStateException when this store cannot be written.
      * @sample us.tractat.kuilt.identity.sampleForgetPersona
      */
-    public suspend fun recordRecovery(persona: PersonaId, method: DidKey, rpId: String?, credentialId: ByteArray? = null) {
-        require(credentialId == null || credentialId.size in 1..PersonaStoreLayout.MAX_CREDENTIAL_ID) {
-            "a credential id is 1 to ${PersonaStoreLayout.MAX_CREDENTIAL_ID} bytes, not ${credentialId?.size}"
-        }
-        val recorded = RecordedRecovery(method, credentialId, rpId)
+    public suspend fun recordRecovery(persona: PersonaId, recorded: RecordedRecovery) {
+        val method = recorded.method
         change { current ->
             val entry = requireNotNull(current.held(persona)) { "this device does not hold persona ${persona.value}" }
-            if (rpId != null && !entry.graph.committedAsPasskey(method, setOf(rpId))) throw PasskeyNotCommittedException(persona, method, rpId)
+            if (recorded is RecordedRecovery.Passkey && !entry.graph.committedAsPasskey(method, setOf(recorded.rpId))) {
+                throw PasskeyNotCommittedException(persona, method, recorded.rpId)
+            }
             if (recorded in entry.recovery) return@change current to Unit
             val recovery = (entry.recovery.filter { it.method != method } + recorded).sortedBy { it.method.value }
             current.with(entry.copy(recovery = recovery)) to Unit

@@ -4,19 +4,22 @@ import us.tractat.kuilt.crdt.Dot
 import kotlin.random.Random
 
 /**
- * Where a persona's recovery method comes from: given the inception's salt, the key that method
- * signs with. A recovery key derived per persona (from a phrase the person wrote down, say) reads
- * the salt; a fixed one ignores it.
+ * Where a persona's recovery method comes from: given the inception's salt, the method and the key
+ * it signs with. A recovery key derived per persona (from a phrase the person wrote down, say) reads
+ * the salt; a fixed one or a passkey ignores it.
  *
- * The persona commits to the key, blinded under the salt, as a P-256 recovery method.
+ * The persona commits to the method's key, blinded under the salt, as its kind: a
+ * [RecordedRecovery.P256] key, or a [RecordedRecovery.Passkey] under its rpId. [PersonaStore.mint]
+ * records each method in the same write as the inception, so a passkey's rpId is never left for the
+ * app to record (#4105's guard reads it).
  *
- * A source must give the same key each time it is asked for the same salt. [PersonaStore.mint]
- * asks again when it retries a mint that threw, and a different key fails the retry with
- * [UnfinishedMintException].
+ * A source must give the same method each time it is asked for the same salt. [PersonaStore.mint]
+ * asks again when it retries a mint that threw, and a different method fails the retry with
+ * [UnfinishedMintException]. A source that makes a passkey makes it once and gives it again.
  */
 public fun interface RecoveryKeySource {
-    /** The recovery key for the persona whose inception has [salt], a copy the source may keep. */
-    public suspend fun keyFor(salt: ByteArray): DidKey
+    /** The recovery method for the persona whose inception has [salt], a copy the source may keep. */
+    public suspend fun methodFor(salt: ByteArray): RecordedRecovery
 }
 
 /**
@@ -60,9 +63,25 @@ public suspend fun incept(
     recovery: List<RecoveryKeySource>,
     random: Random,
     scheme: KeyScheme = KeyScheme.P256,
-): PersonaGraph {
+): PersonaGraph = inceptWithMethods(first, recovery, random, scheme).graph
+
+/** What [incept] made: the graph, and the recovery methods its inception commits to, one per key. */
+internal class Incepted(val graph: PersonaGraph, val methods: List<RecordedRecovery>)
+
+/** These methods as a recovery index keeps them: one per key, the first given, in `did:key` order. */
+internal fun List<RecordedRecovery>.asIndex(): List<RecordedRecovery> = distinctBy { it.method }.sortedBy { it.method.value }
+
+/** [incept], keeping the methods the sources gave, so a store can record them with the inception. */
+internal suspend fun inceptWithMethods(
+    first: PersonaDeviceKey,
+    recovery: List<RecoveryKeySource>,
+    random: Random,
+    scheme: KeyScheme,
+): Incepted {
     val salt = random.nextBytes(Inception.SALT_SIZE)
-    val commitments = recovery.map { source -> Commitment.of(source.keyFor(salt.copyOf()), salt) }
+    val methods = recovery.map { source -> source.methodFor(salt.copyOf()) }
+    require(methods.none { it.method == first.id }) { "the first key ${first.id.value} is a device, never a recovery method" }
+    val commitments = methods.map { Commitment.of(it.committedKey(), salt) }
     val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
     val signed = first.signNext(
         compose = { seq, prev ->
@@ -73,8 +92,9 @@ public suspend fun incept(
     )
     val inception = PersonaStatement.decode(singleSignerWire(signed.layout, signed.signature)) as? Inception
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not decode")
-    return PersonaGraph.of(inception, scheme)
+    val graph = PersonaGraph.of(inception, scheme)
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not verify in $scheme")
+    return Incepted(graph, methods.asIndex())
 }
 
 /**
@@ -270,7 +290,7 @@ private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? 
  */
 private fun PersonaGraph.refusedEndorsee(key: DidKey, recoveryIndex: Collection<RecordedRecovery>): PersonaWrite.Refused? = when {
     namesARecoveryMethod(key) -> PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
-    knownAsPasskey(key, recoveryIndex.mapNotNullTo(HashSet()) { it.rpId }) -> PersonaWrite.Refused(
+    knownAsPasskey(key, recoveryIndex.filterIsInstance<RecordedRecovery.Passkey>().mapTo(HashSet()) { it.rpId }) -> PersonaWrite.Refused(
         "${key.value} is the key behind one of the persona's recovery passkeys, which is never endorsed as a device: " +
             "its passkey's first statement would end that device role for good (#4066)",
     )

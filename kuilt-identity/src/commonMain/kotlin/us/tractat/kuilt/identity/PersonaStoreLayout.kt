@@ -21,7 +21,7 @@ package us.tractat.kuilt.identity
  * | state | `0x00` held, `0x01` being forgotten ([PersonaStore.forget]) |
  * | recovery index | a 4-byte count, then per method its 33-byte compressed point, its credential id and its rpId |
  *
- * A credential id is `0x00` for none, or `0x01`, a 4-byte length from 1 to [MAX_CREDENTIAL_ID], and
+ * A credential id is `0x00` for none, or `0x01`, a 4-byte length from 1 to [RecordedRecovery.MAX_CREDENTIAL_ID], and
  * the bytes. An rpId is `0x00` for a method that is not a passkey, or `0x01`, a 2-byte big-endian
  * length from 1 to [CommittedKey.MAX_RP_ID_SIZE], and that many bytes of well-formed UTF-8. Methods
  * are sorted by `did:key`, with no repeats. A tombstone is its statements, written as judged
@@ -30,9 +30,15 @@ package us.tractat.kuilt.identity
  * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2 and 3: held, being forgotten, a
  * tombstone, both marks, and in version 3 a passkey's rpId.
  *
- * Version 2 is version 3 without the rpIds; [decode] reads its methods as having none, which the
- * writer then guards only once a statement shows their rpId (#4105). A passkey read back that way,
- * one with a credential id, is [RecordedRecovery.missingRpId]. Version 1, which the first build of
+ * A [RecordedRecovery.P256] method is written with neither field; a [RecordedRecovery.Passkey] with
+ * its rpId, and its credential id when it has one. Earlier builds also wrote a method with a credential
+ * id and no rpId: a passkey kept without the rpId the writer's guard reads (#4105). [decode] skips
+ * such a method, and only it, rather than refuse the store: nothing the type can hold says what it
+ * was, and a store read short by one recovery record forgets no persona. The app records the passkey
+ * again with its rpId.
+ *
+ * Version 2 is version 3 without the rpIds; [decode] reads its methods as having none, so a version 2
+ * method with a credential id is skipped as above, and one without is a P-256 method. Version 1, which the first build of
  * [PersonaStore] wrote, also has no flags byte, no state, no recovery index and no tombstones;
  * [decode] reads it as a store with none.
  *
@@ -60,9 +66,6 @@ internal object PersonaStoreLayout {
     private const val U32_SIZE = 4
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFF
-
-    /** The longest credential id a recovery method keeps: WebAuthn's own bound. */
-    const val MAX_CREDENTIAL_ID: Int = 1023
 
     /** One persona as stored. [judged] is in hash order and holds exactly one [Inception]. */
     class Record(
@@ -113,22 +116,22 @@ internal object PersonaStoreLayout {
             out.u32(recovery.size)
             for (r in recovery) {
                 out.bytes(r.method.compressedPoint())
-                val id = r.credentialId
-                if (id == null) {
-                    out.bytes(byteArrayOf(ABSENT))
-                } else {
-                    out.bytes(byteArrayOf(PRESENT))
-                    out.u32(id.size)
-                    out.bytes(id)
-                }
-                val rpId = r.rpId
-                if (rpId == null) {
-                    out.bytes(byteArrayOf(ABSENT))
-                } else {
-                    val text = StatementCodec.text(rpId)
-                    out.bytes(byteArrayOf(PRESENT))
-                    out.bytes(Layout.u16(text.size))
-                    out.bytes(text)
+                when (r) {
+                    is RecordedRecovery.P256 -> out.bytes(byteArrayOf(ABSENT, ABSENT))
+                    is RecordedRecovery.Passkey -> {
+                        val id = r.credentialId
+                        if (id == null) {
+                            out.bytes(byteArrayOf(ABSENT))
+                        } else {
+                            out.bytes(byteArrayOf(PRESENT))
+                            out.u32(id.size)
+                            out.bytes(id)
+                        }
+                        val text = StatementCodec.text(r.rpId)
+                        out.bytes(byteArrayOf(PRESENT))
+                        out.bytes(Layout.u16(text.size))
+                        out.bytes(text)
+                    }
                 }
             }
         }
@@ -206,10 +209,14 @@ internal object PersonaStoreLayout {
         return judged.takeIf { all -> all.all { it.persona == inception.persona } }
     }
 
-    /** The recovery index; each method's rpId follows its credential id [withRpIds], as version 3 writes it. */
+    /**
+     * The recovery index; each method's rpId follows its credential id [withRpIds], as version 3
+     * writes it. A method with a credential id and no rpId, which earlier builds wrote, is skipped.
+     */
     private fun Input.recovery(withRpIds: Boolean): List<RecordedRecovery>? {
         val count = u32() ?: return null
         val out = ArrayList<RecordedRecovery>()
+        val read = ArrayList<DidKey>()
         repeat(count) {
             if (remaining < POINT_SIZE) return null
             val method = try {
@@ -221,7 +228,7 @@ internal object PersonaStoreLayout {
                 ABSENT -> null
                 PRESENT -> {
                     val size = u32() ?: return null
-                    if (size !in 1..MAX_CREDENTIAL_ID || size > remaining) return null
+                    if (size !in 1..RecordedRecovery.MAX_CREDENTIAL_ID || size > remaining) return null
                     take(size)
                 }
                 else -> return null
@@ -234,9 +241,15 @@ internal object PersonaStoreLayout {
                     is RpIdField.Present -> field.rpId
                 }
             }
-            out += RecordedRecovery(method, credentialId, rpId)
+            read += method
+            when {
+                rpId != null -> out += RecordedRecovery.Passkey(method, rpId, credentialId)
+                credentialId == null -> out += RecordedRecovery.P256(method)
+                // A passkey kept without its rpId: nothing the type holds says what it was.
+                else -> Unit
+            }
         }
-        if (out.zipWithNext().any { (a, b) -> a.method.value >= b.method.value }) return null
+        if (read.zipWithNext().any { (a, b) -> a.value >= b.value }) return null
         return out
     }
 
