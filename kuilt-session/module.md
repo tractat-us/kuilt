@@ -108,10 +108,13 @@ earlier still counts. Otherwise the joiner is refused `RejectCode.PersonaUnprove
 `RejectCode.UnsupportedAlgorithm` for a statement signed in a way the host cannot check, or
 `RejectCode.ProofTooLarge` past 256 KiB. The room sends the persona's own device id,
 `StoredPersona.localDeviceId`, and never calls the factory's `deviceId` provider, so a host sees a
-different device id under each persona. The peer id is the exception: every `Hello` carries it,
-so one peer id seen under two personas ties them together. A host acting as `ActAs.Persona` proves
-it in the `Welcome` it signs, and the passes it hands out are in the persona's name, so any of the
-persona's devices can host the next game and still let the same guests back in.
+different device id under each persona. The peer id every `Hello` carries does not link them
+either: a room acting as a persona presents one derived from the persona's key and the room it
+dials (`SeamRoomFactory.derivedPeerId`), so each persona has its own in each room. A peer id the
+caller passes to `join` is sent as given, and reused under two personas it ties them together. A
+host acting as `ActAs.Persona` proves it in the `Welcome` it signs, and the passes it hands out are
+in the persona's name, so any of the persona's devices can host the next game and still let the
+same guests back in.
 
 ## Underneath
 
