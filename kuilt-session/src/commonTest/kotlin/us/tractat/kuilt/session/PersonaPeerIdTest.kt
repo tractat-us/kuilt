@@ -159,12 +159,14 @@ class PersonaPeerIdTest {
         val asPersona = factory.join(InMemoryTag("persona"), memberName = "Bob", peerId = PeerId("chosen-1"))
         acting = ActAs.Device
         val asDevice = factory.join(InMemoryTag("device"), memberName = "Bob", peerId = PeerId("chosen-2"))
+        val atPersonaRoom = personaRoom.roster.first { it.size == 1 }.single()
+        val atDeviceRoom = deviceRoom.roster.first { it.size == 1 }.single()
 
         assertAll(
             { assertEquals(PeerId("chosen-1"), asPersona.selfId, "a persona room presents the explicit id") },
-            { assertEquals(PeerId("chosen-1"), personaRoom.roster.first { it.size == 1 }.single().id, "and its host sees it") },
+            { assertEquals(PeerId("chosen-1"), atPersonaRoom.id, "and its host sees it") },
             { assertEquals(PeerId("chosen-2"), asDevice.selfId, "a device room presents the explicit id") },
-            { assertEquals(PeerId("chosen-2"), deviceRoom.roster.first { it.size == 1 }.single().id, "and its host sees it") },
+            { assertEquals(PeerId("chosen-2"), atDeviceRoom.id, "and its host sees it") },
         )
         asDevice.leave()
         asPersona.leave()
@@ -180,11 +182,12 @@ class PersonaPeerIdTest {
         val factory = joining(fabric.clientLoom(PeerId("bob"), Random(1L)), fakeKeyStore(78)) { ActAs.Device }
 
         val joined = factory.join(InMemoryTag("table"), memberName = "Bob")
+        val admitted = host.roster.first { it.size == 1 }.single()
 
         assertAll(
             { assertNull(factory.derivedPeerId(ActAs.Device, InMemoryTag("table")), "the device derives no id") },
             { assertEquals(PeerId("bob"), joined.selfId, "the room presents the loom's own id") },
-            { assertEquals(PeerId("bob"), host.roster.first { it.size == 1 }.single().id, "and its host sees it") },
+            { assertEquals(PeerId("bob"), admitted.id, "and its host sees it") },
         )
         joined.leave()
         host.leave()
@@ -203,10 +206,11 @@ class PersonaPeerIdTest {
 
         val known = assertNotNull(factory.derivedPeerId(me, tag), "a persona derives an id before any weave")
         val joined = factory.join(tag, memberName = "Bob")
+        val admitted = host.roster.first { it.size == 1 }.single()
 
         assertAll(
             { assertEquals(known, joined.selfId, "the room presents the id known before the join") },
-            { assertEquals(known, host.roster.first { it.size == 1 }.single().id, "and its host sees it") },
+            { assertEquals(known, admitted.id, "and its host sees it") },
         )
         joined.leave()
         host.leave()
