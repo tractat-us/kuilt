@@ -125,10 +125,11 @@ class PersonaRetirementTest {
         val before = keys.grants().toSet()
 
         assertIs<RetirementOutcome.Retired>(store.retire(p.id, p.key))
+        val after = keys.grants().toSet()
 
         assertAll(
             { assertEquals(naming + notNaming, before, "rig: every pass is held before the retirement") },
-            { assertEquals(notNaming, keys.grants().toSet(), "the passes naming the retired persona are gone, and only those") },
+            { assertEquals(notNaming, after, "the passes naming the retired persona are gone, and only those") },
         )
     }
 
@@ -162,12 +163,13 @@ class PersonaRetirementTest {
         val before = keys.grants().toSet()
 
         val outcome = assertIs<RetirementOutcome.Retired>(store.retire(p.id, p.key))
+        val after = keys.grants()
 
         assertAll(
             { assertEquals(held.toSet(), before, "rig: every pass is held") },
             { assertEquals(setOf(GrantAuthority.Key(a.id), bAsPersona, GrantAuthority.Key(c.id)), outcome.hostsToTell.toSet(), "every issuer of a pass the persona holds") },
             { assertEquals(3, outcome.hostsToTell.size, "each once") },
-            { assertTrue(keys.grants().none { it.issuer in outcome.hostsToTell }, "rig: the retirement erased those passes, so they were read first") },
+            { assertTrue(after.none { it.issuer in outcome.hostsToTell }, "rig: the retirement erased those passes, so they were read first") },
         )
     }
 
