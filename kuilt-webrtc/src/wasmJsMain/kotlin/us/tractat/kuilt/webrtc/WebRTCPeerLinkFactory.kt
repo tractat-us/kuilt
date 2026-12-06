@@ -41,9 +41,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * wiring, and its option (a) states outright that "WebRTC has no timeout wiring"; three of those
  * four entries are wrong, so what is actually here is recorded below.
  *
- * - **`selfId` — genuinely exempt.** Identity is minted per weave inside `connect`, from the
- *   rendezvous's own `sessionName` (`"<displayName>-<8 random letters>"`), and that prefix is what
- *   labels this peer at the far end once the id frame crosses the data channel. A loom-level
+ * - **`selfId` — genuinely exempt.** Identity is chosen per weave: the rendezvous's
+ *   [Rendezvous.selfId] when it names one (#3954), otherwise minted from the rendezvous's own
+ *   `sessionName` (`"<displayName>-<8 random letters>"`). Either way it is what labels this peer at
+ *   the far end once the id frame crosses the data channel. A loom-level
  *   `selfId` would either be overwritten per weave — the silently-ignored argument the convention
  *   exists to prevent — or would displace the display-name labelling this fabric's [Loom.join]
  *   contract promises. Same conclusion as `InMemoryLoom` and `NearbyLoom`, for the same reason.
@@ -117,33 +118,32 @@ public class WebRTCPeerLinkFactory
                 is Rendezvous.New ->
                     connect(
                         isHost = true,
-                        displayName = rendezvous.pattern.sessionName,
+                        selfId = rendezvous.selfId ?: mintedId(rendezvous.pattern.sessionName, isHost = true),
                         session = signaling.open(room),
                         handshakeTimeoutMs = handshakeTimeoutMs,
                     )
                 is Rendezvous.Existing ->
                     connect(
                         isHost = false,
-                        displayName = rendezvous.tag.sessionName,
+                        selfId = rendezvous.selfId ?: mintedId(rendezvous.tag.sessionName, isHost = false),
                         session = signaling.open(room),
                         handshakeTimeoutMs = handshakeTimeoutMs,
                     )
             }
 
         /**
-         * Mint a [PeerId], create the facade for this [isHost] role, run the WebRTC
-         * offer/answer/ICE handshake over the already-opened [session], then build the
-         * peer link. The session source differs by caller — [weave] opens a fresh
+         * Create the facade for this [isHost] role, run the WebRTC offer/answer/ICE
+         * handshake over the already-opened [session], then build the peer link presenting
+         * [selfId], which the id frame then carries to the far end. The session source differs by caller — [weave] opens a fresh
          * `signaling.open(room)` per branch, while [openWithServerRoleResult] reuses the
          * single role-assigning session — so it is acquired by the caller, not here.
          */
         private suspend fun connect(
             isHost: Boolean,
-            displayName: String,
+            selfId: PeerId,
             session: SignalingSession,
             handshakeTimeoutMs: Long,
         ): Seam {
-            val selfId = PeerId(randomToken(displayName.ifBlank { if (isHost) "host" else "peer" }))
             val facade = facadeFactory.create(iceConfig, hostInitiated = isHost)
             if (isHost) {
                 HandshakeRunner.runHost(facade, session, handshakeTimeoutMs)
@@ -244,9 +244,16 @@ public class WebRTCPeerLinkFactory
                 signaling as? WebSocketSignalingChannel
                     ?: error("openWithServerRoleResult requires a WebSocketSignalingChannel; got $signaling")
             val (isHost, session) = wsChannel.openWithRole(room)
-            val link = connect(isHost, config.sessionName, session, handshakeTimeoutMs)
+            val link = connect(isHost, mintedId(config.sessionName, isHost), session, handshakeTimeoutMs)
             return isHost to link
         }
+
+        /**
+         * The id a weave presents when its rendezvous chooses none: the session's display name, or the
+         * role when that is blank, then 8 random letters.
+         */
+        private fun mintedId(displayName: String, isHost: Boolean): PeerId =
+            PeerId(randomToken(displayName.ifBlank { if (isHost) "host" else "peer" }))
 
         private fun randomToken(prefix: String): String =
             buildString {
