@@ -317,7 +317,10 @@ internal object Certificates {
         )
     }
 
-    /** Positive and never zero; 128 random bits, well inside RFC 5280's 20-octet ceiling. */
+    /**
+     * Positive and never zero: 127 random bits under a set top bit, so always 16 bytes of magnitude and
+     * well inside RFC 5280's 20-octet ceiling.
+     */
     private fun serial(): BigInteger = BigInteger(1, ByteArray(SERIAL_BYTES).also(random::nextBytes)).setBit(SERIAL_BYTES * 8 - 1)
 
     private const val DNS_NAME = 2
@@ -358,7 +361,11 @@ private const val KEY_CERT_SIGN = 5
 private const val CRL_SIGN = 6
 private const val KEY_ID_BYTES = 20
 
-/** A key identifier: the leftmost 160 bits of SHA-256 over the SubjectPublicKeyInfo (RFC 7093 §2). */
+/**
+ * A key identifier: SHA-256 over the whole DER SubjectPublicKeyInfo, as RFC 7093 §2 method 4 hashes,
+ * truncated to its leftmost 160 bits. It is not method 1, which hashes only the subjectPublicKey bits.
+ * Nothing compares it with another implementation's value: it only has to be the same for the same key.
+ */
 private fun keyIdentifier(publicKey: PublicKey): ByteArray =
     MessageDigest.getInstance("SHA-256").digest(publicKey.encoded).copyOf(KEY_ID_BYTES)
 

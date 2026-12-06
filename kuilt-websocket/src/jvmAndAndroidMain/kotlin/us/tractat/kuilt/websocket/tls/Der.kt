@@ -62,8 +62,10 @@ internal object Der {
     fun oid(dotted: String): ByteArray {
         val arcs = dotted.split('.').map(String::toLong)
         require(arcs.size >= 2) { "an object identifier has at least two arcs: $dotted" }
+        require(arcs[0] in 0..2 && (arcs[0] == 2L || arcs[1] in 0..39) && arcs.all { it >= 0 }) { "not an object identifier: $dotted" }
         val out = ByteArrayOutputStream()
-        out.write((arcs[0] * 40 + arcs[1]).toInt())
+        // The first two arcs share one subidentifier, base-128 like the rest: 2.999 is 1079, two bytes.
+        out.write(base128(arcs[0] * 40 + arcs[1]))
         arcs.drop(2).forEach { arc -> out.write(base128(arc)) }
         return tlv(OBJECT_IDENTIFIER, out.toByteArray())
     }
