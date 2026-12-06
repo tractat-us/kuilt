@@ -289,8 +289,8 @@ are one persona's.
 Underneath, the id is `kp-` and then base58btc of the first 16 bytes of a SHA-256 over a fixed
 label, the key's compressed point and the bytes that name the room. Other members see it, and a
 device that works it out again after a restart must get the same one, so the format changes only
-under a new label. On a hub that checks keys, the room puts the id after the persona's key,
-`<did:key>/kp-…`, the form `:kuilt-websocket`'s `KeyedPeerId` reads. `derivedPeerIdValue` and
+under a new label. On a hub the app declares keyed, the room puts the id after the persona's key,
+`<did:key>/kp-…`, the form of `:kuilt-websocket`'s `KeyedPeerId`. `derivedPeerIdValue` and
 `keyedPeerIdValue` write the two forms, once each; both are `@IdentityInternalApi`, since the room
 calls them and an app does not.
 
