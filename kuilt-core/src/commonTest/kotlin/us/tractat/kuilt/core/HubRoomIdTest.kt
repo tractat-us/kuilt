@@ -146,17 +146,20 @@ class HubRoomIdTest {
         }
 
     /**
-     * A fresh base that reaches a hub of another id drops the carried id at once: it was said by the
-     * old hub, and only the base peer that said a word can present as it.
+     * A fresh base that reaches a hub of another id drops the carried id, and for good: it was said by
+     * the old hub, and only the base peer that said a word can present as it. Over the other hub the
+     * word could change nothing anyway, so what shows the drop is the next resume, back to the first
+     * hub: the handle lists that hub as itself, carrying nothing from before the other hub, until the
+     * room says its id again.
      */
     @Test
-    fun aCarriedRoomIdIsDroppedWhenTheFreshBaseReachesAnotherHub() =
+    fun aCarriedRoomIdIsDroppedForGoodWhenTheFreshBaseReachesAnotherHub() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val first = Hub(this)
             val second = Hub(this, selfId = OTHER_HUB)
             val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
             var dials = 0
-            val loom = resumableClient { if (dials++ == 0) first else second }
+            val loom = resumableClient { if (dials++ == 1) second else first }
             val handle = loom.join(InMemoryTag(TABLE))
             handle.broadcast(byteArrayOf(1))
             within("the first room to admit the client") { room.peers.first { ADA in it } }
@@ -164,10 +167,14 @@ class HubRoomIdTest {
 
             loom.closeBase()
             loom.join(InMemoryTag(TABLE))
+            val overTheOtherHub = handle.peers.value
+            loom.closeBase()
+            loom.join(InMemoryTag(TABLE))
 
             assertAll(
-                { assertEquals(2, dials, "rig: the resume dialled the second hub") },
-                { assertEquals(setOf(ADA, OTHER_HUB), handle.peers.value, "the other hub is listed as itself") },
+                { assertEquals(3, dials, "rig: the resumes dialled the other hub, then the first") },
+                { assertEquals(setOf(ADA, OTHER_HUB), overTheOtherHub, "the other hub is listed as itself") },
+                { assertEquals(setOf(ADA, SERVER), handle.peers.value, "back on the first hub, the id is not carried") },
             )
         }
 
