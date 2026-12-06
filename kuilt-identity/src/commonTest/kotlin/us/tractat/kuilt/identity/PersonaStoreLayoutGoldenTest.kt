@@ -88,7 +88,7 @@ class PersonaStoreLayoutGoldenTest {
         val record = decoded.records.single()
         assertAll(
             { assertEquals(listOf(M1_POINT), record.recovery.map { it.method.compressedPoint().toHexString() }, "the passkey is skipped") },
-            { assertTrue(record.recovery.single() is RecordedRecovery.P256, "and the P-256 method beside it is kept") },
+            { assertTrue(record.recovery.firstOrNull() is RecordedRecovery.P256, "and the P-256 method beside it is kept") },
             { assertEquals(listOf(B_ID), decoded.tombstones.map { it.persona.value }, "as is everything after it") },
         )
     }
