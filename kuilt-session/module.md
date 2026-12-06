@@ -103,8 +103,8 @@ return factory.join(tag, memberName = "Guest")
 **A different id in every room.** Every member of a room has a peer id, the name its messages
 arrive under, and everyone else in the room sees it. A room acting as a persona works out its own
 from the persona's key and the room it dials. It is the same every time Sam comes back to that room,
-after a restart too, and different in every other room and for every other persona, so nobody who
-compares two rooms' rosters can match her up by it. It starts `kp-`. An app can read it before the
+after a restart too, and different in every other room and for each of her personas, so it never
+ties "Sam at the chess club" to Sam at home. It starts `kp-`. An app can read it before the
 join, from the loom alone, to put it in a log line or key something on it:
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleDerivedPeerId -->
@@ -141,8 +141,8 @@ device, `<did:key>/kp-…`, and the hub admits it with no id passed to `join`. T
 from room to room; the key does not, and that is the cost. On a mesh hub every spoke sees every
 other spoke's id, so someone in neither of Sam's two rooms on that hub sees `<key>/kp-A` and
 `<key>/kp-B` and knows they are one persona. That is why `keyedHub` is off by default. Off, each room
-presents a plain `kp-` id nobody can tie to her other rooms, and a keyed hub refuses it; the app can
-still pass the `peerId` of a `KeyedPeerId` of its own to `join`.
+presents a plain `kp-` id that nobody outside the room can tie to her other rooms, and a keyed hub
+refuses it; the app can still pass `join` the `peerId` of a `KeyedPeerId` under the persona's key.
 
 **Further down: what the host checks.** A room acting as a persona signs its admission with the
 persona's key on this device, not the device's own, and shows the host, beside the signature, the

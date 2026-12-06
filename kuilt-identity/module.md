@@ -279,11 +279,12 @@ return guest
 
 Everyone in a room sees each member's peer id, the name its messages arrive under. A persona shows
 each room an id of its own, worked out from the persona's key on this device and the room it dials:
-the same every visit, and different in every room and for every other persona, so two rooms cannot
-compare rosters and find the same person. An ephemeral persona gets one the same way. The room does
-the work and the app writes nothing; `:kuilt-session`'s Personas section shows the id, reads it
-before a join, and says what a hub the app declares keyed costs: on a mesh hub, other spokes can tell
-that a persona's rooms are one persona's.
+the same every visit, and different in every room and for every other persona, so it never ties
+one of a person's faces to another, as one id shared by a device's personas would. An ephemeral
+persona gets one the same way. The room does the work and the app writes nothing:
+`:kuilt-session`'s Personas section shows the id, reads it before a join, and says what a hub the
+app declares keyed costs. On a mesh hub, other spokes can then tell that a persona's rooms there
+are one persona's.
 
 Underneath, the id is `kp-` and then base58btc of the first 16 bytes of a SHA-256 over a fixed
 label, the key's compressed point and the bytes that name the room. Other members see it, and a
