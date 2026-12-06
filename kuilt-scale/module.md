@@ -34,7 +34,7 @@ per committed entry — the theoretical minimum for the protocol.
 
 `CrdtZooScalingTest` (shared data) runs GCounter, PNCounter, ORSet, LWWMap, ORMap,
 RGA, and BoundedCounter across N = 3, 5, 7, 10 fully-connected peers and verifies
-that message counts grow monotonically with N. BoundedCounter's current O(N²)
+that message counts grow monotonically with the number of peers. BoundedCounter's current O(N²)
 transfer cost is captured as an explicit baseline, with assertions that enforce the
 quadratic shape as a regression guard until a future redesign reduces it to O(N).
 

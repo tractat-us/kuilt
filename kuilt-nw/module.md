@@ -112,10 +112,10 @@ Both phones are in the lobby, the signal is strong, and no session ever forms. N
 nothing is logged as an error, because from each device's point of view it is simply still trying.
 
 **Start with `nw.loom.formation-stuck`.** A device that can see somebody and has not connected writes
-one `WARN` line carrying its whole formation state — what it is advertising and what the OS renamed
-that to, which endpoints it has stopped dialling and *why* each one settled, which it is still dialling
-and how hard, every live link with the endpoint it was dialled on and the identity it resolved to, and
-the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
+one `WARN` line carrying its whole formation state. The line says what the device is advertising and
+what the OS renamed that to, which endpoints it has stopped dialling and *why* each one settled, and
+which it is still dialling and how hard. It lists every live link with the endpoint it was dialled on
+and the identity it resolved to, and the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
 a geometric schedule capped at five minutes for as long as the seam stays unwoven — so a device wedged
 for an hour writes about a dozen of them, and an idle device with nobody around writes none at all.
 That last part is the point: without it a wedged device and an idle one produce identical logs.
