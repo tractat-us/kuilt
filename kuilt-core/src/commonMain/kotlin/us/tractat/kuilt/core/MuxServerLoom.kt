@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -87,6 +88,11 @@ import kotlin.time.Duration.Companion.seconds
  * which undoes what an earlier room of the same name, hosted as a chosen id, told it. A room hosted
  * as a chosen id refuses a client that has not said it reads one: a client older than 16, or a
  * plain [NamedMux]. A room hosted as this loom's own id admits those exactly as before 16.
+ *
+ * A client says it reads one in a HELLO, its link's first frame, and the hub answers that HELLO with
+ * its own, once, before reading the link's next frame. The hub never sends one unprompted, so a link
+ * whose client says nothing carries exactly the frames it carried before 16. A HELLO anywhere but
+ * first is ignored, and so is a control type this build does not know.
  *
  * ## Lifecycle
  *
@@ -195,14 +201,24 @@ public class MuxServerLoom(
         private val senders = mutableMapOf<String, OutboundSender>()
 
         /**
-         * Whether this link's client said it reads a room's chosen id ([HubControl.ReadsRoomIds]).
-         * A client says so before its first room frame, and the [readLoop] reads in order, so it is
-         * settled by the time a room first sees a frame from this link.
+         * Whether this link's client said it reads a room's chosen id: its [HubControl.Hello], the
+         * link's first frame, carried [HubCapability.ROOM_IDS]. The [readLoop] reads in order, so it
+         * is settled by the time a room first sees a frame from this link.
          */
         private val readsRoomIds = atomic(false)
 
-        fun markReadsRoomIds() {
-            readsRoomIds.value = true
+        /**
+         * Take the client's [hello], the link's first frame, and answer it with this hub's, inline on
+         * the [readLoop] so the answer is on the link ahead of every [HubControl.RoomId] and room frame.
+         *
+         * The answer's send is guarded as [RoomHubSeam]'s `introduce` is: a link tearing as it is
+         * answered is the loom's to deregister, and a throw here would end the read loop instead, which
+         * on Kotlin/Native ends the process. `runCatchingCancellable` rethrows this coroutine's own
+         * cancellation, and a link's send is not one that mints one.
+         */
+        suspend fun greet(hello: HubControl.Hello) {
+            if (HubCapability.ROOM_IDS in hello.capabilities) readsRoomIds.value = true
+            runCatchingCancellable { rawSeam.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD)) }
         }
 
         /** Idempotent: the outbound sender for [channelName] on this connection. */
@@ -263,6 +279,14 @@ public class MuxServerLoom(
 
     /** Snapshot of every pump this loom has launched into its owned scope — for lifecycle tests. */
     internal val backgroundJobsForTest: List<Job> get() = lock.withLock { launchedJobs.toList() }
+
+    private val _framesRead = MutableStateFlow(0)
+
+    /**
+     * How many frames every [readLoop] has read, control frames and frames for no room included —
+     * for tests that must show the hub read the frame they assert it ignored.
+     */
+    internal val framesReadForTest: StateFlow<Int> = _framesRead.asStateFlow()
 
     /**
      * Handshake one accepted connection, then read it exactly once: each inbound frame is
@@ -329,9 +353,16 @@ public class MuxServerLoom(
             // buffered frames: synchronous authorizer work must not extend the admitting caller's
             // handshake timeout. Cancellation at this dispatch boundary still deregisters the record.
             yield()
+            var first = true
             record.rawSeam.incoming.collect { frame ->
+                _framesRead.update { it + 1 }
+                val isFirst = first
+                first = false
                 if (HubControl.isControl(frame)) {
-                    if (HubControl.decode(frame) == HubControl.ReadsRoomIds) record.markReadsRoomIds()
+                    // A Hello counts only as the link's first frame; every other control frame, a
+                    // late Hello included, is skipped with no reply.
+                    val hello = HubControl.decode(frame) as? HubControl.Hello
+                    if (isFirst && hello != null) record.greet(hello)
                     return@collect
                 }
                 val name = NamedFrame.decodeName(frame) ?: return@collect
