@@ -23,6 +23,15 @@ import kotlinx.coroutines.flow.StateFlow
  * decoded name and delivered to the matching channel view with the header stripped. Frames
  * whose name matches no channel view are silently discarded.
  *
+ * ## A hub room's chosen id (protocol 16)
+ *
+ * Before its first channel frame, a mux puts one control frame on its base saying it reads a
+ * room's chosen id ([HubControl.ReadsRoomIds]). A [MuxServerLoom] hub hosting a room as an id the
+ * caller chose answers with that id before it admits this client, and the room's channel view then
+ * presents the hub under it: in [Seam.peers], as the sender of its frames, and as a [Seam.sendTo]
+ * target. A peer that reads neither control frame, a build older than 16 included, drops both
+ * unread, so over any other base the preamble is one frame nobody acts on.
+ *
  * ## Late-subscriber semantics
  *
  * Each view subscribes before [channel] returns and buffers frames in its reliable spool,
@@ -106,8 +115,13 @@ public class NamedMux(
 /**
  * Name framing: the `[len:1 byte][name UTF-8]` header of [NamedFrame]. The name is encoded to
  * bytes once per channel (here in [forKey]) so the send/receive path never re-encodes it.
+ *
+ * Protocol 16 adds the hub's control frames ([HubControl]): the mux says it reads a room's chosen
+ * id before its first channel frame, and a channel presents its hub as the id the hub names.
  */
 private object NamedFraming : MuxFraming<String> {
+    override val preamble: List<ByteArray> = listOf(HubControl.encode(HubControl.ReadsRoomIds))
+
     override fun forKey(key: String): ChannelFraming = object : ChannelFraming {
         private val nameBytes = key.encodeToByteArray()
 
@@ -119,5 +133,8 @@ private object NamedFraming : MuxFraming<String> {
         override fun strip(swatch: Swatch): Swatch = NamedFrame.strip(swatch)
 
         override fun belongsTo(swatch: Swatch): Boolean = NamedFrame.belongsTo(nameBytes, swatch)
+
+        override fun presentedAs(swatch: Swatch): PeerId? =
+            (HubControl.decode(swatch) as? HubControl.RoomId)?.takeIf { it.room == key }?.id
     }
 }
