@@ -275,6 +275,24 @@ check(guest.id != nextRoom.id)
 return guest
 ```
 
+### A different id in every room
+
+Everyone in a room sees each member's peer id, the name its messages arrive under. A persona shows
+each room an id of its own, worked out from the persona's key on this device and the room it dials:
+the same every visit, and different in every room and for every other persona, so two rooms cannot
+compare rosters and find the same person. An ephemeral persona gets one the same way. The room does
+the work and the app writes nothing; `:kuilt-session`'s Personas section shows the id, reads it
+before a join, and says what a hub the app declares keyed costs: on a mesh hub, other spokes can tell
+that a persona's rooms are one persona's.
+
+Underneath, the id is `kp-` and then base58btc of the first 16 bytes of a SHA-256 over a fixed
+label, the key's compressed point and the bytes that name the room. Other members see it, and a
+device that works it out again after a restart must get the same one, so the format changes only
+under a new label. On a hub that checks keys, the room puts the id after the persona's key,
+`<did:key>/kp-…`, the form `:kuilt-websocket`'s `KeyedPeerId` reads. `derivedPeerIdValue` and
+`keyedPeerIdValue` write the two forms, once each; both are `@IdentityInternalApi`, since the room
+calls them and an app does not.
+
 ### Getting it back: recovery methods and passkeys
 
 A persona whose every device is lost would be lost with them, so a mint can name **recovery

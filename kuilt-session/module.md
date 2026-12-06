@@ -100,6 +100,50 @@ val factory = SeamRoomFactory(
 return factory.join(tag, memberName = "Guest")
 ```
 
+**A different id in every room.** Every member of a room has a peer id, the name its messages
+arrive under, and everyone else in the room sees it. A room acting as a persona works out its own
+from the persona's key and the room it dials. It is the same every time Sam comes back to that room,
+after a restart too, and different in every other room and for every other persona, so nobody who
+compares two rooms' rosters can match her up by it. It starts `kp-`. An app can read it before the
+join, from the loom alone, to put it in a log line or key something on it:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleDerivedPeerId -->
+```kotlin
+val peerId = checkNotNull(SeamRoomFactory.derivedPeerId(persona, tag, loom)) { "a persona always derives an id" }
+println("joining ${tag.sessionName} as $peerId")
+// The factory's actAs provider must answer `persona` at this join for the room to present peerId.
+val room = factory.join(tag, memberName = "Ada")
+if (room.selfId != peerId) {
+    // A fabric that shows its own id instead, as Multipeer does: leave, so no room is left behind.
+    room.leave()
+    error("${tag.sessionName} presents ${room.selfId}, not $peerId")
+}
+return room
+```
+
+An `ActAs.Ephemeral` room derives its id the same way, from its in-memory key. Acting as the device
+derives nothing: `derivedPeerId` returns `null`, and the room keeps the id the app gave its loom. A
+host reads its own with `SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom)`, and a WebSocket
+host acting as a persona tells its clients that id, `KtorRoomHost.advertisedPeerId`, since a client
+signs the id it was told into its proof. Every fabric presents the derived id except Multipeer,
+which shows its own whatever the room asks for (#4187). The room it dials is the session name, peer
+key and room key of the tag or pattern, never a hub's address, so two hubs that name a room alike
+give one persona the same id at both. An id the caller passes to `join(tag, memberName, peerId)` is
+presented as given, ahead of the derived one, and reused under two personas it ties them together.
+
+**On a hub that checks keys, when the app says so.** Some hubs, such as a server relaying many
+rooms, admit a link only under an id that names the key the link proved: a `KeyedPeerId` from
+`:kuilt-websocket`, `<did:key>/<label>`. A plain `kp-` id names no key, so such a hub refuses it. A
+loom cannot see how a hub admits before it dials, so the app says: a `KtorHubLinkLoom` built with
+`keyedHub = true` reports `TransportCapability.keyedPeerIds`, directly or through a `MuxClientLoom`
+over it. A persona's room then presents its derived id as the label under the persona's key on this
+device, `<did:key>/kp-…`, and the hub admits it with no id passed to `join`. The label still differs
+from room to room; the key does not, and that is the cost. On a mesh hub every spoke sees every
+other spoke's id, so someone in neither of Sam's two rooms on that hub sees `<key>/kp-A` and
+`<key>/kp-B` and knows they are one persona. That is why `keyedHub` is off by default. Off, each room
+presents a plain `kp-` id nobody can tie to her other rooms, and a keyed hub refuses it; the app can
+still pass the `peerId` of a `KeyedPeerId` of its own to `join`.
+
 **Further down: what the host checks.** A room acting as a persona signs its admission with the
 persona's key on this device, not the device's own, and shows the host, beside the signature, the
 persona's statements that make that key one of the persona's now. The host admits it only when they
@@ -108,23 +152,10 @@ earlier still counts. Otherwise the joiner is refused `RejectCode.PersonaUnprove
 `RejectCode.UnsupportedAlgorithm` for a statement signed in a way the host cannot check, or
 `RejectCode.ProofTooLarge` past 256 KiB. The room sends the persona's own device id,
 `StoredPersona.localDeviceId`, and never calls the factory's `deviceId` provider, so a host sees a
-different device id under each persona. The peer id every `Hello` carries does not link them
-either: a room acting as a persona presents one derived from the persona's key and the room it
-dials (`SeamRoomFactory.derivedPeerId`), so each persona has its own in each room. Every fabric
-presents it except Multipeer, which shows its own id whatever the room asks for (#4187). Over a
-loom whose ids are keyed (`TransportCapability.keyedPeerIds`), a `KtorHubLinkLoom` the app built
-with `keyedHub = true`, the derived id is the label of a `KeyedPeerId` under the persona's key, so
-a keyed hub admits it with no id passed to `join`. That costs some of the unlinkability: on a mesh
-hub every spoke sees every other spoke's id, so the persona's rooms on that hub share a visible
-key. The room
-it dials is its session name, peer key and room key, never a hub's address, so two hubs that name a
-room alike give one persona the same id at both. A WebSocket host acting as a persona must tell its
-clients that id, `KtorRoomHost.advertisedPeerId`, since a client signs the id it was told into its
-proof. A peer id the
-caller passes to `join` is sent as given, and reused under two personas it ties them together. A
-host acting as `ActAs.Persona` proves it in the `Welcome` it signs, and the passes it hands out are
-in the persona's name, so any of the persona's devices can host the next game and still let the
-same guests back in.
+different device id under each persona, beside the different peer id above. A host acting as
+`ActAs.Persona` proves it in the `Welcome` it signs, and the passes it hands out are in the
+persona's name, so any of the persona's devices can host the next game and still let the same
+guests back in.
 
 ## Underneath
 
