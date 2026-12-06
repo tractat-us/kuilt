@@ -204,6 +204,8 @@ public class DeviceProofGate(
 
 /**
  * What [DeviceProofGate.judgePersona] made of a proven key's claim to speak for a persona.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaDeviceProofGate
  */
 public sealed interface PersonaVerdict {
     /**

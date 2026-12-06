@@ -7,6 +7,10 @@ its own, the room would see a stranger. This module gives each device one key of
 public name for it. When the device returns it proves it still holds the key, and the room can hand
 back its seat without asking anyone to do anything.
 
+A person is more than one device, though. Someone who wants to be the same in a room from their
+phone or their laptop, or someone else entirely in another room, uses a persona, and the Personas
+section below starts there.
+
 This page is the reference. To learn it in order, read the guide's
 [Recognising Devices](https://tractat-us.github.io/kuilt/guide/identity.html) section, which has a
 how-to for each task. A security reviewer should start at its
@@ -18,7 +22,7 @@ which names the test behind each claim.
 ### The name
 
 `DidKey` is the public name of one device's key, a string another device can store, compare, and
-check a signature against. Read one from outside with `DidKey.parse`, which checks that it really
+check a signature against. Read one from outside with `DidKey.parse`, which checks that it
 names a key.
 
 ### The key, and signing the app's own bytes
@@ -89,7 +93,7 @@ Every store, including one you write yourself, proves it keeps its promises by p
 
 A `Grant` is a host's signed promise that one device may come back: to one room, or to any room that
 host runs, until a time the host picks, or for good. The device keeps it and shows it when it
-returns, and `isSignedByIssuer` checks the host really signed it. It is not a secret, because it
+returns, and `isSignedByIssuer` checks that the host signed it. It is not a secret, because it
 names the device's key and is useless without it.
 
 A pass can also name a person's persona rather than one device, a `GrantSubject.Persona`, so any of
@@ -187,24 +191,204 @@ statements in that frame merged in, holds the key valid now. Otherwise it answer
 refusal, as for a revoked key, and a frame over 256 KiB is `TooLarge`. The gate reads the cache and
 never writes it; caching a persona once the app admits it is the app's call.
 
-### A persona: one face, on many devices
+## Personas
 
-A persona is a face a person shows to rooms, such as "Sam at the chess club", that can stay the same
-across their phone, tablet and laptop. It is named by a `PersonaId`, a string like `persona:z…`, and
-described by signed statements, `PersonaStatement`s, which say which keys speak for it.
+Sam plays chess at the club on Tuesdays and with her family on Sundays. At the club she wants to be
+"Sam at the chess club" on her phone, her tablet and her laptop alike. At home she is Mum.
+A persona is one of those faces: a name a person shows to rooms, the same on every device that holds
+it, with no account, no sign-up and no server. A device can hold several, each with keys and a device
+id of its own.
+
+### Making one
+
+`PersonaStore` is where a device keeps its personas, one store per device, over a `DurableStore` and
+the device's `DeviceKeyStore`. `mint` makes a persona, from a secure random source, whose first key
+lives on this device. Each
+persona this device holds is a `StoredPersona`: its `PersonaId`, the key this device speaks for it
+with, and the device id it sends when it acts as that persona, random and never shared with another
+persona.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
+```kotlin
+// One store per device: which persona each key is for, and each persona's graph.
+val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+
+// An identity with no sign-up: a new persona, its first key made on this device.
+val me = personas.mint(secureRandom)
+
+// The device id to send as this persona: random, and never shared with another persona.
+val other = personas.mint(secureRandom)
+check(me.localDeviceId != other.localDeviceId)
+```
+
+To enter a room as a persona, pass it to the room: `ActAs.Persona` in `:kuilt-session`.
+
+### The same persona on another device
+
+A persona's devices vouch for each other. The phone that holds it endorses the laptop's new key,
+and the laptop takes the persona's statements and holds its key for it with `adopt`. Nothing passes
+through a server: the statements are bytes, and any channel that carries them will do.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaDeviceSamples.kt#sampleAddADevice -->
+```kotlin
+// The phone holds the persona already.
+val me = phone.mint(secureRandom)
+
+// The laptop makes a key for it, and shows the phone the key and its sealing key: a QR code, say.
+val laptop = PersonaStore.open(laptopDurable, laptopKeys, KeyScheme.P256)
+val laptopKey = laptopKeys.newPersonaKey()
+
+// The phone endorses that key, and sends the laptop every statement the persona has.
+check(phone.endorse(me.id, by = me.key, key = laptopKey.id, sealingKey = laptopKey.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
+val sent: List<ByteArray> = checkNotNull(phone.graph(me.id)).statements.map { it.wire }
+
+// The laptop rebuilds the graph from the bytes, starting at the inception, and holds its key for
+// the persona. adopt answers null while the endorsement has not arrived.
+val received = sent.mapNotNull { PersonaStatement.decode(it) }
+val start = checkNotNull(PersonaGraph.of(received.filterIsInstance<Inception>().single(), KeyScheme.P256))
+val held = checkNotNull(laptop.adopt(laptopKey, start.merge(received, KeyScheme.P256).graph))
+
+// One persona on two devices, each with a device id of its own to send as it.
+check(held.id == me.id && held.localDeviceId != me.localDeviceId)
+return held
+```
+
+A `Trusted` device may add and remove others; an `Ordinary` one, such as a shared tablet at the club,
+acts in rooms as the persona and changes nothing about it. A lost device is removed with `revoke`
+from any trusted device the persona has left, or by a recovery method, and every device that hears
+it stops counting that key.
+
+### A persona for one room only
+
+Some rooms should leave nothing behind: a one-off whiteboard, a demo, a guest who wants no history.
+An `EphemeralPersona` is a persona held in memory alone. Nothing is written anywhere, two of them
+name nothing of each other, and when the app closes nobody can speak for it again.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/EphemeralPersonaSamples.kt#sampleEphemeralPersona -->
+```kotlin
+// A throwaway identity for one room: a key in memory and nothing saved anywhere.
+val guest = EphemeralPersona.mint(secureRandom)
+
+// Each mint is a stranger to every other, so mint one per room that should not be linked.
+val nextRoom = EphemeralPersona.mint(secureRandom)
+check(guest.id != nextRoom.id)
+return guest
+```
+
+### Getting it back: recovery methods and passkeys
+
+A persona whose every device is lost would be lost with them, so a mint can name **recovery
+methods**: keys kept apart from the persona's devices, which may later add a new device or retire
+the persona. A
+method is a P-256 key, such as one derived from a phrase the person wrote down, or a passkey. Each
+`RecoveryKeySource` passed to `mint` gives one, the persona commits to it, and the store records it
+in the same write (`recoveryMethods`).
+
+In a browser, a passkey is "protect this board with Touch ID". Ask `BrowserPasskeys.availability`
+first: a passkey's signature counts only from the page `https://<rpId>`, so a board served on a LAN
+address, on `localhost` or over plain `http` cannot hold one, and the answer, a
+`PasskeyAvailability`, says which. Pass `BrowserPasskeys.recoveryKeySource` to the mint, and later
+rebuild the passkey from the record to sign with it. `BrowserPasskeys` and `BrowserPasskey` are
+wasmJs only, and a real passkey needs a person's touch, so this snippet is compiled with the browser
+tests rather than run:
+
+<!-- verbatim from kuilt-identity/src/wasmJsTest/kotlin/us/tractat/kuilt/identity/BrowserPasskeysSamples.kt#sampleProtectABoardWithAPasskey -->
+```kotlin
+// The rpId is the board's own domain, kept for persona signing alone: never for ordinary logins.
+val rpId = "board.example"
+// Offer a passkey only where its signatures will count: not on an IP or localhost, and only from https://board.example.
+if (BrowserPasskeys.availability(rpId) != PasskeyAvailability.Available) return null
+
+// The mint makes the passkey (the browser asks the person), commits to it under its rpId, and
+// records the rpId and the credential id with the persona, so nothing is left to record by hand.
+val board = personas.mint(secureRandom, listOf(BrowserPasskeys.recoveryKeySource(rpId, userName = "Ada's board")))
+
+// Later, deleting the board: the passkey, rebuilt from the record, retires the persona.
+val passkey = BrowserPasskey(personas.recoveryMethods(board.id).filterIsInstance<RecordedRecovery.Passkey>().single())
+return personas.retireAsRecovery(board.id, by = passkey)
+```
+
+Keep the rpId for persona signing alone. A login and a statement signature are the same touch over
+a challenge the page picks, so a site that also uses the rpId for logins could collect a signature
+on a statement it wrote, and nothing could tell the two apart.
+
+### Retiring a persona, and forgetting one
+
+**Retiring** ends a persona for everyone: once a host hears it, no key of the persona gets in again,
+and every pass it holds or issued is void. It completes on the device alone, with no host reachable.
+A persona with a recovery method can be retired only by that method, so a stolen phone cannot do it.
+The answer, a `RetirementOutcome`, says what the app does next: show the tombstone to the hosts that
+let the persona in, and offer to remove the recovery methods nothing else needs.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetirePersona -->
+```kotlin
+// A board's owner holds a persona protected by a recovery method from the start.
+val board = personas.mint(secureRandom, listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey.key) }))
+
+// Deleting the board retires its persona: on this device alone, with no host reachable. Only the
+// recovery method can, so a stolen device cannot.
+check(personas.retire(board.id, by = board.key) is RetirementOutcome.Refused)
+val retired = personas.retireAsRecovery(board.id, by = recoveryKey) as RetirementOutcome.Retired
+
+// What next: show the tombstone to each host that let the persona in (joining as it carries it),
+// and offer to remove the recovery methods nothing else needs.
+check(retired.recoveryMethodsToOffer == listOf(recoveryKey.key))
+
+// Forgetting a retired persona keeps its tombstone, to show a host that has not heard.
+personas.forget(board.id)
+check(personas.tombstone(board.id)?.isRetired == true)
+return retired
+```
+
+**Forgetting** is quieter and local: `forget` erases one persona's keys, passes and device id from
+this device and tells no one, `forgetPersonas` erases every persona and keeps the device, and
+`forgetAll` erases the device key too, for an app's "delete my account".
+
+### Further down: the name and the statements
+
+A persona is named by a `PersonaId`, a string like `persona:z…`, and described by signed statements,
+`PersonaStatement`s, which say which keys speak for it.
 
 The first statement is the `Inception`. Its first key signs it, and the hash of its signed bytes is
 the persona's name, so nobody can pick a name another persona already has. It also lists, blinded as
 `Commitment`s, the keys that may recover the persona later (a passkey's commitment covers the site it
 belongs to, its rpId, through `CommittedKey`), and carries 16 random bytes so that two personas from
-one key differ. `PersonaId.parse` reads a name from
-outside; `PersonaStatement.decode` reads a statement's bytes back, and `verifiedSigners` checks its
-signatures.
+one key differ. `PersonaId.parse` reads a name from outside; `PersonaStatement.decode` reads a
+statement's bytes back, and `verifiedSigners` checks its signatures. Later statements add a key
+(`Endorsement`), remove one (`Revocation`) or end the persona (`Retirement`); `Amendment` and
+`Abandoned` decode, but a graph does not act on them yet.
 
-Further down: a statement is its layout followed by a list of signatures, the proposer's first. A
-statement with no good signature by its proposer is dropped whole, and a bad co-signature is dropped
-alone. The proposer is judged by key, so a garbage copy of its signature beside a good one changes
-nothing.
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStatementSamples.kt#sampleReadAStatement -->
+```kotlin
+// Bytes from another device or a room. Anything malformed decodes to null and says nothing.
+val statement = PersonaStatement.decode(wire) as? PersonaScopedStatement ?: return "unreadable"
+
+// Who signed it: a device signs at its own place in its count; a recovery method keeps no count.
+val by = when (val causal = statement.causal) {
+    is CausalFields.Device -> "a device, in its statement ${causal.dot.seq}"
+    is CausalFields.Recovery -> "a recovery method"
+}
+
+// What it says. Whether it counts is the persona's graph's question, never one statement's.
+val says = when (statement) {
+    is Inception -> "the persona began, with ${statement.firstKey.value}"
+    is Endorsement -> "${statement.key.value} now speaks for it, as ${statement.rank}"
+    is Revocation -> "${statement.key.value} no longer speaks for it"
+    is Amendment -> "its recovery methods change"
+    is Retirement -> "it is retired, for good"
+    is Abandoned -> "a change its proposer gave up on"
+}
+return "${statement.persona.value}: $says (signed by $by)"
+```
+
+Whether a key speaks for the persona now is a `PersonaGraph`'s answer, never one statement's: the
+graph holds every statement a device has seen, in whatever order they arrived, and two devices
+holding the same statements give the same answer. A host or a server that admits personas keeps a
+`PersonaCache` of the graphs it has seen, so a revocation it heard counts at the next check.
+
+A statement is its layout followed by a list of signatures, the proposer's first. A statement with
+no good signature by its proposer is dropped whole, and a bad co-signature is dropped alone. The
+proposer is judged by key, so a garbage copy of its signature beside a good one changes nothing.
 Its `StatementHash` covers the layout only, because ECDSA signatures are malleable and a hash over
 them would give one statement many names. Each statement carries `CausalFields` instead of a time: a
 device-signed statement has its signer's `Dot` (a `:kuilt-crdt` dot whose replica is the signing key,
@@ -213,7 +397,9 @@ had seen. A recovery-signed statement keeps no counter, so it carries the recove
 and the context. Either way the layout names the proposer, so every copy of one statement has the same
 proposer, and two recovery keys signing the same body make two statements. Signing goes through a
 `StatementSigner`; `DeviceKey.asStatementSigner()` makes one that signs persona statements and
-nothing else.
+nothing else. Each persona key on a device is a `PersonaDeviceKey` from the device's
+`PersonaKeyStore`, which every `DeviceKeyStore` is, and its `signNext` keeps what it signed as the
+key's head in the same write, so a restore never brings the key back with an older head.
 
 ## What this protects against, and what it does not
 

@@ -7,6 +7,8 @@ package us.tractat.kuilt.identity
  * as the persona: it can be revoked, and it can revoke nothing. A phone a person carries everywhere
  * is a natural trusted key; a shared tablet at a club is an ordinary one. A persona's first key is
  * always trusted.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaGraph
  */
 public enum class DeviceRank {
     /** May endorse and revoke the persona's keys. */

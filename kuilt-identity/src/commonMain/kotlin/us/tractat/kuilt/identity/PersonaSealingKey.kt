@@ -14,6 +14,8 @@ package us.tractat.kuilt.identity
  * its own length. A statement carrying any lead but `0x02`/`0x03` and the never-tags `0x00`,
  * `0x06`, `0x07` is refused as [StatementRefusal.UnsupportedAlgorithm], `0x04` included: it is
  * assigned, to the uncompressed point a `SealPublicKey` holds, and this build cannot read it here.
+ *
+ * @sample us.tractat.kuilt.identity.sampleIncept
  */
 public class PersonaSealingKey(compressedPoint: ByteArray) {
     private val point: ByteArray = compressedPoint.copyOf()

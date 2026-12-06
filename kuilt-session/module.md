@@ -9,9 +9,10 @@ the room that makes that happen.
 
 A `Room` knows who is in it, whether each of them can still be reached, and how a new arrival is
 let in. One device hosts the room; the others join it. `SeamRoomFactory` builds a room over any of
-kuilt's fabrics, from a `DeviceKeyStore` that holds this device's key and a provider of the app's own
-id for the device, which every join sends. A device that only hosts, such as a server, builds a
-`SeamHostRoomFactory`, which needs no device id and cannot join.
+kuilt's fabrics, from a `DeviceKeyStore` that holds this device's key, a provider of the app's own
+id for the device, which every join sends, and the answer to who this device is in the room: itself,
+or one of the person's personas (see Personas below). A device that only hosts, such as a server,
+builds a `SeamHostRoomFactory`, which needs no device id and cannot join.
 
 ## A device that comes back
 
@@ -46,10 +47,77 @@ being renewed, and it is not a ban: to keep a device out, the policy refuses it.
 `RoomConformanceSuite` in `:kuilt-conformance` checks each of these returns against a real room,
 counting the calls the app made and the times the policy was asked.
 
+## Personas
+
+Sam joins her chess club's games as "Sam at the chess club", from whichever of her devices is to
+hand, and her family's games as herself. A persona, from `:kuilt-identity`, is that face: one name a
+person shows to rooms, the same on every device that holds it. A room is entered as exactly one
+face, and stays that face for as long as it lasts.
+
+So every room entry point asks, through a required `actAs: () -> ActAs`. There is no default: a
+device with no personas passes `{ ActAs.Device }`, and a room never picks for the app.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
+```kotlin
+val factory = SeamRoomFactory(
+    loom = loom,
+    scope = scope,
+    clock = clock,
+    deviceKeyStore = keyStore,
+    // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+    actAs = { playingAs()?.let { ActAs.Persona(it, personas) } ?: ActAs.Device },
+    deviceId = deviceId,
+)
+return factory.join(tag, memberName = "Ada")
+```
+
+The factory reads the answer once at each `host`, `join`, `adopt` and `electLobby`, and the room
+keeps it through every reconnect. Switching persona changes the next room, never one already
+running, so nobody's seat is readmitted mid-game as someone else.
+
+Everyone in the room sees who is who. `Member.persona` names the persona a member was admitted as,
+so three of Sam's devices in one room are one person:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#samplePeopleInRoom -->
+```kotlin
+room.roster.value.groupBy { member -> member.persona ?: member.key }.values
+```
+
+A room for which nothing should be saved, such as a one-off whiteboard or a guest who wants no
+history, acts as an `EphemeralPersona`, minted in memory for that room alone:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleEphemeralRoom -->
+```kotlin
+val factory = SeamRoomFactory(
+    loom = loom,
+    scope = scope,
+    clock = clock,
+    deviceKeyStore = keyStore,
+    // Signs with the guest's in-memory key. The deviceId provider is never called.
+    actAs = { ActAs.Ephemeral(guest) },
+    deviceId = deviceId,
+)
+return factory.join(tag, memberName = "Guest")
+```
+
+**Further down: what the host checks.** A room acting as a persona signs its admission with the
+persona's key on this device, not the device's own, and shows the host, beside the signature, the
+persona's statements that make that key one of the persona's now. The host admits it only when they
+do, and reads its own `HostAdmission.personas` cache too, so a revocation or retirement it heard
+earlier still counts. Otherwise the joiner is refused `RejectCode.PersonaUnproven`, or
+`RejectCode.UnsupportedAlgorithm` for a statement signed in a way the host cannot check, or
+`RejectCode.ProofTooLarge` past 256 KiB. The room sends the persona's own device id,
+`StoredPersona.localDeviceId`, and never calls the factory's `deviceId` provider, so a host sees a
+different device id under each persona. The peer id is the exception: every `Hello` carries it,
+so one peer id seen under two personas ties them together. A host acting as `ActAs.Persona` proves
+it in the `Welcome` it signs, and the passes it hands out are in the persona's name, so any of the
+persona's devices can host the next game and still let the same guests back in.
+
 ## Underneath
 
 The admission exchange is a signed challenge and proof. The host signs a challenge naming the room,
 the joiner signs a proof under the key its hello named, and the host seats the joiner only on a
-proof that checks. A pass is a `Grant` from `:kuilt-identity`, signed by the host's own key, and a
-host trusts no other issuer's. The host checks a presented pass's fields before its signature, and
+proof that checks. A pass is a `Grant` from `:kuilt-identity`, signed by the host's own key, or,
+for a host acting as a persona, by any device that speaks for that persona when the pass is checked.
+A host trusts no other issuer's. The host checks a presented pass's fields before its signature, and
 checks at most a few signatures for any one proof, since anyone sent a challenge can answer it.

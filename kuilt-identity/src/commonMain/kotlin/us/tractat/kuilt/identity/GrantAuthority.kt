@@ -11,6 +11,8 @@ package us.tractat.kuilt.identity
  * the time it is checked; that is the checker's question, not this type's.
  *
  * Two authorities are equal when their arms and values are.
+ *
+ * @sample us.tractat.kuilt.identity.sampleIssuePersonaGrant
  */
 public sealed interface GrantAuthority {
     /** The key that signed the grant. */
