@@ -13,6 +13,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -137,15 +138,20 @@ class PersonaStoreLayoutGoldenTest {
     }
 
     /**
-     * A damaged pending mint is no store at all: one on a key a record holds, one with no methods, one
-     * with a method twice, one with a passkey's credential id and no rpId (no build writes that
-     * there), one whose salt is cut short, and a pending mint in version 3, which has none.
+     * A damaged pending mint is no store at all: one on a key a record holds, two out of handle order,
+     * two on one key, one while a forgetAll is under way, one with no methods, one with a method twice,
+     * one with a passkey's credential id and no rpId (no build writes that there), one whose salt is
+     * cut short, and a pending mint in version 3, which has none.
      */
     @Test
     fun aDamagedPendingMintDoesNotDecode() {
         val m1 = M1_POINT + "00" + "00"
+        val one = u32(1) + m1
         val damaged = mapOf(
             "a record's key" to pendingMint(handle = HANDLE_1),
+            "out of order" to pendingMints(HANDLE_4 to one, HANDLE_3 to one),
+            "one key twice" to pendingMints(HANDLE_3 to one, HANDLE_3 to one),
+            "while wiping" to MAGIC + V4 + "01" + u32(0) + u32(0) + u32(1) + ascii(HANDLE_3) + SALT + one,
             "no methods" to pendingMint(methods = u32(0)),
             "a method twice" to pendingMint(methods = u32(2) + m1 + m1),
             "a credential id and no rpId" to pendingMint(methods = u32(1) + M2_POINT + "01" + u32(3) + "c0ffee" + "00"),
@@ -154,8 +160,27 @@ class PersonaStoreLayoutGoldenTest {
         )
         assertAll(
             { assertNotNull(PersonaStoreLayout.decode(pendingMint().hexToByteArray()), "control: the good vector decodes") },
-            { assertNotNull(PersonaStoreLayout.decode(pendingMint(methods = u32(1) + m1).hexToByteArray()), "control: one P-256 method decodes") },
+            { assertNotNull(PersonaStoreLayout.decode(pendingMint(methods = one).hexToByteArray()), "control: one P-256 method decodes") },
+            { assertEquals(2, PersonaStoreLayout.decode(pendingMints(HANDLE_3 to one, HANDLE_4 to one).hexToByteArray())?.pending?.size, "control: two sorted mints decode") },
+            { assertNotNull(PersonaStoreLayout.decode(wiping(V4).hexToByteArray()), "control: wiping with no pending mint decodes") },
             { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys) },
+        )
+    }
+
+    /**
+     * [PersonaStoreLayout.encode] refuses to write the two pending mints [PersonaStoreLayout.decode]
+     * refuses to read, one on a key a record holds and two on one key: written, either would lock
+     * every persona on the device out at the next open.
+     */
+    @Test
+    fun aPendingMintDecodeRefusesIsNeverWritten() {
+        val decoded = assertNotNull(PersonaStoreLayout.decode(pendingMint().hexToByteArray()))
+        val mint = decoded.pending.single()
+        val onARecordsKey = PersonaStoreLayout.PendingMint(PersonaKeyHandle(HANDLE_1), mint.plan)
+        assertAll(
+            { assertContentEquals(pendingMint().hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones, pending = listOf(mint)), "control: the good vector writes back") },
+            { assertFailsWith<IllegalStateException>("on a record's key") { PersonaStoreLayout.encode(decoded.records, decoded.tombstones, pending = listOf(onARecordsKey)) } },
+            { assertFailsWith<IllegalStateException>("one key twice") { PersonaStoreLayout.encode(decoded.records, decoded.tombstones, pending = listOf(mint, mint)) } },
         )
     }
 
@@ -252,6 +277,7 @@ class PersonaStoreLayoutGoldenTest {
         const val V3 = "03"
         const val V4 = "04"
         const val HANDLE_3 = "33333333333333333333333333333333"
+        const val HANDLE_4 = "44444444444444444444444444444444"
         const val SALT = "000102030405060708090a0b0c0d0e0f"
 
         /** What version 4 writes after the tombstones: its pending mints, none here. */
@@ -290,6 +316,10 @@ class PersonaStoreLayoutGoldenTest {
             handle: String = HANDLE_3,
             methods: String = u32(2) + M2_POINT + "01" + u32(3) + "c0ffee" + "01" + u16(9) + ascii("a.example") + M1_POINT + "00" + "00",
         ): String = MAGIC + V4 + "00" + u32(1) + A_RECORD + u32(0) + u32(1) + ascii(handle) + SALT + methods
+
+        /** Version 4 with persona A's record and one pending mint per pair, a handle and its methods part, in the order given. */
+        fun pendingMints(vararg mints: Pair<String, String>): String =
+            MAGIC + V4 + "00" + u32(1) + A_RECORD + u32(0) + u32(mints.size) + mints.joinToString("") { (handle, methods) -> ascii(handle) + SALT + methods }
 
         /**
          * Persona A being forgotten in its second generation, with two recovery methods, and B's
