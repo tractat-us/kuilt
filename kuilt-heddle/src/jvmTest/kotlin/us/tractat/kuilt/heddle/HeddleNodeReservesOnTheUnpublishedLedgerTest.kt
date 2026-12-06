@@ -1,5 +1,6 @@
 package us.tractat.kuilt.heddle
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -12,6 +13,7 @@ import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -40,7 +42,10 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
     @Test
     fun aReserveBetweenAChargeAndItsPublicationSeesTheCharge() {
         val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "unpublished-ledger-node").apply { isDaemon = true } }
-        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
+        // What the node's own coroutines throw on the pool is kept here: with no handler it would fail
+        // the next `runTest` in the JVM instead, as a hook's throw did to the quilter's suite (#4169).
+        val escaped = ConcurrentLinkedQueue<Throwable>()
+        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher() + CoroutineExceptionHandler { _, failure -> escaped += failure })
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("reserves-on-the-unpublished-ledger")) }
             val self = ReplicaId(seam.selfId.value)
@@ -57,7 +62,9 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
 
             val parked = CountDownLatch(1)
             val resume = CountDownLatch(1)
-            lateinit var charger: Thread
+            // Built before the hook goes in: the hook runs on every ledger publication from any thread,
+            // so it must never read a thread that does not exist yet.
+            val charger = Thread { node.complete(first, actualCost = 10L) }.apply { isDaemon = true; name = "charger" }
             var publishedWhenParked = -1L
             node.beforeLedgerPublishForTest = {
                 if (Thread.currentThread() === charger) {
@@ -66,7 +73,6 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
                     resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
                 }
             }
-            charger = Thread { node.complete(first, actualCost = 10L) }.apply { isDaemon = true; name = "charger" }
             charger.start()
             assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "the rig: the charger parked before publishing")
             val earmarkedInTheWindow = node.earmarked(g1)
@@ -79,6 +85,7 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
                 { assertEquals(ReserveOutcome.NoHoldings, second, "the reserve saw the charge, and did not spend g1's 10 again") },
                 { assertEquals(0L, node.ledger.value.holdings(g1, self), "at rest the charge is published") },
                 { assertEquals(0L, node.earmarked(g1), "and nothing is earmarked") },
+                { assertEquals(emptyList(), escaped.toList(), "a coroutine on the node's pool threw and nothing saw it") },
             )
         } finally {
             scope.cancel()
