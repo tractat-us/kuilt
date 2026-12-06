@@ -194,9 +194,10 @@ Three more limits, said plainly:
   shows the host the news it carries, so revocations travel with the person. Short passes
   bound the gap.
 - **Unlinkable at kuilt's layer, not below it.** A persona hides nothing about an IP address, a
-  network's advertised name, Bluetooth identifiers or timing. And for now, the id a device uses on
-  the connection itself is still shared by the personas it acts as, so a host can link them by it.
-  An id per persona and per room is on its way.
+  network's advertised name, Bluetooth identifiers or timing. The id a device uses on the
+  connection itself is no giveaway: each persona works out its own for each room from its key, the
+  same every visit, so two personas on one phone show a host two strangers. An app that hands rooms
+  an id of its own, though, links every persona it hands that id to.
 - **Recovery methods are fixed when the persona is minted.** Adding or replacing one later takes a
   sentence this version does not have yet, the amendment, which is planned alongside witnesses.
   Until then a lost passkey cannot be replaced, and the persona carries on without recovery.
