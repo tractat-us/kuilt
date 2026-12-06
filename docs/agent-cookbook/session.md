@@ -1325,6 +1325,30 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 }
 ```
 
+**Retiring a persona:** `PersonaStore.retire` and `retireAsRecovery` → `RetirementOutcome`. You want to end a persona for good when its board is deleted, so no key speaks for it again and every pass it holds or issued is void, and you are reaching for a "deleted" flag of your own, a list of servers to notify kept by hand, or deleting its passes yourself. `retire(persona, by)` signs with one of this device's keys for a persona that commits no recovery method; one that commits one is retired only by `retireAsRecovery(persona, by)`, so a stolen device cannot. Either completes on this device alone, with no host reachable: the retirement is kept, the passes naming the persona or its keys are erased, and the persona stays held, retired, so a room acting as it still carries the retirement to a host. `Retired` names the hosts to tell, the issuer of every pass the persona held, read before those passes are erased, so keep the list until each has heard: nothing on the device can answer it again. A host that never hears still admits a device holding an unexpired pass from it. It also names the recovery methods nothing else here needs. `Refused` means nothing was signed: the persona was retired already, or the signer had no authority. An ephemeral persona is never retired; it ends with its process. `forget` it afterwards to keep only its `tombstone`.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetirePersona -->
+```kotlin
+internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
+    // A board's owner holds a persona protected by a recovery method from the start.
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { recoveryKey.key }))
+    personas.recordRecovery(board.id, recoveryKey.key, rpId = null)
+
+    // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
+    // recovery method can, so a stolen device cannot.
+    check(personas.retire(board.id, by = board.key) is RetirementOutcome.Refused)
+    val retired = personas.retireAsRecovery(board.id, by = recoveryKey) as RetirementOutcome.Retired
+
+    // What next: show the tombstone to each host that let the persona in (joining as it carries it),
+    // and offer to remove the recovery methods nothing else needs.
+    check(retired.recoveryMethodsToOffer == listOf(recoveryKey.key))
+
+    // Forgetting a retired persona keeps its tombstone, to show a host that has not heard.
+    personas.forget(board.id)
+    check(personas.tombstone(board.id)?.isRetired == true)
+    return retired
+}```
+
 **Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored, personas)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. It names the persona in that signature and shows the host, beside it, the statements from `personas` that make the key one of the persona's now, at most 16 KiB of them. The host admits the key only when those statements hold it valid for that persona, and refuses `RejectCode.PersonaUnproven`, `RejectCode.UnsupportedAlgorithm` when a statement is signed with an algorithm the host cannot check, or, past 256 KiB, `RejectCode.ProofTooLarge`. It judges what the joiner showed beside what the host's persona cache, `HostAdmission.personas`, already holds of that persona, so a revocation or retirement the host has merged for a persona it holds refuses a key whose own statements leave it out. Such a room keeps the pass the host hands it beside the device's own, since the store holds one pass per signing device, scope and subject (a persona host's devices each keep their own), and it presents only the passes naming the persona or its key. It never answers a host older than protocol 11, which could not check the persona. A host acting as a persona proves it in the `Welcome` it signs. A room acting as a persona also sends the persona's own device id, `StoredPersona.localDeviceId`, and never calls the factory's `deviceId` provider, so a host sees a different id under each persona. Do not hand-roll a device id per profile, or pass the persona's id through `deviceId`: the room picks it. An app that puts one id of its own for the device in its own frames, tokens or seat keys links its personas above kuilt; send `localDeviceId` there too.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
