@@ -12,6 +12,7 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
@@ -63,19 +64,20 @@ class PersonaRetirementRoomTest {
         val f = admittedPhoneAndLaptop()
 
         val outcome = assertIs<RetirementOutcome.Retired>(f.phoneStore.retire(f.onPhone.id, f.onPhone.key))
-        f.join(phoneAgain, f.phoneKeys, f.onPhone, f.phoneStore)
+        val phoneBack = f.join(phoneAgain, f.phoneKeys, f.onPhone, f.phoneStore)
         val cachedRetired = f.cache.isRetired(f.onPhone.id)
-        val laptopPresented = f.join(laptopAgain, f.laptopKeys, f.onLaptop, f.laptopStore)
+        val laptopBack = f.join(laptopAgain, f.laptopKeys, f.onLaptop, f.laptopStore)
 
         assertAll(
             { assertEquals(listOf(f.hostAuthority), outcome.hostsToTell, "rig: the phone is told to tell this host") },
             { assertTrue(f.phoneShowed(phoneAgain).any { PersonaStatement.decode(it) is Retirement }, "rig: the phone's room showed the retirement") },
             { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), f.rejectsTo(phoneAgain), "rig: the retired phone was refused") },
+            { assertNull(phoneBack.seatedAs, "rig: and not seated") },
             { assertTrue(cachedRetired, "the host keeps the retirement from the room it refused") },
             { assertEquals(false, f.laptopStore.graph(f.onLaptop.id)?.isRetired, "rig: the laptop never heard of the retirement") },
-            { assertEquals(listOf<GrantSubject>(GrantSubject.Persona(f.onLaptop.id)), laptopPresented, "rig: the laptop came back on its pass to the persona") },
+            { assertEquals(listOf<GrantSubject>(GrantSubject.Persona(f.onLaptop.id)), laptopBack.presented, "rig: the laptop came back on its pass to the persona") },
             { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), f.rejectsTo(laptopAgain), "the laptop is refused") },
-            { assertNull(f.member(laptopAgain), "and seated nowhere") },
+            { assertNull(laptopBack.seatedAs, "and seated nowhere") },
         )
         f.host.leave()
     }
@@ -90,20 +92,23 @@ class PersonaRetirementRoomTest {
         val f = admittedPhoneAndLaptop()
 
         val outcome = assertIs<RetirementOutcome.Retired>(f.phoneStore.retire(f.onPhone.id, f.onPhone.key))
-        val laptopPresented = f.join(laptopAgain, f.laptopKeys, f.onLaptop, f.laptopStore)
+        val laptopBack = f.join(laptopAgain, f.laptopKeys, f.onLaptop, f.laptopStore)
 
         assertAll(
             { assertEquals(true, f.phoneStore.graph(f.onPhone.id)?.isRetired, "rig: the phone retired the persona") },
             { assertEquals(listOf(f.hostAuthority), outcome.hostsToTell, "the host is among the hosts to tell") },
             { assertEquals(false, f.cache.isRetired(f.onPhone.id), "rig: the host never heard") },
-            { assertEquals(listOf<GrantSubject>(GrantSubject.Persona(f.onLaptop.id)), laptopPresented, "rig: the laptop came back on its pass to the persona") },
+            { assertEquals(listOf<GrantSubject>(GrantSubject.Persona(f.onLaptop.id)), laptopBack.presented, "rig: the laptop came back on its pass to the persona") },
             { assertEquals(emptyList(), f.rejectsTo(laptopAgain), "the laptop is not refused") },
-            { assertEquals(f.onLaptop.id, f.member(laptopAgain)?.persona, "it is seated as the persona") },
+            { assertEquals(f.onLaptop.id, laptopBack.seatedAs, "it is seated as the persona") },
         )
         f.host.leave()
     }
 
     // ── Rigs ──────────────────────────────────────────────────────────────────
+
+    /** What one join did: the subjects of the passes its Proof presented, and the persona the host seated it as, if it did. */
+    private class Joined(val presented: List<GrantSubject>, val seatedAs: PersonaId?)
 
     private class Fixture(
         val scope: TestScope,
@@ -119,24 +124,23 @@ class PersonaRetirementRoomTest {
     ) {
         val hostAuthority: GrantAuthority = GrantAuthority.Key(fakeDeviceKey(HOST_DEVICE).id)
 
-        /** [id] joins the host from [keys] acting as [persona] from [personas], and leaves once settled; the subjects of the passes its Proof presented. */
-        suspend fun join(id: PeerId, keys: DeviceKeyStore, persona: StoredPersona, personas: PersonaStore): List<GrantSubject> {
+        /** [id] joins the host from [keys] acting as [persona] from [personas], and leaves once settled. */
+        suspend fun join(id: PeerId, keys: DeviceKeyStore, persona: StoredPersona, personas: PersonaStore): Joined {
             val room = scope.boardRoom(board, id, keys, SessionRole.Joiner, actAs = ActAs.Persona(persona, personas))
             settle()
             val proof = board.sent(from = id, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().first()
+            val seatedAs = host.roster.value.firstOrNull { it.id == id }?.persona
             room.leave()
             settle()
-            return proof.grants.map { wire -> checkNotNull(Grant.decode(wire)).subject }
+            return Joined(proof.grants.map { wire -> checkNotNull(Grant.decode(wire)).subject }, seatedAs)
         }
 
         /** What [id]'s Proof showed the host about the persona. */
         fun phoneShowed(id: PeerId): List<ByteArray> =
-            board.sent(from = id, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().first().statements
+            board.sent(from = id, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().first().personaStatements
 
         fun rejectsTo(id: PeerId): List<RejectCode> =
             board.sent(from = KEY_SEAT_HOST, to = id).filterIsInstance<AdmitMessage.Reject>().map { it.code }
-
-        fun member(id: PeerId): Member? = host.roster.value.firstOrNull { it.id == id }
 
         fun settle() {
             scope.testScheduler.runCurrent()
@@ -162,12 +166,12 @@ class PersonaRetirementRoomTest {
         assertIs<PersonaWrite.Written<*>>(phoneStore.endorse(onPhone.id, onPhone.key, laptopKey.id, laptopKey.sealingKey, DeviceRank.Trusted))
         val onLaptop = assertNotNull(laptopStore.adopt(laptopKey, checkNotNull(phoneStore.graph(onPhone.id))), "rig: the laptop holds the persona")
         val f = Fixture(this, board, host, cache, phoneKeys, phoneStore, onPhone, laptopKeys, laptopStore, onLaptop)
-        f.join(phone, phoneKeys, onPhone, phoneStore)
-        f.join(laptop, laptopKeys, onLaptop, laptopStore)
+        val phoneFirst = f.join(phone, phoneKeys, onPhone, phoneStore)
+        val laptopFirst = f.join(laptop, laptopKeys, onLaptop, laptopStore)
         val phonePasses = phoneKeys.grants()
         val laptopPasses = laptopKeys.grants()
         assertAll(
-            { assertEquals(emptyList(), f.rejectsTo(phone) + f.rejectsTo(laptop), "rig: both devices were admitted") },
+            { assertEquals(listOf(onPhone.id, onPhone.id), listOf(phoneFirst.seatedAs, laptopFirst.seatedAs), "rig: both devices were seated as the persona") },
             { assertTrue(phonePasses.any { it.subject == GrantSubject.Persona(onPhone.id) }, "rig: the phone holds a pass to the persona") },
             { assertTrue(laptopPasses.any { it.subject == GrantSubject.Persona(onPhone.id) }, "rig: the laptop holds a pass to the persona") },
             { assertNotNull(cache.graph(onPhone.id), "rig: the host's cache holds the persona") },
