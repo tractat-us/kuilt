@@ -96,8 +96,12 @@ class NwBridgeBonjourTest {
                     { assertEquals(selfId.value, endpoint.id, "the TXT id the dylib published") },
                 )
             } finally {
-                observer.stopBrowsing()
-                weaving.cancel()
+                // The weave's scope goes even if stopping the browser throws.
+                try {
+                    observer.stopBrowsing()
+                } finally {
+                    weaving.cancel()
+                }
             }
         }
     }
