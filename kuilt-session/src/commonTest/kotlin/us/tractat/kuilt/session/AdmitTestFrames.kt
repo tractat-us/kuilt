@@ -123,6 +123,56 @@ internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPee
     }
 
 /**
+ * The version-1 challenge [host] signs, as builds before protocol 17 wrote it, built here byte by
+ * byte: this build no longer writes version 1, and refuses it (personas Task 10.1). The layout is
+ * `kuilt/challenge`, version 1, six fields: host key, room id, host peer id, joiner peer id, joiner
+ * nonce, host nonce.
+ */
+internal suspend fun legacyV1Challenge(
+    host: DeviceKey,
+    roomId: String,
+    hostPeerId: String,
+    joinerPeerId: String,
+    joinerNonce: ByteArray,
+    hostNonce: ByteArray,
+): ByteArray = legacyV1Signed(
+    host,
+    "kuilt/challenge",
+    listOf(host.id.compressedPoint(), roomId.encodeToByteArray(), hostPeerId.encodeToByteArray(), joinerPeerId.encodeToByteArray(), joinerNonce, hostNonce),
+)
+
+/**
+ * The version-1 admission proof [joiner] signs, as builds before protocol 17 wrote it, built here
+ * byte by byte (see [legacyV1Challenge]). The layout is `kuilt/admit-proof`, version 1, seven
+ * fields: room id, host key, host peer id, joiner peer id, device id, host nonce, an empty channel
+ * binding.
+ */
+internal suspend fun legacyV1Proof(
+    joiner: DeviceKey,
+    roomId: String,
+    hostKey: DidKey,
+    hostPeerId: String,
+    joinerPeerId: String,
+    deviceId: String,
+    hostNonce: ByteArray,
+): ByteArray = legacyV1Signed(
+    joiner,
+    "kuilt/admit-proof",
+    listOf(
+        roomId.encodeToByteArray(), hostKey.compressedPoint(), hostPeerId.encodeToByteArray(), joinerPeerId.encodeToByteArray(),
+        deviceId.encodeToByteArray(), hostNonce, ByteArray(0),
+    ),
+)
+
+/** A `u16` length-prefixed [tag], version 1, then each of [fields] length-prefixed, then [signer]'s signature over all of it. */
+private suspend fun legacyV1Signed(signer: DeviceKey, tag: String, fields: List<ByteArray>): ByteArray {
+    fun u16(size: Int) = byteArrayOf((size ushr 8).toByte(), size.toByte())
+    val tagBytes = tag.encodeToByteArray()
+    val layout = fields.fold(u16(tagBytes.size) + tagBytes + byteArrayOf(1)) { acc, field -> acc + u16(field.size) + field }
+    return layout + signer.sign(layout)
+}
+
+/**
  * A hand-built joiner on [this] raw seam says [hello] and answers the host's challenge, which is what
  * it takes to be admitted since v4 (#3211). [device] signs, so its key must be the one [hello] names
  * (by default [TEST_DEVICE_A], whose key is [currentHello]'s default). **Collects [incoming] up to the

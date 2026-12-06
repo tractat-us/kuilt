@@ -468,26 +468,23 @@ class ChallengeTest {
         )
     }
 
-    /** Version 1 is still read, and [Challenge.sign] still writes it, for a device acting as itself (Decided 30). */
+    /**
+     * Version 1 is refused (personas Task 10.1): it signs no target room and no host persona, so a
+     * joiner that read it would answer a challenge an attacker drew by rewriting its Hello's version
+     * downward (ProVerif finding F4). The control is the same fields at version 2, as
+     * [Challenge.signV2] writes them for a host acting as its device and no target, which decode.
+     */
     @Test
-    fun v1StillDecodes() = runTest {
-        // Version 1's vector from layoutIsTheDocumentedBytes, written out again rather than encoded.
-        val v1 = (
-            "000f" + "6b75696c742f6368616c6c656e6765" + "01" +
-                "0021" + GENERATOR_COMPRESSED_HEX + "0004" + "726f6f6d" + "0001" + "68" + "0001" + "6a" +
-                "0010" + "101112131415161718191a1b1c1d1e1f" + "0010" + "202122232425262728292a2b2c2d2e2f"
-            ).hexToByteArray() + PLACEHOLDER_SIGNATURE
-        val decoded = assertNotNull(Challenge.decode(v1), "a version-1 challenge decodes")
-        val host = DeviceKey.generate()
-        val signed = signFixed(host)
-        val verdict = assertNotNull(Challenge.decode(signed.wire)).isSignedByHost()
+    fun v1IsRefused() = runTest {
+        // Version 1's vector, written out by hand rather than encoded: six fields.
+        val sixFields = "0021" + GENERATOR_COMPRESSED_HEX + "0004" + "726f6f6d" + "0001" + "68" + "0001" + "6a" +
+            "0010" + "101112131415161718191a1b1c1d1e1f" + "0010" + "202122232425262728292a2b2c2d2e2f"
+        val v1 = ("000f" + "6b75696c742f6368616c6c656e6765" + "01" + sixFields).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        // The control: the same six fields at version 2, then an empty host persona and no target.
+        val v2 = ("000f" + "6b75696c742f6368616c6c656e6765" + "02" + sixFields + "0000" + "0000").hexToByteArray() + PLACEHOLDER_SIGNATURE
         assertAll(
-            { assertEquals(1, decoded.version) },
-            { assertNull(decoded.hostPersona, "version 1 names no persona") },
-            { assertNull(decoded.targetRoom, "and echoes no target") },
-            { assertEquals(ROOM, decoded.roomId) },
-            { assertEquals(1, signed.version, "sign still writes version 1") },
-            { assertTrue(verdict, "and a version-1 challenge still verifies") },
+            { assertNull(Challenge.decode(v1), "a version-1 challenge is refused") },
+            { assertEquals(ROOM, assertNotNull(Challenge.decode(v2), "control: version 2 decodes").roomId) },
         )
     }
 

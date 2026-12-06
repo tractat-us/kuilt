@@ -360,26 +360,23 @@ class AdmissionProofTest {
         )
     }
 
-    /** Version 1 is still read, and [AdmissionProof.sign] still writes it, for a device acting as itself (Decided 30). */
+    /**
+     * Version 1 is refused (personas Task 10.1): it signs neither persona, so a host that read it would
+     * admit a key without the persona its joiner meant. The control is the same fields at version 2,
+     * as [AdmissionProof.signV2] writes them for a device joining a host acting as its device, which
+     * decode.
+     */
     @Test
-    fun v1StillDecodes() = runTest {
-        // Version 1's vector from layoutIsTheDocumentedBytes, written out again rather than encoded.
-        val v1 = (
-            "0011" + "6b75696c742f61646d69742d70726f6f66" + "01" +
-                "0004" + "726f6f6d" + "0021" + GENERATOR_COMPRESSED_HEX + "0001" + "68" + "0001" + "6a" +
-                "0003" + "646576" + "0010" + "202122232425262728292a2b2c2d2e2f" + "0000"
-            ).hexToByteArray() + PLACEHOLDER_SIGNATURE
-        val decoded = assertNotNull(AdmissionProof.decode(v1), "a version-1 proof decodes")
-        val joiner = DeviceKey.generate()
-        val signed = sign(joiner)
-        val verdict = assertNotNull(AdmissionProof.decode(signed.wire)).isSignedBy(joiner.id)
+    fun v1IsRefused() = runTest {
+        // Version 1's vector, written out by hand rather than encoded: seven fields.
+        val sevenFields = "0004" + "726f6f6d" + "0021" + GENERATOR_COMPRESSED_HEX + "0001" + "68" + "0001" + "6a" +
+            "0003" + "646576" + "0010" + "202122232425262728292a2b2c2d2e2f" + "0000"
+        val v1 = ("0011" + "6b75696c742f61646d69742d70726f6f66" + "01" + sevenFields).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        // The control: the same seven fields at version 2, then two empty personas.
+        val v2 = ("0011" + "6b75696c742f61646d69742d70726f6f66" + "02" + sevenFields + "0000" + "0000").hexToByteArray() + PLACEHOLDER_SIGNATURE
         assertAll(
-            { assertEquals(1, decoded.version) },
-            { assertNull(decoded.joinerPersona, "version 1 names no joiner persona") },
-            { assertNull(decoded.hostPersona, "nor a host persona") },
-            { assertEquals(DEVICE, decoded.deviceId) },
-            { assertEquals(1, signed.version, "sign still writes version 1") },
-            { assertTrue(verdict, "and a version-1 proof still verifies") },
+            { assertNull(AdmissionProof.decode(v1), "a version-1 proof is refused") },
+            { assertEquals(DEVICE, assertNotNull(AdmissionProof.decode(v2), "control: version 2 decodes").deviceId) },
         )
     }
 

@@ -264,8 +264,9 @@ class PersonaHostTest {
     /**
      * F3: after a version-2 challenge, a joiner refuses a direct `Welcome` the challenge key did not
      * sign: one with no signature (today's Welcome), one signed by another key, and one whose signature
-     * was tampered with. The control is signed by the challenge key. A version-1 exchange still takes
-     * today's unsigned Welcome (Decided 30).
+     * was tampered with. The control is signed by the challenge key. A version-1 exchange, whose
+     * unsigned Welcome a device joiner took until protocol 17, admits nobody: its challenge goes
+     * unanswered (personas Task 10.1).
      */
     @Test
     fun joinerRefusesAWelcomeNotSignedByTheChallengeKey() = runTest {
@@ -277,13 +278,14 @@ class PersonaHostTest {
             welcome(c, signed = sign(host, c).let { it.copyOf().also { w -> w[w.lastIndex] = (w[w.lastIndex] + 1).toByte() } })
         }
         val honest = handHost().apply { val c = challenge(host); welcome(c, signed = sign(host, c)) }
-        val versionOne = handHost().apply { welcome(challenge(host, version = 1), signed = null) }
+        val versionOne = handHost().apply { versionOneExchange(host) }
         assertAll(
             { assertEquals(false, unsigned.admitted(), "an unsigned Welcome after a version-2 challenge admits nobody") },
             { assertEquals(false, otherKey.admitted(), "nor one signed by another key") },
             { assertEquals(false, tampered.admitted(), "nor one whose signature was tampered with") },
             { assertEquals(true, honest.admitted(), "control: signed by the challenge key, it admits") },
-            { assertEquals(true, versionOne.admitted(), "control: a version-1 exchange takes the unsigned Welcome") },
+            { assertEquals(0, versionOne.proofs(), "a version-1 challenge is not answered (personas Task 10.1)") },
+            { assertEquals(false, versionOne.admitted(), "and the unsigned Welcome after it admits nobody") },
         )
         listOf(unsigned, otherKey, tampered, honest, versionOne).forEach { it.room.leave() }
     }
@@ -627,19 +629,33 @@ class PersonaHostTest {
     private class HandHost(val test: TestScope, val board: Switchboard, val room: Room, val bob: PeerId, val joinerKey: DidKey) {
         private val hello get() = board.sent(from = bob).filterIsInstance<AdmitMessage.Hello>().last()
 
-        /** Inject a challenge signed by [host] as [hostPersona], in [version]; the joiner answers it. */
-        suspend fun challenge(host: DeviceKey, hostPersona: PersonaId? = null, version: Int = 2): Challenge {
+        /** Inject a challenge signed by [host] as [hostPersona]; the joiner answers it. */
+        suspend fun challenge(host: DeviceKey, hostPersona: PersonaId? = null): Challenge {
             val joinerNonce = checkNotNull(hello.joinerNonce)
             val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
-            val statement = if (version == 1) {
-                Challenge.sign(host, KEY_SEAT_ROOM.value, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
-            } else {
-                Challenge.signV2(host, hostPersona, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
-            }
+            val statement = Challenge.signV2(host, hostPersona, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
             board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(statement.wire))
             test.testScheduler.runCurrent()
-            assertEquals(1, board.sent(from = bob, to = KEY_SEAT_HOST).filterIsInstance<AdmitMessage.Proof>().size, "rig: the joiner answered the challenge")
+            assertEquals(1, proofs(), "rig: the joiner answered the challenge")
             return statement
+        }
+
+        /**
+         * Inject a version-1 challenge signed by [host], as builds before protocol 17 sent it, then
+         * the unsigned direct Welcome and intro such a host sent after it.
+         */
+        suspend fun versionOneExchange(host: DeviceKey) {
+            val joinerNonce = checkNotNull(hello.joinerNonce)
+            val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(legacyV1Challenge(host, KEY_SEAT_ROOM.value, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)))
+            test.testScheduler.runCurrent()
+            board.inject(
+                KEY_SEAT_HOST,
+                bob,
+                AdmitMessage.Welcome(bob.value, "Bob", "session-bob", joinerKey, roomId = KEY_SEAT_ROOM.value, answers = joinerNonce, membership = HAND_MEMBERSHIP),
+            )
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, host.id, answers = joinerNonce))
+            test.testScheduler.runCurrent()
         }
 
         /** The welcome [host] signs for this joiner in [challenge]'s exchange, as [hostPersona]. */

@@ -336,10 +336,26 @@ class DeviceProofTest {
         )
     }
 
+    /**
+     * Version 1 is refused (personas Task 10.1): it signs no persona field, so a server reading it
+     * could not tell a device dialling as itself from one whose persona was stripped on the way. The
+     * control is the same five fields at version 2 with an empty persona, which decode.
+     */
+    @Test
+    fun v1IsRefused() = runTest {
+        val fiveFields = "0021" + GENERATOR_COMPRESSED_HEX + "0009" + "68747470733a2f2f61" + "0002" + "2f62" + "0005" + "3031323334" + "0000"
+        val tag = "0012" + "6b75696c742f6465766963652d70726f6f66"
+        val v1 = (tag + "01" + fiveFields).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        val v2 = (tag + "02" + fiveFields + "0000").hexToByteArray() + PLACEHOLDER_SIGNATURE
+        assertAll(
+            { assertNull(DeviceProof.decode(v1), "a version-1 proof is refused") },
+            { assertEquals(GENERATOR_KEY, assertNotNull(DeviceProof.decode(v2), "control: version 2 decodes").subject) },
+        )
+    }
+
     @Test
     fun aVersion2ProofWithNoPersonaIsTheDeviceItself() = runTest {
-        // Decode-only: sign writes version 1 for a device dialling as itself, but a version 2 proof
-        // with an empty persona field reads as the same thing.
+        // What sign writes for a device dialling as itself: version 2, with an empty persona field.
         val vector = (
             "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
                 "02" + // version 2
@@ -356,9 +372,9 @@ class DeviceProofTest {
             { assertNull(decoded.persona, "no persona") },
             { assertEquals(GENERATOR_KEY, decoded.subject) },
             { assertContentEquals(NONCE, decoded.nonce) },
-            { assertEquals(1, asItself.wire[VERSION_OFFSET].toInt(), "sign writes version 1 for a device dialling as itself") },
+            { assertEquals(2, asItself.wire[VERSION_OFFSET].toInt(), "sign writes version 2 for a device dialling as itself") },
             { assertNull(asItself.persona, "and names no persona") },
-            { assertNotEquals(asItself, decoded, "the two encodings are two proofs: a signature over one is not over the other") },
+            { assertEquals(asItself, decoded, "the vector is what sign writes, byte for byte") },
         )
     }
 
