@@ -27,7 +27,8 @@ import kotlin.random.Random
  * A hub-spoke mesh client whose every dial says who it is: the peer id each link announces, and,
  * for a dial as a persona, the persona's statements, come from [weft] fresh on every [weave].
  *
- * [KtorMeshClientLoom] fixes its peer id when it is built. This loom takes it from the dial, so one
+ * [KtorMeshClientLoom] fixes its peer id when it is built, and a rendezvous can only choose another
+ * id, never carry a proof or a persona's statements. This loom takes all three from the dial, so one
  * loom dials a hub as several of the device's personas, one link per persona, each under its own
  * key's [KeyedPeerId], and switching persona builds no new loom. A [DeviceProofDialer] makes the
  * dials:
@@ -41,6 +42,12 @@ import kotlin.random.Random
  * sends the persona's statements as the link's first frame, before the `MeshHello`, always; a dial
  * as the device sends its hello first, as [KtorMeshClientLoom] does. The two looms speak the same
  * wire to the same hub: a `MuxServerLoom`, or a hosted overlay over a `KtorConnectionSource`.
+ *
+ * A rendezvous that chooses an id ([Rendezvous.selfId]) is presented in place of the dial's
+ * [HubDialContext.peerId], in the `?peer=` query and the `MeshHello` alike; the dial keeps its proof
+ * and its first frame. The loom takes the id as given, so on a keyed hub (one admitting by [keyed]),
+ * which refuses a link announcing an id under any key but the one its proof names, the chosen id
+ * must be a [KeyedPeerId] under that key.
  *
  * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
  * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
@@ -106,7 +113,8 @@ public class KtorHubLinkLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorHubLinkLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                httpClient.dialHubLink(advertisement.url, weft(), dispatcher, random, policy)
+                val dial = weft()
+                httpClient.dialHubLink(advertisement.url, rendezvous.selfId?.let(dial::announcing) ?: dial, dispatcher, random, policy)
             }
         }
 }

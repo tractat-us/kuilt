@@ -35,9 +35,9 @@ import kotlin.random.Random
  * a 2-peer relay with no in-band handshake.
  *
  * **PeerId discovery:**
- *  - This spoke's own [PeerId] is fixed at construction as [selfPeerId] and appended as
- *    `?peer=<id>` on every join (mirroring [KtorClientLoom]) and, redundantly, carried in the
- *    in-band `MeshHello`.
+ *  - This spoke's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else
+ *    [selfPeerId], fixed at construction. It is appended as `?peer=<id>` on the dial (mirroring
+ *    [KtorClientLoom]) and, redundantly, carried in the in-band `MeshHello`.
  *  - The remote hub's [PeerId] is learned from the `MeshHello` preamble it sends back — it does
  *    **not** come from [WebSocketAdvertisement.serverPeerId] (the mesh handshake is authoritative).
  *
@@ -63,9 +63,9 @@ import kotlin.random.Random
  *   [peerMesh] (which guards its own state with primitives — the dispatcher is scheduling-only,
  *   never a serialization crutch). Production default is [Dispatchers.Default]; tests inject a
  *   dispatcher derived from the test scheduler.
- * @param selfPeerId The fabric identity this loom presents on every join. Defaults to a random
- *   UUID minted once at construction; supply a deterministic value for stable identity across
- *   reconnects.
+ * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
+ *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
+ *   stable identity across reconnects.
  * @param random Source of the per-connection mesh nonce. Production defaults to [Random.Default];
  *   tests pass a seeded [Random] so the dedup tiebreak is deterministic.
  * @param policy Delivery policy for the spoke seam's inbound spool. Defaults to
@@ -116,7 +116,13 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                httpClient.dialHubLink(advertisement.url, HubDialContext(weft(), selfPeerId), dispatcher, random, policy)
+                httpClient.dialHubLink(
+                    advertisement.url,
+                    HubDialContext(weft(), rendezvous.selfId ?: selfPeerId),
+                    dispatcher,
+                    random,
+                    policy,
+                )
             }
         }
 }

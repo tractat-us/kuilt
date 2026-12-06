@@ -36,6 +36,9 @@ public class HubDialContext internal constructor(
     /** Whether this dial sends a persona's statements as its first frame: a dial as a persona. */
     public val sendsPersonaGraph: Boolean get() = firstFrameBytes != null
 
+    /** This dial announcing [peerId] instead, with the same [dialContext] and first frame. */
+    internal fun announcing(peerId: PeerId): HubDialContext = HubDialContext(dialContext, peerId, firstFrameBytes)
+
     override fun toString(): String =
         "HubDialContext(peerId=${peerId.value}, sendsPersonaGraph=$sendsPersonaGraph)"
 }
