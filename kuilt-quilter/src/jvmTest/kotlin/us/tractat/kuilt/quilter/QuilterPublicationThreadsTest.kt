@@ -13,9 +13,11 @@ package us.tractat.kuilt.quilter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -26,6 +28,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -46,7 +49,8 @@ class QuilterPublicationThreadsTest {
     @Test
     fun aLaterPublicationOfAnEarlierViewDoesNotGoBack() {
         val pool = Executors.newFixedThreadPool(2) { r -> Thread(r).apply { isDaemon = true } }
-        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
+        val escapes = Escapes()
+        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher() + escapes.handler)
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("never-backwards")) }
             val q = Quilter(seam, GCounter.ZERO, GCounter.serializer(), scope)
@@ -60,6 +64,9 @@ class QuilterPublicationThreadsTest {
                     resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
                 }
             }
+            // A section of the replicator's own lands here, on a pool thread, as its peers collector's
+            // first one did on main's red (#4161): the hook runs on every publication, not just the test's.
+            runBlocking { scope.launch { q.publish() }.join() }
             threadA = Thread { q.mutate { it.inc(q.replica, 1L) } }.apply { isDaemon = true; name = "writer-a" }
             threadA.start()
             assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "a parked between release and publish")
@@ -72,6 +79,7 @@ class QuilterPublicationThreadsTest {
                 { assertEquals(2L, q.state.value.value, "a's later publication of its earlier view did not take the flow back") },
                 { assertEquals(q.truthForTest().version, q.publishedForTest.version, "published equals the truth at rest") },
                 { oracle.assertRanAndHeld() },
+                { escapes.assertNone() },
             )
         } finally {
             scope.cancel()
@@ -93,7 +101,8 @@ class QuilterPublicationThreadsTest {
         val pool = Executors.newSingleThreadExecutor { r -> Thread(r).apply { isDaemon = true } }
         val hold = CountDownLatch(1)
         pool.execute { hold.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
-        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
+        val escapes = Escapes()
+        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher() + escapes.handler)
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("snapshot-taken-elsewhere")) }
             val q = Quilter(seam, GCounter.ZERO, GCounter.serializer(), scope)
@@ -122,6 +131,7 @@ class QuilterPublicationThreadsTest {
                 { assertEquals(1L, afterOwnPublish, "the writer's publish() returned with its write published") },
                 { assertEquals(1L, q.state.value.value, "and b's later landing changed nothing") },
                 { oracle.assertRanAndHeld() },
+                { escapes.assertNone() },
             )
         } finally {
             hold.countDown()
@@ -139,7 +149,8 @@ class QuilterPublicationThreadsTest {
     @Test
     fun onAnImmediateDispatcherEveryPublicationAndSendIsMadeWithNoLockHeld() {
         val main = Immediate("publication-immediate")
-        val scope = CoroutineScope(SupervisorJob() + main)
+        val escapes = Escapes()
+        val scope = CoroutineScope(SupervisorJob() + main + escapes.handler)
         try {
             val rig = PublicationRig { it.rawLockForTest.isHeldByCurrentThread }
             val oracle = Oracle()
@@ -186,11 +197,25 @@ class QuilterPublicationThreadsTest {
                 },
                 { assertTrue(sends.any { it.kind == "broadcast" } && sends.any { it.kind == "sendTo" }, "both kinds of send happened") },
                 { oracle.assertRanAndHeld() },
+                { escapes.assertNone() },
             )
         } finally {
             scope.cancel()
             main.executor.shutdownNow()
         }
+    }
+
+    /**
+     * Keeps what a coroutine on this test's own threads throws. Without a handler on the scope it
+     * goes to kotlinx-coroutines-test's global collector, which fails the next `runTest` in the JVM
+     * instead, in whichever class that is: main's red after #4161 was this file's throw, charged to
+     * `QuilterPublishesUnlockedTest`.
+     */
+    private class Escapes {
+        private val caught = ConcurrentLinkedQueue<Throwable>()
+        val handler = CoroutineExceptionHandler { _, failure -> caught += failure }
+
+        fun assertNone() = assertEquals(emptyList(), caught.toList(), "a coroutine on the test's threads threw and nothing saw it")
     }
 
     /** Counts the checks [Quilter.checkEveryPublication] makes, from whichever thread publishes. */
