@@ -2,18 +2,25 @@
 
 package us.tractat.kuilt.conformance
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
-import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
+import us.tractat.kuilt.core.MuxServerLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStore
@@ -23,10 +30,15 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomFactory
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import us.tractat.kuilt.test.fabric.connectionPair
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Instant
 
@@ -52,32 +64,57 @@ internal enum class TwoPersonaLink {
      * reusing its randomness across personas would send.
      */
     SharedSalt,
+
+    /**
+     * Once B's link has dropped, every Proof B's room sends on its way back in also carries the pass
+     * naming persona A that the device's one key store holds: what a room whose pass filter let another
+     * persona's pass through would send (#4206). The store holds that pass in every rig, since A and B
+     * share it; only this one presents it from B, and only on the way back in.
+     */
+    PresentsTheOtherPersonasPass,
 }
 
 /**
- * The reference two-persona rig: [SeamRoomFactory]s over an [InMemoryLoom] per room, on the test's
- * clock. Room one is hosted by fake device 310 and room two by 311. Fake device 300 mints personas A
- * and B in one persona store and joins as each. Fake device 301 is the unrelated device: it mints a
- * persona of its own and joins both rooms as it, so it sends every constant a persona sends. Each role
- * weaves through a loom that records every frame its seams send, so a capture is exactly what that
- * role handed the fabric.
+ * The reference two-persona rig: [SeamRoomFactory]s on the test's clock, each room hosted over a
+ * [MuxServerLoom] of its own and joined over [MuxClientLoom]s, so a joiner's link can drop and heal in
+ * place, as the reference return harness's do (#4206). Room one is hosted by fake device 310 and room
+ * two by 311. Fake device 300 mints personas A and B in one persona store and joins as each. Fake
+ * device 301 is the unrelated device: it mints a persona of its own and joins both rooms as it, so it
+ * sends every constant a persona sends. Each role weaves through a loom that records every frame its
+ * seams send, so a capture is exactly what that role handed the fabric.
  *
- * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex), for a
- * control to look for in the row's red; `null` for [TwoPersonaLink.None].
+ * Every joiner room rides a link of its own ([Link]): A's into room one, B's into room two, and one
+ * of the unrelated device's into each. [TwoPersonaRig.drop] closes a role's links and holds them down,
+ * [TwoPersonaRig.restore] lets them back, and the room's own re-weave heals them.
+ *
+ * [planted] is the value [link] makes the two personas share, as it travels (a raw salt as hex, a
+ * pass's id as hex), for a control to look for in the row's red; `null` for [TwoPersonaLink.None],
+ * and for [TwoPersonaLink.PresentsTheOtherPersonasPass] until B's room has presented A's pass.
  */
 internal class ReferenceTwoPersonaRig(
     private val rig: TwoPersonaRig,
-    val planted: String?,
-) : TwoPersonaRig by rig
+    private val plantedNow: () -> String?,
+) : TwoPersonaRig by rig {
+    val planted: String? get() = plantedNow()
+}
 
 /** Builds the [ReferenceTwoPersonaRig], linking its personas by [link]. */
 internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = TwoPersonaLink.None): ReferenceTwoPersonaRig {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-    // One loom per room: a flat InMemoryLoom cross-admits two rooms' members.
-    val loomOne = InMemoryLoom()
-    val loomTwo = InMemoryLoom()
+    val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor]) { "runTest supplies a dispatcher" }
+    // One server per room, each its own host's: rooms on one flat loom would cross-admit their members.
+    val sourceOne = InMemoryConnectionSource()
+    val sourceTwo = InMemoryConnectionSource()
+    val serverOne = MuxServerLoom(sourceOne, backgroundScope, PeerId("host-one"), RoomAuthorizer.AllowAll, dispatcher, Random(SERVER_ONE_SEED))
+    val serverTwo = MuxServerLoom(sourceTwo, backgroundScope, PeerId("host-two"), RoomAuthorizer.AllowAll, dispatcher, Random(SERVER_TWO_SEED))
+    val seeds = atomic(LINK_SEED_BASE)
+    fun link(source: InMemoryConnectionSource) = Link(source, backgroundScope, dispatcher) { seeds.getAndIncrement() }
+    val linkA = link(sourceOne)
+    val linkB = link(sourceTwo)
+    val linkCOne = link(sourceOne)
+    val linkCTwo = link(sourceTwo)
     fun factory(loom: Loom, store: DeviceKeyStore, actAs: ActAs, deviceId: String) =
-        SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { actAs }, deviceId = { deviceId })
+        SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { actAs }, deviceId = { deviceId }, heartbeatConfig = REFERENCE_JOINER_HEARTBEAT)
 
     val device = fakeKeyStore(300)
     val storeKey = StoreKey("rig.two-personas")
@@ -94,7 +131,7 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
             copy.write(storeKey, bytes.replacingOnce(mintedB.localDeviceId, mintedA.localDeviceId))
             PersonaStore.open(copy, device, device.keyScheme, storeKey)
         }
-        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt -> minted
+        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt, TwoPersonaLink.PresentsTheOtherPersonasPass -> minted
     }
     val personaA = personas.held(mintedA.id)
     val personaB = personas.held(mintedB.id)
@@ -102,9 +139,8 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
         TwoPersonaLink.SharedDeviceId -> check(personaA.localDeviceId == personaB.localDeviceId) {
             "rig: the rewritten store sends one device id for both personas: ${personaA.localDeviceId}, ${personaB.localDeviceId}"
         }
-        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt -> check(personaA.localDeviceId != personaB.localDeviceId) {
-            "rig: the persona store gave A and B one device id, ${personaA.localDeviceId}"
-        }
+        TwoPersonaLink.None, TwoPersonaLink.SharedPeerId, TwoPersonaLink.SharedSalt, TwoPersonaLink.PresentsTheOtherPersonasPass ->
+            check(personaA.localDeviceId != personaB.localDeviceId) { "rig: the persona store gave A and B one device id, ${personaA.localDeviceId}" }
     }
 
     val sentA = Capture()
@@ -112,17 +148,20 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
     val sentC = Capture()
     // The device as itself: an id the personas' rooms must never send, since they never call the provider.
     val deviceAsItself = "d2f1c9a07e3b4c58"
-    val asA = factory(CapturingLoom(loomOne, sentA), device, ActAs.Persona(personaA, personas), deviceAsItself)
-    val asB = factory(CapturingLoom(loomTwo, sentB), device, ActAs.Persona(personaB, personas), deviceAsItself)
+    val asA = factory(CapturingLoom(linkA.loom, sentA), device, ActAs.Persona(personaA, personas), deviceAsItself)
+    // The leak sits above the capture, so what it adds is captured as B's room sent it.
+    val leak = if (link == TwoPersonaLink.PresentsTheOtherPersonasPass) OtherPersonasPass(device, personaA) else null
+    val loomB: Loom = CapturingLoom(linkB.loom, sentB).let { captured -> leak?.over(captured) ?: captured }
+    val asB = factory(loomB, device, ActAs.Persona(personaB, personas), deviceAsItself)
     val sharedPeerId = PeerId("kp-one-id-for-two-personas")
     val other = fakeKeyStore(301)
     val otherPersonas = PersonaStore.open(InMemoryDurableStore(), other, other.keyScheme)
     val otherActs = ActAs.Persona(otherPersonas.mint(Random(MINT_UNRELATED)), otherPersonas)
     val rig = object : TwoPersonaRig {
-        override val hostOne: RoomFactory = factory(loomOne, fakeKeyStore(310), ActAs.Device, "5b8e07c1a94f3d26")
+        override val hostOne: RoomFactory = factory(serverOne, fakeKeyStore(310), ActAs.Device, "5b8e07c1a94f3d26")
         override val patternOne: Pattern = Pattern(ROOM_ONE)
         override val joinOne: Tag = InMemoryTag(ROOM_ONE)
-        override val hostTwo: RoomFactory = factory(loomTwo, fakeKeyStore(311), ActAs.Device, "e46a1f9c02d7b835")
+        override val hostTwo: RoomFactory = factory(serverTwo, fakeKeyStore(311), ActAs.Device, "e46a1f9c02d7b835")
         override val patternTwo: Pattern = Pattern(ROOM_TWO)
         override val joinTwo: Tag = InMemoryTag(ROOM_TWO)
         override val asPersonaA: RoomFactory = if (link == TwoPersonaLink.SharedPeerId) asA.joiningAs(sharedPeerId) else asA
@@ -130,23 +169,40 @@ internal suspend fun TestScope.referenceTwoPersonaRig(link: TwoPersonaLink = Two
         override val asPersonaB: RoomFactory = if (link == TwoPersonaLink.SharedPeerId) asB.joiningAs(sharedPeerId) else asB
         override val personaB: PersonaId = personaB.id
         override val unrelated: RoomFactory =
-            factory(CapturingLoom(ByRoom(mapOf(ROOM_ONE to loomOne, ROOM_TWO to loomTwo)), sentC), other, otherActs, "7a90e1bd33c04f12")
+            factory(CapturingLoom(ByRoom(mapOf(ROOM_ONE to linkCOne.loom, ROOM_TWO to linkCTwo.loom)), sentC), other, otherActs, "7a90e1bd33c04f12")
 
         override fun sentAsA(): List<ByteArray> = sentA.frames()
 
         override fun sentAsB(): List<ByteArray> = sentB.frames()
 
         override fun sentByUnrelated(): List<ByteArray> = sentC.frames()
+
+        private fun linksOf(role: TwoPersonaRole): List<Link> = when (role) {
+            TwoPersonaRole.PersonaA -> listOf(linkA)
+            TwoPersonaRole.PersonaB -> listOf(linkB)
+            TwoPersonaRole.Unrelated -> listOf(linkCOne, linkCTwo)
+        }
+
+        override suspend fun drop(role: TwoPersonaRole) {
+            if (role == TwoPersonaRole.PersonaB) leak?.arm()
+            linksOf(role).forEach { it.drop() }
+        }
+
+        override suspend fun restore(role: TwoPersonaRole) = linksOf(role).forEach { it.restore() }
+
+        override fun heals(role: TwoPersonaRole): Int = linksOf(role).sumOf { it.heals() }
+
+        override suspend fun heldByTheDevice(): List<Grant> = device.grants()
     }
-    val planted = when (link) {
-        TwoPersonaLink.None -> null
+    val planted: String? = when (link) {
+        TwoPersonaLink.None, TwoPersonaLink.PresentsTheOtherPersonasPass -> null
         TwoPersonaLink.SharedDeviceId -> personaA.localDeviceId
         TwoPersonaLink.SharedPeerId -> sharedPeerId.value
         TwoPersonaLink.SharedSalt -> personas.salt(personaA.id).also { salt ->
             check(salt == personas.salt(personaB.id)) { "rig: A and B were minted from one seed but carry two salts" }
         }
     }
-    return ReferenceTwoPersonaRig(rig, planted)
+    return ReferenceTwoPersonaRig(rig) { planted ?: leak?.presented() }
 }
 
 private const val ROOM_ONE = "two-personas-one"
@@ -155,10 +211,7 @@ private const val ROOM_TWO = "two-personas-two"
 /** The loom in [rooms] whose room a rendezvous names, for the device that joins both. */
 private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
     override suspend fun weave(rendezvous: Rendezvous): Seam {
-        val name = when (rendezvous) {
-            is Rendezvous.New -> rendezvous.pattern.sessionName
-            is Rendezvous.Existing -> rendezvous.tag.sessionName
-        }
+        val name = sessionNameOf(rendezvous)
         return checkNotNull(rooms[name]) { "rig: no room named $name" }.weave(rendezvous)
     }
 }
@@ -167,6 +220,106 @@ private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
 private const val MINT_A = 1300
 private const val MINT_B = 1301
 private const val MINT_UNRELATED = 1302
+
+/** Nonce seeds for the two servers and the links' meshes, below every room's framing. */
+private const val SERVER_ONE_SEED = 1310
+private const val SERVER_TWO_SEED = 1311
+private const val LINK_SEED_BASE = 1320
+
+/**
+ * One device's link into one room: a [MuxClientLoom] over a base that dials the room's server afresh
+ * on each weave, under the id the room chose. [drop] closes the base and holds it down, so every
+ * re-weave fails until [restore]; the room's next re-weave after that heals its seam in place.
+ */
+private class Link(
+    private val source: InMemoryConnectionSource,
+    scope: CoroutineScope,
+    private val dispatcher: CoroutineContext,
+    private val seed: () -> Int,
+) {
+    // Atomics: the rig is driven from the test body and read from the rooms' own coroutines.
+    private val down = atomic(false)
+    private val weaves = atomic(0)
+
+    private val base = object : Loom {
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            check(!down.value) { "the reference two-persona rig holds this link down" }
+            val id = checkNotNull(rendezvous.selfId) { "rig: every joiner room here presents an id of its own" }
+            val (serverEnd, clientEnd) = connectionPair()
+            source.offer(serverEnd)
+            weaves.incrementAndGet()
+            return hubMesh(id, listOf(clientEnd), dispatcher, Random(seed()))
+        }
+    }
+
+    val loom = MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope, ::sessionNameOf)
+
+    /** The base weaves after the first: each one a heal its room asked for. */
+    fun heals(): Int = (weaves.value - 1).coerceAtLeast(0)
+
+    suspend fun drop() {
+        down.value = true
+        loom.closeBase()
+    }
+
+    fun restore() {
+        down.value = false
+    }
+}
+
+private fun sessionNameOf(rendezvous: Rendezvous): String = when (rendezvous) {
+    is Rendezvous.New -> rendezvous.pattern.sessionName
+    is Rendezvous.Existing -> rendezvous.tag.sessionName
+}
+
+/**
+ * The leak [TwoPersonaLink.PresentsTheOtherPersonasPass] plants: once [arm]ed, every Proof a seam of
+ * [over] sends also carries each pass [store] holds naming [personaA] or its key on this device. It
+ * rewrites nothing before then, so B's first admission is what an honest room sends.
+ */
+private class OtherPersonasPass(private val store: DeviceKeyStore, private val personaA: StoredPersona) {
+    private val armed = atomic(false)
+    private val leaked = atomic<String?>(null)
+
+    fun arm() {
+        armed.value = true
+    }
+
+    /** The id, as hex, of the first of A's passes a Proof carried; `null` before one did. */
+    fun presented(): String? = leaked.value
+
+    fun over(loom: Loom): Loom = object : Loom by loom {
+        // Delegation forwards `host` and `join` to [loom]'s own, which would weave past this override.
+        override suspend fun host(pattern: Pattern): Seam = weave(Rendezvous.New(pattern))
+
+        override suspend fun join(tag: Tag): Seam = weave(Rendezvous.Existing(tag))
+
+        // A re-weave is answered with the wrapper the room already holds, as [CapturingLoom] does.
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            val seam = loom.weave(rendezvous)
+            return lock.withLock { wrapped.firstOrNull { it.inner === seam } ?: Rewriting(seam).also { wrapped += it } }
+        }
+    }
+
+    private val lock = reentrantLock()
+    private val wrapped = mutableListOf<Rewriting>()
+
+    private inner class Rewriting(val inner: Seam) : Seam by inner {
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) = inner.sendTo(peer, rewrite(payload))
+
+        override suspend fun broadcast(payload: ByteArray) = inner.broadcast(rewrite(payload))
+    }
+
+    private suspend fun rewrite(payload: ByteArray): ByteArray {
+        if (!armed.value) return payload
+        val proof = AdmitMessage.decode(payload) as? AdmitMessage.Proof ?: return payload
+        val named = setOf(GrantSubject.Persona(personaA.id), GrantSubject.Key(personaA.key.id))
+        val passes = store.grants().filter { it.subject in named }
+        check(passes.isNotEmpty()) { "rig: the device's store held no pass naming persona A when B's room came back in" }
+        leaked.compareAndSet(null, passes.first().id.toHexString())
+        return AdmitMessage.encode(AdmitMessage.Proof(proof.statement, proof.grants + passes.map(Grant::wire), proof.personaStatements))
+    }
+}
 
 /** [id]'s inception salt, as hex. */
 private fun PersonaStore.salt(id: PersonaId): String =
@@ -208,9 +361,19 @@ private class Capture {
 /**
  * [inner], with every seam it weaves recording what it sends into [capture]. `host` and `join` are
  * overridden too, since delegation would otherwise forward them past [weave].
+ *
+ * A room's re-weave is handed the seam it already holds, healed in place, so a seam [inner] has woven
+ * before is answered with the wrapper it got then: the room's reconnect checks it is handed back its
+ * own seam.
  */
 private class CapturingLoom(private val inner: Loom, private val capture: Capture) : Loom by inner {
-    override suspend fun weave(rendezvous: Rendezvous): Seam = CapturingSeam(inner.weave(rendezvous), capture)
+    private val lock = reentrantLock()
+    private val wrapped = mutableListOf<CapturingSeam>()
+
+    override suspend fun weave(rendezvous: Rendezvous): Seam {
+        val seam = inner.weave(rendezvous)
+        return lock.withLock { wrapped.firstOrNull { it.inner === seam } ?: CapturingSeam(seam, capture).also { wrapped += it } }
+    }
 
     override suspend fun host(pattern: Pattern): Seam = weave(Rendezvous.New(pattern))
 
@@ -218,7 +381,7 @@ private class CapturingLoom(private val inner: Loom, private val capture: Captur
 }
 
 /** [inner], recording each frame it is asked to send before handing it on. */
-private class CapturingSeam(private val inner: Seam, private val capture: Capture) : Seam by inner {
+private class CapturingSeam(val inner: Seam, private val capture: Capture) : Seam by inner {
     override suspend fun broadcast(payload: ByteArray) {
         capture.add(payload)
         inner.broadcast(payload)

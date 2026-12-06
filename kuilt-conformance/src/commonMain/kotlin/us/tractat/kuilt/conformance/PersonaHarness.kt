@@ -3,6 +3,7 @@ package us.tractat.kuilt.conformance
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.RoomFactory
@@ -160,4 +161,41 @@ public interface TwoPersonaRig {
 
     /** Every frame [unrelated]'s rooms have sent so far, in either room, as it left the device. */
     public fun sentByUnrelated(): List<ByteArray>
+
+    /**
+     * Tear the link of [role]'s rooms, as [ReturnDevice.drop] does: each room reads the tear and starts
+     * its own reconnect, and every re-weave it attempts fails until [restore]. For
+     * [TwoPersonaRole.Unrelated] that is its link in each room. For
+     * [RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect] (#4206).
+     */
+    public suspend fun drop(role: TwoPersonaRole)
+
+    /** Let [role]'s links come back: each room's next re-weave heals the **same** seam, under the same peer id. */
+    public suspend fun restore(role: TwoPersonaRole)
+
+    /**
+     * How many times [role]'s rooms healed their seam in place through their own re-weave, as
+     * [ReturnDevice.heals] counts: what shows a row its drop was answered by the room's own reconnect.
+     */
+    public fun heals(role: TwoPersonaRole): Int
+
+    /**
+     * Every pass the shared device's key store holds now: [asPersonaA]'s and [asPersonaB]'s side by
+     * side, since they are one device with one store. The reconnect row reads it to assert that the
+     * store held a pass naming persona A when persona B came back in, so B had A's pass to hand and
+     * presented none of it.
+     */
+    public suspend fun heldByTheDevice(): List<Grant>
+}
+
+/** Whose links [TwoPersonaRig.drop] tears: the shared device as one of its personas, or the unrelated device. */
+public enum class TwoPersonaRole {
+    /** The shared device's room acting as [TwoPersonaRig.personaA], in room one. */
+    PersonaA,
+
+    /** The shared device's room acting as [TwoPersonaRig.personaB], in room two. */
+    PersonaB,
+
+    /** The unrelated device's rooms, one in each room. */
+    Unrelated,
 }
