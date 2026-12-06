@@ -33,9 +33,10 @@ the rules below as the reference version rather than a local convention.
   `reference/<family>/<section>.md`, not a number to raise. The measured sizes are recorded in
   `build/verification/verify-skill-body-budget.ok`. The `description:` is **eager**,
   loaded on every turn of every session and every subagent in every repo that vendors this file,
-  and Claude Code truncates it at `skillListingMaxDescChars`, **default 1,536 characters**. Past that a phrase
-  is not weak, it is **absent**: it never reaches the deciding model, so it routes nothing, and
-  nothing reports it.
+  and the Agent Skills spec caps it at **1,024 characters**, the cap `verifySkillDescriptionBudget`
+  enforces (#4211). Claude Code truncates it at `skillListingMaxDescChars`, **default 1,536
+  characters**. Past that a phrase is not weak, it is **absent**: it never reaches the deciding
+  model, so it routes nothing, and nothing reports it.
   This repo's own advice caused the failure — the same-PR bullet (in `docs-sync.md`) says "add the trigger phrases", so a
   skill that wasn't firing kept getting phrases appended, and `kuilt-primitives` reached 8,155
   characters of which **81% had never been seen by any model** (#2662). The receipt is #2572, and it
