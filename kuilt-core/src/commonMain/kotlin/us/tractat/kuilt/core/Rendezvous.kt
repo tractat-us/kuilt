@@ -13,9 +13,14 @@ package us.tractat.kuilt.core
  * first torn down; a room joined as two different personas is the case it exists for.
  *
  * `null` means the loom's own identity: the `selfId` it was built with, or the one it mints. A
- * non-null value is a promise every loom keeps, not a hint: the seam's [Seam.selfId] is that value,
- * and the far side sees frames from it under that id. A loom that cannot keep it does not take
- * the id quietly and present another. `SeamConformanceSuite` holds every fabric to it.
+ * non-null value is meant as a promise, not a hint: the seam's [Seam.selfId] is that value, and the
+ * far side sees frames from it under that id. A loom that keeps it does not take the id quietly
+ * and present another.
+ *
+ * **The promise is being rolled out fabric by fabric (#3954).** `:kuilt-core`'s looms and the test
+ * looms keep it now. Until the last fabric is moved, a loom that has not been moved yet still
+ * presents its own id; `SeamConformanceSuite.chosenSelfIdGap` names which harnesses are still
+ * waiting, and the suite fails a harness whose gap it has outgrown.
  */
 public sealed interface Rendezvous {
     /** The peer id the woven [Seam] presents, or `null` for the loom's own. See [Rendezvous]. */
@@ -26,6 +31,13 @@ public sealed interface Rendezvous {
         public val pattern: Pattern,
         override val selfId: PeerId? = null,
     ) : Rendezvous {
+        /**
+         * Host as the loom's own identity. Kept as its own constructor so callers compiled before
+         * [selfId] existed, and Java callers, still link: [PeerId] is a value class, so the
+         * two-argument constructor is synthetic on the JVM.
+         */
+        public constructor(pattern: Pattern) : this(pattern, null)
+
         init {
             requireUsableSelfId(selfId)
         }
@@ -36,18 +48,13 @@ public sealed interface Rendezvous {
         public val tag: Tag,
         override val selfId: PeerId? = null,
     ) : Rendezvous {
+        /** Join as the loom's own identity. Kept for the same reason as [New]'s one-argument form. */
+        public constructor(tag: Tag) : this(tag, null)
+
         init {
             requireUsableSelfId(selfId)
         }
     }
-}
-
-/**
- * A chosen id is a non-blank one. Refused here, on the type, so no loom meets a blank id it must
- * then either present (a peer with no name) or decline (which the contract gives it no way to do).
- */
-private fun requireUsableSelfId(selfId: PeerId?) {
-    require(selfId == null || selfId.value.isNotBlank()) { "a chosen peer id must not be blank" }
 }
 
 /**
@@ -57,4 +64,12 @@ private fun requireUsableSelfId(selfId: PeerId?) {
 public fun Rendezvous.withSelfId(selfId: PeerId?): Rendezvous = when (this) {
     is Rendezvous.New -> copy(selfId = selfId)
     is Rendezvous.Existing -> copy(selfId = selfId)
+}
+
+/**
+ * A chosen id is a non-blank one. Refused here, on the type, so no loom meets a blank id it must
+ * then either present (a peer with no name) or decline (which the contract gives it no way to do).
+ */
+private fun requireUsableSelfId(selfId: PeerId?) {
+    require(selfId == null || selfId.value.isNotBlank()) { "a chosen peer id must not be blank" }
 }
