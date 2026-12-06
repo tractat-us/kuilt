@@ -18,7 +18,7 @@
   <text class="sub" x="36" y="54">Each key is a writer with its own count. Each sentence says what its signer had seen. Arrival order never matters.</text>
 
   <text class="zone" x="48" y="90">ONE LANE PER SIGNING KEY</text>
-  <text class="zone" x="652" y="90">ONE KEY, ONE NUMBER, TWO SENTENCES</text>
+  <text class="zone" x="652" y="90">ONE NUMBER, TWO SENTENCES</text>
 
   <!-- lanes -->
   <line x1="48" y1="152" x2="620" y2="152" stroke="#262d3a"/>
