@@ -30,6 +30,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Fabrics](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md)
 - [Discovery](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#discovery)
 - [Your own transport](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#your-own-transport)
+- [A Mac and an iPhone in one room](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-mac-and-an-iphone-in-one-room)
 - [A cancelled dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-cancelled-dial)
 - [Proving the device's key on every dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#proving-the-devices-key-on-every-dial)
 - [Checking a device's key at the server](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#checking-a-devices-key-at-the-server)

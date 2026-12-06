@@ -78,15 +78,27 @@ Without these the OS silently blocks discovery.
 
 ## Running it from a macOS desktop JVM
 
-The fabric is not iOS/macOS-native-only: a **macOS-arm64 JVM** can host and join too, via the same
-`nwHost`/`nwJoin` calls. On the JVM they bridge over JNA to a bundled `libkuilt.dylib` (the module's
-own `macosArm64` shared library) that drives the real Network.framework binding. The key derivation
-(HKDF) runs JVM-side; only the derived key bytes cross into the native library.
+A Mac app on the JVM can join the same rooms as an iPhone. `appleNwLoom(serviceType, roomKey)` exists
+on the JVM too, with the same parameters, so a desktop build and a phone build wire the fabric with the
+same line and run the same host election over it:
 
-This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the dylib does not load,
-`availability()` reports `Unavailable`, and `nwHost`/`nwJoin` fail fast with an actionable message —
-use the mDNS/WebSocket fabrics for cross-platform LAN there. Probe `NwNativeLib.jvmAvailability()`
-first if you need to branch gracefully.
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#electOneLobbyOnDesktopAndPhone -->
+```kotlin
+val loom = appleNwLoom("_kuilt._tcp", roomCode)
+if (loom.availability() is FabricAvailability.Unavailable) return null
+return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode), priority = 0)
+```
+
+On the JVM the loom drives a bundled `libkuilt.dylib` (the module's own `macosArm64` shared library)
+over JNA, and the dylib runs the same Network.framework code the phone does. The key derivation (HKDF)
+runs JVM-side; only the derived key bytes cross into the native library. The loom advertises its
+`selfId` as its Bonjour name, and the dylib publishes that name as the TXT id, so a phone browsing for
+the desktop sees one id. `nwHost`/`nwJoin` are the one-shot forms, one line over the loom.
+
+This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the dylib does not load.
+`appleNwLoom` still returns a loom, whose `availability()` reports `Unavailable` with the reason, and a
+weave on it throws `IllegalStateException` before anything listens, as `nwHost`/`nwJoin` do. Check the
+availability and offer the mDNS/WebSocket fabrics there instead.
 
 On JDK 24 or later, the JVM prints a warning when the bridge first loads: *"A restricted method in
 java.lang.System has been called"*, naming JNA as the caller. Today it is only a warning, and the
@@ -187,8 +199,10 @@ loads the **real** dylib and exercises the cdecl surface end-to-end — protocol
 version, the `StableRef` runtime create/destroy lifecycle, callback registration,
 local browse start/stop, and `BridgeNwApi.close()` disposing the real native
 handle — while no-opping on Linux. (3) The K/N `NwLoopbackConformanceTest` proves
-`RealNwApi` itself over real `127.0.0.1` TLS-PSK. What **no** automated test yet
-covers is a full two-`BridgeNwApi` TLS-PSK handshake *through* the JNA boundary
-(the bridge builds the P2P/Bonjour `RealNwApi`, not the loopback-configured one, so
-a JVM↔JVM loopback would need extra loopback ABI) — that seam is left to the
-manual cross-process probe and the hardware pass.
+`RealNwApi` itself over real `127.0.0.1` TLS-PSK. (4) On a Mac, `NwBridgeLoopbackConformanceTest`
+runs the whole `SeamConformanceSuite` over two `BridgeNwApi`s *through* the JNA boundary, on the
+loopback ABI (`nw_runtime_create_loopback`), and `NwBridgeTlsPskTest` proves a matching room key
+connects and a different one is refused there. Both open their bridges with `openBridge`, the path
+`appleNwLoom` ships, so the PSK they prove is the one derived from the room key. Bonjour through the
+dylib, including the agreement of the advertised name and the TXT id, is `NwBridgeBonjourTest`, which
+runs only with `-Pnw.realnet.tests=true`. The phone half is the hardware pass.
