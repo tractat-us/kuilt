@@ -341,10 +341,11 @@ class HubHelloTest {
         next.broadcast(hex(HELLO_16))
         next.broadcast(hex(TABLE_FRAME_1))
         within("the chosen-id room to admit the second client") { table.peers.first { BOB in it } }
+        val answer = within("the second client's answer") { atNext.await() }
 
         assertAll(
             { assertEquals(1, tore, "rig: the answer's send failed once") },
-            { assertEquals(HELLO_16, within("the second client's answer") { atNext.await() }.toByteArray().hex()) },
+            { assertEquals(HELLO_16, answer.toByteArray().hex()) },
             { assertEquals(setOf(CHOSEN, BOB), table.peers.value) },
         )
     }
