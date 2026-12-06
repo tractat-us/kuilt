@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 470" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif">
+  <style>
+    .title{fill:#e5e7eb;font-size:19px;font-weight:700}
+    .sub{fill:#7f848e;font-size:12.5px}
+    .zone{font-size:11px;font-weight:700;letter-spacing:.5px;fill:#7f848e}
+    .name{font-size:15px;font-weight:700}
+    .dev{font-size:14px;font-weight:700;fill:#c3c9d4}
+    .chip{font-size:11px;font-weight:700}
+    .d{font-size:10px;fill:#9aa0ab}
+    .is{fill:#6b7280;font-size:11px;font-style:italic}
+  </style>
+  <rect fill="#161a22" width="880" height="470"/>
+  <text class="title" x="36" y="34">One person, many faces, every device</text>
+  <text class="sub" x="36" y="54">A room sees a persona, and that persona's key on the device that joined. Never the device's own key.</text>
+
+  <text class="zone" x="48" y="92">WHAT ROOMS SEE: PERSONAS</text>
+
+  <rect x="60" y="104" width="220" height="52" rx="11" fill="#17202b" stroke="#61afef"/>
+  <text class="name" x="76" y="128" fill="#61afef">Maya</text>
+  <text class="d" x="76" y="146">her everyday self</text>
+
+  <rect x="330" y="104" width="220" height="52" rx="11" fill="#211a29" stroke="#c678dd"/>
+  <text class="name" x="346" y="128" fill="#c678dd">Wild Card</text>
+  <text class="d" x="346" y="146">for trying silly conventions</text>
+
+  <rect x="600" y="104" width="220" height="52" rx="11" fill="#241f15" stroke="#e5c07b"/>
+  <text class="name" x="616" y="128" fill="#e5c07b">M. Ortiz</text>
+  <text class="d" x="616" y="146">the name her club knows</text>
+
+  <text class="is" x="290" y="134">no link</text>
+  <text class="is" x="560" y="134">no link</text>
+
+  <text class="zone" x="48" y="200">ONE PERSON'S DEVICES: EACH MAKES ONE KEY PER PERSONA (SAME COLOUR, SAME PERSONA)</text>
+
+  <!-- phone -->
+  <rect x="48" y="212" width="380" height="196" rx="13" fill="#1b212c" stroke="#3a4658"/>
+  <text class="dev" x="64" y="236">Phone</text>
+  <rect x="64" y="258" width="110" height="46" rx="8" fill="#17202b" stroke="#61afef"/>
+  <text class="chip" x="76" y="278" fill="#61afef">Maya's key</text>
+  <text class="d" x="76" y="294">made here</text>
+  <rect x="182" y="258" width="110" height="46" rx="8" fill="#211a29" stroke="#c678dd"/>
+  <text class="chip" x="194" y="278" fill="#c678dd">Wild Card's key</text>
+  <text class="d" x="194" y="294">made here</text>
+  <rect x="300" y="258" width="110" height="46" rx="8" fill="#241f15" stroke="#e5c07b"/>
+  <text class="chip" x="312" y="278" fill="#e5c07b">M. Ortiz's key</text>
+  <text class="d" x="312" y="294">made here</text>
+  <rect x="64" y="330" width="346" height="58" rx="8" fill="#161a22" stroke="#5a6472" stroke-dasharray="5 4"/>
+  <text class="chip" x="78" y="352" fill="#9aa0ab">the phone's own device key</text>
+  <text class="d" x="78" y="370">used only when the phone joins as itself, with no persona</text>
+
+  <!-- laptop -->
+  <rect x="452" y="212" width="380" height="196" rx="13" fill="#1b212c" stroke="#3a4658"/>
+  <text class="dev" x="468" y="236">Laptop</text>
+  <rect x="468" y="258" width="110" height="46" rx="8" fill="#17202b" stroke="#61afef"/>
+  <text class="chip" x="480" y="278" fill="#61afef">Maya's key</text>
+  <text class="d" x="480" y="294">a different key</text>
+  <rect x="586" y="258" width="110" height="46" rx="8" fill="#211a29" stroke="#c678dd"/>
+  <text class="chip" x="598" y="278" fill="#c678dd">Wild Card's key</text>
+  <text class="d" x="598" y="294">a different key</text>
+  <rect x="704" y="258" width="110" height="46" rx="8" fill="#241f15" stroke="#e5c07b"/>
+  <text class="chip" x="716" y="278" fill="#e5c07b">M. Ortiz's key</text>
+  <text class="d" x="716" y="294">a different key</text>
+  <rect x="468" y="330" width="346" height="58" rx="8" fill="#161a22" stroke="#5a6472" stroke-dasharray="5 4"/>
+  <text class="chip" x="482" y="352" fill="#9aa0ab">the laptop's own device key</text>
+  <text class="d" x="482" y="370">used only when the laptop joins as itself, with no persona</text>
+
+  <text class="sub" x="36" y="440">Every device makes its own key for each persona, and no key is ever copied. Adding a device vouches for its key.</text>
+  <text class="sub" x="36" y="458">Six keys, three faces. Nothing in the keys tells a room which device a face came from, or that two faces are one person.</text>
+</svg>

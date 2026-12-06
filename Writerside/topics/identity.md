@@ -10,6 +10,11 @@ it, and lets it back in.
 
 ![A phone leaves and comes back. First visit: it makes a key and the host signs it a pass. Away: it keeps both. Back: it shows the pass and signs a fresh challenge, and the host lets it back in.](identity-return.svg)
 
+A person is more than one phone, though. Maya plays on her phone and her
+laptop, under three names. Each name is a **persona**, and every device she
+owns can use any of them. No room can tell the names belong to one person.
+[One person, many names](identity-personas.md) shows how.
+
 ## The pieces, in the order a phone meets them {id="pieces"}
 
 **A key that stays on the device.** The first time the app runs, the phone
@@ -77,6 +82,8 @@ The host decides who gets in the first time, and for how long a pass lasts.
 
 - [Letting devices back in](identity-rooms.md): the host's rules, telling a
   returning member from a stranger, and revoking a lost phone.
+- [One person, many names](identity-personas.md): personas, the names a
+  person shows to rooms from every device they own, kept apart from each other.
 - [Keeping the device key](identity-key-stores.md): where the key lives on
   each platform, and what wipes it.
 - [Proving a device to a server](identity-server-proof.md): checking a key on
@@ -89,9 +96,10 @@ The host decides who gets in the first time, and for how long a pass lasts.
 
 ## The honest limits {id="limits"}
 
-- **It knows a device, not a person.** Two tabs of one browser share one key.
-  A phone restored from a backup gets a new key, and is a new device on
-  purpose.
+- **On its own, a key names a device, not a person.** Two tabs of one
+  browser share one key. A phone restored from a backup gets a new key, and is
+  a new device on purpose. To recognise a person across their devices, use a
+  [persona](identity-personas.md).
 - **Name a device by its key, never by its peer id.** On most fabrics a peer
   chooses its own id, and another device can take the id of a member who has
   dropped. [What identity protects](identity-security.md#protected) spells out

@@ -28,6 +28,11 @@
     <toc-element toc-title="Recognising Devices">
         <toc-element topic="identity.md"/>
         <toc-element topic="identity-rooms.md"/>
+        <toc-element topic="identity-personas.md">
+            <toc-element topic="identity-personas-devices.md"/>
+            <toc-element topic="identity-personas-revocation.md"/>
+            <toc-element topic="identity-personas-throwaway.md"/>
+        </toc-element>
         <toc-element topic="identity-key-stores.md"/>
         <toc-element topic="identity-server-proof.md"/>
         <toc-element topic="identity-app-signatures.md"/>

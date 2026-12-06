@@ -43,6 +43,17 @@ fabric module.
 
 [raft-guide]: https://tractat-us.github.io/kuilt/guide/
 
+### Devices that come back, people with many names
+
+A phone that drops off the Wi-Fi should get its seat back without a prompt.
+Each device keeps a key that never leaves it, and proves it on the way back in.
+
+A person is more than one device, though. They can hold several
+[personas][personas], names that every device they own can use and that no
+room can link to each other. There is no sign-up and no account server.
+
+[personas]: https://tractat-us.github.io/kuilt/guide/identity-personas.html
+
 ### Logs and metrics that outlive being offline
 
 When something goes wrong on a phone with no signal, the evidence is usually
@@ -135,8 +146,8 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 | `kuilt-deal` | all | Cryptographically fair card dealing (`DealSession`, `SraScheme`) + dealer-less fair-random seed agreement (`FairRandom`). |
 | `kuilt-game` | all | Turn-based game facade over `kuilt-raft`: `TurnSequencer` + `IndexedAction` + `SpeculativeSequencer` (optimistic apply + rollback). |
 | `kuilt-raft` | all | Raft consensus — leader election, log replication, snapshots, dynamic membership, linearizable reads, leadership transfer. |
-| `kuilt-identity` | all | Recognise a device when it comes back: one key per device that never leaves it (`DeviceKeyStore`), its public `did:key` name (`DidKey`), signed passes back into a room (`Grant`, `GrantTrust`, `RevocationList`), and a one-time proof of the key for a server (`DeviceProof`, `ProofNonces`, `DeviceProofGate`). See the [Recognising Devices guide](https://tractat-us.github.io/kuilt/guide/identity.html). |
-| `kuilt-session` | all | Membership-aware `Room` (`SeamRoom`): handshake, roster, key-bound return, partition detection. |
+| `kuilt-identity` | all | Recognise a device when it comes back: one key per device that never leaves it (`DeviceKeyStore`), its public `did:key` name (`DidKey`), signed passes back into a room (`Grant`, `GrantTrust`, `RevocationList`), a one-time proof of the key for a server (`DeviceProof`, `ProofNonces`, `DeviceProofGate`), and personas: names a person uses from every device, which no room can link (`PersonaStore`, `PersonaId`, `EphemeralPersona`). See the [Recognising Devices guide](https://tractat-us.github.io/kuilt/guide/identity.html). |
+| `kuilt-session` | all | Membership-aware `Room` (`SeamRoom`): handshake, roster, key-bound return, partition detection, and joining as a persona (`ActAs`). |
 
 **Fabrics**
 
