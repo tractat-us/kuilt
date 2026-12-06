@@ -8297,10 +8297,17 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // sides: a row for a module that has since been renamed or deleted describes a repo that no longer
 // exists, and nothing else in the build would ever notice.
 // A skill's `description:` is EAGER context — Claude Code puts it in the skill listing on every
-// turn of every session and every subagent, in every repo that vendors it — and the harness caps
-// each one at `skillListingMaxDescChars`, default **1536 characters**, truncating the overflow with
-// an ellipsis. Past that boundary a trigger phrase is not weak, it is ABSENT: it never reaches the
-// deciding model, so it can never route anything (#2662).
+// turn of every session and every subagent, in every repo that vendors it. The Agent Skills
+// specification caps a description at **1,024 characters**, and that is the cap this task enforces
+// (#4211). It counts code points, as the spec counts characters.
+//
+// Why exceeding it matters is the harness's own cap: Claude Code truncates each listing entry at
+// `skillListingMaxDescChars`, default **1,536 characters**, with an ellipsis. Past that boundary a
+// trigger phrase is not weak, it is ABSENT: it never reaches the deciding model, so it can never
+// route anything (#2662). Between the two numbers Claude Code still shows the text, but the file
+// breaks the spec that every other client loading a vendored copy is entitled to hold it to. This
+// task capped at 1,536 until #4211, so that window was green: #4200 cut `kuilt-primitives` to 1,019
+// for the spec, and #4210 then took it to 1,075 with this guard passing and was trimmed by hand.
 //
 // That failure is invisible from inside the repo, which is why it needs a guard rather than a note.
 // Nothing reds, no build fails, the file still reads as if it covers the concept — and the natural
@@ -8321,10 +8328,18 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // LOADING. It fails open — no error, no red, the skill just quietly stops being offered. Prefer an
 // em-dash. (This is lexical, not a YAML parse: the build has no YAML library on its classpath, and
 // these are the two hazards that have actually bitten.)
+//
+// A text scan is the strongest tier available here: the property is a character count of a YAML
+// scalar in a Markdown file, which no compiler or linter reads. It retires when SKILL.md is
+// generated with its own size check (#2793). THE POSITIVE CONTROL, run on every execution before
+// the tree is read, drives the same verdict function over fixtures: a description of exactly
+// 1,024 characters passes, 1,025 reds on the cap (the case the old 1,536 cap let through), and
+// each of the other three failures reds on its own shape. A guard whose comparison never fires
+// would otherwise read as a tree in which every description fits.
 val verifySkillDescriptionBudget by tasks.registering {
     group = "verification"
-    description = "Fails if a SKILL.md `description:` exceeds the skill-listing cap or breaks its " +
-        "YAML plain scalar (#2662)."
+    description = "Fails if a SKILL.md `description:` exceeds the Agent Skills spec's 1,024-character " +
+        "cap or breaks its YAML plain scalar (#2662, #4211)."
     val skillFiles = rootDir.resolve(".claude/skills").listFiles()
         ?.filter { it.isDirectory }
         ?.map { it.resolve("SKILL.md") }
@@ -8341,58 +8356,98 @@ val verifySkillDescriptionBudget by tasks.registering {
     outputs.file(stamp)
     outputs.cacheIf { true }
     doLast {
-        // Claude Code's `skillListingMaxDescChars` default, read out of the shipped CLI bundle and
-        // confirmed against a live listing, whose ellipsis fell at exactly character 1536.
-        val cap = 1536
-        val failures = mutableListOf<String>()
-        skillFiles.forEach { file ->
-            val text = file.readText()
+        // The Agent Skills specification's maximum for `description` (#4211). Claude Code's own
+        // listing cap, `skillListingMaxDescChars`, is 1,536 (read out of the shipped CLI bundle and
+        // confirmed against a live listing, whose ellipsis fell at exactly character 1536); it is
+        // the reason an overflow costs routing, and it is looser, so the spec's number is the cap.
+        val cap = 1024
+        val harnessCap = 1536
+
+        // The whole verdict for one SKILL.md, so the positive control below runs the same code the
+        // tree does.
+        fun failures(skill: String, text: String): List<String> {
+            val out = mutableListOf<String>()
             val frontmatter = Regex("""\A---\R(.*?)\R---\R""", RegexOption.DOT_MATCHES_ALL)
                 .find(text)?.groupValues?.get(1)
             if (frontmatter == null) {
-                failures += "${file.parentFile.name}: no YAML frontmatter block, so the skill " +
+                out += "$skill: no YAML frontmatter block, so the skill " +
                     "cannot declare a name or a description and will not load at all."
-                return@forEach
+                return out
             }
             // The scalar runs from `description:` to the next line that starts a new key, which is
             // how a multi-line plain scalar is folded. Mirrors the audit tool's reader.
             val body = Regex("""^description:[ \t]*(.*?)(?=^\w[\w-]*:|\z)""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE))
                 .find(frontmatter)?.groupValues?.get(1)?.trim()
             if (body.isNullOrEmpty()) {
-                failures += "${file.parentFile.name}: frontmatter has no non-empty `description:`. " +
+                out += "$skill: frontmatter has no non-empty `description:`. " +
                     "Without one the harness falls back to the first paragraph of the body, so the " +
                     "skill routes on text nobody wrote as a trigger."
-                return@forEach
+                return out
             }
-            if (body.length > cap) {
-                failures += "${file.parentFile.name}: `description:` is ${body.length} characters, " +
-                    "${body.length - cap} over the $cap-character skill-listing cap. The last " +
-                    "${body.length - cap} characters are TRUNCATED before any model sees them, so " +
-                    "every trigger phrase in them routes nothing. THE FIX is to remove a trigger, " +
-                    "not to add one — the budget is zero-sum. Explanatory prose belongs in the " +
-                    "cookbook; the kuilt-primitives body is lazy but capped by verifySkillBodyBudget. " +
-                    "The description holds triggers only."
+            val chars = body.codePointCount(0, body.length)
+            if (chars > cap) {
+                out += "$skill: `description:` is $chars characters, ${chars - cap} over the " +
+                    "$cap-character cap the Agent Skills spec sets for a description. Claude Code " +
+                    "truncates a listing entry at $harnessCap, and every trigger phrase past that " +
+                    "point routes nothing. THE FIX is to remove a trigger, not to add one — the " +
+                    "budget is zero-sum. Explanatory prose belongs in the cookbook; the " +
+                    "kuilt-primitives body is lazy but capped by verifySkillBodyBudget. The " +
+                    "description holds triggers only."
             }
             if (body.contains(": ")) {
-                failures += "${file.parentFile.name}: `description:` contains a colon-space, which " +
+                out += "$skill: `description:` contains a colon-space, which " +
                     "ends the YAML plain scalar and breaks the whole frontmatter block. The skill " +
                     "then stops loading entirely, with nothing going red. Use an em-dash."
             }
             if (body.contains(" #")) {
-                failures += "${file.parentFile.name}: `description:` contains a space-hash, which " +
+                out += "$skill: `description:` contains a space-hash, which " +
                     "starts a YAML comment and truncates the scalar. Same silent unloading as " +
                     "colon-space. Reword it."
             }
+            return out
         }
-        if (failures.isNotEmpty()) {
+
+        // Positive control, run on every execution: each arm must red on exactly its own shape,
+        // and the healthy arms must stay clear. The cap arms sit on the boundary, and the 1,025 arm
+        // is the case the old 1,536 cap passed. The supplementary-plane arm is one code point and
+        // two UTF-16 units, so a count by `length` would red it.
+        fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
+        val atCap = "a".repeat(cap)
+        val controls = listOf(
+            "at the cap" to (failures("x", skill(atCap)) to null),
+            "one over the cap" to (failures("x", skill(atCap + "a")) to "x: `description:` is ${cap + 1} characters, 1 over"),
+            "at the cap, one supplementary code point" to (failures("x", skill("a".repeat(cap - 1) + "🧵")) to null),
+            "colon-space" to (failures("x", skill("Use it for: rejoin")) to "x: `description:` contains a colon-space"),
+            "space-hash" to (failures("x", skill("Use it for #1")) to "x: `description:` contains a space-hash"),
+            "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
+            "empty description" to (failures("x", "---\nname: x\ndescription:\n---\n") to "x: frontmatter has no non-empty"),
+        )
+        val controlMisses = controls.mapNotNull { (name, case) ->
+            val (got, expected) = case
+            val ok = if (expected == null) got.isEmpty() else got.size == 1 && got[0].startsWith(expected)
+            if (ok) null else "$name — expected ${expected ?: "no failure"}, got $got"
+        }
+        if (controlMisses.isNotEmpty()) {
+            error(
+                "verifySkillDescriptionBudget disagrees with its own positive control (#4211), so its " +
+                    "verdict on the tree means nothing in either direction:\n  " +
+                    controlMisses.joinToString("\n  "),
+            )
+        }
+
+        val found = skillFiles.flatMap { failures(it.parentFile.name, it.readText()) }
+        if (found.isNotEmpty()) {
             error(
                 "Skill description(s) violate the eager-context contract (#2662):\n  " +
-                    failures.joinToString("\n  "),
+                    found.joinToString("\n  "),
             )
         }
         val out = stamp.get().asFile
         out.parentFile.mkdirs()
-        out.writeText("ok — ${skillFiles.size} skill description(s) within the $cap-char cap\n")
+        out.writeText(
+            "ok — ${skillFiles.size} skill description(s) within the $cap-char cap; positive control " +
+                "agreed on all ${controls.size} arms\n",
+        )
     }
 }
 
