@@ -260,11 +260,21 @@ internal fun List<Grant>.forgetting(persona: PersonaId, keys: Set<DidKey>): List
     return if (next.size == size) this else next
 }
 
+/**
+ * The issuer of every one of these grants that [persona] holds, each once, in list order: those
+ * letting in the persona ([GrantSubject.Persona]) or one of its [keys] ([GrantSubject.Key]). The hosts
+ * a retirement should reach ([PersonaStore.retire]). A grant [persona] issued is not one it holds.
+ */
+internal fun List<Grant>.issuersOfPassesHeldBy(persona: PersonaId, keys: Set<DidKey>): List<GrantAuthority> =
+    filter { it.isHeldBy(persona, keys) }.map { it.issuer }.distinct()
+
+private fun Grant.isHeldBy(persona: PersonaId, keys: Set<DidKey>): Boolean = when (val subject = subject) {
+    is GrantSubject.Persona -> subject.persona == persona
+    is GrantSubject.Key -> subject.key in keys
+}
+
 private fun Grant.names(persona: PersonaId, keys: Set<DidKey>): Boolean {
-    val bySubject = when (val subject = subject) {
-        is GrantSubject.Persona -> subject.persona == persona
-        is GrantSubject.Key -> subject.key in keys
-    }
+    val bySubject = isHeldBy(persona, keys)
     val byIssuer = when (val issuer = issuer) {
         is GrantAuthority.Persona -> issuer.persona == persona
         is GrantAuthority.Key -> issuer.signer in keys

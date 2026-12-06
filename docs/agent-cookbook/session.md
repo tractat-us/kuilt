@@ -1180,7 +1180,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 }
 ```
 
-**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, removing one, or retiring it, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. `revoke` and `retire` on the `PersonaGraph`, and their `…AsRecovery` forms, sign the same way; merge what they return into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, a device retiring a persona that has a recovery method, an endorsement of a passkey's key. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, or removing one, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. `revoke` on the `PersonaGraph`, and `revokeAsRecovery`, sign the same way; merge what they return into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, an endorsement of a passkey's key. To retire a persona, call `PersonaStore.retire` or `retireAsRecovery` (*Retiring a persona*, below), never `retire` on the graph: merging a retirement erases the persona's passes, and with them the only record of which hosts to tell. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
@@ -1203,8 +1203,9 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
     val after = personas.merge(phone.id, listOf(replaced.statement)).graph
     check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 
-    // A device cannot retire a persona that has a recovery method: only the method can.
-    check(after.retire(by = laptop) is PersonaWrite.Refused)
+    // A device cannot retire a persona that has a recovery method: only the method can. Retire
+    // through the store, which reads the hosts to tell before the retirement erases the passes.
+    check(personas.retire(phone.id, by = laptop) is RetirementOutcome.Refused)
     return after
 }
 ```
@@ -1322,6 +1323,31 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
     personas.forgetPersonas()
     check(personas.personas().isEmpty())
     check(keys.deviceKey().id == device)
+}
+```
+
+**Retiring a persona:** `PersonaStore.retire` and `retireAsRecovery` → `RetirementOutcome`. You want to end a persona for good when its board is deleted, so no key speaks for it again and every pass it holds or issued is void, and you are reaching for a "deleted" flag of your own, a list of servers to notify kept by hand, or deleting its passes yourself. `retire(persona, by)` signs with one of this device's keys for a persona that commits no recovery method; one that commits one is retired only by `retireAsRecovery(persona, by)`, so a stolen device cannot. Either completes on this device alone, with no host reachable: the retirement is kept, the passes naming the persona or its keys are erased, and the persona stays held, retired, so a room acting as it still carries the retirement to a host. `Retired` names the hosts to tell, the issuer of every pass the persona held, read before those passes are erased, so keep the list until each has heard: nothing on the device can answer it again. A host that never hears still admits a device holding an unexpired pass from it. It also names the recovery methods nothing else here needs. `Refused` means nothing was signed: the persona was retired already, or the signer had no authority. An ephemeral persona is never retired; it ends with its process. `forget` it afterwards to keep only its `tombstone`. End the rooms acting as the persona first, as for `forget`: a pass a room keeps mid-retirement is erased without its host named. And a call that throws once the retirement is kept, from the erase or a crash, loses the hosts: a retry is `Refused`, and the next `open` erases the passes they are read from (#4177 tracks keeping them).
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetirePersona -->
+```kotlin
+internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
+    // A board's owner holds a persona protected by a recovery method from the start.
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { recoveryKey.key }))
+    personas.recordRecovery(board.id, recoveryKey.key, rpId = null)
+
+    // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
+    // recovery method can, so a stolen device cannot.
+    check(personas.retire(board.id, by = board.key) is RetirementOutcome.Refused)
+    val retired = personas.retireAsRecovery(board.id, by = recoveryKey) as RetirementOutcome.Retired
+
+    // What next: show the tombstone to each host that let the persona in (joining as it carries it),
+    // and offer to remove the recovery methods nothing else needs.
+    check(retired.recoveryMethodsToOffer == listOf(recoveryKey.key))
+
+    // Forgetting a retired persona keeps its tombstone, to show a host that has not heard.
+    personas.forget(board.id)
+    check(personas.tombstone(board.id)?.isRetired == true)
+    return retired
 }
 ```
 

@@ -73,3 +73,24 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
         personas.mint(secureRandom, recovery)
     }
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
+    // A board's owner holds a persona protected by a recovery method from the start.
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { recoveryKey.key }))
+    personas.recordRecovery(board.id, recoveryKey.key, rpId = null)
+
+    // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
+    // recovery method can, so a stolen device cannot.
+    check(personas.retire(board.id, by = board.key) is RetirementOutcome.Refused)
+    val retired = personas.retireAsRecovery(board.id, by = recoveryKey) as RetirementOutcome.Retired
+
+    // What next: show the tombstone to each host that let the persona in (joining as it carries it),
+    // and offer to remove the recovery methods nothing else needs.
+    check(retired.recoveryMethodsToOffer == listOf(recoveryKey.key))
+
+    // Forgetting a retired persona keeps its tombstone, to show a host that has not heard.
+    personas.forget(board.id)
+    check(personas.tombstone(board.id)?.isRetired == true)
+    return retired
+}
