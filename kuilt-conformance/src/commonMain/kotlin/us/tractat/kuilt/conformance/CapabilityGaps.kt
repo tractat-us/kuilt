@@ -96,6 +96,13 @@ public object CapabilityGaps {
         "https://github.com/tractat-us/kuilt/blob/main/docs/architecture.md#duplicatepeerid--blankpeerid--harnesses-that-cannot-announce-a-malformed-identity"
 
     /**
+     * A harness whose looms do not yet present a [us.tractat.kuilt.core.Rendezvous.selfId] the caller
+     * chose (see [SeamConformanceSuite.chosenSelfIdGap]). Not a resting place: #3954 moves every
+     * fabric onto the chosen id, and a fabric still here is one it has not reached yet.
+     */
+    public const val CHOSEN_SELF_ID: String = "https://github.com/tractat-us/kuilt/issues/3954"
+
+    /**
      * A fabric that names no frame ceiling — [us.tractat.kuilt.core.Seam.maxPayloadBytes] is `null`
      * (see [SeamConformanceSuite.payloadBudgetGap]).
      *
@@ -112,13 +119,6 @@ public object CapabilityGaps {
      * does: it has a ceiling and refuses above it, but cannot yet promise it, because its receive
      * path drops bytes under a multi-chunk burst (#2134). The doc section below tracks the rest.
      */
-    /**
-     * A harness whose looms do not yet present a [us.tractat.kuilt.core.Rendezvous.selfId] the caller
-     * chose (see [SeamConformanceSuite.chosenSelfIdGap]). Not a resting place: #3954 moves every
-     * fabric onto the chosen id, and a fabric still here is one it has not reached yet.
-     */
-    public const val CHOSEN_SELF_ID: String = "https://github.com/tractat-us/kuilt/issues/3954"
-
     public const val PAYLOAD_BUDGET: String =
         "https://github.com/tractat-us/kuilt/blob/main/docs/architecture.md#payloadbudget--fabrics-that-name-no-frame-ceiling"
 }
