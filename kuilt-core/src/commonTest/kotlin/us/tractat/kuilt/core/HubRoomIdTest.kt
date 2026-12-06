@@ -114,13 +114,14 @@ class HubRoomIdTest {
             ownRoom.peers.first { ADA in it }
             val atClient = async { link.incoming.first() }
             ownRoom.broadcast(byteArrayOf(2))
+            val first = atClient.await()
 
             assertAll(
                 { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the authorizer refused it") },
                 {
                     assertEquals(
                         NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)).toList(),
-                        atClient.await().toByteArray().toList(),
+                        first.toByteArray().toList(),
                         "nothing about the refused room reached the link first",
                     )
                 },
