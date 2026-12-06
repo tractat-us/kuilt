@@ -1,12 +1,8 @@
-@file:OptIn(TestOnlyKeyScheme::class, IdentityInternalApi::class)
+@file:OptIn(IdentityInternalApi::class)
 
 package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.identity.test.FakeKeyScheme
-import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
-import us.tractat.kuilt.identity.test.fakeDeviceKey
-import us.tractat.kuilt.identity.test.fakePersonaKeyStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.io.encoding.Base64
@@ -20,16 +16,15 @@ import kotlin.test.assertTrue
 
 /**
  * [BrowserPasskeys] and [BrowserPasskey] over a fake `navigator.credentials` ([FakeAuthenticator]),
- * which builds what a browser returns from the WebAuthn shapes and signs with a fake device key, so
- * every signature verifies on the fake scheme as a real one does on P-256. The real browser's bridge
- * is the virtual-authenticator run's (`BrowserPasskeysVirtualAuthenticatorTest`).
+ * which builds what a browser returns from the WebAuthn shapes and signs with a real P-256 key from
+ * WebCrypto, so every signature is checked as a passkey's is. The real browser's own WebAuthn is the
+ * virtual-authenticator run's.
  */
 class BrowserPasskeysTest {
-    private val scheme = FakeKeyScheme(Random(3958))
+    private val scheme = KeyScheme.P256
     private val rpId = "board.example"
 
-    private fun authenticator(index: Int = 1, page: PasskeyAvailability = PasskeyAvailability.Available) =
-        FakeAuthenticator(fakeDeviceKey(index), page)
+    private suspend fun authenticator(page: PasskeyAvailability = PasskeyAvailability.Available) = FakeAuthenticator(scheme.generate(), page)
 
     @Test
     fun createReturnsTheCredentialsKey() = runTest {
@@ -72,14 +67,15 @@ class BrowserPasskeysTest {
     fun signProducesAWebAuthnSignatureThatVerifies() = runTest {
         val fake = authenticator()
         val passkey = createIn(fake, rpId, "Ada", Random(1))
-        val layout = Inception.layout(fakeDeviceKey(5).id, sealingKey(), emptyList(), ByteArray(Inception.SALT_SIZE))
+        val layout = Inception.layout(scheme.generate().id, sealingKey(), emptyList(), ByteArray(Inception.SALT_SIZE))
         val signature = passkey.sign(layout)
         val webAuthn = requireNotNull(WebAuthnSignature.decodeOrNull(signature.value))
+        val verifies = webAuthn.verify(passkey.key, StatementHash.of(layout), scheme)
         val notPersona = assertFailsWith<IllegalArgumentException> { passkey.sign(byteArrayOf(0, 11) + "kuilt/grant".encodeToByteArray() + byteArrayOf(1)) }
         assertAll(
             { assertEquals(SignatureKind.WebAuthn, signature.kind) },
             { assertEquals(passkey.key, signature.signer) },
-            { assertTrue(webAuthn.verify(passkey.key, StatementHash.of(layout), scheme), "it verifies, origin pin included") },
+            { assertTrue(verifies, "it verifies, origin pin included") },
             { assertEquals(listOf(WebAuthnSignature.challenge(StatementHash.of(layout))), fake.challenges, "the challenge is the layout's hash") },
             { assertTrue(notPersona.message.orEmpty().contains("kuilt/persona"), "a non-persona layout is refused before the browser is asked") },
         )
@@ -94,7 +90,7 @@ class BrowserPasskeysTest {
     fun inceptWithABrowserPasskeyCommitsItAndARecoverySignedRetireCounts() = runTest {
         val fake = authenticator()
         val source = OncePasskeySource { createIn(fake, rpId, "Ada", Random(1)) }
-        val store = PersonaStore.open(InMemoryDurableStore(), fakePersonaKeyStore(scheme), scheme)
+        val store = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium()), scheme)
         val again = source.methodFor(ByteArray(Inception.SALT_SIZE))
         val p = store.mint(Random(2), listOf(source))
         val recorded = assertIs<RecordedRecovery.Passkey>(store.recoveryMethods(p.id).single())
