@@ -27,14 +27,12 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 /** @suppress — sample only */
 internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
+    // which recovery method serves which persona, in the same write as the persona itself.
     val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
     val board = personas.mint(secureRandom, recovery)
     val home = personas.mint(secureRandom, recovery)
-
-    // Note which recovery method serves which persona, on this device only. A written-down key is
-    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
-    personas.recordRecovery(board.id, RecordedRecovery.P256(recoveryKey))
-    personas.recordRecovery(home.id, RecordedRecovery.P256(recoveryKey))
+    check(personas.recoveryMethods(home.id) == listOf(RecordedRecovery.P256(recoveryKey)))
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
     check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
@@ -78,7 +76,6 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
     // A board's owner holds a persona protected by a recovery method from the start.
     val board = personas.mint(secureRandom, listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey.key) }))
-    personas.recordRecovery(board.id, RecordedRecovery.P256(recoveryKey.key))
 
     // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
     // recovery method can, so a stolen device cannot.

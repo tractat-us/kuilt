@@ -1,0 +1,158 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.test.FakeKeyScheme
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakePersonaKeyStore
+import us.tractat.kuilt.store.DurableStore
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * A passkey as a persona's recovery method, from its source to the store (#3958): the inception
+ * commits it under its rpId, and the mint records that rpId in the same write as the inception, so
+ * #4105's guard never depends on an app remembering to call [PersonaStore.recordRecovery].
+ */
+class PersonaStorePasskeyRecoveryTest {
+    private val scheme = FakeKeyScheme(Random(3958))
+    private val keys = fakePersonaKeyStore(scheme)
+    private val durable = CountingWrites()
+
+    private suspend fun open(): PersonaStore = PersonaStore.open(durable, keys, scheme)
+
+    private fun passkeySource(passkey: FakePasskey, rpId: String, credentialId: ByteArray = byteArrayOf(9, 9)) =
+        RecoveryKeySource { RecordedRecovery.Passkey(passkey.key, rpId, credentialId) }
+
+    private fun refusedAsPasskey(write: PersonaWrite<*>): Boolean = (write as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey")
+
+    /**
+     * The mint's one write holds the persona and its passkey's rpId together: no window in which the
+     * persona is held and the guard is blind. The guard then refuses to endorse the passkey's key with
+     * no `recordRecovery` call at all, here and after a reopen. The control endorses another key.
+     */
+    @Test
+    fun mintRecordsAPasskeysRpIdInTheInceptionsWrite() = runTest {
+        val store = open()
+        val passkey = FakePasskey(1, "a.example")
+        val before = durable.writes
+        val p = store.mint(Random(1), listOf(passkeySource(passkey, "a.example")))
+        val mintWrites = durable.writes - before
+        val reopened = open()
+        val graph = requireNotNull(store.graph(p.id))
+        val asDevice = store.endorse(p.id, p.key, passkey.key, PersonaSealingKey(fakeDeviceKey(2).id.compressedPoint()), DeviceRank.Trusted)
+        val asDeviceAfterReopen = reopened.endorse(p.id, p.key, passkey.key, PersonaSealingKey(fakeDeviceKey(2).id.compressedPoint()), DeviceRank.Trusted)
+        val other = keys.newPersonaKey()
+        val control = store.endorse(p.id, p.key, other.id, other.sealingKey, DeviceRank.Trusted)
+        assertAll(
+            { assertEquals(1, mintWrites, "the mint writes the store once") },
+            { assertTrue(graph.committedAsPasskey(passkey.key, setOf("a.example")), "rig: the inception commits the passkey under its rpId") },
+            {
+                assertEquals(
+                    listOf<RecordedRecovery>(RecordedRecovery.Passkey(passkey.key, "a.example", byteArrayOf(9, 9))),
+                    reopened.recoveryMethods(p.id),
+                    "the write held the rpId and the credential id",
+                )
+            },
+            { assertTrue(refusedAsPasskey(asDevice), "the guard refuses the passkey's key with nothing recorded by hand: $asDevice") },
+            { assertTrue(refusedAsPasskey(asDeviceAfterReopen), "and after a reopen: $asDeviceAfterReopen") },
+            { assertIs<PersonaWrite.Written<*>>(control, "control: another key is endorsed") },
+        )
+    }
+
+    /** A P-256 source is committed and recorded as one, with neither an rpId nor a credential id. */
+    @Test
+    fun mintRecordsAP256MethodToo() = runTest {
+        val store = open()
+        val method = scheme.generate().id
+        val p = store.mint(Random(2), listOf(RecoveryKeySource { RecordedRecovery.P256(method) }))
+        assertAll(
+            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.P256(method)), open().recoveryMethods(p.id)) },
+            { assertTrue(!requireNotNull(store.graph(p.id)).committedAsPasskey(method, setOf("a.example")), "it is not committed as a passkey") },
+        )
+    }
+
+    /**
+     * A mint whose write failed and is finished by the next one records the passkey too: the retry
+     * path writes the same index as the first.
+     */
+    @Test
+    fun aFinishedMintRecordsItsPasskey() = runTest {
+        val store = open()
+        val passkey = FakePasskey(3, "a.example")
+        val sources = listOf(passkeySource(passkey, "a.example"))
+        durable.failNextWrite()
+        assertFailsWith<IllegalStateException> { store.mint(Random(3), sources) }
+        val p = store.mint(Random(4), sources)
+        assertAll(
+            { assertEquals(1, durable.failures, "rig: the first mint's write failed") },
+            { assertEquals(listOf("a.example"), open().recoveryMethods(p.id).map { (it as? RecordedRecovery.Passkey)?.rpId }) },
+        )
+    }
+
+    /**
+     * The passkey a mint committed signs the persona's retirement as its recovery method
+     * ([PersonaStore.retireAsRecovery], 8.2), and the store offers it for removal afterwards. A
+     * WebAuthn signer composes with the recovery writer as a P-256 one does.
+     */
+    @Test
+    fun aMintedPasskeyRetiresItsPersona() = runTest {
+        val store = open()
+        val passkey = FakePasskey(4, "a.example")
+        val p = store.mint(Random(5), listOf(passkeySource(passkey, "a.example")))
+        val byDevice = store.retire(p.id, p.key)
+        val retired = assertIs<RetirementOutcome.Retired>(store.retireAsRecovery(p.id, passkey))
+        assertAll(
+            { assertIs<RetirementOutcome.Refused>(byDevice, "control: the device alone cannot") },
+            { assertTrue(requireNotNull(store.graph(p.id)).isRetired, "the passkey retired it") },
+            { assertEquals(listOf(passkey.key), retired.recoveryMethodsToOffer) },
+        )
+    }
+
+    /** The first key is a device, never a recovery method, under either kind. Nothing is signed. */
+    @Test
+    fun theFirstKeyIsNeverAPasskeyMethod() = runTest {
+        val first = keys.newPersonaKey()
+        assertFailsWith<IllegalArgumentException> {
+            incept(first, listOf(RecoveryKeySource { RecordedRecovery.Passkey(first.id, "a.example", null) }), Random(6), scheme)
+        }
+        assertEquals(null, first.lastSigned(), "the key signed nothing")
+    }
+
+    /** A durable store that counts its writes, and whose next write can be made to fail. */
+    private class CountingWrites : DurableStore {
+        private val inner = InMemoryDurableStore()
+        private var failNext = false
+        var writes = 0
+            private set
+        var failures = 0
+            private set
+
+        fun failNextWrite() {
+            failNext = true
+        }
+
+        override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            if (failNext) {
+                failNext = false
+                failures++
+                throw IllegalStateException("the test store refused a write")
+            }
+            writes++
+            inner.write(key, bytes)
+        }
+
+        override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+}
