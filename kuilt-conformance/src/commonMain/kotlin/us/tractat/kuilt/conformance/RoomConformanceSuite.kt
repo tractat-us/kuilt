@@ -2353,6 +2353,11 @@ public abstract class RoomConformanceSuite {
      *
      * Every member sends the same app frame, so the app's own bytes are shared by all three and never
      * red: the row is about what the room adds, not what an app chooses to say.
+     *
+     * It cannot see which passes a persona presents. B joins without waiting for A's pass to be kept,
+     * and on the reference B's one Proof goes out while the store holds no pass of A's: with
+     * `passesFrom`'s persona check removed this row stays green. A pass is presented again on every
+     * return, which [twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect] covers.
      */
     @Test
     public fun twoPersonasOnOneDeviceSendNothingInCommon(): TestResult =
