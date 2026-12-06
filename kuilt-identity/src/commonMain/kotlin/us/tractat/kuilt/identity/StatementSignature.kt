@@ -87,6 +87,8 @@ internal sealed interface ParsedSignature {
  *
  * Implementations must sign exactly the bytes they are given and return a [StatementSignature]
  * whose `signer` is [key].
+ *
+ * @sample us.tractat.kuilt.identity.sampleIncept
  */
 public interface StatementSigner {
     /** The key that signs. */

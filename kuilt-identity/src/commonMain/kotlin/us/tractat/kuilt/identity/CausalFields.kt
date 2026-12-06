@@ -62,6 +62,8 @@ public class ContextEntry(
  *
  * Every [context] is sorted by its entries' points, then seq, then hash, and holds no entry twice
  * and no device key twice; the constructors sort it.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public sealed interface CausalFields {
     /** What the signer had seen: one entry per device key, and one per recovery-signed statement. */

@@ -13,6 +13,7 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
  * Two handles are equal when their [value]s are.
  *
  * @throws IllegalArgumentException when [value] is not 32 lowercase hex characters.
+ * @sample us.tractat.kuilt.identity.samplePersonaKeyStore
  */
 public class PersonaKeyHandle(public val value: String) {
     init {
@@ -40,6 +41,8 @@ public class PersonaKeyHandle(public val value: String) {
  * What [PersonaDeviceKey.signNext] signed: the [layout] its `compose` returned, and the key's
  * [signature] over it. By the time this is returned, the statement is the key's stored last
  * statement, so it may leave the device.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaKeyStore
  */
 public class SignedNext(layout: ByteArray, public val signature: StatementSignature) {
     private val layoutBytes: ByteArray = layout.copyOf()
@@ -76,6 +79,8 @@ public class SignedNext(layout: ByteArray, public val signature: StatementSignat
  *
  * A key handed out keeps its [DeviceKey.id] after [PersonaKeyStore.forgetPersonaKey], as a forgotten
  * [DeviceKeyStore]'s key does, but [signNext] refuses from then on.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaKeyStore
  */
 public interface PersonaDeviceKey : DeviceKey {
     /** The local label this key is kept under. */

@@ -16,6 +16,8 @@ package us.tractat.kuilt.identity
  * device*" in its own words.
  *
  * Two forks are equal when they name the same key and the same two statements by hash.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaGraph
  */
 public class PersonaFork internal constructor(
     /** The key that signed both. */

@@ -19,6 +19,9 @@ import kotlin.random.Random
  * So a source that makes a passkey makes it once and gives it again, and an app retrying a mint
  * passes the same source object; a new one, or one after a reload, makes another passkey, which the
  * persona never commits to.
+ *
+ * @sample us.tractat.kuilt.identity.sampleForgetPersona
+ * @sample us.tractat.kuilt.identity.sampleRecoveryMethods
  */
 public fun interface RecoveryKeySource {
     /** The recovery method for the persona whose inception has [salt], a copy the source may keep. */
@@ -34,6 +37,8 @@ public fun interface RecoveryKeySource {
  * count when merged (a passkey's signature from the wrong page): nothing of it is kept, and a
  * recovery method keeps no counter to spend. The graph-level forms cannot tell, since only a merge
  * judges a signature: a [Written] statement of theirs that does not count is one [merge] refuses.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaWrites
  */
 public sealed interface PersonaWrite<out S : PersonaStatement> {
     /**

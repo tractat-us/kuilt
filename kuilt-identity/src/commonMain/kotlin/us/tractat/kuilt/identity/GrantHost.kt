@@ -7,6 +7,8 @@ package us.tractat.kuilt.identity
  * has: a [Key]. A host that runs a room as a persona is one face on several devices, so it trusts a
  * pass any of its devices issued in the persona's name, while that device still speaks for it: a
  * [Persona].
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaGrantTrust
  */
 public sealed interface GrantHost {
     /** The host trusts the passes [key] issued as itself ([GrantAuthority.Key]), and no others. */

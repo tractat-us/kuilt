@@ -13,6 +13,8 @@ package us.tractat.kuilt.identity
  * A presenter carries no graph. Whether its key speaks for the persona is never the presenter's
  * word, nor a graph read once when it said `Hello` and remembered: a revocation that reached the host
  * in between would be missed, and the thief let in.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaGrantTrust
  */
 public sealed interface GrantPresenter {
     /** The key the presenter proved it holds. */

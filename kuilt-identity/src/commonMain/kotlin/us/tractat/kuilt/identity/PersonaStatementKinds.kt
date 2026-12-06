@@ -10,6 +10,8 @@ package us.tractat.kuilt.identity
  * The layout, after the `kuilt/persona-endorse` tag and version `1`: the persona (its inception's
  * 32-byte hash), the causal fields ([PersonaStatementCodec]), the endorsed key's 33-byte point, its
  * sealing key's 33-byte point, and one rank byte (`0x01` trusted, `0x02` ordinary).
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public class Endorsement private constructor(
     private val envelope: ScopedEnvelope,
@@ -97,6 +99,8 @@ public class Endorsement private constructor(
  * The layout, after the `kuilt/persona-revoke` tag and version `1`: the persona, the causal fields,
  * the revoked key's 33-byte point, and [keep] as 33-byte points back to back, sorted by their bytes
  * with no repeats (it may be empty).
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public class Revocation internal constructor(
     private val envelope: ScopedEnvelope,
@@ -230,6 +234,8 @@ public class AmendedCommitment(
  * 32 commitment bytes), sorted by those bytes with no repeats. Either list may be empty, and no
  * entry is in both: one that is does not decode. Moving a commitment from one role to the other is
  * two entries, so it is not refused.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public class Amendment internal constructor(
     private val envelope: ScopedEnvelope,
@@ -348,6 +354,8 @@ public class Amendment internal constructor(
  *
  * The layout, after the `kuilt/persona-retire` tag and version `1`: the persona and the causal
  * fields, and nothing else.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public class Retirement private constructor(private val envelope: ScopedEnvelope) : PersonaScopedStatement {
     override val persona: PersonaId get() = envelope.persona
@@ -397,6 +405,8 @@ public class Retirement private constructor(private val envelope: ScopedEnvelope
  *
  * The layout, after the `kuilt/persona-abandon` tag and version `1`: the persona, the causal fields,
  * and the abandoned layout's 32-byte hash.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public class Abandoned private constructor(
     private val envelope: ScopedEnvelope,

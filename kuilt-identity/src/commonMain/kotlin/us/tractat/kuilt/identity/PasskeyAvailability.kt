@@ -7,6 +7,8 @@ package us.tractat.kuilt.identity
  *
  * Only [Available] means yes. Every other arm names something the app cannot fix by asking again:
  * the board would have to be served from somewhere else.
+ *
+ * @sample us.tractat.kuilt.identity.samplePasskeyOffer
  */
 public sealed interface PasskeyAvailability {
     /** A passkey can be made here, and the statements it signs will count. */

@@ -406,6 +406,8 @@ public suspend fun PersonaGraph.merge(incoming: Collection<PersonaStatement>, sc
 /**
  * What one [merge] did: the new [graph], the statements it [added] to the judged set (a held one that
  * became ready included), those it [refused] and did not store, and the [newForks] it brought to light.
+ *
+ * @sample us.tractat.kuilt.identity.samplePersonaGraph
  */
 public class PersonaMerge internal constructor(
     /** The graph after the merge. */

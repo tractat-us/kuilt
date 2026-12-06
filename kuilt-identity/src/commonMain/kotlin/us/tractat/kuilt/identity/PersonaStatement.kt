@@ -17,6 +17,9 @@ import us.tractat.kuilt.crdt.Dot
  *
  * Two statements are equal when their wire bytes are: two copies of one layout with different
  * signatures are unequal but share a [hash].
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
+ * @sample us.tractat.kuilt.identity.sampleIncept
  */
 public sealed interface PersonaStatement {
     /** SHA-256 of [layout]: this statement's name. */
@@ -108,6 +111,8 @@ public sealed interface StatementDecoding {
 /**
  * A statement about one persona, as every statement but a later link between two personas is: it
  * names its [persona] and carries its [causal] fields.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadAStatement
  */
 public sealed interface PersonaScopedStatement : PersonaStatement {
     /** The persona this statement is about. */

@@ -11,6 +11,8 @@ package us.tractat.kuilt.identity
  * someone else's behalf, and the pass still names the key.
  *
  * Two subjects are equal when their arms and values are.
+ *
+ * @sample us.tractat.kuilt.identity.sampleIssuePersonaGrant
  */
 public sealed interface GrantSubject {
     /** The device holding [key] may come back. */

@@ -58,6 +58,7 @@ public class StoredPersona internal constructor(
  * Two are equal when their arms and every part are.
  *
  * @sample us.tractat.kuilt.identity.sampleForgetPersona
+ * @sample us.tractat.kuilt.identity.sampleRecoveryMethods
  */
 public sealed class RecordedRecovery {
     /** The recovery method's key. */
@@ -823,6 +824,8 @@ public class PersonaStore private constructor(
      * @throws IllegalStateException when [key] is being minted, adopted or reclaimed at the same time,
      *   cannot be read, the persona is being forgotten, a forget ran meanwhile, or this store cannot be
      *   written.
+     *
+     * @sample us.tractat.kuilt.identity.sampleAddADevice
      */
     public suspend fun adopt(key: PersonaDeviceKey, graph: PersonaGraph): StoredPersona? = holding(key.handle) {
         // Read before the key, so a forget that erases it before this write commits refuses the write.
