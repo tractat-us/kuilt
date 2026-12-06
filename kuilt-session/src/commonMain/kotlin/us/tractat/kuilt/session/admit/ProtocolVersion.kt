@@ -228,6 +228,18 @@ package us.tractat.kuilt.session.admit
  * `GraphTimeout` (4408). A dialer reads it as "back off and dial again", where 4403 said its persona
  * failed. Like version 14 it gates nothing on a hub link. A v14 joiner is still admitted.
  *
+ * ## Version 16 — a hub room presents its chosen id (#3954)
+ *
+ * Again nothing a room's joiner sends or reads changes. A hub link gains control frames: a client's
+ * mux says, before its first room frame, that it reads a room's chosen id, and a `MuxServerLoom`
+ * hosting a room as an id its rendezvous chose tells each such client that id before admitting it,
+ * so the client presents the hub under it rather than under the server's own id. A control frame is
+ * a mux frame with an empty channel name, which a v15 peer drops unread, so a room hosted as the
+ * server's own id works with a v15 client exactly as before. A room hosted as a chosen id refuses a
+ * client that has not said it reads one, as no v15 client can, rather than let it credit the room's
+ * frames to the wrong id. Like versions 14 and 15 it gates nothing at admission: a v15 joiner is
+ * still admitted.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
  *
@@ -239,13 +251,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 15
+    public const val CURRENT: Int = 16
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 15
+    public const val MAX_SUPPORTED: Int = 16
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
