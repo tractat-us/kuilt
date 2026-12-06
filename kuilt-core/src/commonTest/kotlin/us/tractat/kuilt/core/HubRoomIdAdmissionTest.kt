@@ -29,7 +29,10 @@ class HubRoomIdAdmissionTest {
         val sent = mutableListOf<List<Byte>>()
 
         /** Whether the room registered this spoke: a room broadcast reached it. Read after one. */
-        val admitted: Boolean get() = sent.isNotEmpty()
+        val admitted: Boolean get() = ROOM_FRAME in sent
+
+        /** How many times the room sent this spoke [REFUSAL]. */
+        val refusals: Int get() = sent.count { it == REFUSAL.toList() }
 
         override suspend fun send(payload: ByteArray) {
             sent += payload.toList()
@@ -53,6 +56,8 @@ class HubRoomIdAdmissionTest {
     ) = RoomHubSeam(HubControl.RoomId(TABLE, id), linkId = SERVER, oldClients = oldClients, authorizer = authorizer, onClose = {})
 
     private fun frame(from: PeerId) = Swatch(byteArrayOf(1), sender = from)
+
+    private val refuse = ChosenHostId.OldClients.Refuse(REFUSAL)
 
     /**
      * A spoke dialing as the room's own chosen id would be listed as the room, and its mux would
@@ -194,11 +199,150 @@ class HubRoomIdAdmissionTest {
         )
     }
 
+    /**
+     * A spoke that reads no ids, refused by a room hosted as a chosen id, is sent the room's refusal
+     * once, through its own sender, however many frames its link sends; it is not registered. A spoke
+     * that reads ids is admitted and is never sent the refusal.
+     */
+    @Test
+    fun anOldSpokeIsSentTheRefusalOncePerLink() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(CHOSEN, oldClients = refuse)
+        val legacy = Spoke(readsRoomIds = false)
+        val ada = Spoke()
+
+        repeat(3) { room.deliver(BOB, frame(BOB), legacy, principal = null) }
+        room.deliver(ADA, frame(ADA), ada, principal = null)
+        room.broadcast(ROOM_FRAME.toByteArray())
+
+        assertAll(
+            { assertEquals(listOf(REFUSAL.toList()), legacy.sent, "three frames, one refusal, and nothing else") },
+            { assertEquals(false, legacy.admitted, "the refused spoke is not registered") },
+            { assertEquals(listOf(ROOM_FRAME), ada.sent, "control: a spoke that reads ids is sent the room's frame only") },
+        )
+    }
+
+    /**
+     * The refusal goes once per link, not once per peer id: a link that tears and comes back as the
+     * same id is a new link, and is told again.
+     */
+    @Test
+    fun aNewLinkForTheSameIdIsSentTheRefusalAgain() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(CHOSEN, oldClients = refuse)
+        val first = Spoke(readsRoomIds = false)
+        val second = Spoke(readsRoomIds = false)
+
+        repeat(2) { room.deliver(BOB, frame(BOB), first, principal = null) }
+        room.deregister(BOB, first)
+        repeat(2) { room.deliver(BOB, frame(BOB), second, principal = null) }
+
+        assertAll(
+            { assertEquals(1, first.refusals, "the first link was told once") },
+            { assertEquals(1, second.refusals, "the link after it is told once too") },
+        )
+    }
+
+    /** A room whose chosen id tells old clients nothing refuses an old spoke in silence. */
+    @Test
+    fun aRoomThatTellsOldClientsNothingRefusesInSilence() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(CHOSEN, oldClients = ChosenHostId.OldClients.TellNothing)
+        val legacy = Spoke(readsRoomIds = false)
+
+        room.deliver(BOB, frame(BOB), legacy, principal = null)
+        room.broadcast(ROOM_FRAME.toByteArray())
+
+        assertAll(
+            { assertEquals(emptyList(), legacy.sent, "nothing was sent to the refused spoke") },
+            { assertEquals(setOf(CHOSEN), room.peers.value, "and it is not registered") },
+        )
+    }
+
+    /**
+     * The refusal is the last word: a spoke any other check refuses is sent nothing. Here the
+     * authorizer refuses one old spoke, another dials as the room's own id, and a third, unattested,
+     * claims an id an attested link holds. An old spoke every check admits is the control.
+     */
+    @Test
+    fun anOldSpokeIsSentTheRefusalOnlyOnceEveryOtherCheckHasPassed() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(CHOSEN, authorizer = { peer, _ -> peer != BOB }, oldClients = refuse)
+        val unauthorized = Spoke(readsRoomIds = false)
+        val impostor = Spoke(readsRoomIds = false)
+        val ada = Spoke()
+        val claimant = Spoke(readsRoomIds = false)
+        val carol = Spoke(readsRoomIds = false)
+
+        room.deliver(BOB, frame(BOB), unauthorized, principal = null)
+        room.deliver(CHOSEN, frame(CHOSEN), impostor, principal = null)
+        room.deliver(ADA, frame(ADA), ada, Principal("verified-ada"))
+        room.deliver(ADA, frame(ADA), claimant, principal = null)
+        room.deliver(CAROL, frame(CAROL), carol, principal = null)
+
+        assertAll(
+            { assertEquals(emptyList(), unauthorized.sent, "the authorizer refused it first") },
+            { assertEquals(emptyList(), impostor.sent, "the room's own id was refused first") },
+            { assertEquals(emptyList(), claimant.sent, "the dispossession guard refused it first") },
+            { assertEquals(1, carol.refusals, "control: an old spoke past every check is sent the refusal") },
+        )
+    }
+
+    /**
+     * A room that closes while it asks its authorizer about an old spoke sends it nothing. The
+     * authorizer waits on [gate], so the close lands inside that window; the rig asserts it did.
+     */
+    @Test
+    fun aRoomThatClosesWhileItAuthorizesAnOldSpokeSendsItNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val gate = CompletableDeferred<Unit>()
+        var asked = 0
+        val room = room(
+            CHOSEN,
+            authorizer = { _, _ ->
+                asked++
+                gate.await()
+                true
+            },
+            oldClients = refuse,
+        )
+        val legacy = Spoke(readsRoomIds = false)
+
+        val delivery = launch { room.deliver(BOB, frame(BOB), legacy, principal = null) }
+        runCurrent()
+        val closedMidAuthorization = asked == 1 && delivery.isActive
+        room.close()
+        gate.complete(Unit)
+        delivery.join()
+
+        assertAll(
+            { assertTrue(closedMidAuthorization, "rig: the close landed while the authorizer was asked") },
+            { assertEquals(emptyList(), legacy.sent, "the closed room sent the spoke nothing") },
+        )
+    }
+
+    /**
+     * A room presenting as the id its spokes' links know the hub by admits an old spoke, so it has
+     * nothing to refuse, whatever its chosen id says to old clients.
+     */
+    @Test
+    fun aRoomHostedAsTheLinksIdSendsAnOldSpokeNoRefusal() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val room = room(SERVER, oldClients = refuse)
+        val legacy = Spoke(readsRoomIds = false)
+
+        room.deliver(BOB, frame(BOB), legacy, principal = null)
+        room.broadcast(ROOM_FRAME.toByteArray())
+
+        assertEquals(listOf(ROOM_FRAME), legacy.sent, "admitted as before 16, and sent only the room's frame")
+    }
+
     private companion object {
         val SERVER = PeerId("server")
         val CHOSEN = PeerId("kp-room-7")
         val ADA = PeerId("ada")
         val BOB = PeerId("bob")
+        val CAROL = PeerId("carol")
         const val TABLE = "table-7"
+
+        /** The frame every arm's room broadcasts, so a spoke's admission is read off it. */
+        val ROOM_FRAME: List<Byte> = listOf(7)
+
+        /** What a chosen-id room in these arms tells an old spoke: any bytes but [ROOM_FRAME]. */
+        val REFUSAL = byteArrayOf(0x61, 0x72, 0x65, 0x66)
     }
 }

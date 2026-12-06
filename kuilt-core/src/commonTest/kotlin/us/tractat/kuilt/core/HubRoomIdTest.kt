@@ -231,6 +231,43 @@ class HubRoomIdTest {
         }
 
     /**
+     * An old client refused by a room hosted as a chosen id is sent that id's refusal on the room's
+     * channel, once, while the same link joins a room hosted as the server's own id and stays up. The
+     * link sends on the chosen room twice, so a second refusal would show; every frame the link
+     * receives up to the own room's broadcast is read, so a refusal on another channel would too.
+     */
+    @Test
+    fun anOldClientIsSentTheRefusalOnTheRoomsChannelOnceAndKeepsItsOtherRooms() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(REFUSAL))))
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+            val legacy = hub.link(ADA, seed = 7L)
+            val received = async { legacy.incoming.takeUntilRoomFrame(LOBBY) }
+
+            repeat(2) { legacy.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1))) }
+            legacy.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
+            within("the server's own room to admit it") { ownRoom.peers.first { ADA in it } }
+            ownRoom.broadcast(byteArrayOf(2))
+            val frames = within("the own room's frame at the client") { received.await() }
+
+            assertAll(
+                {
+                    assertEquals(
+                        listOf(
+                            NamedFrame.encode(TABLE.encodeToByteArray(), REFUSAL).toList(),
+                            NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)).toList(),
+                        ),
+                        frames,
+                        "one refusal, on the chosen room's channel, then the own room's frame",
+                    )
+                },
+                { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the chosen-id room refused it") },
+                { assertEquals(SeamState.Woven, legacy.state.value, "the link is not closed") },
+            )
+        }
+
+    /**
      * A room's chosen id is told only to a client its authorizer admits. The client here says it
      * reads room ids, is refused by the chosen-id room's authorizer, then joins the server's own
      * room. Every frame its link carries up to the own room's first is read: the own room's id is
@@ -352,7 +389,20 @@ class HubRoomIdTest {
         return words
     }
 
+    /** Every frame, as bytes, up to and including the first on [room]'s channel. */
+    private suspend fun kotlinx.coroutines.flow.Flow<Swatch>.takeUntilRoomFrame(room: String): List<List<Byte>> {
+        val frames = mutableListOf<List<Byte>>()
+        first { frame ->
+            frames += frame.toByteArray().toList()
+            NamedFrame.decodeName(frame) == room
+        }
+        return frames
+    }
+
     private companion object {
+        /** What the chosen-id room tells an old client: any bytes a room frame is not. */
+        val REFUSAL = byteArrayOf(0x61, 0x72, 0x65, 0x66)
+
         /** A 16 client's HELLO, hand-encoded: `00 01 01`, the empty name, type 1, bit 0. */
         val HELLO_16 = byteArrayOf(0x00, 0x01, 0x01)
         val WAIT = 5.seconds
