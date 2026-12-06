@@ -1,5 +1,8 @@
 package us.tractat.kuilt.heddle
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -14,11 +17,13 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -110,6 +115,71 @@ class HeddlePublishesAfterEveryLockTest {
             assertEquals(listOf("enrolled solo control=false"), effects, "the effect ran before the enroll returned, outside the control lock")
         }
 
+    /**
+     * An unreadable entry latches the plane and releases every caller still waiting, told
+     * [ControlOutcome.Indeterminate]. Each resumes once the control lock is let go.
+     */
+    @Test
+    fun aCallerTheLatchReleasesResumesOutsideTheControlLock() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
+            val plane = plane(raft, CoroutineScope(backgroundScope.coroutineContext))
+            // Proposed, never committed: the caller waits on its apply until the latch answers it.
+            raft.proposeBehavior = { command -> LogEntry(index = 99L, term = 1L, command = command) }
+            val resumed = mutableListOf<String>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                val outcome = plane.submit(ControlCommand.Enroll(ReplicaId("solo")))
+                resumed += "${outcome::class.simpleName} control=${plane.isLockHeldByThisThreadForTest()}"
+            }
+            assertAll(
+                { assertEquals(1, raft.proposals.size, "rig: the call was proposed") },
+                { assertEquals(emptyList(), resumed, "rig: the call waits for its apply") },
+            )
+            raft.pushCommitted(ControlLogVectors.taggedAtVersion(99))
+            runCurrent()
+            assertEquals(listOf("Indeterminate control=false"), resumed, "released by the latch, holding no lock")
+        }
+
+    /**
+     * An applied [ControlCommand.Quiesce] launches this peer's [ControlCommand.QuiesceAck] on the
+     * plane's scope. On a dispatcher that does not dispatch, such as `Dispatchers.Main.immediate` on
+     * its own thread, that launch runs the ack's `submit` inline up to its proposal, so it is made
+     * once the control lock is let go.
+     *
+     * [ImmediateWhenAsked] stands in for that dispatcher: it dispatches the apply as a task, as a
+     * resume from another thread would be, then starts the launch inline because the test says the
+     * thread is now its own.
+     */
+    @Test
+    fun aQuiesceAckIsProposedOutsideTheControlLock() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
+            val dispatcher = ImmediateWhenAsked(StandardTestDispatcher(testScheduler))
+            val plane = plane(raft, CoroutineScope(backgroundScope.coroutineContext + dispatcher))
+            val self = ReplicaId("solo")
+            val e1 = AttachmentId("e1")
+            listOf(
+                ControlCommand.Enroll(self),
+                ControlCommand.Prepare(AttachmentRecord(e1, ROOT, GroupId("g1"), Weight.ONE)),
+                ControlCommand.Activate(e1),
+                ControlCommand.Close(e1),
+                ControlCommand.Retire(e1, witness = null),
+            ).forEach { assertIs<ControlOutcome.Applied>(plane.submit(it), "rig: $it") }
+
+            raft.pushCommitted(ControlLogCodec.encode(ControlEnvelope("solo#quiesce", ControlCommand.Quiesce(e1), self)))
+            val proposedHolding = mutableListOf<Boolean>()
+            raft.proposeBehavior = { command ->
+                proposedHolding += plane.isLockHeldByThisThreadForTest()
+                raft.pushCommitted(command)
+            }
+            dispatcher.immediate = true
+            runCurrent()
+            assertAll(
+                { assertEquals(listOf(false), proposedHolding, "the ack was proposed once, holding no lock") },
+                { assertEquals(emptySet(), plane.pendingAcks(e1), "rig: the ack applied") },
+            )
+        }
+
     /** A detector's report moves [HeddleNode.unreachable]: its collector runs once the node's lock is let go. */
     @Test
     fun anUnreachableCollectorResumedByALivenessEventRunsWithNoLockHeld() =
@@ -154,6 +224,26 @@ class HeddlePublishesAfterEveryLockTest {
             node.remonitorOnEnrollment(replica)
             assertEquals(listOf("node=false replicator=false"), seen, "the collector ran inside the call, holding no lock")
         }
+
+    /**
+     * A dispatcher that dispatches until [immediate] is set, then runs what it is handed inline, as an
+     * immediate dispatcher does on its own thread. Dispatching goes to [delegate], on the test's clock.
+     */
+    private class ImmediateWhenAsked(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+        var immediate = false
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = !immediate
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = delegate.dispatch(context, block)
+    }
+
+    private fun plane(raft: FakeRaftNode, scope: CoroutineScope) = HeddleControlPlane(
+        raft = raft, self = ReplicaId("solo"), scope = scope,
+        sink = DiscardingControlSink,
+        membership = ControlMembershipSink { }, gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
+        initial = EntitlementLedger.bootstrap(ROOT, emptyMap(), nonce = "publishes-after-every-lock"),
+        incarnation = "plane",
+    )
 
     private class Peer(val node: GovernedHeddleNode) {
         val self: ReplicaId get() = node.self
