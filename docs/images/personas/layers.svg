@@ -30,30 +30,20 @@
   <text class="is" x="290" y="134">no link</text>
   <text class="is" x="560" y="134">no link</text>
 
-  <!-- persona to key lines -->
-  <g stroke-width="1.4" fill="none" opacity=".75">
-    <path d="M170 156 L119 258" stroke="#61afef"/>
-    <path d="M170 156 L523 258" stroke="#61afef"/>
-    <path d="M440 156 L237 258" stroke="#c678dd"/>
-    <path d="M440 156 L641 258" stroke="#c678dd"/>
-    <path d="M710 156 L355 258" stroke="#e5c07b"/>
-    <path d="M710 156 L759 258" stroke="#e5c07b"/>
-  </g>
-
-  <text class="zone" x="48" y="200">ONE PERSON'S DEVICES, AND THE KEYS EACH ONE MAKES</text>
+  <text class="zone" x="48" y="200">ONE PERSON'S DEVICES: EACH MAKES ONE KEY PER PERSONA (SAME COLOUR, SAME PERSONA)</text>
 
   <!-- phone -->
   <rect x="48" y="212" width="380" height="196" rx="13" fill="#1b212c" stroke="#3a4658"/>
   <text class="dev" x="64" y="236">Phone</text>
   <rect x="64" y="258" width="110" height="46" rx="8" fill="#17202b" stroke="#61afef"/>
   <text class="chip" x="76" y="278" fill="#61afef">Maya's key</text>
-  <text class="d" x="76" y="294">made here, stays here</text>
+  <text class="d" x="76" y="294">made here</text>
   <rect x="182" y="258" width="110" height="46" rx="8" fill="#211a29" stroke="#c678dd"/>
   <text class="chip" x="194" y="278" fill="#c678dd">Wild Card's key</text>
-  <text class="d" x="194" y="294">made here, stays here</text>
+  <text class="d" x="194" y="294">made here</text>
   <rect x="300" y="258" width="110" height="46" rx="8" fill="#241f15" stroke="#e5c07b"/>
   <text class="chip" x="312" y="278" fill="#e5c07b">M. Ortiz's key</text>
-  <text class="d" x="312" y="294">made here, stays here</text>
+  <text class="d" x="312" y="294">made here</text>
   <rect x="64" y="330" width="346" height="58" rx="8" fill="#161a22" stroke="#5a6472" stroke-dasharray="5 4"/>
   <text class="chip" x="78" y="352" fill="#9aa0ab">the phone's own device key</text>
   <text class="d" x="78" y="370">used only when the phone joins as itself, with no persona</text>
