@@ -57,7 +57,8 @@ public class DelayedWovenLoom(
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
-        val id = freshId()
+        val id = rendezvous.selfId ?: freshId()
+        check(id !in links) { "DelayedWovenLoom already has a live seam as ${id.value}" }
         val seam = DelayedWovenSeam(id, this, policy)
         links[id] = seam
         _peers.update { it + id }

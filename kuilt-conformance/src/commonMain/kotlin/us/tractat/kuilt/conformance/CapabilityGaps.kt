@@ -96,6 +96,13 @@ public object CapabilityGaps {
         "https://github.com/tractat-us/kuilt/blob/main/docs/architecture.md#duplicatepeerid--blankpeerid--harnesses-that-cannot-announce-a-malformed-identity"
 
     /**
+     * A harness whose looms do not yet present a [us.tractat.kuilt.core.Rendezvous.selfId] the caller
+     * chose (see [SeamConformanceSuite.chosenSelfIdGap]). Not a resting place: #3954 moves every
+     * fabric onto the chosen id, and a fabric still here is one it has not reached yet.
+     */
+    public const val CHOSEN_SELF_ID: String = "https://github.com/tractat-us/kuilt/issues/3954"
+
+    /**
      * A fabric that names no frame ceiling — [us.tractat.kuilt.core.Seam.maxPayloadBytes] is `null`
      * (see [SeamConformanceSuite.payloadBudgetGap]).
      *

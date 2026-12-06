@@ -322,14 +322,21 @@ sealed interface us.tractat.kuilt.core/FlushOutcome { // us.tractat.kuilt.core/F
 }
 
 sealed interface us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Rendezvous|null[0]
+    abstract val selfId // us.tractat.kuilt.core/Rendezvous.selfId|{}selfId[0]
+        abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.selfId.<get-selfId>|<get-selfId>(){}[0]
+
     final class Existing : us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Rendezvous.Existing|null[0]
         constructor <init>(us.tractat.kuilt.core/Tag) // us.tractat.kuilt.core/Rendezvous.Existing.<init>|<init>(us.tractat.kuilt.core.Tag){}[0]
+        constructor <init>(us.tractat.kuilt.core/Tag, us.tractat.kuilt.core/PeerId? = ...) // us.tractat.kuilt.core/Rendezvous.Existing.<init>|<init>(us.tractat.kuilt.core.Tag;us.tractat.kuilt.core.PeerId?){}[0]
 
+        final val selfId // us.tractat.kuilt.core/Rendezvous.Existing.selfId|{}selfId[0]
+            final fun <get-selfId>(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.Existing.selfId.<get-selfId>|<get-selfId>(){}[0]
         final val tag // us.tractat.kuilt.core/Rendezvous.Existing.tag|{}tag[0]
             final fun <get-tag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.core/Rendezvous.Existing.tag.<get-tag>|<get-tag>(){}[0]
 
         final fun component1(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.core/Rendezvous.Existing.component1|component1(){}[0]
-        final fun copy(us.tractat.kuilt.core/Tag = ...): us.tractat.kuilt.core/Rendezvous.Existing // us.tractat.kuilt.core/Rendezvous.Existing.copy|copy(us.tractat.kuilt.core.Tag){}[0]
+        final fun component2(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.Existing.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.core/Tag = ..., us.tractat.kuilt.core/PeerId? = ...): us.tractat.kuilt.core/Rendezvous.Existing // us.tractat.kuilt.core/Rendezvous.Existing.copy|copy(us.tractat.kuilt.core.Tag;us.tractat.kuilt.core.PeerId?){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/Rendezvous.Existing.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/Rendezvous.Existing.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.core/Rendezvous.Existing.toString|toString(){}[0]
@@ -337,12 +344,16 @@ sealed interface us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Ren
 
     final class New : us.tractat.kuilt.core/Rendezvous { // us.tractat.kuilt.core/Rendezvous.New|null[0]
         constructor <init>(us.tractat.kuilt.core/Pattern) // us.tractat.kuilt.core/Rendezvous.New.<init>|<init>(us.tractat.kuilt.core.Pattern){}[0]
+        constructor <init>(us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/PeerId? = ...) // us.tractat.kuilt.core/Rendezvous.New.<init>|<init>(us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.PeerId?){}[0]
 
         final val pattern // us.tractat.kuilt.core/Rendezvous.New.pattern|{}pattern[0]
             final fun <get-pattern>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.core/Rendezvous.New.pattern.<get-pattern>|<get-pattern>(){}[0]
+        final val selfId // us.tractat.kuilt.core/Rendezvous.New.selfId|{}selfId[0]
+            final fun <get-selfId>(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.New.selfId.<get-selfId>|<get-selfId>(){}[0]
 
         final fun component1(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.core/Rendezvous.New.component1|component1(){}[0]
-        final fun copy(us.tractat.kuilt.core/Pattern = ...): us.tractat.kuilt.core/Rendezvous.New // us.tractat.kuilt.core/Rendezvous.New.copy|copy(us.tractat.kuilt.core.Pattern){}[0]
+        final fun component2(): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/Rendezvous.New.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.core/Pattern = ..., us.tractat.kuilt.core/PeerId? = ...): us.tractat.kuilt.core/Rendezvous.New // us.tractat.kuilt.core/Rendezvous.New.copy|copy(us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.PeerId?){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/Rendezvous.New.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/Rendezvous.New.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.core/Rendezvous.New.toString|toString(){}[0]
@@ -878,6 +889,7 @@ final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_DRAIN_BOUND // us.tractat.ku
 
 final fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.core.fabric/acceptPump(us.tractat.kuilt.core.fabric/ConnectionSource, kotlin.time/Duration, kotlin/Function1<kotlin/Throwable, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.core.fabric/Connection, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core.fabric/acceptPump|acceptPump@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.core.fabric.ConnectionSource;kotlin.time.Duration;kotlin.Function1<kotlin.Throwable,kotlin.Unit>;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.core.fabric.Connection,kotlin.Unit>){}[0]
 final fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core/withPrincipal(us.tractat.kuilt.core/Principal?): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.core/withPrincipal|withPrincipal@us.tractat.kuilt.core.fabric.Connection(us.tractat.kuilt.core.Principal?){}[0]
+final fun (us.tractat.kuilt.core/Rendezvous).us.tractat.kuilt.core/withSelfId(us.tractat.kuilt.core/PeerId?): us.tractat.kuilt.core/Rendezvous // us.tractat.kuilt.core/withSelfId|withSelfId@us.tractat.kuilt.core.Rendezvous(us.tractat.kuilt.core.PeerId?){}[0]
 final fun <#A: kotlin/Any> (kotlinx.coroutines.flow/StateFlow<#A>).us.tractat.kuilt.core/latchingTo(kotlinx.coroutines.flow/StateFlow<kotlin/Boolean>, #A): kotlinx.coroutines.flow/StateFlow<#A> // us.tractat.kuilt.core/latchingTo|latchingTo@kotlinx.coroutines.flow.StateFlow<0:0>(kotlinx.coroutines.flow.StateFlow<kotlin.Boolean>;0:0){0§<kotlin.Any>}[0]
 final fun <#A: kotlin/Any?> (kotlinx.coroutines.flow/Flow<#A>).us.tractat.kuilt.core/pumpIn(kotlinx.coroutines/CoroutineScope, kotlin/Function2<us.tractat.kuilt.core/PumpFailure, kotlin/Throwable, kotlin/Unit>, kotlin/String, kotlin.coroutines/SuspendFunction1<#A, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core/pumpIn|pumpIn@kotlinx.coroutines.flow.Flow<0:0>(kotlinx.coroutines.CoroutineScope;kotlin.Function2<us.tractat.kuilt.core.PumpFailure,kotlin.Throwable,kotlin.Unit>;kotlin.String;kotlin.coroutines.SuspendFunction1<0:0,kotlin.Unit>){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> (kotlinx.coroutines.flow/Flow<#A>).us.tractat.kuilt.core/pumpIn(kotlinx.coroutines/CoroutineScope, kotlin/Function2<us.tractat.kuilt.core/PumpFailure, kotlin/Throwable, kotlin/Unit>, kotlin/String, kotlinx.coroutines/CoroutineStart = ..., kotlin.coroutines/SuspendFunction1<#A, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core/pumpIn|pumpIn@kotlinx.coroutines.flow.Flow<0:0>(kotlinx.coroutines.CoroutineScope;kotlin.Function2<us.tractat.kuilt.core.PumpFailure,kotlin.Throwable,kotlin.Unit>;kotlin.String;kotlinx.coroutines.CoroutineStart;kotlin.coroutines.SuspendFunction1<0:0,kotlin.Unit>){0§<kotlin.Any?>}[0]

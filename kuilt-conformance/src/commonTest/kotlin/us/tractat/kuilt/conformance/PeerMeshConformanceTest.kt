@@ -42,6 +42,9 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
         return PeerMeshLoom(PeerId("host"), h) to PeerMeshLoom(PeerId("joiner"), j)
     }
 
+    /** Presents the id a rendezvous chooses, at both ends (#3954). */
+    override fun chosenSelfIdGap(): String? = null
+
     /** In-memory: not a secured transport, and no path observer — mirrors [InMemoryLoomConformanceTest]. */
     override fun capabilities() =
         SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)
@@ -74,7 +77,7 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
     private class PeerMeshLoom(private val self: PeerId, private val conn: Connection) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(
-                selfId = self,
+                selfId = rendezvous.selfId ?: self,
                 connections = listOf(conn),
                 dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                     "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

@@ -234,8 +234,9 @@ authenticator's mapping of a peer id to a link.
 
 ```kotlin
 sealed interface Rendezvous {
-    data class New(val pattern: Pattern) : Rendezvous        // host a new session
-    data class Existing(val tag: Tag) : Rendezvous           // join an existing one
+    val selfId: PeerId?                                       // this session's id; null = the loom's own
+    data class New(val pattern: Pattern, override val selfId: PeerId? = null) : Rendezvous  // host
+    data class Existing(val tag: Tag, override val selfId: PeerId? = null) : Rendezvous     // join
 }
 
 interface Loom {
@@ -273,6 +274,11 @@ the type system won't catch:
   peers are added when they connect and removed when they disconnect. This makes
   `peers.value.size > 1` a reliable sentinel for "at least one remote peer is
   connected" — a pattern used by diagnostic and handshake tooling.
+- **A chosen `Rendezvous.selfId` is the seam's id at both ends.** The woven
+  seam presents it, and the far side lists it and reads frames from it. One
+  loom can so weave each session as its own identity, as personas need (#3954).
+  The fabrics move onto it one slice at a time, and
+  `SeamConformanceSuite.chosenSelfIdGap` names those still waiting.
 - **`incoming` is single-collection.** One `Flow<Swatch>` carries *all* peers'
   frames, in send order, delivered to **one** collector. Collect it once per
   `Seam`. If multiple consumers need it, wrap it with `shareIn`/`MutableSharedFlow`

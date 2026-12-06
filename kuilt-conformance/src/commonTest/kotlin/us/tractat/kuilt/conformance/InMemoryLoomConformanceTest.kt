@@ -20,19 +20,25 @@ import us.tractat.kuilt.core.Seam
  */
 class InMemoryLoomConformanceTest : SeamConformanceSuite() {
 
-    /** The reference cannot construct either malformed announcement through its weave API. */
+    /**
+     * A gap now, not unconstructible: since #3954 a rendezvous can choose an id, so a harness can
+     * weave a newcomer under an incumbent's. `InMemoryLoom` refuses that weave (`ChosenSelfIdTest`
+     * in `:kuilt-core`); no injection hook here drives it through the suite yet.
+     */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
-        ObligationDeclaration.NotApplicable.NotConstructible(
-            "InMemoryLoom mints fresh identities internally; this harness cannot supply an announced id",
-        )
+        ObligationDeclaration.Gap(CapabilityGaps.DUPLICATE_PEER_ID)
 
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.NotApplicable.NotConstructible(
-            "InMemoryLoom mints fresh identities internally; this harness cannot supply an announced id",
+            "InMemoryLoom takes an id only through Rendezvous.selfId, and a Rendezvous refuses a blank " +
+                "one at construction, so no blank announcement can reach this mesh",
         )
 
     private val loom = InMemoryLoom()
     override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
+
+    /** The reference presents a chosen id: its registry is keyed by whatever id the weave names. */
+    override fun chosenSelfIdGap(): String? = null
 
     override fun flushFixture(): FlushFixture = FlushFixture.CannotHold(
         "the reference has no queue: InMemoryLoom puts a frame in the recipient's spool before sendTo " +

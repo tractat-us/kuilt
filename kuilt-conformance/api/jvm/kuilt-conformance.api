@@ -25,6 +25,7 @@ public final class us/tractat/kuilt/conformance/CanonicalDigestKt {
 
 public final class us/tractat/kuilt/conformance/CapabilityGaps {
 	public static final field BLANK_PEER_ID Ljava/lang/String;
+	public static final field CHOSEN_SELF_ID Ljava/lang/String;
 	public static final field DUPLICATE_PEER_ID Ljava/lang/String;
 	public static final field FLUSH Ljava/lang/String;
 	public static final field INSTANCE Lus/tractat/kuilt/conformance/CapabilityGaps;
@@ -954,6 +955,8 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone ()V
 	public abstract fun capabilities ()Lus/tractat/kuilt/conformance/SeamCapabilities;
 	public abstract fun capabilityGaps ()Ljava/util/Map;
+	public fun chosenSelfIdGap ()Ljava/lang/String;
+	public final fun chosenSelfIdIsHonouredAtBothEnds ()V
 	public final fun closeDoesNotReportFailureAsCancellation ()V
 	public final fun closeDrivesStateTornNormal ()V
 	public final fun closeIsIdempotent ()V
@@ -982,6 +985,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun injectSelfDial (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun joinHandshakeFramesAtHost ()I
 	public fun joinTag ()Lus/tractat/kuilt/core/Tag;
+	public fun joinTag-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/core/Tag;
 	public final fun joinerBurstSurvivesFlushThenClose ()V
 	public final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
 	public abstract fun joinerRosterOrigin ()Lus/tractat/kuilt/conformance/JoinerRosterOrigin;

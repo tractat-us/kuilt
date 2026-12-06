@@ -408,14 +408,19 @@ public final class us/tractat/kuilt/core/RelayFirstHopKt {
 }
 
 public abstract interface class us/tractat/kuilt/core/Rendezvous {
+	public abstract fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/core/Rendezvous$Existing : us/tractat/kuilt/core/Rendezvous {
 	public fun <init> (Lus/tractat/kuilt/core/Tag;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lus/tractat/kuilt/core/Tag;
-	public final fun copy (Lus/tractat/kuilt/core/Tag;)Lus/tractat/kuilt/core/Rendezvous$Existing;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/Rendezvous$Existing;Lus/tractat/kuilt/core/Tag;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$Existing;
+	public final fun component2-dd4KoI4 ()Ljava/lang/String;
+	public final fun copy-yKKOF7M (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;)Lus/tractat/kuilt/core/Rendezvous$Existing;
+	public static synthetic fun copy-yKKOF7M$default (Lus/tractat/kuilt/core/Rendezvous$Existing;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$Existing;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 	public final fun getTag ()Lus/tractat/kuilt/core/Tag;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -423,13 +428,21 @@ public final class us/tractat/kuilt/core/Rendezvous$Existing : us/tractat/kuilt/
 
 public final class us/tractat/kuilt/core/Rendezvous$New : us/tractat/kuilt/core/Rendezvous {
 	public fun <init> (Lus/tractat/kuilt/core/Pattern;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lus/tractat/kuilt/core/Pattern;
-	public final fun copy (Lus/tractat/kuilt/core/Pattern;)Lus/tractat/kuilt/core/Rendezvous$New;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/Rendezvous$New;Lus/tractat/kuilt/core/Pattern;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$New;
+	public final fun component2-dd4KoI4 ()Ljava/lang/String;
+	public final fun copy-yKKOF7M (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;)Lus/tractat/kuilt/core/Rendezvous$New;
+	public static synthetic fun copy-yKKOF7M$default (Lus/tractat/kuilt/core/Rendezvous$New;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$New;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPattern ()Lus/tractat/kuilt/core/Pattern;
+	public fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/RendezvousKt {
+	public static final fun withSelfId-yKKOF7M (Lus/tractat/kuilt/core/Rendezvous;Ljava/lang/String;)Lus/tractat/kuilt/core/Rendezvous;
 }
 
 public abstract interface class us/tractat/kuilt/core/RoomAuthorizer {

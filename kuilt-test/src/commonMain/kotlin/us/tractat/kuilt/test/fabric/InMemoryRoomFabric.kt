@@ -123,7 +123,9 @@ public class InMemoryRoomFabric(
             override fun capability(): TransportCapability =
                 TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
-            override suspend fun weave(rendezvous: Rendezvous): Seam = clientSeam(peerId, random, principal)
+            // A weave choosing an id dials as it; MuxClientLoom asks for one base per chosen id.
+            override suspend fun weave(rendezvous: Rendezvous): Seam =
+                clientSeam(rendezvous.selfId ?: peerId, random, principal)
         }
         return MuxClientLoom(
             base = base,
