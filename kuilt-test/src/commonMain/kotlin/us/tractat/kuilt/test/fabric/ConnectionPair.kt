@@ -108,23 +108,30 @@ public fun identifiedLoomPair(link: Pair<Connection, Connection>): Pair<Loom, Lo
     val (hostConnection, joinerConnection) = link
     val hostId = CompletableDeferred<PeerId>()
     val joinerId = CompletableDeferred<PeerId>()
-    val host = ConnectionLoom(PeerId("host"), own = hostId, remote = joinerId, hostConnection)
-    val joiner = ConnectionLoom(PeerId("joiner"), own = joinerId, remote = hostId, joinerConnection)
+    val host = ConnectionLoom(PeerId("host"), own = hostId, remoteDefault = PeerId("joiner"), remote = joinerId, hostConnection)
+    val joiner = ConnectionLoom(PeerId("joiner"), own = joinerId, remoteDefault = PeerId("host"), remote = hostId, joinerConnection)
     return host to joiner
 }
 
 /**
  * One end of an [identifiedLoomPair]. `identified` takes both ids out of band, and the out-of-band
  * channel here is the pair itself: each end publishes the id it weaves as, its [defaultId] or the
- * rendezvous's chosen one, and reads the other end's. So a weave waits for its counterpart's, as a
- * [handshakingLoomPair] weave does, and the suite weaves the two ends concurrently.
+ * rendezvous's chosen one.
+ *
+ * A weave that chooses no id never waits: it reads the counterpart's id if the counterpart has
+ * already woven, and [remoteDefault] otherwise, so a caller may weave the two ends one after the
+ * other, as it always could. A weave that chooses an id waits for its counterpart's weave, since
+ * only then does the counterpart know which id to expect, so the two ends must then be woven
+ * concurrently, as the conformance suite does. One case this cannot see: an end that chooses no id,
+ * woven before a counterpart that does choose one, has already agreed [remoteDefault].
  *
  * One weave per end: the pair is one link, and the ids it agrees are that link's.
  */
-@OptIn(ExperimentalCoroutinesApi::class) // getCompleted, read only once complete() has refused
+@OptIn(ExperimentalCoroutinesApi::class) // getCompleted, read only once the deferred is complete
 private class ConnectionLoom(
     private val defaultId: PeerId,
     private val own: CompletableDeferred<PeerId>,
+    private val remoteDefault: PeerId,
     private val remote: CompletableDeferred<PeerId>,
     private val conn: Connection,
 ) : Loom {
@@ -133,11 +140,17 @@ private class ConnectionLoom(
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
-        val self = rendezvous.selfId ?: defaultId
+        val chosen = rendezvous.selfId
+        val self = chosen ?: defaultId
         check(own.complete(self) || own.getCompleted() == self) {
             "an identifiedLoomPair end weaves once; it already agreed ${own.getCompleted().value}"
         }
-        return identified(conn, self, remote.await(), requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
+        val remoteId = when {
+            chosen != null -> remote.await()
+            remote.isCompleted -> remote.getCompleted()
+            else -> remoteDefault
+        }
+        return identified(conn, self, remoteId, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
             "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
         })
     }
