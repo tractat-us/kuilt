@@ -173,7 +173,8 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
             val scope = pumpScope()
             // FIRST weave on each loom ⇒ both mint `peer-1` ⇒ the two tiers are the same node.
             val local = roomLoom.weave(rendezvous)
-            val peer = coreLoom.host(Pattern("core-mesh"))
+            // The peer tier presents the room tier's id, whether the rendezvous chose it or not.
+            val peer = coreLoom.weave(Rendezvous.New(Pattern("core-mesh"), selfId = local.selfId))
             // Burn the core loom's counter so the sibling's id cannot collide with the room
             // member's — the disjointness `tieredSeam` assumes. Same device as TieredSeamTest.
             coreLoom.join(InMemoryTag("burn-1")).close()

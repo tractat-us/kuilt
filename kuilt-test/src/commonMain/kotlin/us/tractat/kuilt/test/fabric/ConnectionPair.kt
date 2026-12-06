@@ -1,6 +1,8 @@
 package us.tractat.kuilt.test.fabric
 
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -104,24 +106,41 @@ public fun identifiedLoomPair(): Pair<Loom, Loom> = identifiedLoomPair(connectio
  */
 public fun identifiedLoomPair(link: Pair<Connection, Connection>): Pair<Loom, Loom> {
     val (hostConnection, joinerConnection) = link
-    val host = ConnectionLoom(PeerId("host"), PeerId("joiner"), hostConnection)
-    val joiner = ConnectionLoom(PeerId("joiner"), PeerId("host"), joinerConnection)
+    val hostId = CompletableDeferred<PeerId>()
+    val joinerId = CompletableDeferred<PeerId>()
+    val host = ConnectionLoom(PeerId("host"), own = hostId, remote = joinerId, hostConnection)
+    val joiner = ConnectionLoom(PeerId("joiner"), own = joinerId, remote = hostId, joinerConnection)
     return host to joiner
 }
 
+/**
+ * One end of an [identifiedLoomPair]. `identified` takes both ids out of band, and the out-of-band
+ * channel here is the pair itself: each end publishes the id it weaves as, its [defaultId] or the
+ * rendezvous's chosen one, and reads the other end's. So a weave waits for its counterpart's, as a
+ * [handshakingLoomPair] weave does, and the suite weaves the two ends concurrently.
+ *
+ * One weave per end: the pair is one link, and the ids it agrees are that link's.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // getCompleted, read only once complete() has refused
 private class ConnectionLoom(
-    private val self: PeerId,
-    private val remote: PeerId,
+    private val defaultId: PeerId,
+    private val own: CompletableDeferred<PeerId>,
+    private val remote: CompletableDeferred<PeerId>,
     private val conn: Connection,
 ) : Loom {
     /** Established by construction — the [Connection] is already live (#1746). */
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
-    override suspend fun weave(rendezvous: Rendezvous): Seam =
-        identified(conn, self, remote, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
+    override suspend fun weave(rendezvous: Rendezvous): Seam {
+        val self = rendezvous.selfId ?: defaultId
+        check(own.complete(self) || own.getCompleted() == self) {
+            "an identifiedLoomPair end weaves once; it already agreed ${own.getCompleted().value}"
+        }
+        return identified(conn, self, remote.await(), requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
             "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
         })
+    }
 }
 
 /**
@@ -153,7 +172,7 @@ private class HandshakeLoom(private val self: PeerId, private val conn: Connecti
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
-        handshaking(conn, self, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
+        handshaking(conn, rendezvous.selfId ?: self, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
             "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
         })
 }

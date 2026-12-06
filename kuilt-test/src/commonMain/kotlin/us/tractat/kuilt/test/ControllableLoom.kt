@@ -43,10 +43,10 @@ import us.tractat.kuilt.core.latchingTo
  *
  * ## Peers and IDs
  *
- * Peers join by calling [weave] (or the [host]/[join] shortcuts). The `selfId` for a
- * [Rendezvous.New] is taken from the [us.tractat.kuilt.core.Pattern]'s `displayName`
- * (or auto-generated as `peer-N` when blank). [Rendezvous.Existing] uses the tag's
- * `displayName` the same way.
+ * Peers join by calling [weave] (or the [host]/[join] shortcuts). A seam's `selfId` is the
+ * [Rendezvous.selfId] when the rendezvous chooses one. Otherwise a [Rendezvous.New] takes it from
+ * the [us.tractat.kuilt.core.Pattern]'s session name (or auto-generates `peer-N` when blank), and
+ * [Rendezvous.Existing] uses the tag's session name the same way.
  */
 public class ControllableLoom(
     public val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
@@ -145,7 +145,7 @@ public class ControllableLoom(
     }
 
     private fun peerId(rendezvous: Rendezvous): PeerId =
-        when (rendezvous) {
+        rendezvous.selfId ?: when (rendezvous) {
             is Rendezvous.New -> PeerId(rendezvous.pattern.sessionName.ifBlank { freshId() })
             is Rendezvous.Existing -> PeerId(rendezvous.tag.sessionName.ifBlank { freshId() })
         }
